@@ -15,7 +15,7 @@ This is an implementation plan based on read-only inspection. Running the adapte
 | Verified in the existing port | The Lambda1VR-PC package stages Sven 3 maps and assets over SevenKewp on Xash3D. Its validation records simulated Linux controller, menu and mixed-client tests on that stack. | Reuse the behavior, tests and OpenXR design. Modern Sven needs its own client adapter and server tests. [SevenKewp project](https://github.com/wootguy/SevenKewp) · [Team Beef reference](https://github.com/Team-Beef-Studios/Lambda1VR) |
 | Verified locally | The machine has 32-bit OpenXR loader and Monado libraries, plus a Monado runtime manifest. | Test a simulated headset first. Prove that the game’s actual GL context and the selected runtime can share swapchains before committing to the render path. |
 
-The inspected game root is `/home/obesecatlord/FastGames/SteamLibrary/steamapps/common/Sven Co-op`. The installed `svencoop/liblist.gam` declares `secure 1`, `crcclientdll 1`, `vertical_fov 1` and `largemap_aware 1`. Keep the original client on disk and let Sven and each server apply their normal admission rules. Protocol compatibility and acceptance by a particular server both need live evidence.
+The inspected game root is `~/FastGames/SteamLibrary/steamapps/common/Sven Co-op`. The installed `svencoop/liblist.gam` declares `secure 1`, `crcclientdll 1`, `vertical_fov 1` and `largemap_aware 1`. Keep the original client on disk and let Sven and each server apply their normal admission rules. Protocol compatibility and acceptance by a particular server both need live evidence.
 
 | Local module | SHA-256 for the first compatibility profile |
 | --- | --- |
@@ -96,7 +96,7 @@ For the wave test, inject 5% loss, 100 ms round-trip latency, jitter and packet 
 
 ## Local references for implementation
 
-Under `/home/obesecatlord/Documents/lambda1vr`, the inspected checkout heads were `lambda1vr-pc-package@9c330345`, `xash3d-fwgs@8021c545` and `SevenKewp@2bd506a9`. The package’s historical handoff pins are in `SOURCES.md`.
+Under `~/Documents/lambda1vr`, the inspected checkout heads were `lambda1vr-pc-package@9c330345`, `xash3d-fwgs@8021c545` and `SevenKewp@2bd506a9`. The package’s historical handoff pins are in `SOURCES.md`.
 
 | Reference | Reuse |
 | --- | --- |
