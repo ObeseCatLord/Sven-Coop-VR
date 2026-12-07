@@ -38,7 +38,24 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
             tanf(view->fov.angleUp), 2, 8192))
             return false;
     }
-    bool drawn = vr_vulkan_scene_draw(vr, matrices);
+    VrBrushFrame brushes = {0};
+    const char *brush = getenv("SVENVR_PROBE_BRUSH");
+    if (brush) {
+        VrBrushInstance *instance = &brushes.instances[0];
+        unsigned model;
+        if (sscanf(brush, "%u %f %f %f %f %f %f", &model,
+                &instance->origin[0], &instance->origin[1], &instance->origin[2],
+                &instance->angles[0], &instance->angles[1], &instance->angles[2]) != 7 ||
+            !model || model >= VrWorldMaxModels) {
+            fputs("Provide SVENVR_PROBE_BRUSH with MODEL X Y Z PITCH YAW ROLL.\n", stderr);
+            return false;
+        }
+        for (unsigned axis = 0; axis < 3; ++axis)
+            if (!isfinite(instance->origin[axis]) || !isfinite(instance->angles[axis])) return false;
+        instance->model = model;
+        brushes.count = 1;
+    }
+    bool drawn = vr_vulkan_scene_draw(vr, matrices, &brushes);
     bool complete = vr_end_frame(vr, drawn, false);
     if (drawn && complete) puts("Submitted a depth-tested native Vulkan BSP scene with both eye projections");
     return drawn && complete;

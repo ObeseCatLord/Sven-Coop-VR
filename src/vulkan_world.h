@@ -12,9 +12,10 @@ typedef struct {
 VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *targets,
     VkDescriptorSetLayout atlas);
 void vr_vulkan_world_destroy(VrVulkanWorld *world);
-/* The eye pass must be active. The vertex buffer stores a VrWorldVertex triangle
-   list. The matrix is column-major with Vulkan clip-space depth and Y. */
-void vr_vulkan_world_draw(const VrVulkanWorld *world, VkCommandBuffer commands, VkExtent2D extent,
-    VkBuffer vertices, uint32_t count, VkDescriptorSet atlas, const float view_projection[16]);
+/* Start an eye pass with a shared vertex buffer and material atlas. */
+void vr_vulkan_world_bind(const VrVulkanWorld *world, VkCommandBuffer commands, VkExtent2D extent,
+    VkBuffer vertices, VkDescriptorSet atlas);
+void vr_vulkan_world_draw(const VrVulkanWorld *world, VkCommandBuffer commands, uint32_t first,
+    uint32_t count, const float view_projection[16]);
 
 #endif

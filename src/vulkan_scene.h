@@ -2,10 +2,11 @@
 #define SVENVR_VULKAN_SCENE_H
 
 #include "session.h"
+#include "world_brush.h"
 
 /* The caller supplies either a local test path or a validated game map path. */
 bool vr_vulkan_scene_prepare(VrSession *vr, const char *path);
-bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16]);
+bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16], const VrBrushFrame *brushes);
 void vr_vulkan_scene_destroy(VrSession *vr);
 
 #endif

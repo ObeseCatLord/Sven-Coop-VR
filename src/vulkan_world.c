@@ -85,8 +85,8 @@ void vr_vulkan_world_destroy(VrVulkanWorld *world)
     *world = (VrVulkanWorld){0};
 }
 
-void vr_vulkan_world_draw(const VrVulkanWorld *world, VkCommandBuffer commands, VkExtent2D extent,
-    VkBuffer vertices, uint32_t count, VkDescriptorSet atlas, const float view_projection[16])
+void vr_vulkan_world_bind(const VrVulkanWorld *world, VkCommandBuffer commands, VkExtent2D extent,
+    VkBuffer vertices, VkDescriptorSet atlas)
 {
     VkViewport viewport = {.width = extent.width, .height = extent.height, .maxDepth = 1};
     VkRect2D scissor = {.extent = extent};
@@ -94,8 +94,13 @@ void vr_vulkan_world_draw(const VrVulkanWorld *world, VkCommandBuffer commands, 
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, world->pipeline);
     vkCmdSetViewport(commands, 0, 1, &viewport);
     vkCmdSetScissor(commands, 0, 1, &scissor);
-    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 16*sizeof(float), view_projection);
     vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, world->layout, 0, 1, &atlas, 0, NULL);
     vkCmdBindVertexBuffers(commands, 0, 1, &vertices, &offset);
-    vkCmdDraw(commands, count, 1, 0, 0);
+}
+
+void vr_vulkan_world_draw(const VrVulkanWorld *world, VkCommandBuffer commands, uint32_t first,
+    uint32_t count, const float view_projection[16])
+{
+    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 16*sizeof(float), view_projection);
+    vkCmdDraw(commands, count, 1, first, 0);
 }

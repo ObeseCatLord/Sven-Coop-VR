@@ -62,6 +62,8 @@ static void *(*get_viewmodel)(void);
 static TraceLine trace_line;
 #ifdef SVENVR_HAVE_WORLD
 static const char *(*get_level_name)(void);
+static int (*real_add_entity)(int, void *, const char *);
+static VrBrushFrame brushes;
 static bool enable_native_world, native_frame;
 static float native_matrices[2][16];
 #endif
@@ -365,6 +367,9 @@ static void reset_hud(void)
     comfort_moving = false;
     recenter();
     menu_screen = relative_play = menu_released_mouse = false;
+#ifdef SVENVR_HAVE_WORLD
+    brushes.count = 0;
+#endif
     real_hud_reset();
 }
 
@@ -503,9 +508,25 @@ void vr_desktop_projection(double *left, double *right, double *bottom, double *
     *top = near * tan(fov.angleUp);
 }
 
+#ifdef SVENVR_HAVE_WORLD
+static int add_entity(int type, void *entity, const char *name)
+{
+    int accepted = real_add_entity(type, entity, name);
+    if (accepted && enable_native_world && vr.vulkan.binding.device && vr.render)
+        vr_brush_capture(&brushes, type, entity, name);
+    return accepted;
+}
+#endif
+
 void *vr_desktop_client_export(const char *name, void *address)
 {
     if (!address) return NULL;
+#ifdef SVENVR_HAVE_WORLD
+    if (!strcmp(name, "HUD_AddEntity")) {
+        real_add_entity = (int (*)(int, void *, const char *))address;
+        return (void *)add_entity;
+    }
+#endif
     if (!strcmp(name, "HUD_GetStudioModelInterface")) {
         real_studio_init = (VrStudioInit)address;
         return (void *)studio_init;
@@ -632,7 +653,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         bool expected_second_view = eye == 0;
 #ifdef SVENVR_HAVE_WORLD
         if (native_frame) {
-            stereo = vr_vulkan_scene_draw(&vr, native_matrices);
+            stereo = vr_vulkan_scene_draw(&vr, native_matrices, &brushes);
             expected_second_view = false;
         }
 #endif
@@ -666,6 +687,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     eye = -1;
 #ifdef SVENVR_HAVE_WORLD
     native_frame = false;
+    brushes.count = 0;
 #endif
     vr_avatar_set_viewmodel(NULL, NULL);
     capture_left = projection_pending = false;

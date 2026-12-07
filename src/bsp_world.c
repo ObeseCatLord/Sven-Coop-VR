@@ -1,5 +1,6 @@
 #include "bsp_world.h"
 #include "bsp_wad.h"
+#include "world_brush.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -177,7 +178,7 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
     const unsigned char *file = data;
     Lump models, faces, vertices, edges, surfedges, texinfo, lighting, textures, entities;
     if (!world || world->vertices || !file || size < 4 + 8*LumpCount || u32(file) != GoldSrcBspVersion ||
-        !read_lump(file, size, LumpModels, 64, &models) || !models.count ||
+        !read_lump(file, size, LumpModels, 64, &models) || !models.count || models.count > VrWorldMaxModels ||
         !read_lump(file, size, LumpFaces, 20, &faces) ||
         !read_lump(file, size, LumpVertices, 12, &vertices) ||
         !read_lump(file, size, LumpEdges, 4, &edges) ||
@@ -187,31 +188,35 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
         !read_lump(file, size, LumpTextures, 1, &textures) ||
         !read_lump(file, size, LumpEntities, 1, &entities))
         return false;
-    uint32_t first = u32(models.data+56), count = u32(models.data+60);
-    if (first > faces.count || count > faces.count-first) return false;
     uint32_t capacity = 0;
     uint16_t max_corners = 0;
-    for (uint32_t i = 0; i < count; ++i) {
-        const unsigned char *face = faces.data + (first+i)*20u;
-        uint16_t corners = u16(face+8), texture = u16(face+10);
-        uint32_t start = u32(face+4);
-        if (corners < 3 || texture >= texinfo.count || start > surfedges.count ||
-            corners > surfedges.count-start) return false;
-        if (u32(texinfo.data + texture*40u + 36u) & 1u) continue;
-        uint32_t added = 3u*(corners-2u);
-        if (added > MaxWorldVertices-capacity) return false;
-        capacity += added;
-        if (corners > max_corners) max_corners = corners;
+    for (unsigned model = 0; model < models.count; ++model) {
+        const unsigned char *entry = models.data + model*64;
+        uint32_t first = u32(entry+56), count = u32(entry+60);
+        if (first > faces.count || count > faces.count-first) return false;
+        for (uint32_t i = 0; i < count; ++i) {
+            const unsigned char *face = faces.data + (first+i)*20u;
+            uint16_t corners = u16(face+8), texture = u16(face+10);
+            uint32_t start = u32(face+4);
+            if (corners < 3 || texture >= texinfo.count || start > surfedges.count ||
+                corners > surfedges.count-start) return false;
+            if (u32(texinfo.data + texture*40u + 36u) & 1u) continue;
+            uint32_t added = 3u*(corners-2u);
+            if (added > MaxWorldVertices-capacity) return false;
+            capacity += added;
+            if (corners > max_corners) max_corners = corners;
+        }
+        if (!model && !capacity) return false;
     }
-    if (!capacity) return false;
     VrWorldVertex *mesh = malloc(capacity * sizeof(*mesh));
+    VrWorldMesh *model_meshes = calloc(models.count, sizeof(*model_meshes));
     VrWorldVertex *corners = malloc(max_corners * sizeof(*corners));
     Atlas atlas = {.pixels = calloc((size_t)AtlasSize*AtlasSize, 4)};
     uint32_t texture_count = textures.count >= 4 ? u32(textures.data) : 0;
     if (texture_count > MaxTextures || (texture_count && 4 + texture_count*4 > textures.count))
         texture_count = 0;
     Tile *materials = calloc(texture_count ? texture_count : 1, sizeof(*materials));
-    if (!mesh || !corners || !atlas.pixels || !materials) goto fail;
+    if (!model_meshes || !mesh || !corners || !atlas.pixels || !materials) goto fail;
     const unsigned char white[] = {255, 255, 255}, unlit[] = {170, 170, 170};
     Tile blank = reserve_tile(&atlas, 1, 1);
     paint_tile(&atlas, blank, white, NULL, false);
@@ -225,41 +230,48 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
     for (size_t i = 0; i < wad_count; ++i) vr_bsp_wad_close(&wads[i]);
 
     uint32_t written = 0;
-    for (uint32_t i = 0; i < count; ++i) {
-        const unsigned char *face = faces.data + (first+i)*20u;
-        uint16_t corner_count = u16(face+8);
-        const unsigned char *mapping = texinfo.data + u16(face+10)*40u;
-        if (u32(mapping+36) & 1u) continue;
-        uint32_t image = u32(mapping+32), start = u32(face+4);
-        Tile material = image < texture_count && materials[image].w ? materials[image] : blank;
-        float minimum[2] = {INFINITY, INFINITY}, maximum[2] = {-INFINITY, -INFINITY};
-        for (uint16_t j = 0; j < corner_count; ++j) {
-            if (!read_corner(&corners[j], vertices, edges, surfedges, start+j) ||
-                !surface_uv(corners[j].uv, corners[j].position, mapping)) goto fail;
-            for (unsigned axis = 0; axis < 2; ++axis) {
-                minimum[axis] = fminf(minimum[axis], corners[j].uv[axis]);
-                maximum[axis] = fmaxf(maximum[axis], corners[j].uv[axis]);
+    for (unsigned model = 0; model < models.count; ++model) {
+        const unsigned char *entry = models.data + model*64;
+        uint32_t first = u32(entry+56), count = u32(entry+60);
+        uint32_t start_vertex = written;
+        for (uint32_t i = 0; i < count; ++i) {
+            const unsigned char *face = faces.data + (first+i)*20u;
+            uint16_t corner_count = u16(face+8);
+            const unsigned char *mapping = texinfo.data + u16(face+10)*40u;
+            if (u32(mapping+36) & 1u) continue;
+            uint32_t image = u32(mapping+32), start = u32(face+4);
+            Tile material = image < texture_count && materials[image].w ? materials[image] : blank;
+            float minimum[2] = {INFINITY, INFINITY}, maximum[2] = {-INFINITY, -INFINITY};
+            for (uint16_t j = 0; j < corner_count; ++j) {
+                if (!read_corner(&corners[j], vertices, edges, surfedges, start+j) ||
+                    !surface_uv(corners[j].uv, corners[j].position, mapping)) goto fail;
+                for (unsigned axis = 0; axis < 2; ++axis) {
+                    minimum[axis] = fminf(minimum[axis], corners[j].uv[axis]);
+                    maximum[axis] = fmaxf(maximum[axis], corners[j].uv[axis]);
+                }
+            }
+            float grid[2] = {0};
+            Tile light = add_lightmap(&atlas, lighting, face, minimum, maximum, grid);
+            const unsigned char *fallback_rgb = NULL;
+            if (light.w) ++lightmap_count;
+            else {
+                uint32_t offset = u32(face+16);
+                fallback_rgb = face[12] != 255 && offset <= lighting.count && lighting.count-offset >= 3 ?
+                    lighting.data+offset : unlit;
+                light = blank;
+            }
+            for (uint16_t j = 0; j < corner_count; ++j)
+                material_vertex(&corners[j], material, light, grid, fallback_rgb);
+            for (uint16_t j = 2; j < corner_count; ++j) {
+                mesh[written++] = corners[0];
+                mesh[written++] = corners[j-1];
+                mesh[written++] = corners[j];
             }
         }
-        float grid[2] = {0};
-        Tile light = add_lightmap(&atlas, lighting, face, minimum, maximum, grid);
-        const unsigned char *fallback_rgb = NULL;
-        if (light.w) ++lightmap_count;
-        else {
-            uint32_t offset = u32(face+16);
-            fallback_rgb = face[12] != 255 && offset <= lighting.count && lighting.count-offset >= 3 ?
-                lighting.data+offset : unlit;
-            light = blank;
-        }
-        for (uint16_t j = 0; j < corner_count; ++j)
-            material_vertex(&corners[j], material, light, grid, fallback_rgb);
-        for (uint16_t j = 2; j < corner_count; ++j) {
-            mesh[written++] = corners[0];
-            mesh[written++] = corners[j-1];
-            mesh[written++] = corners[j];
-        }
+        model_meshes[model] = (VrWorldMesh){start_vertex, written-start_vertex};
     }
-    *world = (VrBspWorld){.vertices = mesh, .count = written, .atlas = atlas.pixels,
+    *world = (VrBspWorld){.vertices = mesh, .models = model_meshes, .model_count = (unsigned)models.count,
+        .count = written, .atlas = atlas.pixels,
         .atlas_width = AtlasSize, .atlas_height = atlas.y + atlas.row_height,
         .materials = material_count, .lightmaps = lightmap_count};
     free(materials);
@@ -269,6 +281,7 @@ fail:
     free(materials);
     free(corners);
     free(atlas.pixels);
+    free(model_meshes);
     free(mesh);
     return false;
 }
@@ -282,5 +295,6 @@ void vr_bsp_world_destroy(VrBspWorld *world)
 {
     free(world->atlas);
     free(world->vertices);
+    free(world->models);
     *world = (VrBspWorld){0};
 }

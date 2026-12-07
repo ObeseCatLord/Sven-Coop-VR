@@ -14,7 +14,7 @@ static void set_lump(unsigned char *file, unsigned index, unsigned offset, unsig
     write_u32(file+8+index*8, length);
 }
 
-enum { TextureLength = 40 + 340 + 2 + 256*3, TextureOffset = 384, LightOffset = 1680 };
+enum { TextureLength = 40 + 340 + 2 + 256*3, TextureOffset = 384, LightOffset = 1680, ModelOffset = 1700 };
 
 static void make_texture(unsigned char *mip)
 {
@@ -64,7 +64,7 @@ static bool check_samples(const VrBspWorld *world)
     const VrWorldVertex *vertex = world->vertices;
     unsigned x = (unsigned)vertex->tile[0], y = (unsigned)vertex->tile[1];
     unsigned lx = (unsigned)vertex->light_uv[0], ly = (unsigned)vertex->light_uv[1];
-    return world->materials == 1 && world->lightmaps == 1 && vertex->tile[2] == 16 &&
+    return world->materials == 1 && world->lightmaps == 2 && vertex->tile[2] == 16 &&
         vertex[1].uv[0] == 1 && vertex[2].uv[1] == 1 &&
         pixel(world, x, y)[0] == 201 && pixel(world, x-1, y)[1] == 202 &&
         pixel(world, x, y-1)[2] == 203 && pixel(world, x+15, y+15)[3] == 0 &&
@@ -74,7 +74,7 @@ static bool check_samples(const VrBspWorld *world)
 
 static int parse_fixture(void)
 {
-    unsigned char file[1800] = {0};
+    unsigned char file[1900] = {0};
     write_u32(file, 30);
     set_lump(file, 2, TextureOffset, 8 + TextureLength);
     write_u32(file + TextureOffset, 1);
@@ -87,12 +87,13 @@ static int parse_fixture(void)
     set_lump(file, 8, LightOffset, 12); /* 2 by 2 RGB lightmap */
     set_lump(file, 12, 256, 20); /* Edges */
     set_lump(file, 13, 276, 16); /* Signed face edges */
-    set_lump(file, 14, 292, 64); /* Model 0 */
+    set_lump(file, 14, ModelOffset, 128); /* World and one inline model */
     write_u32(file+124+12, 0x3f800000u);
     write_u32(file+124+24, 0x3f800000u);
     write_u32(file+124+28, 0x3f800000u);
     write_u32(file+124+40, 0x3f800000u);
     file[220] = 4;
+    file[240] = 3;
     file[LightOffset] = 61;
     file[LightOffset + 10] = 145;
     write_u32(file+172, 0x41800000u); /* 16 texture units per world unit */
@@ -105,9 +106,13 @@ static int parse_fixture(void)
     write_u32(file+280, (uint32_t)-2);
     write_u32(file+284, 3);
     write_u32(file+288, 4);
-    write_u32(file+352, 1);
+    write_u32(file + ModelOffset + 60, 1);
+    write_u32(file + ModelOffset + 64 + 56, 1);
+    write_u32(file + ModelOffset + 64 + 60, 1);
     VrBspWorld world = {0};
-    if (!vr_bsp_world_decode(&world, file, sizeof(file)) || world.count != 6 ||
+    if (!vr_bsp_world_decode(&world, file, sizeof(file)) || world.count != 9 || world.model_count != 2 ||
+        world.models[0].first || world.models[0].count != 6 ||
+        world.models[1].first != 6 || world.models[1].count != 3 ||
         world.vertices[1].position[0] != 1 || world.vertices[2].position[1] != 1 ||
         world.vertices[4].position[0] != 1 || world.vertices[5].position[0] != 0 ||
         world.vertices[5].position[1] != 1 || !check_samples(&world))
@@ -143,12 +148,15 @@ static int parse_fixture(void)
     make_texture(mip);
     mip[381] = 0;
     bool missing_palette = vr_bsp_world_decode(&world, file, sizeof(file)) &&
-        !world.materials && world.lightmaps == 1 && world.vertices[0].tile[2] == 1;
+        !world.materials && world.lightmaps == 2 && world.vertices[0].tile[2] == 1;
     vr_bsp_world_destroy(&world);
     if (!missing_palette) return 6;
 
-    set_lump(file, 3, 0xffffffffu, 48);
+    write_u32(file + ModelOffset + 64 + 56, 2);
     if (vr_bsp_world_decode(&world, file, sizeof(file))) return 7;
+    write_u32(file + ModelOffset + 64 + 56, 1);
+    set_lump(file, 3, 0xffffffffu, 48);
+    if (vr_bsp_world_decode(&world, file, sizeof(file))) return 8;
     return 0;
 }
 
@@ -167,8 +175,9 @@ int main(int argc, char **argv)
     bool decoded = vr_bsp_world_decode_map(&world, bytes, (size_t)length, argv[1]);
     free(bytes);
     if (!decoded) return 7;
-    printf("Decoded %u static world triangles, %u material tiles and %u baked lightmaps\n",
-        world.count/3, world.materials, world.lightmaps);
+    printf("Decoded %u world triangles and %u inline triangles across %u submodels. "
+           "%u material tiles and %u baked lightmaps\n", world.models[0].count/3,
+        (world.count-world.models[0].count)/3, world.model_count-1, world.materials, world.lightmaps);
     vr_bsp_world_destroy(&world);
     return 0;
 }
