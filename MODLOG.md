@@ -70,3 +70,9 @@
 
 - A short dominant grip tap reloads, and a hold before pulling the trigger selects secondary fire. Each trigger pull keeps its attack mode until released. The existing dedicated inputs still work on controllers that expose them. Cancellation and analog input thresholds are covered by the isolated tests.
 - Releasing the off-hand second face button requests the stock flashlight impulse. Verified that Sven 5.26's Linux and Windows client callbacks both store the impulse byte at command offset 32. The adapter writes the same field and preserves a pending stock impulse. Both adapters built and all nine desktop tests passed inside the isolated runner. The new gestures still need live gameplay validation.
+
+## Tracked first-person models
+
+- The desktop adapter places the first-person weapon at the dominant controller's grip in the same calibrated world coordinates as the headset. It uses the aim pose and the braced direction for two-handed aim. The Studio draw wrapper identifies the actual viewmodel and restores its origin and angles after each draw. Remote-player IK still uses its existing draw path.
+- Verified the stock viewmodel API slot and position and angle offsets in both Sven 5.26 clients. Mock tests cover pitch, yaw, roll, braced direction, invalid input, applying the same pose to both passes, restoring stock state, and leaving event-only and other entity draws alone.
+- The isolated Monado null compositor initialized with software Vulkan. The stock client stopped at Steam authentication inside the private sandbox, before it could draw the weapon. Grip placement and weapon animations in gameplay still need validation.

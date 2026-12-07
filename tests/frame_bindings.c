@@ -1,4 +1,5 @@
 #include "controls.h"
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -199,6 +200,32 @@ static bool flashlight_release(void)
         !vr_controls_button_released(&state, true, false);
 }
 
+static bool viewmodel_orientation(void)
+{
+    float angles[3];
+    const XrQuaternionf neutral = {0, 0, 0, 1};
+    const float quarter = 1.57079632679f, half_sqrt2 = .70710678118f;
+    if (!vr_controls_viewmodel_angles(neutral, NULL, quarter, angles) ||
+        fabsf(angles[0]) > .01f || fabsf(angles[1] - 90) > .01f ||
+        fabsf(angles[2]) > .01f) return false;
+
+    XrVector3f brace = {-1, 1, 0};
+    if (!vr_controls_viewmodel_angles(neutral, &brace, 0, angles) ||
+        fabsf(angles[0] - 45) > .01f || fabsf(angles[1] - 90) > .01f)
+        return false;
+    XrQuaternionf rolled = {0, 0, half_sqrt2, half_sqrt2};
+    if (!vr_controls_viewmodel_angles(rolled, NULL, 0, angles) ||
+        fabsf(angles[0]) > .01f || fabsf(angles[1]) > .01f ||
+        fabsf(angles[2] + 90) > .01f) return false;
+    XrQuaternionf raised = {half_sqrt2, 0, 0, half_sqrt2};
+    if (!vr_controls_viewmodel_angles(raised, NULL, 0, angles) ||
+        fabsf(angles[0] - 90) > .01f || !isfinite(angles[1]) || !isfinite(angles[2]))
+        return false;
+    brace.x = NAN;
+    return !vr_controls_viewmodel_angles(neutral, &brace, 0, angles) &&
+        !vr_controls_viewmodel_angles((XrQuaternionf){0}, NULL, 0, angles);
+}
+
 int main(void)
 {
     VrControls controls = {0};
@@ -248,5 +275,6 @@ int main(void)
         return 12;
     if (!weapon_gestures()) return 13;
     if (!flashlight_release()) return 14;
+    if (!viewmodel_orientation()) return 15;
     return 0;
 }

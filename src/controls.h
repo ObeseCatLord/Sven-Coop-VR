@@ -29,6 +29,9 @@ typedef struct {
 } VrHand;
 
 typedef struct { bool grip_down, engaged; } VrAimBrace;
+XrVector3f vr_tracking_rotate(XrQuaternionf orientation, XrVector3f vector);
+bool vr_controls_viewmodel_angles(XrQuaternionf aim, const XrVector3f *brace,
+    float body_yaw, float angles[3]);
 bool vr_controls_brace_aim(VrAimBrace *brace, const VrHand *dominant,
     const VrHand *support, XrVector3f *aim);
 

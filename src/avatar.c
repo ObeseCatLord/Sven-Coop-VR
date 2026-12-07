@@ -5,6 +5,7 @@
 #include <SDL_timer.h>
 #include <errno.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,13 @@ typedef struct {
 } EngineTable;
 
 typedef struct { int index, player; } EntityPrefix;
+typedef struct {
+    unsigned char before_state_angles[0x2cc];
+    float state_angles[3];
+    unsigned char before_render_pose[0xb48 - 0x2d8];
+    VrViewmodelPose render;
+} ViewEntity;
+_Static_assert(offsetof(ViewEntity, render.angles) == 0xb54, "Sven 5.26 render angles ABI");
 typedef struct {
     void *before_entity[6];
     const EntityPrefix *(*current_entity)(void);
@@ -71,6 +79,8 @@ static StudioInterface studio_client, studio_wrapped;
 static UserMessage stock_text_message;
 static int subscription, active_slot;
 static bool enabled, viewing_requested, traced_pose, traced_mesh;
+static unsigned char *tracked_weapon;
+static VrViewmodelPose weapon_pose;
 static const StudioHeader *active_header;
 static RemotePose poses[PlayerSlots+1];
 
@@ -274,27 +284,66 @@ static void draw_points(void)
     memcpy(light, original_light, size);
 }
 
-int vr_avatar_studio_interface(VrStudioInit original, int version, void **interface,
-    const void *engine)
+void vr_avatar_set_viewmodel(void *entity, const VrViewmodelPose *pose)
 {
-    if (!enabled || version != StudioVersion || !interface || !engine)
+    tracked_weapon = pose ? entity : NULL;
+    if (tracked_weapon) weapon_pose = *pose;
+}
+
+static int draw_model(int flags)
+{
+    const int studio_render = 1;
+    unsigned char *entity = tracked_weapon;
+    if (!(flags & studio_render) || !entity ||
+        (const void *)studio_engine.current_entity() != entity)
+        return studio_client.draw_model(flags);
+
+    unsigned char *render = entity + offsetof(ViewEntity, render);
+    unsigned char *state_angles = entity + offsetof(ViewEntity, state_angles);
+    VrViewmodelPose saved_pose;
+    float saved_state_angles[3];
+    memcpy(&saved_pose, render, sizeof(saved_pose));
+    memcpy(saved_state_angles, state_angles, sizeof(saved_state_angles));
+    memcpy(render, &weapon_pose, sizeof(weapon_pose));
+    memcpy(state_angles, weapon_pose.angles, sizeof(saved_state_angles));
+    int result = studio_client.draw_model(flags);
+    memcpy(render, &saved_pose, sizeof(saved_pose));
+    memcpy(state_angles, saved_state_angles, sizeof(saved_state_angles));
+    static bool traced;
+    if (result && !traced) {
+        traced = true;
+        const char *trace = getenv("SVENVR_TRACE");
+        if (trace && !strcmp(trace, "1"))
+            vr_log("SvenVR: drew the first-person model at the tracked grip pose\n");
+    }
+    return result;
+}
+
+int vr_avatar_studio_interface(VrStudioInit original, int version, void **interface,
+    const void *engine, bool viewmodel)
+{
+    if ((!enabled && !viewmodel) || version != StudioVersion || !interface || !engine)
         return original(version, interface, engine);
 
     memcpy(&studio_engine, engine, sizeof(studio_engine));
-    if (!studio_engine.draw_points || !studio_engine.current_entity ||
-        !studio_engine.set_header || !studio_engine.bone_transform || !studio_engine.light_transform)
+    if (!studio_engine.current_entity)
         return original(version, interface, engine);
+    bool ik = enabled && studio_engine.draw_points && studio_engine.set_header &&
+        studio_engine.bone_transform && studio_engine.light_transform;
     static StudioTable wrapped;
     wrapped = studio_engine;
-    wrapped.set_header = set_header;
-    wrapped.draw_points = draw_points;
-    int result = original(version, interface, &wrapped);
+    if (ik) {
+        wrapped.set_header = set_header;
+        wrapped.draw_points = draw_points;
+    }
+    int result = original(version, interface, ik ? &wrapped : engine);
     if (result && *interface) {
         const StudioInterface *loaded = *interface;
-        if (loaded->version == StudioVersion && loaded->draw_player) {
+        if (loaded->version == StudioVersion) {
             studio_client = *loaded;
             studio_wrapped = studio_client;
-            studio_wrapped.draw_player = draw_player;
+            if (ik && loaded->draw_player) studio_wrapped.draw_player = draw_player;
+            if (viewmodel && loaded->draw_model) studio_wrapped.draw_model = draw_model;
             *interface = &studio_wrapped;
         }
     }

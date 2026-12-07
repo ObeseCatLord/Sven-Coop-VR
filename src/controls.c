@@ -228,6 +228,41 @@ void vr_controls_pulse(const VrControls *controls, XrSession session, unsigned h
     xrApplyHapticFeedback(session, &action, (const XrHapticBaseHeader *)&pulse);
 }
 
+XrVector3f vr_tracking_rotate(XrQuaternionf q, XrVector3f p)
+{
+    XrVector3f t = {2*(q.y*p.z-q.z*p.y), 2*(q.z*p.x-q.x*p.z), 2*(q.x*p.y-q.y*p.x)};
+    return (XrVector3f){p.x+q.w*t.x+q.y*t.z-q.z*t.y,
+                       p.y+q.w*t.y+q.z*t.x-q.x*t.z,
+                       p.z+q.w*t.z+q.x*t.y-q.y*t.x};
+}
+
+bool vr_controls_viewmodel_angles(XrQuaternionf aim, const XrVector3f *brace,
+    float body_yaw, float angles[3])
+{
+    float q_length = hypotf(hypotf(aim.x, aim.y), hypotf(aim.z, aim.w));
+    if (!isfinite(q_length) || fabsf(q_length - 1) > .01f || !isfinite(body_yaw))
+        return false;
+
+    XrVector3f look = brace ? *brace : vr_tracking_rotate(aim, (XrVector3f){0, 0, -1});
+    XrVector3f right = vr_tracking_rotate(aim, (XrVector3f){1, 0, 0});
+    float horizontal = hypotf(look.x, look.z);
+    float length = hypotf(horizontal, look.y);
+    if (!isfinite(length) || length < .001f) return false;
+    float yaw = horizontal > .0001f ? atan2f(-look.x, -look.z) : atan2f(-right.z, right.x);
+
+    XrVector3f flat_right = {cosf(yaw), 0, -sinf(yaw)};
+    XrVector3f flat_up = {-flat_right.z * look.y / length, horizontal / length,
+                         flat_right.x * look.y / length};
+    float right_dot = right.x * flat_right.x + right.z * flat_right.z;
+    float up_dot = right.x * flat_up.x + right.y * flat_up.y + right.z * flat_up.z;
+    const float degrees = 57.295779513f;
+    /* Studio model setup flips entity pitch before building its matrix. */
+    angles[0] = atan2f(look.y, horizontal) * degrees;
+    angles[1] = (body_yaw + yaw) * degrees;
+    angles[2] = -atan2f(up_dot, right_dot) * degrees;
+    return true;
+}
+
 bool vr_controls_brace_aim(VrAimBrace *brace, const VrHand *dominant,
     const VrHand *support, XrVector3f *aim)
 {

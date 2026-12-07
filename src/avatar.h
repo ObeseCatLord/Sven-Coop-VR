@@ -3,12 +3,14 @@
 #include <stdbool.h>
 
 typedef int (*VrStudioInit)(int version, void **interface, const void *engine);
+typedef struct { float origin[3], angles[3]; } VrViewmodelPose;
 
 const void *vr_avatar_prepare_engine(const void *engine, int version);
 void vr_avatar_init(void);
 void vr_avatar_reset(void);
 void vr_avatar_poll(bool in_world);
 int vr_avatar_studio_interface(VrStudioInit original, int version, void **interface,
-    const void *engine);
+    const void *engine, bool viewmodel);
+void vr_avatar_set_viewmodel(void *entity, const VrViewmodelPose *pose);
 
 #endif

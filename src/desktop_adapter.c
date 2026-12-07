@@ -47,6 +47,7 @@ static VrStudioInit real_studio_init;
 static void (*real_hud_reset)(void);
 static CalcRefdef real_refdef;
 static CreateMove real_move;
+static void *(*get_viewmodel)(void);
 static VrSession vr;
 static RefParams base;
 static SDL_Window *window;
@@ -79,14 +80,6 @@ static void drawable(int *width, int *height)
     SDL_GL_GetDrawableSize(window, width, height);
 }
 
-static XrVector3f rotate(XrQuaternionf q, XrVector3f p)
-{
-    XrVector3f t = {2*(q.y*p.z-q.z*p.y), 2*(q.z*p.x-q.x*p.z), 2*(q.x*p.y-q.y*p.x)};
-    return (XrVector3f){p.x+q.w*t.x+q.y*t.z-q.z*t.y,
-                       p.y+q.w*t.y+q.z*t.x-q.x*t.z,
-                       p.z+q.w*t.z+q.x*t.y-q.y*t.x};
-}
-
 static float yaw_from(XrVector3f aim)
 {
     return atan2f(-aim.x, -aim.z);
@@ -100,7 +93,7 @@ static XrVector3f head_position(void)
 
 static float pose_yaw(XrQuaternionf orientation)
 {
-    return yaw_from(rotate(orientation, (XrVector3f){0, 0, -1}));
+    return yaw_from(vr_tracking_rotate(orientation, (XrVector3f){0, 0, -1}));
 }
 
 static void reset_controller_gestures(void)
@@ -113,6 +106,7 @@ static void reset_controller_gestures(void)
 
 static void recenter(void)
 {
+    vr_avatar_set_viewmodel(NULL, NULL);
     centered = false;
     snap_held = false;
     turn_yaw = 0;
@@ -123,10 +117,20 @@ static void recenter(void)
     crouch_compensation = 0;
 }
 
+static void tracking_origin(float origin[3], XrVector3f position, float body)
+{
+    float x = position.x - center_position.x;
+    float y = position.y - center_position.y;
+    float z = position.z - center_position.z;
+    origin[0] = base.origin[0] + 40 * (-z*cosf(body) + x*sinf(body));
+    origin[1] = base.origin[1] + 40 * (-z*sinf(body) - x*cosf(body));
+    origin[2] = base.origin[2] + 40 * y + crouch_compensation;
+}
+
 static void eye_camera(RefParams *params, const XrView *view)
 {
-    XrVector3f look = rotate(view->pose.orientation, (XrVector3f){0, 0, -1});
-    XrVector3f up = rotate(view->pose.orientation, (XrVector3f){0, 1, 0});
+    XrVector3f look = vr_tracking_rotate(view->pose.orientation, (XrVector3f){0, 0, -1});
+    XrVector3f up = vr_tracking_rotate(view->pose.orientation, (XrVector3f){0, 1, 0});
     float yaw = yaw_from(look);
     if (!centered) {
         center_position = head_position();
@@ -134,16 +138,30 @@ static void eye_camera(RefParams *params, const XrView *view)
         centered = true;
     }
     float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
-    float x = view->pose.position.x - center_position.x;
-    float y = view->pose.position.y - center_position.y;
-    float z = view->pose.position.z - center_position.z;
-    params->origin[0] += 40 * (-z*cosf(body) + x*sinf(body));
-    params->origin[1] += 40 * (-z*sinf(body) - x*cosf(body));
-    params->origin[2] += 40 * y + crouch_compensation;
+    tracking_origin(params->origin, view->pose.position, body);
     params->angles[0] = -atan2f(look.y, hypotf(look.x, look.z)) * 180/pi;
     params->angles[1] = (body + yaw) * 180/pi;
-    XrVector3f right = rotate(view->pose.orientation, (XrVector3f){1, 0, 0});
+    XrVector3f right = vr_tracking_rotate(view->pose.orientation, (XrVector3f){1, 0, 0});
     params->angles[2] = atan2f(right.y, up.y) * 180/pi;
+}
+
+static void track_viewmodel(void)
+{
+    const VrHand *hand = &vr.hands[dominant_hand];
+    if (!get_viewmodel || !vr.focused || !vr.position_tracked ||
+        !hand->grip_valid || !hand->aim_valid) return;
+
+    float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
+    VrAimBrace brace = aim_brace;
+    XrVector3f direction;
+    bool braced = vr_controls_brace_aim(&brace, hand, &vr.hands[1 - dominant_hand], &direction);
+    VrViewmodelPose pose;
+    if (!vr_controls_viewmodel_angles(hand->aim.orientation, braced ? &direction : NULL,
+            body, pose.angles)) return;
+    tracking_origin(pose.origin, hand->grip.position, body);
+    for (unsigned i = 0; i < 3; ++i)
+        if (!isfinite(pose.origin[i]) || fabsf(pose.origin[i] - base.origin[i]) > 100) return;
+    vr_avatar_set_viewmodel(get_viewmodel(), &pose);
 }
 
 static void refdef(RefParams *params)
@@ -165,8 +183,10 @@ static void refdef(RefParams *params)
         eye = 1;
         projection_pending = capture_left;
         if (capture_left) eye_camera(params, &vr.views[1]);
+        else vr_avatar_set_viewmodel(NULL, NULL);
         return;
     }
+    vr_avatar_set_viewmodel(NULL, NULL);
     real_refdef(params);
     world_input = !params->paused && !params->intermission &&
         !params->spectator && !params->only_client_draw;
@@ -207,6 +227,7 @@ static void refdef(RefParams *params)
     projection_pending = true;
     params->next_view = 1;
     eye_camera(params, &vr.views[0]);
+    track_viewmodel();
 }
 
 static int initialize(const void *engine, int version)
@@ -215,10 +236,17 @@ static int initialize(const void *engine, int version)
     if (result) {
         vr_pose_net_bind(engine);
         vr_avatar_init();
-        if (version == 7) {
+        get_viewmodel = NULL;
+        if (engine && version == 7) {
             int (*add_command)(const char *, void (*)(void));
             memcpy(&add_command, (const unsigned char *)engine + 17*sizeof(void *), sizeof(add_command));
             if (add_command) add_command("svenvr_recenter", recenter);
+            const char *track_model = getenv("SVENVR_TRACKED_VIEWMODEL");
+            if (!track_model || strcmp(track_model, "0")) {
+                /* GetViewModel in the stock Sven 5.26 i386 client table. */
+                memcpy(&get_viewmodel, (const unsigned char *)engine + 52*sizeof(void *),
+                       sizeof(get_viewmodel));
+            }
         }
     }
     return result;
@@ -226,7 +254,7 @@ static int initialize(const void *engine, int version)
 
 static int studio_init(int version, void **interface, const void *engine)
 {
-    return vr_avatar_studio_interface(real_studio_init, version, interface, engine);
+    return vr_avatar_studio_interface(real_studio_init, version, interface, engine, get_viewmodel != NULL);
 }
 
 static void reset_hud(void)
@@ -241,7 +269,7 @@ static void reset_hud(void)
 static void transmit_pose(void)
 {
     XrVector3f head = head_position();
-    XrVector3f look = rotate(vr.views[0].pose.orientation, (XrVector3f){0, 0, -1});
+    XrVector3f look = vr_tracking_rotate(vr.views[0].pose.orientation, (XrVector3f){0, 0, -1});
     float facing = centered ? base.angles[1] * pi / 180 + turn_yaw - center_yaw + yaw_from(look) :
         network_yaw * pi / 180;
     float body = facing - yaw_from(look);
@@ -293,7 +321,7 @@ static void move(float frametime, UserCmd *cmd, int active)
                 vr_turn_pivot(head.x, head.z, turn, &center_position.x, &center_position.z);
                 turn_yaw = remainderf(turn_yaw + turn, 2*pi);
             }
-            XrVector3f aim = rotate(dominant->aim.orientation, (XrVector3f){0, 0, -1});
+            XrVector3f aim = vr_tracking_rotate(dominant->aim.orientation, (XrVector3f){0, 0, -1});
             if (braced) aim = braced_aim;
             command_yaw = base.angles[1] * pi/180 + turn_yaw - center_yaw + yaw_from(aim);
             cmd->angles[0] = -atan2f(aim.y, hypotf(aim.x, aim.z)) * 180/pi;
@@ -400,7 +428,7 @@ static VrPanelHit menu_hit(VrPanelLayout layout)
     if (XR_FAILED(xrLocateSpace(vr.controls.aim[dominant_hand], vr.head, vr.time, &aim)) ||
         (aim.locationFlags & valid) != valid)
         return (VrPanelHit){0};
-    XrVector3f ray = rotate(aim.pose.orientation, (XrVector3f){0, 0, -1});
+    XrVector3f ray = vr_tracking_rotate(aim.pose.orientation, (XrVector3f){0, 0, -1});
     XrVector3f from = aim.pose.position;
     const float origin[3] = {from.x, from.y, from.z};
     const float direction[3] = {ray.x, ray.y, ray.z};
@@ -516,6 +544,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         }
     }
     eye = -1;
+    vr_avatar_set_viewmodel(NULL, NULL);
     capture_left = projection_pending = false;
     original(win);
     if (!tried) {

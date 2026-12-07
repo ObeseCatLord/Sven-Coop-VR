@@ -65,7 +65,7 @@ if(BUILD_TESTING AND NOT WIN32)
 
   add_executable(frame_bindings_test tests/frame_bindings.c src/controls.c)
   target_include_directories(frame_bindings_test PRIVATE src)
-  target_link_libraries(frame_bindings_test PRIVATE OpenXR::openxr_loader)
+  target_link_libraries(frame_bindings_test PRIVATE OpenXR::openxr_loader m)
   add_test(NAME frame_bindings COMMAND frame_bindings_test)
 
   add_executable(pose_net_test tests/pose_net.c src/pose_net.c)

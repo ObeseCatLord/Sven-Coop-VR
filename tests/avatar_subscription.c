@@ -66,6 +66,10 @@ static VrBoneMatrix stock[] = {
 static VrBoneMatrix world[3], light[3], drawn[3], drawn_light[3];
 static const StudioApi *wrapped;
 static const Entity remote = {2, 1};
+static unsigned char weapon[0xb60];
+static bool drawing_weapon;
+static VrViewmodelPose drawn_viewmodel;
+static float drawn_angles[3];
 
 Uint32 SDLCALL SDL_GetTicks(void) { return ticks; }
 Uint64 SDLCALL SDL_GetPerformanceCounter(void) { return ticks; }
@@ -92,7 +96,10 @@ static int hook_message(const char *name, TextMessage callback)
     return 1;
 }
 
-static const Entity *current_entity(void) { return &remote; }
+static const Entity *current_entity(void)
+{
+    return drawing_weapon ? (const void *)weapon : &remote;
+}
 static VrBoneMatrix *bone_transform(void) { return world; }
 static VrBoneMatrix *light_transform(void) { return light; }
 static void set_header(const void *header) { (void)header; }
@@ -111,9 +118,18 @@ static int draw_player(int flags, Player *state)
     return 1;
 }
 
+static int draw_model(int flags)
+{
+    memcpy(&drawn_viewmodel, weapon + 0xb48, sizeof(drawn_viewmodel));
+    memcpy(drawn_angles, weapon + 0x2cc, sizeof(drawn_angles));
+    return flags;
+}
+
 static int load_studio(int version, void **interface, const void *engine)
 {
-    static const StudioInterface studio = {.version = 1, .draw_player = draw_player};
+    static const StudioInterface studio = {
+        .version = 1, .draw_model = draw_model, .draw_player = draw_player
+    };
     if (version != 1) return 0;
     wrapped = engine;
     *interface = (void *)&studio;
@@ -188,7 +204,7 @@ int main(void)
     StudioApi engine = {.current_entity = current_entity, .bone_transform = bone_transform,
         .light_transform = light_transform, .set_header = set_header, .draw_points = draw_points};
     void *interface = NULL;
-    if (!receive_pose || !vr_avatar_studio_interface(load_studio, 1, &interface, &engine))
+    if (!receive_pose || !vr_avatar_studio_interface(load_studio, 1, &interface, &engine, true))
         return 11;
     const StudioInterface *studio = interface;
     deliver_pose("10600 2 7 1 2 0 0 0 0 8 8 26");
@@ -208,5 +224,31 @@ int main(void)
     vr_avatar_reset();
     poll(true);
     if (commands != 4 || strcmp(last_command, ".svenvrwatch 0")) return 10;
+
+    unsetenv("SVENVR_POSE_SERVER");
+    vr_avatar_prepare_engine(&api, 7);
+    if (!vr_avatar_studio_interface(load_studio, 1, &interface, &engine, true)) return 15;
+    studio = interface;
+    VrViewmodelPose pose = {{15, 8, 3}, {10, 90, -15}};
+    VrViewmodelPose stock_pose = {{8, 2, 20}, {0, 45, 0}};
+    float stock_angles[] = {1, 46, 2};
+    memcpy(weapon + 0xb48, &stock_pose, sizeof(stock_pose));
+    memcpy(weapon + 0x2cc, stock_angles, sizeof(stock_angles));
+    vr_avatar_set_viewmodel(weapon, &pose);
+    if (studio->draw_model(1) != 1 || memcmp(&drawn_viewmodel, &stock_pose, sizeof(stock_pose)))
+        return 16;
+    drawing_weapon = true;
+    if (studio->draw_model(2) != 2 || memcmp(&drawn_viewmodel, &stock_pose, sizeof(stock_pose)))
+        return 17;
+    for (unsigned eye = 0; eye < 2; ++eye) {
+        if (studio->draw_model(1) != 1 || memcmp(&drawn_viewmodel, &pose, sizeof(pose)) ||
+            memcmp(drawn_angles, pose.angles, sizeof(drawn_angles)) ||
+            memcmp(weapon + 0xb48, &stock_pose, sizeof(stock_pose)) ||
+            memcmp(weapon + 0x2cc, stock_angles, sizeof(stock_angles)))
+            return 18;
+    }
+    vr_avatar_set_viewmodel(NULL, NULL);
+    if (studio->draw_model(1) != 1 || memcmp(&drawn_viewmodel, &stock_pose, sizeof(stock_pose)))
+        return 19;
     return 0;
 }
