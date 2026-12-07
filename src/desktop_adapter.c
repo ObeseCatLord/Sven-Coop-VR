@@ -4,6 +4,10 @@
 #include "pose_net.h"
 #include "avatar.h"
 #include "locomotion.h"
+#ifdef SVENVR_HAVE_WORLD
+#include "vulkan_scene.h"
+#include "world_camera.h"
+#endif
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -56,6 +60,11 @@ static CalcRefdef real_refdef;
 static CreateMove real_move;
 static void *(*get_viewmodel)(void);
 static TraceLine trace_line;
+#ifdef SVENVR_HAVE_WORLD
+static const char *(*get_level_name)(void);
+static bool enable_native_world, native_frame;
+static float native_matrices[2][16];
+#endif
 static VrSession vr;
 static RefParams base;
 static SDL_Window *window;
@@ -167,6 +176,42 @@ static void prepare_eye_origins(void)
     }
 }
 
+#ifdef SVENVR_HAVE_WORLD
+static void world_axis(float out[3], XrVector3f vector, float body)
+{
+    vr_tracking_offset(out, vector.x, vector.y, vector.z, body);
+    for (unsigned i = 0; i < 3; ++i) out[i] /= 40;
+}
+
+static bool prepare_native_frame(void)
+{
+    if (!enable_native_world || !vr.vulkan.binding.device || !get_level_name) return false;
+    const char *map = get_level_name();
+    if (!map || (strncmp(map, "maps/", 5) && strncmp(map, "maps\\", 5))) return false;
+    const char *name = map + 5;
+    size_t name_length = strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-");
+    if (!name_length || name_length > 63 || strcmp(name + name_length, ".bsp")) return false;
+    char path[96];
+    snprintf(path, sizeof(path), "svencoop/maps/%.*s.bsp", (int)name_length, name);
+    if (!vr_vulkan_scene_prepare(&vr, path)) return false;
+
+    float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
+    for (unsigned i = 0; i < 2; ++i) {
+        const XrView *view = &vr.views[i];
+        XrQuaternionf q = view->pose.orientation;
+        float right[3], up[3], forward[3];
+        world_axis(right, vr_tracking_rotate(q, (XrVector3f){1,0,0}), body);
+        world_axis(up, vr_tracking_rotate(q, (XrVector3f){0,1,0}), body);
+        world_axis(forward, vr_tracking_rotate(q, (XrVector3f){0,0,-1}), body);
+        if (!vr_world_view_projection(native_matrices[i], eye_origins[i], right, up, forward,
+                tanf(view->fov.angleLeft), tanf(view->fov.angleRight), tanf(view->fov.angleDown),
+                tanf(view->fov.angleUp), 2, 8192))
+            return false;
+    }
+    return true;
+}
+#endif
+
 static void eye_camera(RefParams *params, unsigned index)
 {
     const XrView *view = &vr.views[index];
@@ -267,6 +312,13 @@ static void refdef(RefParams *params)
     prepare_eye_origins();
     eye_camera(params, 0);
     track_viewmodel();
+#ifdef SVENVR_HAVE_WORLD
+    native_frame = prepare_native_frame();
+    if (native_frame) {
+        /* One stock pass is still drawn for the desktop window. */
+        params->next_view = 0;
+    }
+#endif
 }
 
 static int initialize(const void *engine, int version)
@@ -277,11 +329,17 @@ static int initialize(const void *engine, int version)
         vr_avatar_init();
         get_viewmodel = NULL;
         trace_line = NULL;
+#ifdef SVENVR_HAVE_WORLD
+        get_level_name = NULL;
+#endif
         if (engine && version == 7) {
             int (*add_command)(const char *, void (*)(void));
             memcpy(&add_command, (const unsigned char *)engine + 17*sizeof(void *), sizeof(add_command));
             if (add_command) add_command("svenvr_recenter", recenter);
             memcpy(&trace_line, (const unsigned char *)engine + 59*sizeof(void *), sizeof(trace_line));
+#ifdef SVENVR_HAVE_WORLD
+            memcpy(&get_level_name, (const unsigned char *)engine + 74*sizeof(void *), sizeof(get_level_name));
+#endif
             const char *track_model = getenv("SVENVR_TRACKED_VIEWMODEL");
             if (!track_model || strcmp(track_model, "0")) {
                 /* GetViewModel in the stock Sven 5.26 i386 client table. */
@@ -571,7 +629,14 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         drawable(&width, &height);
         bool stereo = eye == 1 && capture_left && !projection_pending &&
             vr_capture(&vr, &vr.eyes[1], width, height);
-        if (eye == 0 && !warned_stereo) {
+        bool expected_second_view = eye == 0;
+#ifdef SVENVR_HAVE_WORLD
+        if (native_frame) {
+            stereo = vr_vulkan_scene_draw(&vr, native_matrices);
+            expected_second_view = false;
+        }
+#endif
+        if (expected_second_view && !warned_stereo) {
             vr_log("SvenVR: Sven did not complete a second view; submitting the panel\n");
             warned_stereo = true;
         }
@@ -599,6 +664,9 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         }
     }
     eye = -1;
+#ifdef SVENVR_HAVE_WORLD
+    native_frame = false;
+#endif
     vr_avatar_set_viewmodel(NULL, NULL);
     capture_left = projection_pending = false;
     original(win);
@@ -614,6 +682,10 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         physical_crouch = crouch && !strcmp(crouch, "1");
         const char *clip = getenv("SVENVR_HEAD_COLLISION");
         clip_head = !clip || strcmp(clip, "0");
+#ifdef SVENVR_HAVE_WORLD
+        const char *native = getenv("SVENVR_VULKAN_WORLD");
+        enable_native_world = native && !strcmp(native, "1");
+#endif
         const char *quick_jump = getenv("SVENVR_QUICK_CROUCH_JUMP");
         quick_crouch_jump = !quick_jump || strcmp(quick_jump, "0");
         standing_view_height = NAN;

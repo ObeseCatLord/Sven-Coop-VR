@@ -36,6 +36,9 @@ typedef struct {
 #ifdef SVENVR_HAVE_VULKAN
     VrVulkanDevice vulkan;
 #endif
+#ifdef SVENVR_HAVE_WORLD
+    struct VrVulkanScene *native_scene;
+#endif
 #ifdef _WIN32
     struct ID3D11Device *d3d_device;
     struct ID3D11DeviceContext *d3d_context;

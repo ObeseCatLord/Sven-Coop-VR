@@ -123,3 +123,8 @@
 
 - Added a bounds-checked BSP v30 mesh reader for the static world model and a native Vulkan vertex/color pipeline for the eye render pass. The reader follows signed surfedges, triangulates world faces, and uses a baked light sample for diagnostic coloring. Special surfaces and dynamic brush models are skipped.
 - The isolated software probe submitted 3,257 triangles per eye from the locally installed `svencoop1` BSP through Monado and Lavapipe. This was a top-down static draw in an ordinary Vulkan eye pass. The gameplay adapter still uses Sven’s OpenGL world renderer. The same draw pipeline can be built against the density-map eye pass, but its foveated behavior awaits a runtime that exposes the required features.
+
+## Game camera for the native static map renderer
+
+- The experimental Vulkan world renderer gets the current map through the Sven 5.26 client API and uses the same collision-corrected head positions as stock stereo. Each eye uses its own OpenXR field of view and a depth attachment for the acquired image. The OpenGL gameplay path stays the default.
+- Twelve Linux desktop CPU and mock tests passed in the isolated runner. The Linux adapter and both Windows build variants compiled. A simulated Monado headset accepted depth-tested Vulkan eye draws from the installed `svencoop1` map. A second software probe verified OpenGL capture into Vulkan eye and menu swapchains. The probes used private Xvfb, llvmpipe and Lavapipe with no host GPU device access. Native-renderer gameplay, Steam Frame foveation, and dynamic world objects remain unverified or pending.

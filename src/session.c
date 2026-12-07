@@ -18,6 +18,9 @@
 #include "session.h"
 #include <openxr/openxr_platform.h>
 #include "eye_mask.h"
+#ifdef SVENVR_HAVE_WORLD
+#include "vulkan_scene.h"
+#endif
 #include "foveation.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -404,6 +407,9 @@ bool vr_session_create(VrSession *vr)
 
 void vr_session_destroy(VrSession *vr)
 {
+#ifdef SVENVR_HAVE_WORLD
+    vr_vulkan_scene_destroy(vr);
+#endif
 #ifdef SVENVR_HAVE_VULKAN
     if (vr->vulkan.binding.device) vkDeviceWaitIdle(vr->vulkan.binding.device);
 #endif
