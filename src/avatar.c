@@ -11,6 +11,7 @@
 #include <string.h>
 
 enum { PlayerSlots = 64, StudioVersion = 1, ClientApiVersion = 7 };
+enum { PoseIntervalMs = 85, PoseFadeMs = 110, PoseTimeoutMs = 350 };
 typedef int (*UserMessage)(const char *, int, void *);
 typedef struct {
     void *before_add_command[17];
@@ -68,10 +69,16 @@ _Static_assert(sizeof(StudioTable) == 47 * sizeof(void *), "Sven 5.26 Studio API
 _Static_assert(sizeof(StudioHeader) == 148 && sizeof(StudioBone) == 112, "Studio v10 layout");
 
 typedef struct {
-    int generation, sequence, mask, yaw;
+    VrVec3 previous, target;
+    uint32_t received, lost;
+    bool valid, fading;
+} RemoteHand;
+
+typedef struct {
+    int generation, sequence, yaw;
     uint32_t received;
     bool relative;
-    VrVec3 hand[2], previous[2];
+    RemoteHand hands[2];
 } RemotePose;
 
 static EngineTable game_engine;
@@ -130,6 +137,13 @@ static bool parse(const char *text, int output[12])
     return *text == '\0';
 }
 
+static VrVec3 hand_target(const RemoteHand *hand, uint32_t now)
+{
+    float blend = fminf(1, (now - hand->received) / (float)PoseIntervalMs);
+    VrVec3 a = hand->previous, b = hand->target;
+    return (VrVec3){a.x+(b.x-a.x)*blend, a.y+(b.y-a.y)*blend, a.z+(b.z-a.z)*blend};
+}
+
 static int text_message(const char *name, int length, void *message)
 {
     const char *text = message;
@@ -160,18 +174,29 @@ static int text_message(const char *name, int length, void *message)
         RemotePose *pose = &poses[v[1]];
         uint32_t now = SDL_GetTicks();
         if (pose->generation > v[2]) return 1;
-        bool same = pose->mask && pose->generation == v[2] && now-pose->received < 350;
+        bool same = pose->generation == v[2] && now-pose->received < PoseTimeoutMs;
         unsigned ahead = (unsigned)(v[3] - pose->sequence) & 32767u;
         if (same && (ahead == 0 || ahead >= 16384)) return 1;
+        if (!same || pose->relative != relative) memset(pose->hands, 0, sizeof(pose->hands));
         for (unsigned i = 0; i < 2; ++i) {
+            RemoteHand *hand = &pose->hands[i];
+            if (!(v[4] & (1 << i))) {
+                if (hand->valid && !hand->fading) {
+                    hand->target = hand_target(hand, now);
+                    hand->previous = hand->target;
+                    hand->lost = now;
+                    hand->fading = true;
+                }
+                continue;
+            }
             VrVec3 target = {(float)v[6+i*3], (float)v[7+i*3], (float)v[8+i*3]};
-            pose->previous[i] = same && pose->relative == relative && (pose->mask & (1<<i)) ?
-                pose->hand[i] : target;
-            pose->hand[i] = target;
+            bool continuous = hand->valid && now-hand->received < PoseTimeoutMs &&
+                (!hand->fading || now-hand->lost < PoseFadeMs);
+            VrVec3 previous = continuous ? hand_target(hand, now) : target;
+            *hand = (RemoteHand){.previous = previous, .target = target, .received = now, .valid = true};
         }
         pose->generation = v[2];
         pose->sequence = v[3];
-        pose->mask = v[4];
         pose->yaw = v[5];
         pose->relative = relative;
         pose->received = now;
@@ -257,8 +282,8 @@ static void draw_points(void)
     }
 
     const RemotePose *pose = &poses[active_slot];
-    uint32_t age = SDL_GetTicks() - pose->received;
-    if (!pose->mask || age > 350) {
+    uint32_t now = SDL_GetTicks();
+    if (!pose->generation || now-pose->received >= PoseTimeoutMs) {
         studio_engine.draw_points();
         return;
     }
@@ -282,8 +307,6 @@ static void draw_points(void)
     size_t size = (size_t)header->bones * sizeof(*world);
     memcpy(original, world, size);
     memcpy(original_light, light, size);
-    float interp = fminf(1, age / 85.0f);
-    float blend = fminf(1, (350.0f - age) / 110.0f);
     float angle = pose->yaw * .01745329252f;
     VrVec3 render_origin = {0};
     if (pose->relative)
@@ -291,10 +314,17 @@ static void draw_points(void)
                sizeof(render_origin));
     bool solved = false;
     for (unsigned i = 0; i < 2; ++i) {
-        if (!(pose->mask & (1 << i))) continue;
+        const RemoteHand *hand = &pose->hands[i];
+        uint32_t age = now - hand->received;
+        if (!hand->valid || age >= PoseTimeoutMs) continue;
+        float blend = fminf(1, (PoseTimeoutMs - age) / (float)PoseFadeMs);
+        if (hand->fading) {
+            uint32_t lost_age = now - hand->lost;
+            if (lost_age >= PoseFadeMs) continue;
+            blend = fminf(blend, (PoseFadeMs - lost_age) / (float)PoseFadeMs);
+        }
         float side = i ? 1 : -1;
-        VrVec3 a = pose->previous[i], b = pose->hand[i];
-        VrVec3 target = {a.x+(b.x-a.x)*interp, a.y+(b.y-a.y)*interp, a.z+(b.z-a.z)*interp};
+        VrVec3 target = hand_target(hand, now);
         target.x += render_origin.x;
         target.y += render_origin.y;
         target.z += render_origin.z;

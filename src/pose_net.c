@@ -6,6 +6,7 @@
 #include <arpa/inet.h>
 #endif
 #include <stdbool.h>
+#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,6 +77,19 @@ bool vr_pose_net_peer(void)
     const int address_type_ipv4 = 3;
     return status.connected && status.remote.type == address_type_ipv4 &&
         status.remote.port == port && !memcmp(status.remote.ip, &host, sizeof(host));
+}
+
+bool vr_pose_hand_offset(const float point[3], int hand[3])
+{
+    if (!isfinite(point[0]) || !isfinite(point[1]) || !isfinite(point[2]) ||
+        fabsf(point[0]) > 80 || fabsf(point[1]) > 80 || point[2] < -55 || point[2] > 80)
+        return false;
+    int x = (int)lroundf(point[0]), y = (int)lroundf(point[1]), z = (int)lroundf(point[2]);
+    if (x*x + y*y + z*z > 85*85) return false;
+    hand[0] = x;
+    hand[1] = y;
+    hand[2] = z;
+    return true;
 }
 
 void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3])

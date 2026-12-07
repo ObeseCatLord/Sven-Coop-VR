@@ -82,3 +82,8 @@
 - Updated observers request player-relative samples from the optional server plugin. Wrist targets are reconstructed from the current Studio entity origin and remain attached to a teammate moving between updates. Existing observers still get world-space samples, existing senders use the same request format, and updated observers can receive either format.
 - Mocked Studio tests cover upgrading formats, interpolation against a moving entity with fractional coordinates, an invalid offset, and exact arm lengths. Windows and Linux builds and the isolated desktop tests passed.
 - An isolated Sven 5.26 dedicated server compiled the updated AngelScript, loaded `svencoop1`, and reported SvenVR active in `as_plugins`. The live server check covered compilation and activation. Two-client coverage of the new format remains pending.
+
+## Calibrated hand offsets and tracking loss
+
+- Stereo senders now derive remote hand offsets from the same tracking origin, body yaw, and view height used for the first-person weapon. This preserves physical leaning and crouching in the transmitted targets. Per-hand range checks keep an invalid controller sample from preventing delivery of the other hand.
+- After one hand loses tracking, the observer holds its last interpolated target while blending that arm back to its stock pose. Other valid arms keep updating. The mocked Studio test verifies loss over several packets, the halfway pose, full recovery to stock animation, and fixed upper-arm and forearm lengths throughout. Linux and Windows builds and nine isolated desktop tests passed.

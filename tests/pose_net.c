@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "pose_net.h"
 #include <arpa/inet.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -70,5 +71,15 @@ int main(void)
     vr_pose_net_send(1084, 3, 35, hands);
     if (sends != 1) return 5;
     vr_pose_net_send(1085, 3, 35, hands);
-    return sends == 2 ? 0 : 6;
+    if (sends != 2) return 6;
+    int offset[3];
+    const float in_range[] = {16.5f, -8.5f, 35.1f};
+    if (!vr_pose_hand_offset(in_range, offset) ||
+        offset[0] != 17 || offset[1] != -9 || offset[2] != 35) return 7;
+    const float too_far[] = {80, 50, 35}, out_of_range[] = {0, 0, -56};
+    const float invalid[] = {NAN, 0, 0};
+    if (vr_pose_hand_offset(too_far, offset) ||
+        vr_pose_hand_offset(out_of_range, offset) ||
+        vr_pose_hand_offset(invalid, offset)) return 8;
+    return 0;
 }

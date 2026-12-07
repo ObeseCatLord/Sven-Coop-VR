@@ -22,6 +22,7 @@ VrMoveAxes vr_move_to_command(VrMoveAxes axes, float reference_yaw, float comman
 VrMoveAxes vr_move_stick(float forward, float side);
 float vr_turn_delta(float axis, float dt, bool smooth, bool *snap_held);
 void vr_turn_pivot(float x, float z, float radians, float *center_x, float *center_z);
+void vr_tracking_offset(float out[3], float x, float y, float z, float body_yaw);
 bool vr_head_crouch(bool crouched, bool tracked, float height_delta);
 float vr_crouch_view_compensation(float head_delta, float standing_height, float view_height);
 VrJumpAction vr_quick_jump(VrQuickJump *jump, bool available, bool pressed, uint32_t now);

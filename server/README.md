@@ -19,4 +19,6 @@ Launch the observing client with `SVENVR_POSE_SERVER` set to the same server add
 
 Update both the plugin and the observing client to use player-relative hand poses. The observer anchors the hands to the player’s current rendered position, so they follow the body between network updates. Older servers and observers continue using the world-space format. Existing senders work with either relay format.
 
+Updated stereo senders include physical leaning and crouching in their hand offsets. If one controller loses tracking while the other keeps sending, the observer blends that arm back to the stock animation over 110 ms. If both controllers stop sending, the pose expires after 350 ms.
+
 The beam overlay remains available through `cmd .svenvrwatch 1` for clients without the mod. The player-model mode preserves the stock lower body and gameplay state. It currently transmits hand positions and body heading. Independent tracked wrist rotation, head pose, and weapon attachment behavior across models still need validation.

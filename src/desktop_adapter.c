@@ -122,9 +122,9 @@ static void tracking_origin(float origin[3], XrVector3f position, float body)
     float x = position.x - center_position.x;
     float y = position.y - center_position.y;
     float z = position.z - center_position.z;
-    origin[0] = base.origin[0] + 40 * (-z*cosf(body) + x*sinf(body));
-    origin[1] = base.origin[1] + 40 * (-z*sinf(body) - x*cosf(body));
-    origin[2] = base.origin[2] + 40 * y + crouch_compensation;
+    vr_tracking_offset(origin, x, y, z, body);
+    for (unsigned i = 0; i < 3; ++i) origin[i] += base.origin[i];
+    origin[2] += crouch_compensation;
 }
 
 static void eye_camera(RefParams *params, const XrView *view)
@@ -268,24 +268,24 @@ static void reset_hud(void)
 
 static void transmit_pose(void)
 {
-    XrVector3f head = head_position();
     XrVector3f look = vr_tracking_rotate(vr.views[0].pose.orientation, (XrVector3f){0, 0, -1});
-    float facing = centered ? base.angles[1] * pi / 180 + turn_yaw - center_yaw + yaw_from(look) :
-        network_yaw * pi / 180;
-    float body = facing - yaw_from(look);
-    float sine = sinf(body), cosine = cosf(body);
+    float head_yaw = yaw_from(look);
+    float body = centered ? base.angles[1] * pi / 180 + turn_yaw - center_yaw :
+        network_yaw * pi / 180 - head_yaw;
+    float facing = body + head_yaw;
+    bool calibrated = centered && vr.position_tracked;
+    XrVector3f tracking_center = calibrated ? center_position : head_position();
+    float eye_height = calibrated ? base.view_height[2] + crouch_compensation : 26;
     int hands[2][3] = {{0}};
     int mask = 0;
     for (unsigned i = 0; i < 2; ++i) {
         if (!vr.hands[i].grip_valid) continue;
         XrVector3f grip = vr.hands[i].grip.position;
-        float x = (grip.x - head.x) * 40, y = (grip.y - head.y) * 40, z = (grip.z - head.z) * 40;
-        float points[] = {-z*cosine + x*sine, -z*sine - x*cosine, 26 + y};
-        if (!isfinite(points[0]) || !isfinite(points[1]) || !isfinite(points[2]) ||
-            fabsf(points[0]) > 80 || fabsf(points[1]) > 80 || points[2] < -55 || points[2] > 80)
-            continue;
-        for (unsigned axis = 0; axis < 3; ++axis) hands[i][axis] = (int)lroundf(points[axis]);
-        mask |= 1 << i;
+        float point[3];
+        vr_tracking_offset(point, grip.x - tracking_center.x, grip.y - tracking_center.y,
+                           grip.z - tracking_center.z, body);
+        point[2] += eye_height;
+        if (vr_pose_hand_offset(point, hands[i])) mask |= 1 << i;
     }
     if (isfinite(facing))
         vr_pose_net_send(SDL_GetTicks(), mask, (int)lroundf(remainderf(facing * 180 / pi, 360)), hands);

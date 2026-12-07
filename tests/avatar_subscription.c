@@ -51,24 +51,30 @@ typedef struct {
         char name[32];
         int parent;
         unsigned char remaining[76];
-    } bones[3];
+    } bones[6];
 } StudioModel;
 
 static const StudioModel model = {
     .magic = 0x54534449u, .version = 10, .length = sizeof(StudioModel),
-    .count = 3, .bones_offset = 244,
+    .count = 6, .bones_offset = 244,
     .bones = {
         {.name = "Bip01 R Arm1", .parent = -1},
         {.name = "Bip01 R Arm2", .parent = 0},
         {.name = "Bip01 R Hand", .parent = 1},
+        {.name = "Bip01 L Arm1", .parent = -1},
+        {.name = "Bip01 L Arm2", .parent = 3},
+        {.name = "Bip01 L Hand", .parent = 4},
     },
 };
 static VrBoneMatrix stock[] = {
     {{{1,0,0,0}, {0,1,0,0}, {0,0,1,15}}},
     {{{1,0,0,12}, {0,1,0,0}, {0,0,1,15}}},
     {{{1,0,0,22}, {0,1,0,0}, {0,0,1,15}}},
+    {{{1,0,0,0}, {0,1,0,-4}, {0,0,1,15}}},
+    {{{1,0,0,12}, {0,1,0,-4}, {0,0,1,15}}},
+    {{{1,0,0,22}, {0,1,0,-4}, {0,0,1,15}}},
 };
-static VrBoneMatrix world[3], light[3], drawn[3], drawn_light[3];
+static VrBoneMatrix world[6], light[6], drawn[6], drawn_light[6];
 static const StudioApi *wrapped;
 static Entity remote = {.index = 2, .player = 1};
 static unsigned char weapon[0xb60];
@@ -153,7 +159,7 @@ static void simulate_render(const StudioInterface *studio)
     Player state = {.number = remote.index};
     memcpy(world, stock, sizeof(world));
     memcpy(light, stock, sizeof(light));
-    for (unsigned bone = 0; bone < 3; ++bone)
+    for (unsigned bone = 0; bone < sizeof(stock)/sizeof(stock[0]); ++bone)
         for (unsigned axis = 0; axis < 3; ++axis) {
             world[bone].row[axis][3] += remote.origin[axis];
             light[bone].row[axis][3] += remote.origin[axis];
@@ -251,6 +257,24 @@ int main(void)
         fabsf(length_between(1, 2) - 10) > .01f ||
         memcmp(drawn, drawn_light, sizeof(drawn))) return 21;
     remote.origin[0] = remote.origin[1] = 0;
+    deliver_pose('2', "11800 2 7 3 3 0 8 -8 26 8 8 26");
+    simulate_render(studio);
+    if (fabsf(drawn[5].row[2][3] - 26) > .01f) return 22;
+    ticks += 85;
+    deliver_pose('2', "11800 2 7 4 2 0 0 0 0 8 8 26");
+    simulate_render(studio);
+    if (fabsf(drawn[5].row[2][3] - 26) > .01f) return 23;
+    ticks += 55;
+    deliver_pose('2', "11800 2 7 5 2 0 0 0 0 8 8 26");
+    simulate_render(studio);
+    if (fabsf(drawn[5].row[2][3] - 20.5f) > .01f ||
+        fabsf(drawn[2].row[2][3] - 26) > .01f ||
+        fabsf(length_between(3, 4) - 12) > .01f ||
+        fabsf(length_between(4, 5) - 10) > .01f) return 24;
+    ticks += 55;
+    simulate_render(studio);
+    if (memcmp(&drawn[3], &stock[3], 3 * sizeof(*stock)) ||
+        fabsf(drawn[2].row[2][3] - 26) > .01f) return 25;
     ticks += 351;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) return 14;

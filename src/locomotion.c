@@ -41,6 +41,14 @@ void vr_turn_pivot(float x, float z, float radians, float *center_x, float *cent
     *center_z = z - (sine*dx + cosine*dz);
 }
 
+void vr_tracking_offset(float out[3], float x, float y, float z, float body_yaw)
+{
+    float cosine = cosf(body_yaw), sine = sinf(body_yaw);
+    out[0] = 40 * (-z*cosine + x*sine);
+    out[1] = 40 * (-z*sine - x*cosine);
+    out[2] = 40 * y;
+}
+
 bool vr_head_crouch(bool crouched, bool tracked, float height_delta)
 {
     return tracked && isfinite(height_delta) && height_delta <= (crouched ? -.23f : -.32f);

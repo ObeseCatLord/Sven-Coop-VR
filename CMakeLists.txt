@@ -70,6 +70,7 @@ if(BUILD_TESTING AND NOT WIN32)
 
   add_executable(pose_net_test tests/pose_net.c src/pose_net.c)
   target_include_directories(pose_net_test PRIVATE src)
+  target_link_libraries(pose_net_test PRIVATE m)
   add_test(NAME pose_net COMMAND pose_net_test)
 
   add_executable(avatar_ik_test tests/avatar_ik.c src/avatar_ik.c)
