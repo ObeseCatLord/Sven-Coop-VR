@@ -1,0 +1,70 @@
+#include "vulkan_foveation.h"
+#include <stdlib.h>
+
+XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
+    XrSession session, int64_t format, uint32_t width, uint32_t height, bool subsampled)
+{
+    if (eye->handle || eye->images) return XR_ERROR_CALL_ORDER_INVALID;
+    if (!width || !height || !profile->profile) return XR_ERROR_VALIDATION_FAILURE;
+
+    XrVulkanSwapchainCreateInfoMETA vulkan = {
+        .type = XR_TYPE_VULKAN_SWAPCHAIN_CREATE_INFO_META,
+        .additionalCreateFlags = VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT,
+    };
+    XrSwapchainCreateInfoFoveationFB foveation = {
+        .type = XR_TYPE_SWAPCHAIN_CREATE_INFO_FOVEATION_FB,
+        .next = subsampled ? &vulkan : NULL,
+        .flags = XR_SWAPCHAIN_CREATE_FOVEATION_FRAGMENT_DENSITY_MAP_BIT_FB,
+    };
+    XrSwapchainCreateInfo info = {.type = XR_TYPE_SWAPCHAIN_CREATE_INFO, .next = &foveation,
+        .usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT,
+        .format = format, .sampleCount = 1, .width = width, .height = height,
+        .faceCount = 1, .arraySize = 1, .mipCount = 1};
+    XrResult result = xrCreateSwapchain(session, &info, &eye->handle);
+    if (XR_FAILED(result)) return result;
+
+    XrSwapchainImageVulkanKHR *colors = NULL;
+    XrSwapchainImageFoveationVulkanFB *maps = NULL;
+    uint32_t count = 0;
+    result = xrEnumerateSwapchainImages(eye->handle, 0, &count, NULL);
+    if (XR_FAILED(result)) goto done;
+    if (!count) { result = XR_ERROR_RUNTIME_FAILURE; goto done; }
+    colors = calloc(count, sizeof(*colors));
+    maps = calloc(count, sizeof(*maps));
+    eye->images = calloc(count, sizeof(*eye->images));
+    if (!colors || !maps || !eye->images) { result = XR_ERROR_OUT_OF_MEMORY; goto done; }
+
+    for (uint32_t i = 0; i < count; ++i) {
+        maps[i].type = XR_TYPE_SWAPCHAIN_IMAGE_FOVEATION_VULKAN_FB;
+        colors[i].type = XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR;
+        colors[i].next = &maps[i];
+    }
+    uint32_t written = 0;
+    result = xrEnumerateSwapchainImages(eye->handle, count, &written,
+        (XrSwapchainImageBaseHeader *)colors);
+    if (XR_FAILED(result)) goto done;
+    if (written != count) { result = XR_ERROR_RUNTIME_FAILURE; goto done; }
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!colors[i].image || !maps[i].image || !maps[i].width || !maps[i].height) {
+            result = XR_ERROR_RUNTIME_FAILURE;
+            goto done;
+        }
+        eye->images[i] = (VrVulkanEyeImage){colors[i].image, maps[i].image,
+            {maps[i].width, maps[i].height}};
+    }
+    result = vr_foveation_apply(profile, eye->handle);
+    if (XR_SUCCEEDED(result)) eye->count = count;
+
+done:
+    free(colors);
+    free(maps);
+    if (XR_FAILED(result)) vr_vulkan_eye_destroy(eye);
+    return result;
+}
+
+void vr_vulkan_eye_destroy(VrVulkanEye *eye)
+{
+    if (eye->handle) xrDestroySwapchain(eye->handle);
+    free(eye->images);
+    *eye = (VrVulkanEye){0};
+}
