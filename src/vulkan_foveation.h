@@ -15,13 +15,52 @@ typedef struct {
     XrSwapchain handle;
     VrVulkanEyeImage *images;
     uint32_t count;
+    VkFormat color_format;
+    VkExtent2D extent;
+    bool subsampled;
 } VrVulkanEye;
+
+typedef struct {
+    VkImageView color, density;
+    VkFramebuffer framebuffer;
+} VrVulkanEyeFramebuffer;
+
+typedef struct {
+    VkDevice device;
+    VkRenderPass pass;
+    VrVulkanEyeFramebuffer *images;
+    VkExtent2D extent;
+    uint32_t count;
+    bool depth;
+} VrVulkanEyeTargets;
+
+typedef struct {
+    /* The actual features enabled at device creation. */
+    VkPhysicalDeviceFragmentDensityMapFeaturesEXT density_features;
+    VkFormat density_format;
+    /* The runtime's acquired density image layout. The pass preserves it. */
+    VkImageLayout density_layout;
+    /* Optional renderer-owned depth views, one per swapchain image. They must
+     * match the eye extent, sample count, and subsampled layout requirements. */
+    VkFormat depth_format;
+    const VkImageView *depth_views;
+} VrVulkanEyeTargetInfo;
 
 /* The backend must enable fragment density maps on the Vulkan device and use
  * the returned density image as an attachment. Pass subsampled only when the
- * META swapchain extension is enabled and the backend supports that layout. */
+ * runtime supports subsampled swapchain images, the META swapchain extension
+ * is enabled, and the renderer can use subsampled attachments. */
 XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
     XrSession session, int64_t format, uint32_t width, uint32_t height, bool subsampled);
 void vr_vulkan_eye_destroy(VrVulkanEye *eye);
+
+/* Destroy the targets after completing GPU work and before the XR swapchain. */
+VkResult vr_vulkan_eye_targets_create(VrVulkanEyeTargets *targets, VkDevice device,
+    const VrVulkanEye *eye, const VrVulkanEyeTargetInfo *info);
+void vr_vulkan_eye_targets_destroy(VrVulkanEyeTargets *targets);
+/* Call after acquiring and waiting for this image. Record world draws in the
+ * active pass and end it before submitting work to the OpenXR session queue. */
+bool vr_vulkan_eye_begin(const VrVulkanEyeTargets *targets, uint32_t image_index,
+    VkCommandBuffer commands, VkClearColorValue color);
 
 #endif

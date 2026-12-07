@@ -20,8 +20,10 @@ XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
         .usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT,
         .format = format, .sampleCount = 1, .width = width, .height = height,
         .faceCount = 1, .arraySize = 1, .mipCount = 1};
-    XrResult result = xrCreateSwapchain(session, &info, &eye->handle);
+    XrSwapchain handle = XR_NULL_HANDLE;
+    XrResult result = xrCreateSwapchain(session, &info, &handle);
     if (XR_FAILED(result)) return result;
+    eye->handle = handle;
 
     XrSwapchainImageVulkanKHR *colors = NULL;
     XrSwapchainImageFoveationVulkanFB *maps = NULL;
@@ -53,7 +55,12 @@ XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
             {maps[i].width, maps[i].height}};
     }
     result = vr_foveation_apply(profile, eye->handle);
-    if (XR_SUCCEEDED(result)) eye->count = count;
+    if (XR_SUCCEEDED(result)) {
+        eye->count = count;
+        eye->color_format = (VkFormat)format;
+        eye->extent = (VkExtent2D){width, height};
+        eye->subsampled = subsampled;
+    }
 
 done:
     free(colors);

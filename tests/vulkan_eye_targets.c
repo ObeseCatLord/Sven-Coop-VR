@@ -1,0 +1,151 @@
+#include "vulkan_foveation.h"
+
+#include <stdlib.h>
+
+static bool use_depth, dynamic_density, fail_second_framebuffer;
+static unsigned passes, views, framebuffers, begun;
+static VkImageView attached_depth[2];
+static VkRenderPass active_pass;
+static VkFramebuffer active_framebuffer[2];
+
+#define CHECK(condition) do { if (!(condition)) abort(); } while (0)
+#define HANDLE(type, index) ((type)(uintptr_t)(index))
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice device, const VkRenderPassCreateInfo *info,
+    const VkAllocationCallbacks *allocator, VkRenderPass *pass)
+{
+    (void)device;
+    (void)allocator;
+    const VkRenderPassFragmentDensityMapCreateInfoEXT *density = info->pNext;
+    uint32_t index = use_depth ? 2u : 1u;
+    CHECK(density && density->sType == VK_STRUCTURE_TYPE_RENDER_PASS_FRAGMENT_DENSITY_MAP_CREATE_INFO_EXT);
+    CHECK(density->fragmentDensityMapAttachment.attachment == index);
+    CHECK(density->fragmentDensityMapAttachment.layout == VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT);
+    CHECK(info->attachmentCount == index + 1 && info->subpassCount == 1);
+    CHECK(info->pAttachments[0].finalLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    CHECK(info->pAttachments[index].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD);
+    CHECK(info->pAttachments[index].storeOp == VK_ATTACHMENT_STORE_OP_DONT_CARE);
+    CHECK(info->pAttachments[index].format == VK_FORMAT_R8G8_UNORM);
+    CHECK((info->pSubpasses[0].pDepthStencilAttachment != NULL) == use_depth);
+    if (use_depth) CHECK(info->pSubpasses[0].pDepthStencilAttachment->attachment == 1);
+    ++passes;
+    active_pass = *pass = HANDLE(VkRenderPass, 1);
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateImageView(VkDevice device, const VkImageViewCreateInfo *info,
+    const VkAllocationCallbacks *allocator, VkImageView *view)
+{
+    (void)device;
+    (void)allocator;
+    uintptr_t image = (uintptr_t)info->image;
+    bool density = (image & 1u) == 0;
+    CHECK(info->format == (density ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_R8G8B8A8_SRGB));
+    CHECK(info->flags == (density && dynamic_density ? VK_IMAGE_VIEW_CREATE_FRAGMENT_DENSITY_MAP_DYNAMIC_BIT_EXT : 0));
+    ++views;
+    *view = HANDLE(VkImageView, image + 10u);
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateFramebuffer(VkDevice device, const VkFramebufferCreateInfo *info,
+    const VkAllocationCallbacks *allocator, VkFramebuffer *framebuffer)
+{
+    (void)device;
+    (void)allocator;
+    unsigned slot = framebuffers;
+    CHECK(slot < 2 && info->renderPass == active_pass);
+    CHECK(info->width == 1280 && info->height == 720 && info->layers == 1);
+    CHECK(info->attachmentCount == (use_depth ? 3u : 2u));
+    CHECK(info->pAttachments[0] == HANDLE(VkImageView, 11u + 2u * slot));
+    CHECK(info->pAttachments[info->attachmentCount - 1] == HANDLE(VkImageView, 12u + 2u * slot));
+    if (use_depth) CHECK(info->pAttachments[1] == attached_depth[slot]);
+    if (fail_second_framebuffer && slot == 1) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    active_framebuffer[slot] = *framebuffer = HANDLE(VkFramebuffer, slot + 1u);
+    ++framebuffers;
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdBeginRenderPass(VkCommandBuffer commands,
+    const VkRenderPassBeginInfo *begin, VkSubpassContents contents)
+{
+    CHECK(commands == HANDLE(VkCommandBuffer, 1) && contents == VK_SUBPASS_CONTENTS_INLINE);
+    CHECK(begin->framebuffer == active_framebuffer[1] && begin->renderPass == active_pass);
+    CHECK(begin->renderArea.extent.width == 1280 && begin->renderArea.extent.height == 720);
+    CHECK(begin->clearValueCount == (use_depth ? 2u : 1u));
+    if (use_depth) CHECK(begin->pClearValues[1].depthStencil.depth == 1.0f);
+    ++begun;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyFramebuffer(VkDevice device, VkFramebuffer framebuffer,
+    const VkAllocationCallbacks *allocator)
+{
+    (void)device;
+    (void)allocator;
+    unsigned slot = (unsigned)(uintptr_t)framebuffer - 1u;
+    CHECK(slot < 2 && active_framebuffer[slot] == framebuffer);
+    active_framebuffer[slot] = VK_NULL_HANDLE;
+    --framebuffers;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyImageView(VkDevice device, VkImageView view,
+    const VkAllocationCallbacks *allocator)
+{
+    (void)device;
+    (void)allocator;
+    CHECK((uintptr_t)view >= 11 && (uintptr_t)view <= 14);
+    --views;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyRenderPass(VkDevice device, VkRenderPass pass,
+    const VkAllocationCallbacks *allocator)
+{
+    (void)device;
+    (void)allocator;
+    CHECK(pass == active_pass && !framebuffers && !views);
+    active_pass = VK_NULL_HANDLE;
+    --passes;
+}
+
+int main(void)
+{
+    VrVulkanEyeImage images[2] = {
+        {HANDLE(VkImage, 1), HANDLE(VkImage, 2), {80, 45}},
+        {HANDLE(VkImage, 3), HANDLE(VkImage, 4), {80, 45}},
+    };
+    VrVulkanEye eye = {.images = images, .count = 2, .color_format = VK_FORMAT_R8G8B8A8_SRGB,
+        .extent = {1280, 720}};
+    VrVulkanEyeTargets targets = {0};
+    VrVulkanEyeTargetInfo info = {
+        .density_features = {.fragmentDensityMap = VK_TRUE},
+        .density_format = VK_FORMAT_R8G8_UNORM,
+        .density_layout = VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT,
+    };
+    VkDevice device = HANDLE(VkDevice, 1);
+    CHECK(vr_vulkan_eye_targets_create(&targets, device, &eye, &info) == VK_ERROR_FEATURE_NOT_PRESENT);
+    CHECK(!passes && !views && !framebuffers);
+
+    info.density_features.fragmentDensityMapNonSubsampledImages = VK_TRUE;
+    CHECK(vr_vulkan_eye_targets_create(&targets, device, &eye, &info) == VK_SUCCESS);
+    CHECK(vr_vulkan_eye_begin(&targets, 1, HANDLE(VkCommandBuffer, 1), (VkClearColorValue){0}));
+    CHECK(!vr_vulkan_eye_begin(&targets, 2, HANDLE(VkCommandBuffer, 1), (VkClearColorValue){0}));
+    vr_vulkan_eye_targets_destroy(&targets);
+    CHECK(!targets.device && begun == 1 && !passes && !views && !framebuffers);
+
+    attached_depth[0] = HANDLE(VkImageView, 20);
+    attached_depth[1] = HANDLE(VkImageView, 21);
+    info.depth_views = attached_depth;
+    info.depth_format = VK_FORMAT_D32_SFLOAT;
+    info.density_features.fragmentDensityMapNonSubsampledImages = VK_FALSE;
+    info.density_features.fragmentDensityMapDynamic = VK_TRUE;
+    eye.subsampled = use_depth = dynamic_density = true;
+    fail_second_framebuffer = true;
+    CHECK(vr_vulkan_eye_targets_create(&targets, device, &eye, &info) == VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    CHECK(!targets.device && !passes && !views && !framebuffers);
+
+    fail_second_framebuffer = false;
+    CHECK(vr_vulkan_eye_targets_create(&targets, device, &eye, &info) == VK_SUCCESS);
+    CHECK(vr_vulkan_eye_begin(&targets, 1, HANDLE(VkCommandBuffer, 1), (VkClearColorValue){0}));
+    vr_vulkan_eye_targets_destroy(&targets);
+    CHECK(!targets.device && begun == 2 && !passes && !views && !framebuffers);
+    return 0;
+}
