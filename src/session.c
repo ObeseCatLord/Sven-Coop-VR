@@ -446,6 +446,31 @@ static void upload_d3d_image(VrSession *vr, const VrImage *image, uint32_t index
 }
 #endif
 
+static void draw_panel_pointer(const VrImage *image, VrPanelHit hit, bool flipped)
+{
+    GLint previous_box[4];
+    GLfloat previous_color[4];
+    GLboolean previous_mask[4];
+    glGetIntegerv(GL_SCISSOR_BOX, previous_box);
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, previous_color);
+    glGetBooleanv(GL_COLOR_WRITEMASK, previous_mask);
+    int x = (int)(hit.u * image->width);
+    int y = (int)((flipped ? hit.v : 1 - hit.v) * image->height);
+    if (y >= image->height) y = image->height - 1;
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glEnable(GL_SCISSOR_TEST);
+    glClearColor(.04f, .04f, .04f, 1);
+    glScissor(x - 5, y - 5, 11, 11);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glClearColor(.96f, .96f, .96f, 1);
+    glScissor(x - 2, y - 2, 5, 5);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glScissor(previous_box[0], previous_box[1], previous_box[2], previous_box[3]);
+    glClearColor(previous_color[0], previous_color[1], previous_color[2], previous_color[3]);
+    glColorMask(previous_mask[0], previous_mask[1], previous_mask[2], previous_mask[3]);
+    glDisable(GL_SCISSOR_TEST);
+}
+
 bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
 {
     if (!vr->begun || !vr->render || width <= 0 || height <= 0) return false;
@@ -484,6 +509,8 @@ bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
         glBlitFramebuffer(0, 0, width, height, 0, flip ? image->height : 0,
                           image->width, flip ? 0 : image->height,
                           GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        if (image == &vr->panel && vr->panel_pointer.inside)
+            draw_panel_pointer(image, vr->panel_pointer, flip);
 #ifdef _WIN32
         if (flip) upload_d3d_image(vr, image, index);
 #endif
@@ -493,8 +520,6 @@ bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
     if (scissor) glEnable(GL_SCISSOR_TEST);
     bool copied = ok(vr, xrReleaseSwapchainImage(image->swapchain, &release), "release swapchain") &&
         complete;
-    if (copied && image == &vr->panel)
-        vr->panel_height = SVENVR_PANEL_WIDTH * (float)height / (float)width;
     return copied;
 }
 
@@ -513,8 +538,9 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     XrCompositionLayerProjection view = {.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION,
         .space = vr->local, .viewCount = 2, .views = eyes};
     XrCompositionLayerQuad screen = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = vr->head,
-        .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = {.orientation.w = 1, .position.z = -SVENVR_PANEL_DISTANCE},
-        .size = {SVENVR_PANEL_WIDTH, vr->panel_height}};
+        .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = {.orientation.w = 1,
+            .position = {0, vr->panel_layout.center_y, -vr->panel_layout.distance}},
+        .size = {vr->panel_layout.width, vr->panel_layout.height}};
     screen.subImage.swapchain = vr->panel.swapchain;
     screen.subImage.imageRect.extent = (XrExtent2Di){vr->panel.width, vr->panel.height};
     const XrCompositionLayerBaseHeader *layer = stereo ? (const void *)&view : (const void *)&screen;

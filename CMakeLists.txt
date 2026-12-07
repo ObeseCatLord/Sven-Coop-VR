@@ -12,7 +12,7 @@ if(SVENVR_BUILD_DESKTOP)
     message(FATAL_ERROR "The stock Sven Co-op 5.26 client needs a 32-bit build")
   endif()
   find_package(OpenGL REQUIRED)
-  set(desktop_sources src/desktop_adapter.c src/locomotion.c src/avatar.c
+  set(desktop_sources src/desktop_adapter.c src/locomotion.c src/menu_panel.c src/avatar.c
     src/avatar_ik.c src/pose_net.c src/session.c src/controls.c src/foveation.c)
   if(WIN32)
     add_library(svenvr_wgl STATIC src/session.c src/controls.c src/foveation.c)
@@ -81,6 +81,11 @@ if(BUILD_TESTING AND NOT WIN32)
   target_include_directories(locomotion_test PRIVATE src)
   target_link_libraries(locomotion_test PRIVATE m)
   add_test(NAME locomotion COMMAND locomotion_test)
+
+  add_executable(menu_panel_test tests/menu_panel.c src/menu_panel.c)
+  target_include_directories(menu_panel_test PRIVATE src)
+  target_link_libraries(menu_panel_test PRIVATE m)
+  add_test(NAME menu_panel COMMAND menu_panel_test)
 endif()
 
 find_package(Vulkan QUIET)

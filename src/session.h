@@ -1,9 +1,7 @@
 #ifndef SVEN_VR_SESSION_H
 #define SVEN_VR_SESSION_H
 #include "controls.h"
-
-#define SVENVR_PANEL_DISTANCE 2.0f
-#define SVENVR_PANEL_WIDTH 2.0f
+#include "menu_panel.h"
 
 typedef struct {
     XrSwapchain swapchain;
@@ -31,7 +29,8 @@ typedef struct {
     struct ID3D11Device *d3d_device;
     struct ID3D11DeviceContext *d3d_context;
 #endif
-    float panel_height;
+    VrPanelLayout panel_layout;
+    VrPanelHit panel_pointer;
     bool running, focused, begun, render, stopping, position_tracked;
 } VrSession;
 

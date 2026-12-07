@@ -45,3 +45,8 @@
 
 - The shared desktop adapter can use the headset's tracked height to set Sven's stock duck button. Entry and release use different thresholds. The camera subtracts the overlapping portion of the tracked drop and Sven's duck view-height change while leaving the collision hull and stock movement under Sven's control.
 - In the Windows client on GE-Proton with a private Monado remote headset, the game joined a local dedicated server and submitted both eye passes. The input trace recorded crouch at a 36 cm head drop, held it at 27 cm, and released it at 15 cm. The automated locomotion test checks those transitions, tracking loss, and the camera compensation math.
+
+## Controller navigation in floating menus
+
+- The submitted panel and controller ray use the same dimensions and offset. The XR image includes a pointer marker. Input holds a drag at the panel edge and releases it on lost tracking or focus. Off-hand stick scrolling repeats at a controlled rate.
+- The Windows Sven client on GE-Proton and simulated Monado dismissed a LAN server's message of the day with the tracked pointer. Both thumbsticks opened the pause menu over the live game. The trace recorded scroll and a captured drag released at the panel edge. Clicking Resume restored the stereo world view. The Linux adapter compiles the same menu code.

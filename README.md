@@ -27,7 +27,9 @@ With Steam and an OpenXR runtime running, launch from a separate local copy of y
 ./scripts/launch-linux.sh "/path/to/Sven Co-op copy" -windowed -w 1280 -h 720
 ```
 
-The launcher checks the hashes of the game client and renderer before loading the adapter. Use the dominant controller to point at the panel and press its trigger for a click. Use the left View or right Menu button on Steam Frame to send Escape. A press of both thumbsticks also sends Escape. The pointer and button mappings still need testing on hardware.
+The launcher checks the hashes of the game client and renderer before loading the adapter. Point the dominant controller at the panel and use its trigger to click or drag. The off-hand thumbstick scrolls where you point. Press both thumbsticks together, or use Steam Frame’s left View or right Menu button, to open or close Sven’s menu. Selecting **Resume game** returns to stereo gameplay. The controller mappings still need testing on physical hardware.
+
+The menu follows the headset. To adjust it on Linux or Windows, set `SVENVR_PANEL_WIDTH` (default 2 m), `SVENVR_PANEL_DISTANCE` (default 2 m), or `SVENVR_PANEL_OFFSET` (default 0 m). Positive offset moves the panel up.
 
 The default controls are right-handed with 30° snap turning and body-relative movement. Set `SVENVR_HANDEDNESS=left` to swap the dominant hand, `SVENVR_TURN=smooth` for smooth turning, or `SVENVR_MOVE_DIRECTION=head` or `hand` to choose the movement reference. Enter `svenvr_recenter` in the game console to reset the calibrated position and heading.
 

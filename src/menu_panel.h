@@ -1,0 +1,25 @@
+#ifndef SVENVR_MENU_PANEL_H
+#define SVENVR_MENU_PANEL_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef struct { float width, height, distance, center_y; } VrPanelLayout;
+typedef struct { float u, v; bool valid, inside; } VrPanelHit;
+
+typedef struct {
+    bool armed, pressed;
+    int scroll_direction;
+    uint32_t last_scroll, scroll_delay;
+} VrPanelInput;
+
+typedef struct {
+    bool move;
+    int button, scroll;
+} VrPanelEvents;
+
+VrPanelHit vr_panel_hit(VrPanelLayout panel, const float origin[3], const float ray[3]);
+VrPanelEvents vr_panel_input(VrPanelInput *input, bool active, VrPanelHit hit,
+    float trigger, float scroll_axis, uint32_t now);
+
+#endif

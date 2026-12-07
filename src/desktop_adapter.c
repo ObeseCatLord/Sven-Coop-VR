@@ -50,7 +50,10 @@ static SDL_Window *window;
 static bool tried, enable_stereo, enable_trace;
 static bool capture_left, projection_pending, seen_menu, seen_stereo, seen_refdef;
 static bool warned_stereo;
-static bool centered, snap_held, world_input, menu_down, mouse_down, trigger_consumed;
+static bool centered, snap_held, world_input, menu_down, trigger_consumed;
+static bool menu_screen, relative_play, menu_released_mouse;
+static VrPanelInput menu_input;
+static float panel_width, panel_distance, panel_offset;
 static bool smooth_turn;
 static bool physical_crouch, head_crouched, head_drives_duck_view;
 static unsigned dominant_hand = 1;
@@ -148,6 +151,14 @@ static void refdef(RefParams *params)
     real_refdef(params);
     world_input = !params->paused && !params->intermission &&
         !params->spectator && !params->only_client_draw;
+    bool relative = SDL_GetRelativeMouseMode() == SDL_TRUE;
+    if (world_input && relative && !menu_screen) relative_play = true;
+    if (menu_screen && relative_play) {
+        if (!relative) menu_released_mouse = true;
+        else if (menu_released_mouse) menu_screen = menu_released_mouse = false;
+    }
+    bool stock_menu = relative_play && !relative && SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE;
+    world_input = world_input && !menu_screen && !stock_menu;
     network_yaw = params->angles[1];
     static int traced = -1;
     int flags = (vr.render ? 1 : 0) | (vr.focused ? 2 : 0) | (world_input ? 4 : 0) |
@@ -203,6 +214,7 @@ static void reset_hud(void)
 {
     vr_avatar_reset();
     recenter();
+    menu_screen = relative_play = menu_released_mouse = false;
     real_hud_reset();
 }
 
@@ -340,61 +352,95 @@ void *vr_desktop_client_export(const char *name, void *address)
     return address;
 }
 
+static VrPanelHit menu_hit(VrPanelLayout layout)
+{
+    if (!vr.focused || !vr.hands[dominant_hand].aim_valid || !(layout.height > 0))
+        return (VrPanelHit){0};
+    XrSpaceLocation aim = {.type = XR_TYPE_SPACE_LOCATION};
+    XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT |
+        XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if (XR_FAILED(xrLocateSpace(vr.controls.aim[dominant_hand], vr.head, vr.time, &aim)) ||
+        (aim.locationFlags & valid) != valid)
+        return (VrPanelHit){0};
+    XrVector3f ray = rotate(aim.pose.orientation, (XrVector3f){0, 0, -1});
+    XrVector3f from = aim.pose.position;
+    const float origin[3] = {from.x, from.y, from.z};
+    const float direction[3] = {ray.x, ray.y, ray.z};
+    return vr_panel_hit(layout, origin, direction);
+}
+
 static void menu_events(SDL_Window *win, bool panel)
 {
+    uint32_t window_id = SDL_GetWindowID(win);
     bool down = vr.focused && (vr.hands[0].menu || vr.hands[1].menu ||
         (vr.hands[0].stick_click && vr.hands[1].stick_click));
     if (down && !menu_down) {
         SDL_Event event = {.type = SDL_KEYDOWN};
-        event.key.windowID = SDL_GetWindowID(win);
+        event.key.windowID = window_id;
         event.key.state = SDL_PRESSED;
         event.key.keysym.sym = SDLK_ESCAPE;
         event.key.keysym.scancode = SDL_SCANCODE_ESCAPE;
-        SDL_PushEvent(&event);
-        event.type = SDL_KEYUP;
-        event.key.state = SDL_RELEASED;
-        SDL_PushEvent(&event);
-    }
-    menu_down = down;
-    bool pointing = false;
-    const VrHand *pointer = &vr.hands[dominant_hand];
-    if (panel && vr.focused && pointer->aim_valid && vr.panel_height > 0) {
-        XrSpaceLocation aim = {.type = XR_TYPE_SPACE_LOCATION};
-        XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT |
-            XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-        if (XR_SUCCEEDED(xrLocateSpace(vr.controls.aim[dominant_hand], vr.head, vr.time, &aim)) &&
-            (aim.locationFlags & valid) == valid) {
-            XrVector3f ray = rotate(aim.pose.orientation, (XrVector3f){0, 0, -1});
-            XrVector3f from = aim.pose.position;
-            if (ray.z < -.001f) {
-                float distance = (-SVENVR_PANEL_DISTANCE - from.z) / ray.z;
-                float u = (from.x + ray.x * distance) / SVENVR_PANEL_WIDTH + .5f;
-                float v = .5f - (from.y + ray.y * distance) / vr.panel_height;
-                pointing = distance > 0 && u >= 0 && u < 1 && v >= 0 && v < 1;
-                if (pointing) {
-                    int width, height;
-                    SDL_GetWindowSize(win, &width, &height);
-                    SDL_WarpMouseInWindow(win, (int)(width * u), (int)(height * v));
-                }
+        if (SDL_PushEvent(&event) == 1) {
+            if (menu_screen || world_input) {
+                menu_screen = !menu_screen;
+                menu_released_mouse = false;
+                if (enable_trace) vr_log("SvenVR: controller menu %s\n", menu_screen ? "opened" : "closed");
             }
+            event.type = SDL_KEYUP;
+            event.key.state = SDL_RELEASED;
+            SDL_PushEvent(&event);
         }
     }
-    if (vr.focused && pointer->aim_valid) {
-        if (pointer->trigger < .45f) trigger_consumed = false;
-        if (panel && pointer->trigger > .55f) trigger_consumed = true;
+    menu_down = down;
+
+    float trigger = vr.hands[dominant_hand].trigger;
+    if (!vr.focused || !isfinite(trigger)) trigger_consumed = true;
+    else if (trigger <= .45f) trigger_consumed = false;
+    else if (panel && trigger > .55f) trigger_consumed = true;
+
+    VrPanelHit hit = vr.panel_pointer;
+    VrPanelEvents events = vr_panel_input(&menu_input, panel && vr.focused, hit,
+        trigger, vr.hands[1 - dominant_hand].stick.y, SDL_GetTicks());
+    int x, y;
+    SDL_GetMouseState(&x, &y);
+    if (events.move) {
+        int width, height;
+        SDL_GetWindowSize(win, &width, &height);
+        x = (int)(width * hit.u);
+        y = (int)(height * hit.v);
+        SDL_WarpMouseInWindow(win, x, y);
     }
-    bool click = panel && vr.focused && (pointing || mouse_down) &&
-        pointer->trigger > (mouse_down ? .45f : .55f);
-    if (click != mouse_down) {
-        SDL_Event event = {.type = click ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP};
-        event.button.windowID = SDL_GetWindowID(win);
+    if (events.button) {
+        bool pressed = events.button > 0;
+        SDL_Event event = {.type = pressed ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP};
+        event.button.windowID = window_id;
         event.button.button = SDL_BUTTON_LEFT;
-        event.button.state = click ? SDL_PRESSED : SDL_RELEASED;
-        SDL_GetMouseState(&event.button.x, &event.button.y);
-        if (SDL_PushEvent(&event) == 1 && click)
-            vr_controls_pulse(&vr.controls, vr.session, dominant_hand);
-        mouse_down = click;
+        event.button.state = pressed ? SDL_PRESSED : SDL_RELEASED;
+        event.button.x = x;
+        event.button.y = y;
+        if (SDL_PushEvent(&event) == 1) {
+            if (pressed) vr_controls_pulse(&vr.controls, vr.session, dominant_hand);
+            if (enable_trace) vr_log("SvenVR: panel click %s at %d,%d\n", pressed ? "pressed" : "released", x, y);
+        }
     }
+    if (events.scroll) {
+        SDL_Event event = {.type = SDL_MOUSEWHEEL};
+        event.wheel.windowID = window_id;
+        event.wheel.y = events.scroll;
+        event.wheel.preciseY = (float)events.scroll;
+        event.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+        if (SDL_PushEvent(&event) == 1 && enable_trace)
+            vr_log("SvenVR: panel scroll %d\n", events.scroll);
+    }
+}
+
+static float panel_setting(const char *key, float fallback, float minimum, float maximum)
+{
+    const char *value = getenv(key);
+    if (!value || !*value) return fallback;
+    char *end;
+    float parsed = strtof(value, &end);
+    return *end || !isfinite(parsed) || parsed < minimum || parsed > maximum ? fallback : parsed;
 }
 
 void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
@@ -410,7 +456,13 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             vr_log("SvenVR: Sven did not complete a second view; submitting the panel\n");
             warned_stereo = true;
         }
-        if (!stereo) world_input = false;
+        if (!stereo) {
+            world_input = false;
+            vr.panel_layout = (VrPanelLayout){panel_width,
+                width > 0 ? panel_width * (float)height / (float)width : 0,
+                panel_distance, panel_offset};
+        }
+        vr.panel_pointer = stereo ? (VrPanelHit){0} : menu_hit(vr.panel_layout);
         bool panel = !stereo && vr_capture(&vr, &vr.panel, width, height);
         menu_events(win, panel);
         bool submitted = vr_end_frame(&vr, stereo, panel);
@@ -430,6 +482,9 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         tried = true;
         enable_stereo = getenv("SVENVR_STEREO") && !strcmp(getenv("SVENVR_STEREO"), "1");
         enable_trace = getenv("SVENVR_TRACE") && !strcmp(getenv("SVENVR_TRACE"), "1");
+        panel_width = panel_setting("SVENVR_PANEL_WIDTH", 2, .75f, 4);
+        panel_distance = panel_setting("SVENVR_PANEL_DISTANCE", 2, .75f, 5);
+        panel_offset = panel_setting("SVENVR_PANEL_OFFSET", 0, -1, 1);
         const char *crouch = getenv("SVENVR_PHYSICAL_CROUCH");
         physical_crouch = crouch && !strcmp(crouch, "1");
         standing_view_height = NAN;
