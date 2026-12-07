@@ -1,0 +1,42 @@
+#include "locomotion.h"
+#include <math.h>
+
+VrMoveAxes vr_move_to_command(VrMoveAxes axes, float reference_yaw, float command_yaw)
+{
+    float delta = command_yaw - reference_yaw;
+    if (!isfinite(delta)) return (VrMoveAxes){0};
+    float cosine = cosf(delta), sine = sinf(delta);
+    return (VrMoveAxes){axes.forward*cosine - axes.side*sine,
+                       axes.forward*sine + axes.side*cosine};
+}
+
+VrMoveAxes vr_move_stick(float forward, float side)
+{
+    float distance = hypotf(forward, side);
+    const float deadzone = .20f;
+    if (!isfinite(distance) || distance <= deadzone) return (VrMoveAxes){0};
+    float magnitude = (fminf(distance, 1) - deadzone) / (1 - deadzone);
+    return (VrMoveAxes){forward*magnitude/distance, side*magnitude/distance};
+}
+
+float vr_turn_delta(float axis, float dt, bool smooth, bool *snap_held)
+{
+    if (!isfinite(axis)) return 0;
+    if (!smooth) {
+        if (fabsf(axis) < .25f) *snap_held = false;
+        if (fabsf(axis) <= .75f || *snap_held) return 0;
+        *snap_held = true;
+        return copysignf(.5235987756f, -axis);
+    }
+    float input = vr_move_stick(axis, 0).forward;
+    if (!isfinite(dt) || dt <= 0) return 0;
+    return -input * 2.094395102f * fminf(dt, .05f);
+}
+
+void vr_turn_pivot(float x, float z, float radians, float *center_x, float *center_z)
+{
+    float dx = x - *center_x, dz = z - *center_z;
+    float cosine = cosf(radians), sine = sinf(radians);
+    *center_x = x - (cosine*dx - sine*dz);
+    *center_z = z - (sine*dx + cosine*dz);
+}

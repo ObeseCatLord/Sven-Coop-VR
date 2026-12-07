@@ -1,14 +1,14 @@
 # Sven Co-op VR
 
-Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. The Linux build can show Sven in a head-relative OpenXR panel. The adapter defines tracked aim and grip actions for both controllers and a right-hand pointer for the panel. The gameplay stereo path is experimental and opt-in.
+Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. The Linux build can show Sven in a head-relative OpenXR panel. The adapter defines tracked aim and grip actions for both controllers and a dominant-hand pointer for the panel. The gameplay stereo path is experimental and opt-in.
 
 | Target | Status |
 | --- | --- |
-| Linux i386 | Built and tested with simulated OpenXR in the real client. The game submitted the panel. Separate eye passes ran in a local LAN map with diagnostic workarounds. Stock stereo and in-game controller behavior need validation. |
+| Linux i386 | Built and tested with simulated OpenXR in the real client. The game submitted the panel. Separate stereo eye passes ran in the stock game on a local LAN with simulated OpenXR and the PipeWire audio profile. Hardware controller behavior still needs validation. |
 | Windows x86 | The shared WGL, controller and foveation code cross-compiles. Windows game integration and runtime tests are pending. |
 | Steam Frame controllers | Native left and right profiles are declared with Valve’s paths. Oculus Touch is the fallback. Device validation is pending. |
 | Steam Frame standalone | On-device boot and Vulkan rendering are pending. The current OpenGL path provides no foveation. |
-| Co-op | The adapter uses Sven’s standard movement command structure. An optional Sven server plugin drives both arms of supported player models on a modded Linux observer. The arm motion and pose timeout were verified with a synthetic wave on a LAN dedicated server. Internet server compatibility still needs testing. |
+| Co-op | The adapter uses Sven’s standard movement command structure. An optional Sven server plugin drives both arms of supported player models on a modded Linux observer. The arm motion and pose timeout were verified with a synthetic wave on a LAN dedicated server. A stock local dedicated server accepted the VR client. Internet server compatibility still needs testing. |
 
 ## Build and launch the Linux prototype
 
@@ -27,7 +27,11 @@ With Steam and an OpenXR runtime running, launch from a separate local copy of y
 ./scripts/launch-linux.sh "/path/to/Sven Co-op copy" -windowed -w 1280 -h 720
 ```
 
-The launcher checks the hashes of the game client and renderer before loading the adapter. Use the right controller to point at the panel and press its trigger for a click. Use the left View or right Menu button on Steam Frame to send Escape. A press of both thumbsticks also sends Escape. The pointer and button mappings still need testing on hardware.
+The launcher checks the hashes of the game client and renderer before loading the adapter. Use the dominant controller to point at the panel and press its trigger for a click. Use the left View or right Menu button on Steam Frame to send Escape. A press of both thumbsticks also sends Escape. The pointer and button mappings still need testing on hardware.
+
+The default controls are right-handed with 30° snap turning and body-relative movement. Set `SVENVR_HANDEDNESS=left` to swap the dominant hand, `SVENVR_TURN=smooth` for smooth turning, or `SVENVR_MOVE_DIRECTION=head` or `hand` to choose the movement reference. Enter `svenvr_recenter` in the game console to reset the calibrated position and heading.
+
+On PipeWire systems where FMOD crashes while enumerating audio devices, install the 32-bit PipeWire ALSA module and launch with `SVENVR_AUDIO=pipewire`. This selects the PipeWire PCM for Sven and keeps normal audio mixing.
 
 Set `SVENVR_TRACE=1` for renderer diagnostics. Set `SVENVR_STEREO=1` only when testing the experimental two-view path locally. If the game does not complete both passes, the adapter uses the panel.
 

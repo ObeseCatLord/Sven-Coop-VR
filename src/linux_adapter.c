@@ -4,6 +4,7 @@
 #include "session.h"
 #include "pose_net.h"
 #include "avatar.h"
+#include "locomotion.h"
 #include <GL/gl.h>
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
@@ -54,8 +55,11 @@ static bool tried, enable_stereo, enable_trace;
 static bool capture_left, projection_pending, seen_menu, seen_stereo, seen_refdef;
 static bool warned_stereo;
 static bool centered, snap_held, world_input, menu_down, mouse_down, trigger_consumed;
+static bool smooth_turn;
+static unsigned dominant_hand = 1;
+static VrMoveDirection move_direction;
 static int eye = -1;
-static float center_yaw, network_yaw;
+static float center_yaw, network_yaw, turn_yaw;
 static XrVector3f center_position;
 static const float pi = 3.14159265358979323846f;
 
@@ -77,18 +81,35 @@ static float yaw_from(XrVector3f aim)
     return atan2f(-aim.x, -aim.z);
 }
 
+static XrVector3f head_position(void)
+{
+    XrVector3f a = vr.views[0].pose.position, b = vr.views[1].pose.position;
+    return (XrVector3f){(a.x+b.x)*.5f, (a.y+b.y)*.5f, (a.z+b.z)*.5f};
+}
+
+static float pose_yaw(XrQuaternionf orientation)
+{
+    return yaw_from(rotate(orientation, (XrVector3f){0, 0, -1}));
+}
+
+static void recenter(void)
+{
+    centered = false;
+    snap_held = false;
+    turn_yaw = 0;
+}
+
 static void eye_camera(RefParams *params, const XrView *view)
 {
     XrVector3f look = rotate(view->pose.orientation, (XrVector3f){0, 0, -1});
     XrVector3f up = rotate(view->pose.orientation, (XrVector3f){0, 1, 0});
     float yaw = yaw_from(look);
     if (!centered) {
-        XrVector3f a = vr.views[0].pose.position, b = vr.views[1].pose.position;
-        center_position = (XrVector3f){(a.x + b.x) * .5f, (a.y + b.y) * .5f, (a.z + b.z) * .5f};
+        center_position = head_position();
         center_yaw = yaw;
         centered = true;
     }
-    float body = base.angles[1] * pi/180 - center_yaw;
+    float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
     float x = view->pose.position.x - center_position.x;
     float y = view->pose.position.y - center_position.y;
     float z = view->pose.position.z - center_position.z;
@@ -150,6 +171,11 @@ static int initialize(const void *engine, int version)
     if (result) {
         vr_pose_net_bind(engine);
         vr_avatar_init();
+        if (version == 7) {
+            int (*add_command)(const char *, void (*)(void));
+            memcpy(&add_command, (const unsigned char *)engine + 17*sizeof(void *), sizeof(add_command));
+            if (add_command) add_command("svenvr_recenter", recenter);
+        }
     }
     return result;
 }
@@ -162,16 +188,15 @@ static int studio_init(int version, void **interface, const void *engine)
 static void reset_hud(void)
 {
     vr_avatar_reset();
+    recenter();
     real_hud_reset();
 }
 
 static void transmit_pose(void)
 {
-    XrVector3f left = vr.views[0].pose.position, right = vr.views[1].pose.position;
-    XrVector3f head = {(left.x + right.x) * .5f, (left.y + right.y) * .5f,
-        (left.z + right.z) * .5f};
+    XrVector3f head = head_position();
     XrVector3f look = rotate(vr.views[0].pose.orientation, (XrVector3f){0, 0, -1});
-    float facing = centered ? base.angles[1] * pi / 180 - center_yaw + yaw_from(look) :
+    float facing = centered ? base.angles[1] * pi / 180 + turn_yaw - center_yaw + yaw_from(look) :
         network_yaw * pi / 180;
     float body = facing - yaw_from(look);
     float sine = sinf(body), cosine = cosf(body);
@@ -196,37 +221,52 @@ static void move(float frametime, UserCmd *cmd, int active)
 {
     real_move(frametime, cmd, active);
     if (!active || !vr.focused || !world_input || !vr.running || menu_down) return;
-    if (vr.render) transmit_pose();
+    if (!vr.render) return;
+    transmit_pose();
     if (!seen_stereo) return;
-    const VrHand *left = &vr.hands[0], *right = &vr.hands[1];
-    if (left->grip_valid) {
-        if (fabsf(left->stick.y) > .20f) cmd->forward += left->stick.y * 240;
-        if (fabsf(left->stick.x) > .20f) cmd->side += left->stick.x * 240;
-        if (left->primary) cmd->buttons |= 1u << 2; /* duck */
-        if (left->bumper || left->trigger > .55f) cmd->buttons |= 1u << 5; /* use */
-    }
-    if (right->aim_valid) {
-        float turn = right->stick.x;
-        if (fabsf(turn) < .25f) snap_held = false;
-        if (fabsf(turn) > .75f && !snap_held && centered) {
-            center_yaw += copysignf(pi / 6, turn);
-            snap_held = true;
-        }
-        if (!trigger_consumed && right->trigger > .55f) cmd->buttons |= 1u; /* attack */
-        if (right->primary) cmd->buttons |= 1u << 1; /* jump */
-        if (right->secondary) cmd->buttons |= 1u << 11; /* attack2 */
-        if (right->bumper || right->squeeze > .75f) cmd->buttons |= 1u << 13; /* reload */
+    const VrHand *support = &vr.hands[1-dominant_hand];
+    const VrHand *dominant = &vr.hands[dominant_hand];
+    float stock_yaw = cmd->angles[1] * pi/180;
+    float command_yaw = stock_yaw;
+    if (dominant->aim_valid) {
         if (centered) {
-            XrVector3f aim = rotate(right->aim.orientation, (XrVector3f){0, 0, -1});
-            float aim_yaw = base.angles[1] * pi/180 - center_yaw + yaw_from(aim);
-            float difference = aim_yaw - cmd->angles[1] * pi/180;
-            float forward = cmd->forward, side = cmd->side;
-            /* Preserve world movement when the server command yaw follows the gun. */
-            cmd->forward = forward*cosf(difference) - side*sinf(difference);
-            cmd->side = forward*sinf(difference) + side*cosf(difference);
+            float turn = vr_turn_delta(dominant->stick.x, frametime, smooth_turn, &snap_held);
+            if (turn) {
+                XrVector3f head = head_position();
+                vr_turn_pivot(head.x, head.z, turn, &center_position.x, &center_position.z);
+                turn_yaw = remainderf(turn_yaw + turn, 2*pi);
+            }
+            XrVector3f aim = rotate(dominant->aim.orientation, (XrVector3f){0, 0, -1});
+            command_yaw = base.angles[1] * pi/180 + turn_yaw - center_yaw + yaw_from(aim);
             cmd->angles[0] = -atan2f(aim.y, hypotf(aim.x, aim.z)) * 180/pi;
-            cmd->angles[1] = aim_yaw * 180/pi;
+            cmd->angles[1] = command_yaw * 180/pi;
         }
+        if (!trigger_consumed && dominant->trigger > .55f) cmd->buttons |= 1u; /* attack */
+        if (dominant->primary) cmd->buttons |= 1u << 1; /* jump */
+        if (dominant->secondary) cmd->buttons |= 1u << 11; /* attack2 */
+        if (dominant->bumper || dominant->squeeze > .75f) cmd->buttons |= 1u << 13; /* reload */
+    } else {
+        snap_held = false;
+    }
+    VrMoveAxes desktop = vr_move_to_command((VrMoveAxes){cmd->forward, cmd->side}, stock_yaw, command_yaw);
+    cmd->forward = desktop.forward;
+    cmd->side = desktop.side;
+    if (support->grip_valid) {
+        float reference_yaw = stock_yaw;
+        if (centered) {
+            float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
+            reference_yaw = stock_yaw + turn_yaw;
+            if (move_direction == VR_MOVE_HEAD)
+                reference_yaw = body + pose_yaw(vr.views[0].pose.orientation);
+            if (move_direction == VR_MOVE_HAND && support->aim_valid)
+                reference_yaw = body + pose_yaw(support->aim.orientation);
+        }
+        VrMoveAxes stick = vr_move_stick(support->stick.y, support->stick.x);
+        VrMoveAxes walk = vr_move_to_command(stick, reference_yaw, command_yaw);
+        cmd->forward += walk.forward * 240;
+        cmd->side += walk.side * 240;
+        if (support->primary) cmd->buttons |= 1u << 2; /* duck */
+        if (support->bumper || support->trigger > .55f) cmd->buttons |= 1u << 5; /* use */
     }
 }
 
@@ -300,12 +340,12 @@ static void menu_events(SDL_Window *win, bool panel)
     }
     menu_down = down;
     bool pointing = false;
-    const VrHand *right = &vr.hands[1];
-    if (panel && vr.focused && right->aim_valid && vr.panel_height > 0) {
+    const VrHand *pointer = &vr.hands[dominant_hand];
+    if (panel && vr.focused && pointer->aim_valid && vr.panel_height > 0) {
         XrSpaceLocation aim = {.type = XR_TYPE_SPACE_LOCATION};
         XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT |
             XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-        if (XR_SUCCEEDED(xrLocateSpace(vr.controls.aim[1], vr.head, vr.time, &aim)) &&
+        if (XR_SUCCEEDED(xrLocateSpace(vr.controls.aim[dominant_hand], vr.head, vr.time, &aim)) &&
             (aim.locationFlags & valid) == valid) {
             XrVector3f ray = rotate(aim.pose.orientation, (XrVector3f){0, 0, -1});
             XrVector3f from = aim.pose.position;
@@ -322,12 +362,12 @@ static void menu_events(SDL_Window *win, bool panel)
             }
         }
     }
-    if (vr.focused && right->aim_valid) {
-        if (right->trigger < .45f) trigger_consumed = false;
-        if (panel && right->trigger > .55f) trigger_consumed = true;
+    if (vr.focused && pointer->aim_valid) {
+        if (pointer->trigger < .45f) trigger_consumed = false;
+        if (panel && pointer->trigger > .55f) trigger_consumed = true;
     }
     bool click = panel && vr.focused && (pointing || mouse_down) &&
-        right->trigger > (mouse_down ? .45f : .55f);
+        pointer->trigger > (mouse_down ? .45f : .55f);
     if (click != mouse_down) {
         SDL_Event event = {.type = click ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP};
         event.button.windowID = SDL_GetWindowID(win);
@@ -335,7 +375,7 @@ static void menu_events(SDL_Window *win, bool panel)
         event.button.state = click ? SDL_PRESSED : SDL_RELEASED;
         SDL_GetMouseState(&event.button.x, &event.button.y);
         if (SDL_PushEvent(&event) == 1 && click)
-            vr_controls_pulse(&vr.controls, vr.session, 1);
+            vr_controls_pulse(&vr.controls, vr.session, dominant_hand);
         mouse_down = click;
     }
 }
@@ -375,7 +415,15 @@ void SDL_GL_SwapWindow(SDL_Window *win)
         tried = true;
         enable_stereo = getenv("SVENVR_STEREO") && !strcmp(getenv("SVENVR_STEREO"), "1");
         enable_trace = getenv("SVENVR_TRACE") && !strcmp(getenv("SVENVR_TRACE"), "1");
-        vr_session_create(&vr);
+        const char *handedness = getenv("SVENVR_HANDEDNESS");
+        const char *turn = getenv("SVENVR_TURN");
+        const char *direction = getenv("SVENVR_MOVE_DIRECTION");
+        dominant_hand = handedness && !strcmp(handedness, "left") ? 0u : 1u;
+        smooth_turn = turn && !strcmp(turn, "smooth");
+        move_direction = direction && !strcmp(direction, "head") ? VR_MOVE_HEAD :
+            (direction && !strcmp(direction, "hand") ? VR_MOVE_HAND : VR_MOVE_BODY);
+        const char *openxr = getenv("SVENVR_OPENXR");
+        if (!openxr || strcmp(openxr, "0")) vr_session_create(&vr);
     }
     if (vr.stopping) {
         menu_events(win, false);

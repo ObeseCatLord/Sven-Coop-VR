@@ -22,6 +22,12 @@ fi
 cd "$game"
 export SteamAppId=225840
 export LD_LIBRARY_PATH="$game${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+if [[ ${SVENVR_AUDIO:-} == pipewire ]]; then
+    # ALSA treats spaces in its config path as separators.
+    exec {alsa_fd}<"$project/scripts/alsa-pipewire.conf"
+    export ALSA_CONFIG_PATH="/proc/self/fd/$alsa_fd"
+    export SDL_AUDIODRIVER=alsa
+fi
 # The ELF loader splits LD_PRELOAD on spaces. A retained descriptor also
 # supports the default project folder name without a temporary symlink.
 exec {module_fd}<"$mod"
