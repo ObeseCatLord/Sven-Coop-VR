@@ -5,7 +5,7 @@ Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. The Linux buil
 | Target | Status |
 | --- | --- |
 | Linux i386 | Built and tested with simulated OpenXR in the real client. The game submitted the panel. Separate stereo eye passes ran in the stock game on a local LAN with simulated OpenXR and the PipeWire audio profile. Hardware controller behavior still needs validation. |
-| Windows x86 | The shared WGL, controller and foveation code cross-compiles. Windows game integration and runtime tests are pending. |
+| Windows x86 | An experimental adapter loads in the stock Windows game under Proton. Native OpenXR stereo and Windows multiplayer IK are pending runtime tests. |
 | Steam Frame controllers | Native left and right profiles are declared with Valve’s paths. Oculus Touch is the fallback. Device validation is pending. |
 | Steam Frame standalone | On-device boot and Vulkan rendering are pending. The current OpenGL path provides no foveation. |
 | Co-op | The adapter uses Sven’s standard movement command structure. An optional Sven server plugin drives both arms of supported player models on a modded Linux observer. The arm motion and pose timeout were verified with a synthetic wave on a LAN dedicated server. A stock local dedicated server accepted the VR client. Internet server compatibility still needs testing. |
@@ -39,16 +39,28 @@ Set `SVENVR_TRACE=1` for renderer diagnostics. Set `SVENVR_STEREO=1` only when t
 
 See the [server setup](server/README.md) for the built-in AngelScript plugin, sender configuration, and viewer opt-in.
 
-## Build the Windows OpenXR core
+## Build and run the experimental Windows adapter
 
-With a 32-bit OpenXR SDK and Visual Studio, configure CMake for `Win32`. Set `OpenXR_DIR` to the SDK’s 32-bit CMake package if it is outside the default search paths.
+Use an i686 MinGW toolchain, Python 3, SDL2 development headers and the 32-bit OpenXR SDK. Point `SVENVR_STOCK_SDL_DLL` to the original `SDL2.dll` from the Steam Windows depot for Sven Co-op 5.26. Set `SDL2_DIR` and `OpenXR_DIR` to the corresponding CMake package directories if needed.
 
 ```powershell
-cmake -S . -B build-win32 -A Win32
-cmake --build build-win32 --config Release
+cmake -S . -B build-win32 -G Ninja -DCMAKE_TOOLCHAIN_FILE=path/to/mingw-i686.cmake -DSVENVR_STOCK_SDL_DLL=path/to/original/SDL2.dll
+cmake --build build-win32 --target svenvr_win
+python scripts/install-windows.py "C:\Games\Sven VR Test" build-win32/SDL2.dll path/to/x86/openxr_loader.dll
 ```
 
-This builds the WGL static library. A separate game adapter must connect it to the Windows game’s real render and client callbacks.
+Use an isolated copy of the Steam game files for installation. The installer checks the game build and retains the stock SDL library as `svenvr_stock_sdl2.dll`. To undo the installation in that copy, restore that file to `SDL2.dll`.
+
+Start the 32-bit OpenXR runtime and keep Steam running. Launch from the game copy and enable stereo with the same environment setting as on Linux.
+
+```powershell
+Set-Location "C:\Games\Sven VR Test"
+Set-Content -Encoding ascii steam_appid.txt 225840
+$env:SVENVR_STEREO = "1"
+./svencoop.exe -windowed
+```
+
+The adapter writes diagnostics to `svenvr.log` in that directory. The local Proton test reached Sven’s menu and logged the renderer hook. Its OpenXR runtime query returned `XR_ERROR_RUNTIME_UNAVAILABLE` and the desktop menu remained usable.
 
 ## Steam Frame engineering notes
 

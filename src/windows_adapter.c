@@ -1,0 +1,87 @@
+#include "diagnostics.h"
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <GL/gl.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include "desktop_adapter.h"
+
+/* Only the verified stock renderer's import slots are changed. Both slots
+ * must still contain the ordinary loader bindings before activating VR. */
+enum {
+    HardwareTimeStamp = 0x675200f8,
+    HardwareImageSize = 0x07a41000,
+    ProcAddressSlot = 0x1610c4,
+    FrustumSlot = 0x161298
+};
+typedef FARPROC (WINAPI *ClientProc)(HMODULE, LPCSTR);
+typedef void (APIENTRY *Frustum)(GLdouble, GLdouble, GLdouble, GLdouble, GLdouble, GLdouble);
+static bool active;
+
+static FARPROC WINAPI client_proc(HMODULE module, LPCSTR name)
+{
+    FARPROC original = GetProcAddress(module, name);
+    if (!original || IS_INTRESOURCE(name)) return original;
+    WCHAR path[MAX_PATH];
+    DWORD length = GetModuleFileNameW(module, path, MAX_PATH);
+    const WCHAR client[] = L"\\svencoop\\cl_dlls\\client.dll";
+    size_t suffix = sizeof(client) / sizeof(*client) - 1;
+    if (length >= MAX_PATH || length < suffix ||
+        _wcsicmp(path + length - suffix, client) != 0)
+        return original;
+    return (FARPROC)vr_desktop_client_export(name, (void *)original);
+}
+
+static void APIENTRY frustum(GLdouble left, GLdouble right, GLdouble bottom, GLdouble top,
+    GLdouble near_plane, GLdouble far_plane)
+{
+    vr_desktop_projection(&left, &right, &bottom, &top, near_plane);
+    glFrustum(left, right, bottom, top, near_plane, far_plane);
+}
+
+static bool attach_renderer(void)
+{
+    HMODULE hardware = GetModuleHandleW(L"hw.dll");
+    if (!hardware) return false;
+    BYTE *base = (BYTE *)hardware;
+    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 4096)
+        return false;
+    const IMAGE_NT_HEADERS32 *pe = (const IMAGE_NT_HEADERS32 *)(base + dos->e_lfanew);
+    if (pe->Signature != IMAGE_NT_SIGNATURE || pe->FileHeader.TimeDateStamp != HardwareTimeStamp ||
+        pe->OptionalHeader.SizeOfImage != HardwareImageSize)
+        return false;
+    ClientProc *imports = (ClientProc *)(base + ProcAddressSlot);
+    Frustum *projection = (Frustum *)(base + FrustumSlot);
+    if (*imports != GetProcAddress || *projection != glFrustum)
+        return false;
+    SIZE_T length = FrustumSlot - ProcAddressSlot + sizeof(*projection);
+    DWORD saved, unused;
+    if (!VirtualProtect(imports, length, PAGE_READWRITE, &saved))
+        return false;
+    *imports = client_proc;
+    *projection = frustum;
+    VirtualProtect(imports, length, saved, &unused);
+    vr_log("SvenVR: attached Windows renderer callbacks\n");
+    return true;
+}
+
+int SDLCALL svenvr_sdl_init(Uint32 flags)
+{
+    static bool tried;
+    if (!tried && GetModuleHandleW(L"hw.dll")) {
+        tried = true;
+        active = attach_renderer();
+        if (!active) vr_log("SvenVR: Windows renderer callbacks unavailable\n");
+    }
+    return SDL_InitSubSystem(flags);
+}
+
+void SDLCALL svenvr_sdl_swap(SDL_Window *window)
+{
+    if (active)
+        vr_desktop_swap(window, SDL_GL_SwapWindow);
+    else
+        SDL_GL_SwapWindow(window);
+}

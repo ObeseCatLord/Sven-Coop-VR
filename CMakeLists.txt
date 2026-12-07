@@ -4,6 +4,7 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 option(SVENVR_BUILD_DESKTOP "Build the x86 desktop OpenXR components" ON)
+set(SVENVR_STOCK_SDL_DLL "" CACHE FILEPATH "SDL2.dll from the Sven Co-op 5.26 Windows depot")
 find_package(OpenXR CONFIG REQUIRED)
 
 if(SVENVR_BUILD_DESKTOP)
@@ -11,15 +12,44 @@ if(SVENVR_BUILD_DESKTOP)
     message(FATAL_ERROR "The stock Sven Co-op 5.26 client needs a 32-bit build")
   endif()
   find_package(OpenGL REQUIRED)
+  set(desktop_sources src/desktop_adapter.c src/locomotion.c src/avatar.c
+    src/avatar_ik.c src/pose_net.c src/session.c src/controls.c src/foveation.c)
   if(WIN32)
-    # The stock Windows client adapter is a separate ABI integration.
     add_library(svenvr_wgl STATIC src/session.c src/controls.c src/foveation.c)
     target_link_libraries(svenvr_wgl PUBLIC OpenXR::openxr_loader OpenGL::GL)
+    if(SVENVR_STOCK_SDL_DLL)
+      if(NOT MINGW)
+        message(FATAL_ERROR "The Windows game adapter currently builds with MinGW")
+      endif()
+      find_package(Python3 REQUIRED COMPONENTS Interpreter)
+      find_package(SDL2 REQUIRED CONFIG)
+      set(proxy_dir "${CMAKE_CURRENT_BINARY_DIR}")
+      set(proxy_def "${proxy_dir}/svenvr-sdl2.def")
+      set(stock_imports "${proxy_dir}/libsvenvr-stock-sdl2.a")
+      set(xr_imports "${proxy_dir}/libsvenvr-openxr.a")
+      add_custom_command(OUTPUT "${proxy_def}" "${stock_imports}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/windows-sdl-proxy.py"
+          "${CMAKE_OBJDUMP}" "${CMAKE_DLLTOOL}" "${SVENVR_STOCK_SDL_DLL}" "${proxy_dir}"
+        DEPENDS "${SVENVR_STOCK_SDL_DLL}" scripts/windows-sdl-proxy.py VERBATIM)
+      add_custom_command(OUTPUT "${xr_imports}"
+        COMMAND "${CMAKE_DLLTOOL}" --kill-at -d "${CMAKE_CURRENT_SOURCE_DIR}/src/openxr-win32.def"
+          -l "${xr_imports}"
+        DEPENDS src/openxr-win32.def VERBATIM)
+      add_library(svenvr_win SHARED src/windows_adapter.c ${desktop_sources} "${proxy_def}")
+      add_custom_target(svenvr_win_imports DEPENDS "${stock_imports}" "${xr_imports}")
+      add_dependencies(svenvr_win svenvr_win_imports)
+      set_target_properties(svenvr_win PROPERTIES PREFIX "" OUTPUT_NAME SDL2)
+      target_include_directories(svenvr_win PRIVATE
+        "$<TARGET_PROPERTY:SDL2::SDL2,INTERFACE_INCLUDE_DIRECTORIES>"
+        "$<TARGET_PROPERTY:OpenXR::openxr_loader,INTERFACE_INCLUDE_DIRECTORIES>")
+      target_link_options(svenvr_win PRIVATE -static-libgcc)
+      target_link_libraries(svenvr_win PRIVATE "${stock_imports}" "${xr_imports}" OpenGL::GL ws2_32)
+    endif()
   else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(SDL REQUIRED IMPORTED_TARGET sdl2)
     find_package(X11 REQUIRED)
-    add_library(svenvr SHARED src/linux_adapter.c src/locomotion.c src/avatar.c src/avatar_ik.c src/pose_net.c src/session.c src/controls.c src/foveation.c)
+    add_library(svenvr SHARED src/linux_adapter.c ${desktop_sources})
     target_link_libraries(svenvr PRIVATE OpenXR::openxr_loader OpenGL::GL OpenGL::GLX
       X11::X11 PkgConfig::SDL m dl)
   endif()

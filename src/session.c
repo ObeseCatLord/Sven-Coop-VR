@@ -1,3 +1,4 @@
+#include "diagnostics.h"
 #define XR_USE_GRAPHICS_API_OPENGL
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -51,7 +52,7 @@ static bool ok(VrSession *vr, XrResult result, const char *operation)
     if (result == XR_ERROR_SESSION_LOST || result == XR_ERROR_INSTANCE_LOST ||
         result == XR_SESSION_LOSS_PENDING) vr->stopping = true;
     if (XR_SUCCEEDED(result)) return true;
-    fprintf(stderr, "SvenVR: %s failed (%d)\n", operation, (int)result);
+    vr_log("SvenVR: %s failed (%d)\n", operation, (int)result);
     return false;
 }
 
@@ -98,7 +99,7 @@ static bool make_session(VrSession *vr, XrSystemId system)
     unsigned major = 0, minor = 0;
     if (!gl_version || sscanf(gl_version, "%u.%u", &major, &minor) != 2 ||
         XR_MAKE_VERSION(major, minor, 0) < requirements.minApiVersionSupported) {
-        fprintf(stderr, "SvenVR: current OpenGL context does not meet runtime requirements\n");
+        vr_log("SvenVR: current OpenGL context does not meet runtime requirements\n");
         return false;
     }
 #ifdef _WIN32
@@ -135,15 +136,15 @@ static bool make_session(VrSession *vr, XrSystemId system)
 bool vr_session_create(VrSession *vr)
 {
     uint32_t count = 0;
-    if (XR_FAILED(xrEnumerateInstanceExtensionProperties(NULL, 0, &count, NULL)) || !count)
-        return false;
+    XrResult result = xrEnumerateInstanceExtensionProperties(NULL, 0, &count, NULL);
+    if (!ok(vr, result, "OpenXR runtime extension query") || !count) return false;
     XrExtensionProperties *properties = calloc(count, sizeof(*properties));
     if (!properties) return false;
     for (uint32_t i = 0; i < count; ++i) properties[i].type = XR_TYPE_EXTENSION_PROPERTIES;
-    XrResult result = xrEnumerateInstanceExtensionProperties(NULL, count, &count, properties);
+    result = xrEnumerateInstanceExtensionProperties(NULL, count, &count, properties);
     bool frame_profile = XR_SUCCEEDED(result) && extension(properties, count, SVENVR_FRAME_EXTENSION);
     bool gl = XR_SUCCEEDED(result) && extension(properties, count, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME);
-    fprintf(stderr, "SvenVR: Frame profile %s, native Vulkan foveation extension %s\n",
+    vr_log("SvenVR: Frame profile %s, native Vulkan foveation extension %s\n",
         frame_profile ? "available" : "unavailable",
         XR_SUCCEEDED(result) && vr_foveation_extensions(properties, count).vulkan_images ?
             "advertised" : "unavailable");
@@ -193,7 +194,7 @@ bool vr_session_create(VrSession *vr)
     if (!make_image(vr, &vr->panel, 1280, 720, format)) goto fail;
     glGenFramebuffers(1, &vr->blit_fbo);
     if (!vr->blit_fbo) goto fail;
-    fprintf(stderr, "SvenVR: OpenXR session initialized (%dx%d per eye)\n",
+    vr_log("SvenVR: OpenXR session initialized (%dx%d per eye)\n",
             vr->eyes[0].width, vr->eyes[0].height);
     return true;
 fail:
@@ -237,7 +238,7 @@ bool vr_begin_frame(VrSession *vr)
                         vr->controls.hands[hand], &profile)) && profile.interactionProfile &&
                     XR_SUCCEEDED(xrPathToString(vr->instance, profile.interactionProfile,
                         sizeof(name), &count, name)))
-                    fprintf(stderr, "SvenVR: %s controller %s\n", hand ? "right" : "left", name);
+                    vr_log("SvenVR: %s controller %s\n", hand ? "right" : "left", name);
             }
         }
         if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {

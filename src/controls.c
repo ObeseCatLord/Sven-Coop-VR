@@ -1,3 +1,4 @@
+#include "diagnostics.h"
 #include "controls.h"
 #include <stdio.h>
 #include <string.h>
@@ -103,7 +104,7 @@ XrResult vr_controls_create(VrControls *controls, XrInstance instance, bool fram
     suggest(controls, instance, &wmr);
     if (frame_supported) {
         result = suggest(controls, instance, &frame);
-        fprintf(stderr, "SvenVR: Steam Frame native bindings result %d\n", (int)result);
+        vr_log("SvenVR: Steam Frame native bindings result %d\n", (int)result);
     }
     return XR_SUCCESS;
 }

@@ -1,7 +1,8 @@
+#include "diagnostics.h"
 #include "avatar.h"
 #include "avatar_ik.h"
 #include "pose_net.h"
-#include <SDL2/SDL_timer.h>
+#include <SDL_timer.h>
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
@@ -134,7 +135,7 @@ static int text_message(const char *name, int length, void *message)
         pose->yaw = v[5];
         pose->received = now;
         if (!traced_pose) {
-            fprintf(stderr, "SvenVR: received network model pose for player %d\n", v[1]);
+            vr_log("SvenVR: received network model pose for player %d\n", v[1]);
             traced_pose = true;
         }
         return 1;
@@ -163,7 +164,7 @@ const void *vr_avatar_prepare_engine(const void *engine, int version)
 static void toggle_avatar(void)
 {
     if (!vr_pose_net_peer()) {
-        fprintf(stderr, "SvenVR: connect to SVENVR_POSE_SERVER before subscribing to model IK\n");
+        vr_log("SvenVR: connect to SVENVR_POSE_SERVER before subscribing to model IK\n");
         return;
     }
     if (subscription) {
@@ -254,7 +255,7 @@ static void draw_points(void)
         solved |= vr_arm_apply(world, light, parents, header->bones, arms[i], target, pole, blend);
     }
     if (solved && !traced_mesh) {
-        fprintf(stderr, "SvenVR: applied network pose to Studio mesh for player %d\n", active_slot);
+        vr_log("SvenVR: applied network pose to Studio mesh for player %d\n", active_slot);
         traced_mesh = true;
     }
     studio_engine.draw_points();
