@@ -6,15 +6,14 @@
 
 typedef struct {
     int type;
-    unsigned char ip[4], unused[10];
+    unsigned char ip[4], unused[26];
     unsigned short port;
 } TestAddress;
 
 typedef struct {
     int connected;
     TestAddress local, remote;
-    int loss;
-    double latency, connection_time, rate;
+    unsigned char remaining[64];
 } TestStatus;
 
 static TestStatus current;

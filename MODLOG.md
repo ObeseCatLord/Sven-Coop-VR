@@ -7,3 +7,10 @@
 - The 32-bit Linux adapter ran in Sven with a simulated Monado headset and opened an OpenXR session at 896 × 1007 per eye. The quad layer was submitted, the real game loaded a private local LAN map, and the stock view callback ran. The system's stock game crashed during FMOD device initialization. The lab used a private no-device shim to reach the map. It is excluded from the build.
 - The shared WGL target cross-compiled with MinGW for i386. The installation includes `client.dll` with `V_CalcRefdef` and `CL_CreateMove` exports, but it lacks the Windows launcher and hardware renderer needed to test game integration.
 - A simulated API test covers the bindings for both Steam Frame hands. The foveation test exercises the mandatory Vulkan extension group, the guard for a backend that consumes fragment density maps, and optional extensions. A mock OpenXR test covers Vulkan swapchain creation, density images, profile application and cleanup when an image is missing. These tests leave the live Steam Frame graphics path unverified.
+
+## Local dedicated-server networking
+
+- Ran the Sven Co-op 5.26 dedicated server and two real Linux clients on loopback in `svencoop1`. The diagnostic sender supplied a stationary left hand and a synthetic right-hand wave to the real client pose transport. The receiving client opted in with `cmd .svenvrwatch 1`.
+- The live client reported a 36-byte Sven network address with the remote address at offset 40 and the port at offset 34 within that address. Correcting those offsets let the client queue poses only to the configured game endpoint.
+- The server logged acceptance from the sender's slot and delivery to the observer's slot. The observer logged receipt and showed both arm overlays. Consecutive captures showed the right wrist changing height while the original player animation continued.
+- The local clients used the existing FMOD and transparent HUD diagnostics. The trial verified the actual in-game connection and beam overlay with synthetic input. Full player model IK, a live headset wave, internet server behavior, Windows integration and Steam Frame standalone remain open.

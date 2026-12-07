@@ -8,15 +8,15 @@
 
 typedef struct {
     int type;
-    uint8_t ip[4], reserved[10];
+    uint8_t ip[4], reserved[26];
     uint16_t port;
 } NetAddress;
 
 typedef struct {
     int connected;
     NetAddress local, remote;
-    int loss;
-    double latency, connected_time, rate;
+    /* The adapter only reads connection state and the two addresses. */
+    unsigned char remaining[64];
 } NetStatus;
 
 typedef struct {
@@ -32,8 +32,10 @@ typedef struct {
     int (*send_unreliable)(const char *);
 } EnginePoseApi;
 
-_Static_assert(sizeof(NetAddress) == 20, "GoldSrc network address ABI");
-_Static_assert(offsetof(NetStatus, remote) == 24, "GoldSrc network status ABI");
+_Static_assert(sizeof(NetAddress) == 36, "Sven 5.26 network address ABI");
+_Static_assert(offsetof(NetStatus, remote) == 40, "Sven 5.26 network status ABI");
+
+_Static_assert(offsetof(NetAddress, port) == 34, "Sven 5.26 network port ABI");
 
 static EnginePoseApi api;
 static struct in_addr host;
