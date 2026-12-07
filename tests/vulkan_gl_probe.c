@@ -91,8 +91,11 @@ int main(int argc, char **argv)
                 const unsigned char *pixels = vr.scope.vk_upload.pixels;
                 const unsigned char *dot = pixels + ((size_t)(vr.scope.height / 2) * vr.scope.width +
                     vr.scope.width / 2) * 4;
+                const unsigned char *crosshair = dot + 10*4;
+                const unsigned char *surround = crosshair + (size_t)vr.scope.width*10*4;
                 if (pixels[0] != 0 || pixels[1] != 255 || pixels[2] != 0 ||
-                    dot[0] < 230 || dot[1] < 230 || dot[2] < 230) goto done;
+                    dot[0] < 230 || crosshair[0] < 230 || crosshair[1] < 230 ||
+                    crosshair[2] < 230 || surround[1] != 255 || surround[0] != 0) goto done;
             }
             if (!vr_end_frame(&vr, eyes, false) ||
                 !top_down_pixels(&vr.eyes[0]) || !top_down_pixels(&vr.eyes[1]))

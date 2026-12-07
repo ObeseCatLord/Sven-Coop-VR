@@ -18,6 +18,7 @@
 #include "session.h"
 #include <openxr/openxr_platform.h>
 #include "eye_mask.h"
+#include "scope_view.h"
 #ifdef SVENVR_HAVE_WORLD
 #include "vulkan_scene.h"
 #endif
@@ -627,7 +628,7 @@ static void upload_d3d_image(VrSession *vr, const VrImage *image, uint32_t index
 }
 #endif
 
-static void draw_marker(const VrImage *image, VrPanelHit hit, bool flipped)
+static void draw_marker(const VrImage *image, VrPanelHit hit, bool flipped, bool reticle)
 {
     GLint previous_box[4];
     GLfloat previous_color[4];
@@ -641,11 +642,25 @@ static void draw_marker(const VrImage *image, VrPanelHit hit, bool flipped)
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glEnable(GL_SCISSOR_TEST);
     glClearColor(.04f, .04f, .04f, 1);
-    glScissor(x - 5, y - 5, 11, 11);
-    glClear(GL_COLOR_BUFFER_BIT);
+    if (reticle) {
+        glScissor(x - 15, y - 2, 31, 5);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glScissor(x - 2, y - 15, 5, 31);
+        glClear(GL_COLOR_BUFFER_BIT);
+    } else {
+        glScissor(x - 5, y - 5, 11, 11);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
     glClearColor(.96f, .96f, .96f, 1);
-    glScissor(x - 2, y - 2, 5, 5);
-    glClear(GL_COLOR_BUFFER_BIT);
+    if (reticle) {
+        glScissor(x - 13, y, 27, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glScissor(x, y - 13, 1, 27);
+        glClear(GL_COLOR_BUFFER_BIT);
+    } else {
+        glScissor(x - 2, y - 2, 5, 5);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
     glScissor(previous_box[0], previous_box[1], previous_box[2], previous_box[3]);
     glClearColor(previous_color[0], previous_color[1], previous_color[2], previous_color[3]);
     glColorMask(previous_mask[0], previous_mask[1], previous_mask[2], previous_mask[3]);
@@ -685,8 +700,9 @@ bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
                           image->width, flip ? 0 : image->height,
                           GL_COLOR_BUFFER_BIT, GL_NEAREST);
         if (image == &vr->panel && vr->panel_pointer.inside)
-            draw_marker(image, vr->panel_pointer, flip);
-        if (image == &vr->scope) draw_marker(image, (VrPanelHit){.u = .5f, .v = .5f}, flip);
+            draw_marker(image, vr->panel_pointer, flip, false);
+        if (image == &vr->scope)
+            draw_marker(image, (VrPanelHit){.u = .5f, .v = .5f}, flip, true);
         if (image == &vr->eyes[0] || image == &vr->eyes[1])
             vr_draw_eye_mask(image->width, image->height, vr->comfort_level);
 #ifdef _WIN32
@@ -748,7 +764,7 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     screen.subImage.imageRect.extent = (XrExtent2Di){vr->panel.width, vr->panel.height};
     XrCompositionLayerQuad scope = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = vr->head,
         .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = {.orientation.w = 1,
-            .position = {0, 0, -1.5f}}, .size = {.38f, .38f}};
+            .position = {0, 0, -VR_SCOPE_DISTANCE_M}}, .size = {VR_SCOPE_WIDTH_M, VR_SCOPE_WIDTH_M}};
     scope.subImage.swapchain = vr->scope.swapchain;
     scope.subImage.imageRect.extent = (XrExtent2Di){vr->scope.width, vr->scope.height};
     const XrCompositionLayerBaseHeader *layers[] = {

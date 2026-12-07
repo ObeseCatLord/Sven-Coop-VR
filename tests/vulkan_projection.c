@@ -1,4 +1,5 @@
 #include "session.h"
+#include "scope_view.h"
 #include <stdint.h>
 
 static enum { REGULAR, FOVEATED, PANEL, SCOPED } expected;
@@ -31,7 +32,8 @@ XRAPI_ATTR XrResult XRAPI_CALL xrEndFrame(XrSession session, const XrFrameEndInf
         const XrCompositionLayerQuad *scope = (const void *)end->layers[1];
         if (scope->subImage.swapchain != swapchain(6) || scope->subImage.imageRect.extent.width != 512 ||
             scope->space != (XrSpace)(uintptr_t)1 || scope->eyeVisibility != XR_EYE_VISIBILITY_BOTH ||
-            scope->size.width != scope->size.height || scope->pose.position.z >= 0)
+            scope->size.width != VR_SCOPE_WIDTH_M || scope->size.height != VR_SCOPE_WIDTH_M ||
+            scope->pose.position.z != -VR_SCOPE_DISTANCE_M)
             return XR_ERROR_VALIDATION_FAILURE;
     }
     return XR_SUCCESS;
