@@ -8,7 +8,7 @@ Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. The Linux buil
 | Windows x86 | The shared WGL, controller and foveation code cross-compiles. Windows game integration and runtime tests are pending. |
 | Steam Frame controllers | Native left and right profiles are declared with Valve’s paths. Oculus Touch is the fallback. Device validation is pending. |
 | Steam Frame standalone | On-device boot and Vulkan rendering are pending. The current OpenGL path provides no foveation. |
-| Co-op | The adapter uses Sven’s standard movement command structure. Regular server admission and optional multiplayer VR poses and IK are pending. |
+| Co-op | The adapter uses Sven’s standard movement command structure. An optional Sven server plugin implements a two-arm IK overlay for participating viewers. Player model animation and regular server compatibility still need work. |
 
 ## Build and launch the Linux prototype
 
@@ -30,6 +30,10 @@ With Steam and an OpenXR runtime running, launch from a separate local copy of y
 The launcher checks the hashes of the game client and renderer before loading the adapter. Use the right controller to point at the panel and press its trigger for a click. Use the left View or right Menu button on Steam Frame to send Escape. A press of both thumbsticks also sends Escape. The pointer and button mappings still need testing on hardware.
 
 Set `SVENVR_TRACE=1` for renderer diagnostics. Set `SVENVR_STEREO=1` only when testing the experimental two-view path locally. If the game does not complete both passes, the adapter uses the panel.
+
+## Optional multiplayer pose server
+
+See the [server setup](server/README.md) for the built-in AngelScript plugin, sender configuration, and viewer opt-in.
 
 ## Build the Windows OpenXR core
 

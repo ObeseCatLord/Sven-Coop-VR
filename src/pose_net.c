@@ -1,0 +1,79 @@
+#include "pose_net.h"
+#include <arpa/inet.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    int type;
+    uint8_t ip[4], reserved[10];
+    uint16_t port;
+} NetAddress;
+
+typedef struct {
+    int connected;
+    NetAddress local, remote;
+    int loss;
+    double latency, connected_time, rate;
+} NetStatus;
+
+typedef struct {
+    void (*init)(void);
+    void (*status)(NetStatus *);
+} NetApi;
+
+/* The Sven 5.26 client uses the GoldSrc engine table for these entries. */
+typedef struct {
+    void *entries_before_net_api[86];
+    const NetApi *net;
+    void *entries_before_unreliable_command[10];
+    int (*send_unreliable)(const char *);
+} EnginePoseApi;
+
+_Static_assert(sizeof(NetAddress) == 20, "GoldSrc network address ABI");
+_Static_assert(offsetof(NetStatus, remote) == 24, "GoldSrc network status ABI");
+
+static EnginePoseApi api;
+static struct in_addr host;
+static uint16_t port;
+static uint32_t last_send;
+static bool enabled;
+
+void vr_pose_net_bind(const void *engine_table)
+{
+    enabled = false;
+    last_send = 0;
+    const char *endpoint = getenv("SVENVR_POSE_SERVER");
+    char address[16], extra;
+    unsigned port_number;
+    if (!engine_table || !endpoint ||
+        sscanf(endpoint, "%15[0-9.]:%u%c", address, &port_number, &extra) != 2 ||
+        port_number == 0 || port_number > 65535 || inet_pton(AF_INET, address, &host) != 1)
+        return;
+    /* Copy the two relevant entries while the engine initializes the client. */
+    const unsigned char *table = engine_table;
+    memcpy(&api.net, table + offsetof(EnginePoseApi, net), sizeof(api.net));
+    memcpy(&api.send_unreliable, table + offsetof(EnginePoseApi, send_unreliable),
+        sizeof(api.send_unreliable));
+    port = htons((uint16_t)port_number);
+    enabled = api.net && api.net->status && api.send_unreliable;
+}
+
+void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3])
+{
+    if (!enabled || !mask || now_ms - last_send < 85u) return;
+    NetStatus status = {0};
+    api.net->status(&status);
+    const int address_type_ipv4 = 3;
+    if (!status.connected || status.remote.type != address_type_ipv4 ||
+        status.remote.port != port || memcmp(status.remote.ip, &host, sizeof(host)))
+        return;
+    last_send = now_ms;
+    char command[96];
+    int written = snprintf(command, sizeof(command), ".svenvrpose 1 %d %d %d %d %d %d %d %d",
+        mask, yaw, hands[0][0], hands[0][1], hands[0][2], hands[1][0], hands[1][1], hands[1][2]);
+    if (written > 0 && (size_t)written < sizeof(command))
+        api.send_unreliable(command);
+}

@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #endif
 #include "session.h"
+#include "pose_net.h"
 #include <GL/gl.h>
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
@@ -33,12 +34,14 @@ typedef struct {
 } UserCmd;
 _Static_assert(offsetof(UserCmd, buttons) == 30, "GoldSrc usercmd ABI");
 
+typedef int (*Initialize)(const void *, int);
 typedef void (*CalcRefdef)(RefParams *);
 typedef void (*CreateMove)(float, UserCmd *, int);
 typedef void (*Frustum)(double, double, double, double, double, double);
 typedef void (*SwapWindow)(SDL_Window *);
 typedef void *(*Dlsym)(void *, const char *);
 
+static Initialize real_initialize;
 static CalcRefdef real_refdef;
 static CreateMove real_move;
 static VrSession vr;
@@ -49,7 +52,7 @@ static bool capture_left, projection_pending, seen_menu, seen_stereo, seen_refde
 static bool warned_stereo;
 static bool centered, snap_held, world_input, menu_down, mouse_down, trigger_consumed;
 static int eye = -1;
-static float center_yaw;
+static float center_yaw, network_yaw;
 static XrVector3f center_position;
 static const float pi = 3.14159265358979323846f;
 
@@ -119,6 +122,7 @@ static void refdef(RefParams *params)
     real_refdef(params);
     world_input = !params->paused && !params->intermission &&
         !params->spectator && !params->only_client_draw;
+    network_yaw = params->angles[1];
     static int traced = -1;
     int flags = (vr.render ? 1 : 0) | (vr.focused ? 2 : 0) | (world_input ? 4 : 0) |
         (params->paused ? 8 : 0) | (params->intermission ? 16 : 0) |
@@ -137,10 +141,46 @@ static void refdef(RefParams *params)
     eye_camera(params, &vr.views[0]);
 }
 
+static int initialize(const void *engine, int version)
+{
+    int result = real_initialize(engine, version);
+    if (result) vr_pose_net_bind(engine);
+    return result;
+}
+
+static void transmit_pose(void)
+{
+    XrVector3f left = vr.views[0].pose.position, right = vr.views[1].pose.position;
+    XrVector3f head = {(left.x + right.x) * .5f, (left.y + right.y) * .5f,
+        (left.z + right.z) * .5f};
+    XrVector3f look = rotate(vr.views[0].pose.orientation, (XrVector3f){0, 0, -1});
+    float facing = centered ? base.angles[1] * pi / 180 - center_yaw + yaw_from(look) :
+        network_yaw * pi / 180;
+    float body = facing - yaw_from(look);
+    float sine = sinf(body), cosine = cosf(body);
+    int hands[2][3] = {{0}};
+    int mask = 0;
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!vr.hands[i].grip_valid) continue;
+        XrVector3f grip = vr.hands[i].grip.position;
+        float x = (grip.x - head.x) * 40, y = (grip.y - head.y) * 40, z = (grip.z - head.z) * 40;
+        float points[] = {-z*cosine + x*sine, -z*sine - x*cosine, 26 + y};
+        if (!isfinite(points[0]) || !isfinite(points[1]) || !isfinite(points[2]) ||
+            fabsf(points[0]) > 80 || fabsf(points[1]) > 80 || points[2] < -55 || points[2] > 80)
+            continue;
+        for (unsigned axis = 0; axis < 3; ++axis) hands[i][axis] = (int)lroundf(points[axis]);
+        mask |= 1 << i;
+    }
+    if (isfinite(facing))
+        vr_pose_net_send(SDL_GetTicks(), mask, (int)lroundf(remainderf(facing * 180 / pi, 360)), hands);
+}
+
 static void move(float frametime, UserCmd *cmd, int active)
 {
     real_move(frametime, cmd, active);
-    if (!active || !vr.focused || !world_input || !vr.running || menu_down || !seen_stereo) return;
+    if (!active || !vr.focused || !world_input || !vr.running || menu_down) return;
+    if (vr.render) transmit_pose();
+    if (!seen_stereo) return;
     const VrHand *left = &vr.hands[0], *right = &vr.hands[1];
     if (left->grip_valid) {
         if (fabsf(left->stick.y) > .20f) cmd->forward += left->stick.y * 240;
@@ -179,11 +219,16 @@ void *dlsym(void *handle, const char *name)
     static Dlsym resolve;
     if (!resolve) resolve = (Dlsym)dlvsym(RTLD_NEXT, "dlsym", "GLIBC_2.0");
     void *address = resolve(handle, name);
-    if (!address || (strcmp(name, "V_CalcRefdef") && strcmp(name, "CL_CreateMove")))
+    if (!address || (strcmp(name, "V_CalcRefdef") && strcmp(name, "CL_CreateMove") &&
+                     strcmp(name, "Initialize")))
         return address;
     Dl_info info;
     if (!dladdr(address, &info) || !strstr(info.dli_fname, "/svencoop/cl_dlls/client.so"))
         return address;
+    if (strcmp(name, "Initialize") == 0) {
+        real_initialize = (Initialize)address;
+        return (void *)initialize;
+    }
     if (strcmp(name, "V_CalcRefdef") == 0) {
         real_refdef = (CalcRefdef)address;
         return (void *)refdef;

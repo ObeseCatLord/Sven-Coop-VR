@@ -1,0 +1,8 @@
+#ifndef SVENVR_POSE_NET_H
+#define SVENVR_POSE_NET_H
+#include <stdint.h>
+
+void vr_pose_net_bind(const void *engine_table);
+void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3]);
+
+#endif

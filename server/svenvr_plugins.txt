@@ -1,0 +1,8 @@
+"plugins"
+{
+    "plugin"
+    {
+        "name" "SvenVR"
+        "script" "SvenVR/poses"
+    }
+}
