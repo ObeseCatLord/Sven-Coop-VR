@@ -1,0 +1,355 @@
+#define XR_USE_GRAPHICS_API_OPENGL
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define XR_USE_PLATFORM_WIN32
+#include <windows.h>
+typedef struct IUnknown IUnknown;
+#else
+#define XR_USE_PLATFORM_XLIB
+#define GL_GLEXT_PROTOTYPES
+#include <GL/glx.h>
+#endif
+#include <GL/gl.h>
+#include <GL/glext.h>
+#include <openxr/openxr_platform.h>
+#include "session.h"
+#include "foveation.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+static PFNGLGENFRAMEBUFFERSPROC glGenFramebuffers;
+static PFNGLDELETEFRAMEBUFFERSPROC glDeleteFramebuffers;
+static PFNGLBINDFRAMEBUFFERPROC glBindFramebuffer;
+static PFNGLFRAMEBUFFERTEXTURE2DPROC glFramebufferTexture2D;
+static PFNGLCHECKFRAMEBUFFERSTATUSPROC glCheckFramebufferStatus;
+static PFNGLBLITFRAMEBUFFERPROC glBlitFramebuffer;
+
+static void (APIENTRY *wgl_proc(const char *name))(void)
+{
+    PROC proc = wglGetProcAddress(name);
+    uintptr_t value = (uintptr_t)proc;
+    return value > 3 && value != UINTPTR_MAX ? (void (APIENTRY *)(void))proc : NULL;
+}
+
+static bool load_gl(void)
+{
+    glGenFramebuffers = (PFNGLGENFRAMEBUFFERSPROC)wgl_proc("glGenFramebuffers");
+    glDeleteFramebuffers = (PFNGLDELETEFRAMEBUFFERSPROC)wgl_proc("glDeleteFramebuffers");
+    glBindFramebuffer = (PFNGLBINDFRAMEBUFFERPROC)wgl_proc("glBindFramebuffer");
+    glFramebufferTexture2D = (PFNGLFRAMEBUFFERTEXTURE2DPROC)wgl_proc("glFramebufferTexture2D");
+    glCheckFramebufferStatus = (PFNGLCHECKFRAMEBUFFERSTATUSPROC)wgl_proc("glCheckFramebufferStatus");
+    glBlitFramebuffer = (PFNGLBLITFRAMEBUFFERPROC)wgl_proc("glBlitFramebuffer");
+    return glGenFramebuffers && glDeleteFramebuffers && glBindFramebuffer &&
+        glFramebufferTexture2D && glCheckFramebufferStatus && glBlitFramebuffer;
+}
+#endif
+
+static bool ok(VrSession *vr, XrResult result, const char *operation)
+{
+    if (result == XR_ERROR_SESSION_LOST || result == XR_ERROR_INSTANCE_LOST ||
+        result == XR_SESSION_LOSS_PENDING) vr->stopping = true;
+    if (XR_SUCCEEDED(result)) return true;
+    fprintf(stderr, "SvenVR: %s failed (%d)\n", operation, (int)result);
+    return false;
+}
+
+static bool extension(const XrExtensionProperties *properties, uint32_t count, const char *name)
+{
+    for (uint32_t i = 0; i < count; ++i)
+        if (strcmp(properties[i].extensionName, name) == 0) return true;
+    return false;
+}
+
+static bool make_image(VrSession *vr, VrImage *image, int width, int height, int64_t format)
+{
+    XrSwapchainCreateInfo info = {.type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
+        .usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT,
+        .format = format, .sampleCount = 1, .width = (uint32_t)width,
+        .height = (uint32_t)height, .faceCount = 1, .arraySize = 1, .mipCount = 1};
+    image->width = width;
+    image->height = height;
+    if (!ok(vr, xrCreateSwapchain(vr->session, &info, &image->swapchain), "xrCreateSwapchain") ||
+        XR_FAILED(xrEnumerateSwapchainImages(image->swapchain, 0, &image->count, NULL)) ||
+        !image->count) return false;
+    XrSwapchainImageOpenGLKHR *typed = calloc(image->count, sizeof(*typed));
+    image->textures = calloc(image->count, sizeof(*image->textures));
+    if (!typed || !image->textures) { free(typed); return false; }
+    for (unsigned i = 0; i < image->count; ++i) typed[i].type = XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR;
+    XrResult result = xrEnumerateSwapchainImages(image->swapchain, image->count, &image->count,
+                                                (XrSwapchainImageBaseHeader *)typed);
+    if (XR_SUCCEEDED(result))
+        for (unsigned i = 0; i < image->count; ++i) image->textures[i] = typed[i].image;
+    free(typed);
+    return ok(vr, result, "xrEnumerateSwapchainImages");
+}
+
+static bool make_session(VrSession *vr, XrSystemId system)
+{
+    XrSessionCreateInfo session = {.type = XR_TYPE_SESSION_CREATE_INFO, .systemId = system};
+    PFN_xrGetOpenGLGraphicsRequirementsKHR requirements_proc = NULL;
+    if (XR_FAILED(xrGetInstanceProcAddr(vr->instance, "xrGetOpenGLGraphicsRequirementsKHR",
+        (PFN_xrVoidFunction *)&requirements_proc)) || !requirements_proc) return false;
+    XrGraphicsRequirementsOpenGLKHR requirements = {.type = XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_KHR};
+    if (!ok(vr, requirements_proc(vr->instance, system, &requirements), "OpenGL requirements"))
+        return false;
+    const char *gl_version = (const char *)glGetString(GL_VERSION);
+    unsigned major = 0, minor = 0;
+    if (!gl_version || sscanf(gl_version, "%u.%u", &major, &minor) != 2 ||
+        XR_MAKE_VERSION(major, minor, 0) < requirements.minApiVersionSupported) {
+        fprintf(stderr, "SvenVR: current OpenGL context does not meet runtime requirements\n");
+        return false;
+    }
+#ifdef _WIN32
+    XrGraphicsBindingOpenGLWin32KHR binding = {.type = XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR,
+        .hDC = wglGetCurrentDC(), .hGLRC = wglGetCurrentContext()};
+    if (!binding.hDC || !binding.hGLRC || !load_gl()) return false;
+    session.next = &binding;
+    return ok(vr, xrCreateSession(vr->instance, &session, &vr->session), "xrCreateSession WGL");
+#else
+    Display *display = glXGetCurrentDisplay();
+    GLXContext context = glXGetCurrentContext();
+    GLXDrawable drawable = glXGetCurrentDrawable();
+    int config_id = 0, count = 0, screen = 0;
+    if (!display || !context || !drawable ||
+        glXQueryContext(display, context, GLX_FBCONFIG_ID, &config_id) != Success) return false;
+    if (glXQueryContext(display, context, GLX_SCREEN, &screen) != Success)
+        screen = DefaultScreen(display);
+    int attributes[] = {GLX_FBCONFIG_ID, config_id, None};
+    GLXFBConfig *configs = glXChooseFBConfig(display, screen, attributes, &count);
+    if (!configs || count < 1) { if (configs) XFree(configs); return false; }
+    XVisualInfo *visual = glXGetVisualFromFBConfig(display, configs[0]);
+    if (!visual) { XFree(configs); return false; }
+    XrGraphicsBindingOpenGLXlibKHR binding = {.type = XR_TYPE_GRAPHICS_BINDING_OPENGL_XLIB_KHR,
+        .xDisplay = display, .glxContext = context, .glxDrawable = drawable,
+        .glxFBConfig = configs[0], .visualid = (uint32_t)visual->visualid};
+    session.next = &binding;
+    XrResult result = xrCreateSession(vr->instance, &session, &vr->session);
+    XFree(visual);
+    XFree(configs);
+    return ok(vr, result, "xrCreateSession GLX");
+#endif
+}
+
+bool vr_session_create(VrSession *vr)
+{
+    uint32_t count = 0;
+    if (XR_FAILED(xrEnumerateInstanceExtensionProperties(NULL, 0, &count, NULL)) || !count)
+        return false;
+    XrExtensionProperties *properties = calloc(count, sizeof(*properties));
+    if (!properties) return false;
+    for (uint32_t i = 0; i < count; ++i) properties[i].type = XR_TYPE_EXTENSION_PROPERTIES;
+    XrResult result = xrEnumerateInstanceExtensionProperties(NULL, count, &count, properties);
+    bool frame_profile = XR_SUCCEEDED(result) && extension(properties, count, SVENVR_FRAME_EXTENSION);
+    bool gl = XR_SUCCEEDED(result) && extension(properties, count, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME);
+    fprintf(stderr, "SvenVR: Frame profile %s, native Vulkan foveation extension %s\n",
+        frame_profile ? "available" : "unavailable",
+        XR_SUCCEEDED(result) && vr_foveation_extensions(properties, count).vulkan_images ?
+            "advertised" : "unavailable");
+    free(properties);
+    if (!gl) return false;
+    const char *extensions[] = {XR_KHR_OPENGL_ENABLE_EXTENSION_NAME, SVENVR_FRAME_EXTENSION};
+    XrInstanceCreateInfo instance = {.type = XR_TYPE_INSTANCE_CREATE_INFO,
+        .enabledExtensionCount = frame_profile ? 2u : 1u, .enabledExtensionNames = extensions};
+    strcpy(instance.applicationInfo.applicationName, "Sven Co-op VR");
+    instance.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
+    if (!ok(vr, xrCreateInstance(&instance, &vr->instance), "xrCreateInstance")) return false;
+    XrSystemGetInfo request = {.type = XR_TYPE_SYSTEM_GET_INFO,
+        .formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY};
+    XrSystemId system;
+    if (!ok(vr, xrGetSystem(vr->instance, &request, &system), "xrGetSystem") ||
+        !ok(vr, vr_controls_create(&vr->controls, vr->instance, frame_profile), "controller actions") ||
+        !make_session(vr, system) ||
+        !ok(vr, vr_controls_attach(&vr->controls, vr->session), "attach controller actions"))
+        goto fail;
+
+    XrReferenceSpaceCreateInfo space = {.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO,
+        .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL};
+    space.poseInReferenceSpace.orientation.w = 1.0f;
+    if (XR_FAILED(xrCreateReferenceSpace(vr->session, &space, &vr->local))) goto fail;
+    space.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+    if (XR_FAILED(xrCreateReferenceSpace(vr->session, &space, &vr->head))) goto fail;
+    XrViewConfigurationView config[2] = {{.type = XR_TYPE_VIEW_CONFIGURATION_VIEW},
+                                        {.type = XR_TYPE_VIEW_CONFIGURATION_VIEW}};
+    if (XR_FAILED(xrEnumerateViewConfigurationViews(vr->instance, system,
+        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 2, &count, config)) || count != 2) goto fail;
+    if (XR_FAILED(xrEnumerateSwapchainFormats(vr->session, 0, &count, NULL)) || !count) goto fail;
+    int64_t *formats = calloc(count, sizeof(*formats));
+    if (!formats) goto fail;
+    result = xrEnumerateSwapchainFormats(vr->session, count, &count, formats);
+    int64_t format = 0;
+    if (XR_SUCCEEDED(result)) {
+        for (uint32_t i = 0; i < count; ++i) {
+            if (formats[i] == GL_SRGB8_ALPHA8) { format = formats[i]; break; }
+            if (formats[i] == GL_RGBA8) format = formats[i];
+        }
+    }
+    free(formats);
+    if (!format) goto fail;
+    for (unsigned eye = 0; eye < 2; ++eye)
+        if (!make_image(vr, &vr->eyes[eye], (int)config[eye].recommendedImageRectWidth,
+                        (int)config[eye].recommendedImageRectHeight, format)) goto fail;
+    if (!make_image(vr, &vr->panel, 1280, 720, format)) goto fail;
+    glGenFramebuffers(1, &vr->blit_fbo);
+    if (!vr->blit_fbo) goto fail;
+    fprintf(stderr, "SvenVR: OpenXR session initialized (%dx%d per eye)\n",
+            vr->eyes[0].width, vr->eyes[0].height);
+    return true;
+fail:
+    vr_session_destroy(vr);
+    return false;
+}
+
+void vr_session_destroy(VrSession *vr)
+{
+    if (vr->blit_fbo) glDeleteFramebuffers(1, &vr->blit_fbo);
+    VrImage *images[] = {&vr->eyes[0], &vr->eyes[1], &vr->panel};
+    for (unsigned i = 0; i < 3; ++i) {
+        if (images[i]->swapchain) xrDestroySwapchain(images[i]->swapchain);
+        free(images[i]->textures);
+    }
+    for (unsigned hand = 0; hand < 2; ++hand) {
+        if (vr->controls.aim[hand]) xrDestroySpace(vr->controls.aim[hand]);
+        if (vr->controls.grip[hand]) xrDestroySpace(vr->controls.grip[hand]);
+    }
+    if (vr->local) xrDestroySpace(vr->local);
+    if (vr->head) xrDestroySpace(vr->head);
+    if (vr->session) xrDestroySession(vr->session);
+    if (vr->controls.set) xrDestroyActionSet(vr->controls.set);
+    if (vr->instance) xrDestroyInstance(vr->instance);
+    memset(vr, 0, sizeof(*vr));
+}
+
+bool vr_begin_frame(VrSession *vr)
+{
+    if (!vr->session || vr->stopping) return false;
+    XrEventDataBuffer event = {.type = XR_TYPE_EVENT_DATA_BUFFER};
+    XrResult result;
+    while ((result = xrPollEvent(vr->instance, &event)) == XR_SUCCESS) {
+        if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) vr->stopping = true;
+        if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED && getenv("SVENVR_TRACE")) {
+            for (unsigned hand = 0; hand < 2; ++hand) {
+                XrInteractionProfileState profile = {.type = XR_TYPE_INTERACTION_PROFILE_STATE};
+                uint32_t count = 0;
+                char name[XR_MAX_PATH_LENGTH];
+                if (XR_SUCCEEDED(xrGetCurrentInteractionProfile(vr->session,
+                        vr->controls.hands[hand], &profile)) && profile.interactionProfile &&
+                    XR_SUCCEEDED(xrPathToString(vr->instance, profile.interactionProfile,
+                        sizeof(name), &count, name)))
+                    fprintf(stderr, "SvenVR: %s controller %s\n", hand ? "right" : "left", name);
+            }
+        }
+        if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
+            XrEventDataSessionStateChanged *state = (void *)&event;
+            if (state->session == vr->session) {
+                vr->focused = state->state == XR_SESSION_STATE_FOCUSED;
+                if (state->state == XR_SESSION_STATE_READY && !vr->running) {
+                    XrSessionBeginInfo begin = {.type = XR_TYPE_SESSION_BEGIN_INFO,
+                        .primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO};
+                    vr->running = ok(vr, xrBeginSession(vr->session, &begin), "xrBeginSession");
+                }
+                if (state->state == XR_SESSION_STATE_STOPPING && vr->running) {
+                    ok(vr, xrEndSession(vr->session), "xrEndSession");
+                    vr->running = false;
+                }
+                if (state->state == XR_SESSION_STATE_LOSS_PENDING || state->state == XR_SESSION_STATE_EXITING)
+                    vr->stopping = true;
+            }
+        }
+        event = (XrEventDataBuffer){.type = XR_TYPE_EVENT_DATA_BUFFER};
+    }
+    if (result != XR_EVENT_UNAVAILABLE) ok(vr, result, "xrPollEvent");
+    if (!vr->running || vr->stopping) return false;
+    XrFrameWaitInfo wait = {.type = XR_TYPE_FRAME_WAIT_INFO};
+    XrFrameState state = {.type = XR_TYPE_FRAME_STATE};
+    XrFrameBeginInfo begin = {.type = XR_TYPE_FRAME_BEGIN_INFO};
+    if (!ok(vr, xrWaitFrame(vr->session, &wait, &state), "xrWaitFrame")) return false;
+    result = xrBeginFrame(vr->session, &begin);
+    if (!ok(vr, result, "xrBeginFrame")) return false;
+    vr->begun = true;
+    vr->time = state.predictedDisplayTime;
+    vr->render = false;
+    if (!state.shouldRender || result == XR_FRAME_DISCARDED || vr->stopping) {
+        memset(vr->hands, 0, sizeof(vr->hands));
+        return true;
+    }
+    XrViewLocateInfo locate = {.type = XR_TYPE_VIEW_LOCATE_INFO, .displayTime = vr->time,
+        .space = vr->local, .viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO};
+    XrViewState view_state = {.type = XR_TYPE_VIEW_STATE};
+    uint32_t count = 0;
+    const XrViewStateFlags valid = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
+    for (unsigned eye = 0; eye < 2; ++eye) vr->views[eye].type = XR_TYPE_VIEW;
+    vr->render = ok(vr, xrLocateViews(vr->session, &locate, &view_state, 2, &count, vr->views),
+                    "xrLocateViews") && count == 2 && (view_state.viewStateFlags & valid) == valid;
+    if (vr->focused && vr->render) vr_controls_read(&vr->controls, vr->session, vr->local, vr->time, vr->hands);
+    else memset(vr->hands, 0, sizeof(vr->hands));
+    return true;
+}
+
+bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
+{
+    if (!vr->begun || !vr->render || width <= 0 || height <= 0) return false;
+    XrSwapchainImageAcquireInfo acquire = {.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+    XrSwapchainImageWaitInfo wait = {.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, .timeout = XR_INFINITE_DURATION};
+    XrSwapchainImageReleaseInfo release = {.type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+    uint32_t index;
+    if (!ok(vr, xrAcquireSwapchainImage(image->swapchain, &acquire, &index), "acquire swapchain"))
+        return false;
+    if (!ok(vr, xrWaitSwapchainImage(image->swapchain, &wait), "wait swapchain")) {
+        vr->stopping = true;
+        return false;
+    }
+    GLint previous_read = 0, previous_draw = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous_read);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw);
+    GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vr->blit_fbo);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           index < image->count ? image->textures[index] : 0, 0);
+    bool complete = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    if (complete)
+        glBlitFramebuffer(0, 0, width, height, 0, 0, image->width, image->height,
+                          GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, previous_read);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previous_draw);
+    if (scissor) glEnable(GL_SCISSOR_TEST);
+    bool copied = ok(vr, xrReleaseSwapchainImage(image->swapchain, &release), "release swapchain") &&
+        complete;
+    if (copied && image == &vr->panel)
+        vr->panel_height = SVENVR_PANEL_WIDTH * (float)height / (float)width;
+    return copied;
+}
+
+bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
+{
+    if (!vr->begun) return false;
+    XrCompositionLayerProjectionView eyes[2];
+    memset(eyes, 0, sizeof(eyes));
+    for (unsigned eye = 0; eye < 2; ++eye) {
+        eyes[eye].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
+        eyes[eye].pose = vr->views[eye].pose;
+        eyes[eye].fov = vr->views[eye].fov;
+        eyes[eye].subImage.swapchain = vr->eyes[eye].swapchain;
+        eyes[eye].subImage.imageRect.extent = (XrExtent2Di){vr->eyes[eye].width, vr->eyes[eye].height};
+    }
+    XrCompositionLayerProjection view = {.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION,
+        .space = vr->local, .viewCount = 2, .views = eyes};
+    XrCompositionLayerQuad screen = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = vr->head,
+        .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = {.orientation.w = 1, .position.z = -SVENVR_PANEL_DISTANCE},
+        .size = {SVENVR_PANEL_WIDTH, vr->panel_height}};
+    screen.subImage.swapchain = vr->panel.swapchain;
+    screen.subImage.imageRect.extent = (XrExtent2Di){vr->panel.width, vr->panel.height};
+    const XrCompositionLayerBaseHeader *layer = stereo ? (const void *)&view : (const void *)&screen;
+    XrFrameEndInfo end = {.type = XR_TYPE_FRAME_END_INFO, .displayTime = vr->time,
+        .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE,
+        .layerCount = (stereo || panel) && !vr->stopping ? 1u : 0u};
+    end.layers = end.layerCount ? &layer : NULL;
+    XrResult result = xrEndFrame(vr->session, &end);
+    ok(vr, result, "xrEndFrame");
+    vr->begun = false;
+    vr->render = false;
+    return result == XR_SUCCESS && end.layerCount != 0;
+}

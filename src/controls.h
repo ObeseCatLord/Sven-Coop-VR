@@ -1,0 +1,36 @@
+#ifndef SVEN_VR_CONTROLS_H
+#define SVEN_VR_CONTROLS_H
+#include <openxr/openxr.h>
+#include <stdbool.h>
+
+#define SVENVR_FRAME_PROFILE "/interaction_profiles/valve/frame_controller_valve"
+#define SVENVR_FRAME_EXTENSION "XR_VALVE_frame_controller_interaction"
+
+typedef enum {
+    VR_GRIP, VR_AIM, VR_TRIGGER, VR_SQUEEZE, VR_STICK, VR_STICK_CLICK,
+    VR_PRIMARY, VR_SECONDARY, VR_MENU, VR_BUMPER, VR_HAPTIC, VR_SQUEEZE_CLICK, VR_ACTION_COUNT
+} VrAction;
+
+typedef struct {
+    XrActionSet set;
+    XrAction actions[VR_ACTION_COUNT];
+    XrPath hands[2];
+    XrSpace grip[2], aim[2];
+} VrControls;
+
+typedef struct {
+    XrPosef grip, aim;
+    bool grip_valid, aim_valid;
+    XrVector2f stick;
+    float trigger, squeeze;
+    bool stick_click, primary, secondary, menu, bumper;
+} VrHand;
+
+XrResult vr_controls_create(VrControls *controls, XrInstance instance, bool frame_supported);
+XrResult vr_controls_attach(VrControls *controls, XrSession session);
+bool vr_controls_read(const VrControls *controls, XrSession session, XrSpace space,
+                      XrTime time, VrHand hands[2]);
+
+void vr_controls_pulse(const VrControls *controls, XrSession session, unsigned hand);
+
+#endif

@@ -1,0 +1,195 @@
+#include "controls.h"
+#include <stdio.h>
+#include <string.h>
+
+static const char *const action_names[] = {
+    "grip_pose", "aim_pose", "trigger", "squeeze", "stick", "stick_click",
+    "primary", "secondary", "menu", "bumper", "haptic", "squeeze_click"
+};
+static const XrActionType action_types[] = {
+    XR_ACTION_TYPE_POSE_INPUT, XR_ACTION_TYPE_POSE_INPUT,
+    XR_ACTION_TYPE_FLOAT_INPUT, XR_ACTION_TYPE_FLOAT_INPUT,
+    XR_ACTION_TYPE_VECTOR2F_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT,
+    XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT,
+    XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_VIBRATION_OUTPUT,
+    XR_ACTION_TYPE_BOOLEAN_INPUT
+};
+
+typedef struct {
+    const char *path;
+    const char *left[VR_ACTION_COUNT];
+    const char *right[VR_ACTION_COUNT];
+} Profile;
+
+static const Profile frame = {SVENVR_FRAME_PROFILE,
+    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", "/input/squeeze/value",
+     "/input/thumbstick", "/input/thumbstick/click", "/input/dpad_down/click",
+     "/input/dpad_right/click", "/input/view/click", "/input/bumper/click", "/output/haptic"},
+    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", "/input/squeeze/value",
+     "/input/thumbstick", "/input/thumbstick/click", "/input/a/click",
+     "/input/b/click", "/input/menu/click", "/input/bumper/click", "/output/haptic"}};
+
+static const Profile touch = {"/interaction_profiles/oculus/touch_controller",
+    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", "/input/squeeze/value",
+     "/input/thumbstick", "/input/thumbstick/click", "/input/x/click", "/input/y/click",
+     "/input/menu/click", NULL, "/output/haptic"},
+    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", "/input/squeeze/value",
+     "/input/thumbstick", "/input/thumbstick/click", "/input/a/click", "/input/b/click",
+     NULL, NULL, "/output/haptic"}};
+
+static const Profile index_profile = {"/interaction_profiles/valve/index_controller",
+    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", "/input/squeeze/value",
+     "/input/thumbstick", "/input/thumbstick/click", "/input/a/click", "/input/b/click",
+     NULL, NULL, "/output/haptic"},
+    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", "/input/squeeze/value",
+     "/input/thumbstick", "/input/thumbstick/click", "/input/a/click", "/input/b/click",
+     NULL, NULL, "/output/haptic"}};
+
+static const Profile wmr = {"/interaction_profiles/microsoft/motion_controller",
+    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", NULL,
+     "/input/thumbstick", "/input/thumbstick/click", "/input/trackpad/click", NULL,
+     "/input/menu/click", NULL, "/output/haptic", "/input/squeeze/click"},
+    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", NULL,
+     "/input/thumbstick", "/input/thumbstick/click", "/input/trackpad/click", NULL,
+     "/input/menu/click", NULL, "/output/haptic", "/input/squeeze/click"}};
+
+static const char *const hand_paths[] = {"/user/hand/left", "/user/hand/right"};
+
+static XrResult suggest(const VrControls *controls, XrInstance instance, const Profile *profile)
+{
+    XrActionSuggestedBinding bindings[2 * VR_ACTION_COUNT];
+    XrInteractionProfileSuggestedBinding info = {.type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+    XrResult result = xrStringToPath(instance, profile->path, &info.interactionProfile);
+    if (XR_FAILED(result)) return result;
+    for (unsigned hand = 0; hand < 2; ++hand) {
+        const char *const *paths = hand == 0 ? profile->left : profile->right;
+        for (unsigned action = 0; action < VR_ACTION_COUNT; ++action) {
+            if (!paths[action]) continue;
+            char path[XR_MAX_PATH_LENGTH];
+            snprintf(path, sizeof(path), "%s%s", hand_paths[hand], paths[action]);
+            XrActionSuggestedBinding *binding = &bindings[info.countSuggestedBindings++];
+            binding->action = controls->actions[action];
+            result = xrStringToPath(instance, path, &binding->binding);
+            if (XR_FAILED(result)) return result;
+        }
+    }
+    info.suggestedBindings = bindings;
+    return xrSuggestInteractionProfileBindings(instance, &info);
+}
+
+XrResult vr_controls_create(VrControls *controls, XrInstance instance, bool frame_supported)
+{
+    XrActionSetCreateInfo set = {.type = XR_TYPE_ACTION_SET_CREATE_INFO};
+    strcpy(set.actionSetName, "sven_vr");
+    strcpy(set.localizedActionSetName, "Sven Co-op VR");
+    XrResult result = xrCreateActionSet(instance, &set, &controls->set);
+    if (XR_FAILED(result)) return result;
+    for (unsigned hand = 0; hand < 2; ++hand) {
+        result = xrStringToPath(instance, hand_paths[hand], &controls->hands[hand]);
+        if (XR_FAILED(result)) return result;
+    }
+    for (unsigned i = 0; i < VR_ACTION_COUNT; ++i) {
+        XrActionCreateInfo info = {.type = XR_TYPE_ACTION_CREATE_INFO};
+        strcpy(info.actionName, action_names[i]);
+        strcpy(info.localizedActionName, action_names[i]);
+        info.actionType = action_types[i];
+        info.countSubactionPaths = 2;
+        info.subactionPaths = controls->hands;
+        result = xrCreateAction(controls->set, &info, &controls->actions[i]);
+        if (XR_FAILED(result)) return result;
+    }
+    suggest(controls, instance, &touch);
+    suggest(controls, instance, &index_profile);
+    suggest(controls, instance, &wmr);
+    if (frame_supported) {
+        result = suggest(controls, instance, &frame);
+        fprintf(stderr, "SvenVR: Steam Frame native bindings result %d\n", (int)result);
+    }
+    return XR_SUCCESS;
+}
+
+XrResult vr_controls_attach(VrControls *controls, XrSession session)
+{
+    for (unsigned hand = 0; hand < 2; ++hand) {
+        XrActionSpaceCreateInfo info = {.type = XR_TYPE_ACTION_SPACE_CREATE_INFO};
+        info.subactionPath = controls->hands[hand];
+        info.poseInActionSpace.orientation.w = 1.0f;
+        info.action = controls->actions[VR_GRIP];
+        XrResult result = xrCreateActionSpace(session, &info, &controls->grip[hand]);
+        if (XR_FAILED(result)) return result;
+        info.action = controls->actions[VR_AIM];
+        result = xrCreateActionSpace(session, &info, &controls->aim[hand]);
+        if (XR_FAILED(result)) return result;
+    }
+    XrSessionActionSetsAttachInfo attach = {.type = XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO,
+        .countActionSets = 1, .actionSets = &controls->set};
+    return xrAttachSessionActionSets(session, &attach);
+}
+
+static bool pose(XrSpace source, XrSpace base, XrTime time, XrPosef *out)
+{
+    XrSpaceLocation location = {.type = XR_TYPE_SPACE_LOCATION};
+    const XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT |
+                                         XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if (XR_FAILED(xrLocateSpace(source, base, time, &location)) ||
+        (location.locationFlags & required) != required) return false;
+    *out = location.pose;
+    return true;
+}
+
+static float analog(const VrControls *controls, XrSession session, unsigned hand, VrAction action)
+{
+    XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
+        .action = controls->actions[action], .subactionPath = controls->hands[hand]};
+    XrActionStateFloat value = {.type = XR_TYPE_ACTION_STATE_FLOAT};
+    return XR_SUCCEEDED(xrGetActionStateFloat(session, &info, &value)) && value.isActive ?
+        value.currentState : 0.0f;
+}
+
+static bool button(const VrControls *controls, XrSession session, unsigned hand, VrAction action)
+{
+    XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
+        .action = controls->actions[action], .subactionPath = controls->hands[hand]};
+    XrActionStateBoolean value = {.type = XR_TYPE_ACTION_STATE_BOOLEAN};
+    return XR_SUCCEEDED(xrGetActionStateBoolean(session, &info, &value)) &&
+        value.isActive && value.currentState;
+}
+
+bool vr_controls_read(const VrControls *controls, XrSession session, XrSpace space,
+                      XrTime time, VrHand hands[2])
+{
+    XrActiveActionSet active = {controls->set, XR_NULL_PATH};
+    XrActionsSyncInfo sync = {.type = XR_TYPE_ACTIONS_SYNC_INFO,
+        .countActiveActionSets = 1, .activeActionSets = &active};
+    memset(hands, 0, sizeof(*hands) * 2);
+    if (xrSyncActions(session, &sync) != XR_SUCCESS) return false;
+    for (unsigned hand = 0; hand < 2; ++hand) {
+        VrHand *out = &hands[hand];
+        out->grip_valid = pose(controls->grip[hand], space, time, &out->grip);
+        out->aim_valid = pose(controls->aim[hand], space, time, &out->aim);
+        XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
+            .action = controls->actions[VR_STICK], .subactionPath = controls->hands[hand]};
+        XrActionStateVector2f stick = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
+        if (XR_SUCCEEDED(xrGetActionStateVector2f(session, &info, &stick)) && stick.isActive)
+            out->stick = stick.currentState;
+        out->trigger = analog(controls, session, hand, VR_TRIGGER);
+        out->squeeze = button(controls, session, hand, VR_SQUEEZE_CLICK) ?
+            1.0f : analog(controls, session, hand, VR_SQUEEZE);
+        out->stick_click = button(controls, session, hand, VR_STICK_CLICK);
+        out->primary = button(controls, session, hand, VR_PRIMARY);
+        out->secondary = button(controls, session, hand, VR_SECONDARY);
+        out->menu = button(controls, session, hand, VR_MENU);
+        out->bumper = button(controls, session, hand, VR_BUMPER);
+    }
+    return true;
+}
+
+
+void vr_controls_pulse(const VrControls *controls, XrSession session, unsigned hand)
+{
+    XrHapticActionInfo action = {.type = XR_TYPE_HAPTIC_ACTION_INFO,
+        .action = controls->actions[VR_HAPTIC], .subactionPath = controls->hands[hand]};
+    XrHapticVibration pulse = {.type = XR_TYPE_HAPTIC_VIBRATION,
+        .duration = 18000000, .frequency = XR_FREQUENCY_UNSPECIFIED, .amplitude = .25f};
+    xrApplyHapticFeedback(session, &action, (const XrHapticBaseHeader *)&pulse);
+}

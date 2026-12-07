@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if (( $# < 1 )); then
+    printf 'Usage: %s /path/to/isolated/sven-copy [game arguments]\n' "$0" >&2
+    exit 2
+fi
+project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+mod=${SVENVR_LIBRARY:-$project/build-linux/libsvenvr.so}
+game=$(realpath -- "$1")
+shift
+if [[ ! -r $mod || ! -x $game/svencoop_linux ]]; then
+    printf 'Expected a built i386 adapter and svencoop_linux in the game copy.\n' >&2
+    exit 1
+fi
+client_hash=$(sha256sum "$game/svencoop/cl_dlls/client.so")
+engine_hash=$(sha256sum "$game/hw.so")
+if [[ ${client_hash%% *} != 50580344e1c59b3c77e8e4e52ed9f185fcec7da2da936873ec122f12c735a022 ||
+      ${engine_hash%% *} != 8cead76a51204a4ba1036c85cc2099b7c3542950d924846a9aa2ccf619df7dfd ]]; then
+    printf 'The Linux client or renderer does not match the verified Sven Co-op 5.26 build.\n' >&2
+    exit 1
+fi
+cd "$game"
+export SteamAppId=225840
+export LD_LIBRARY_PATH="$game${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# The ELF loader splits LD_PRELOAD on spaces. A retained descriptor also
+# supports the default project folder name without a temporary symlink.
+exec {module_fd}<"$mod"
+export LD_PRELOAD="/proc/self/fd/$module_fd${LD_PRELOAD:+:$LD_PRELOAD}"
+exec ./svencoop_linux "$@"
