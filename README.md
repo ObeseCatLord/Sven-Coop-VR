@@ -4,7 +4,7 @@ Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. The Linux buil
 
 | Target | Status |
 | --- | --- |
-| Linux i386 | Built and tested with simulated OpenXR in the real client. The game submitted the panel and reached a local LAN map. Stereo and in-game controller behavior need validation. |
+| Linux i386 | Built and tested with simulated OpenXR in the real client. The game submitted the panel. Separate eye passes ran in a local LAN map with diagnostic workarounds. Stock stereo and in-game controller behavior need validation. |
 | Windows x86 | The shared WGL, controller and foveation code cross-compiles. Windows game integration and runtime tests are pending. |
 | Steam Frame controllers | Native left and right profiles are declared with Valve’s paths. Oculus Touch is the fallback. Device validation is pending. |
 | Steam Frame standalone | On-device boot and Vulkan rendering are pending. The current OpenGL path provides no foveation. |

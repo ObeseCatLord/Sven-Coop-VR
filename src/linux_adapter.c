@@ -109,10 +109,10 @@ static void refdef(RefParams *params)
     if (eye == 0 && params->next_view == 1) {
         int width, height;
         drawable(&width, &height);
-        capture_left = vr_capture(&vr, &vr.eyes[0], width, height);
+        capture_left = !projection_pending && vr_capture(&vr, &vr.eyes[0], width, height);
         *params = base;
         eye = 1;
-        projection_pending = true;
+        projection_pending = capture_left;
         if (capture_left) eye_camera(params, &vr.views[1]);
         return;
     }
@@ -277,7 +277,8 @@ void SDL_GL_SwapWindow(SDL_Window *win)
     if (vr.begun) {
         int width, height;
         drawable(&width, &height);
-        bool stereo = eye == 1 && capture_left && vr_capture(&vr, &vr.eyes[1], width, height);
+        bool stereo = eye == 1 && capture_left && !projection_pending &&
+            vr_capture(&vr, &vr.eyes[1], width, height);
         if (eye == 0 && !warned_stereo) {
             fprintf(stderr, "SvenVR: Sven did not complete a second view; submitting the panel\n");
             warned_stereo = true;
