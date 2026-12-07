@@ -4,7 +4,6 @@
 #include "pose_net.h"
 #include "avatar.h"
 #include "locomotion.h"
-#include <SDL2/SDL.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>

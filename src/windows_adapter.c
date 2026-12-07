@@ -4,6 +4,7 @@
 #include <GL/gl.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "desktop_adapter.h"
 
@@ -30,7 +31,13 @@ static FARPROC WINAPI client_proc(HMODULE module, LPCSTR name)
     if (length >= MAX_PATH || length < suffix ||
         _wcsicmp(path + length - suffix, client) != 0)
         return original;
-    return (FARPROC)vr_desktop_client_export(name, (void *)original);
+    FARPROC callback = (FARPROC)vr_desktop_client_export(name, (void *)original);
+    if (callback != original) {
+        const char *trace = getenv("SVENVR_TRACE");
+        if (trace && strcmp(trace, "1") == 0)
+            vr_log("SvenVR: wrapped Windows %s\n", name);
+    }
+    return callback;
 }
 
 static void APIENTRY frustum(GLdouble left, GLdouble right, GLdouble bottom, GLdouble top,

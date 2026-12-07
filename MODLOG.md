@@ -32,4 +32,4 @@
 ## Windows game adapter
 
 - Obtained the authentic 5.26 Windows binary depot through Steam and verified the renderer’s client resolver, OpenGL projection and SDL swap imports. The MinGW adapter forwards the stock SDL exports and connects the shared desktop VR code through those game entry points.
-- The installed proxy and the original SDL library loaded together under Proton. Sven logged the renderer hook, initialized stock audio and rendered its desktop menu. With a simulated Monado headset, the 32-bit Windows loader returned `XR_ERROR_RUNTIME_UNAVAILABLE` through Proton. Native Windows headset output remains unverified.
+- The installed proxy and the original SDL library loaded together under Proton. Sven logged the renderer hook and resolution of the client initialization, movement, view and Studio callbacks. It initialized stock audio and rendered its desktop menu. With a simulated Monado headset, the Proton OpenXR bridge failed to initialize during loader negotiation. The 32-bit Windows loader reported `XR_ERROR_RUNTIME_UNAVAILABLE`. Native Windows headset output remains unverified.
