@@ -76,3 +76,9 @@
 - The desktop adapter places the first-person weapon at the dominant controller's grip in the same calibrated world coordinates as the headset. It uses the aim pose and the braced direction for two-handed aim. The Studio draw wrapper identifies the actual viewmodel and restores its origin and angles after each draw. Remote-player IK still uses its existing draw path.
 - Verified the stock viewmodel API slot and position and angle offsets in both Sven 5.26 clients. Mock tests cover pitch, yaw, roll, braced direction, invalid input, applying the same pose to both passes, restoring stock state, and leaving event-only and other entity draws alone.
 - The isolated Monado null compositor initialized with software Vulkan. The stock client stopped at Steam authentication inside the private sandbox, before it could draw the weapon. Grip placement and weapon animations in gameplay still need validation.
+
+## Relative multiplayer hand poses
+
+- Updated observers request player-relative samples from the optional server plugin. Wrist targets are reconstructed from the current Studio entity origin and remain attached to a teammate moving between updates. Existing observers still get world-space samples, existing senders use the same request format, and updated observers can receive either format.
+- Mocked Studio tests cover upgrading formats, interpolation against a moving entity with fractional coordinates, an invalid offset, and exact arm lengths. Windows and Linux builds and the isolated desktop tests passed.
+- An isolated Sven 5.26 dedicated server compiled the updated AngelScript, loaded `svencoop1`, and reported SvenVR active in `as_plugins`. The live server check covered compilation and activation. Two-client coverage of the new format remains pending.

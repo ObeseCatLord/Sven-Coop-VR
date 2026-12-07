@@ -1,13 +1,14 @@
 const string g_svenVrBeam = "sprites/laserbeam.spr";
 array<EHandle> g_svenVrViewers;
 array<int> g_svenVrNonce;
+array<bool> g_svenVrRelative;
 array<int> g_svenVrSequence;
 array<float> g_svenVrNextPose;
 array<bool> g_svenVrReported;
 array<bool> g_svenVrAccepted;
 int g_svenVrSprite = 0;
 
-CClientCommand g_svenVrWatch("svenvrwatch", "Enable or disable SvenVR arm overlays", @SvenVRWatch);
+CClientCommand g_svenVrWatch("svenvrwatch", "Enable or disable SvenVR avatar poses", @SvenVRWatch);
 CClientCommand g_svenVrPose("svenvrpose", "Submit a SvenVR v1 hand pose", @SvenVRPose);
 
 void PluginInit()
@@ -20,12 +21,14 @@ void MapInit()
 {
     g_svenVrViewers.resize(0);
     g_svenVrNonce.resize(0);
+    g_svenVrRelative.resize(0);
     g_svenVrSequence.resize(0);
     g_svenVrNextPose.resize(0);
     g_svenVrReported.resize(0);
     g_svenVrAccepted.resize(0);
     g_svenVrViewers.resize(g_Engine.maxClients + 1);
     g_svenVrNonce.resize(g_Engine.maxClients + 1);
+    g_svenVrRelative.resize(g_Engine.maxClients + 1);
     g_svenVrSequence.resize(g_Engine.maxClients + 1);
     g_svenVrNextPose.resize(g_Engine.maxClients + 1);
     g_svenVrReported.resize(g_Engine.maxClients + 1);
@@ -42,16 +45,21 @@ void SvenVRWatch(const CCommand@ args)
     if (slot <= 0 || uint(slot) >= g_svenVrViewers.length())
         return;
     int nonce;
-    if (args.ArgC() == 3 && args[1] == "2" && SvenVRInt(args[2], 10000, 99999, nonce))
+    if (args.ArgC() == 3 && (args[1] == "2" || args[1] == "3") &&
+        SvenVRInt(args[2], 10000, 99999, nonce))
     {
+        bool alreadyViewing = g_svenVrViewers[slot].GetEntity() is player && g_svenVrNonce[slot] == nonce;
         g_svenVrViewers[slot] = EHandle(player);
         g_svenVrNonce[slot] = nonce;
-        g_EngineFuncs.ClientPrintf(player, print_console, "SvenVR model IK viewing enabled\n");
+        g_svenVrRelative[slot] = args[1] == "3";
+        if (!alreadyViewing)
+            g_EngineFuncs.ClientPrintf(player, print_console, "SvenVR model IK viewing enabled\n");
     }
     else if (args.ArgC() == 2 && args[1] == "1")
     {
         g_svenVrViewers[slot] = EHandle(player);
         g_svenVrNonce[slot] = 0;
+        g_svenVrRelative[slot] = false;
         g_EngineFuncs.ClientPrintf(player, print_console, "SvenVR watching enabled\n");
     }
     else if (args[1] == "0")
@@ -116,9 +124,9 @@ void SvenVRArm(CBasePlayer@ viewer, const Vector& in shoulder, const Vector& in 
 }
 
 void SvenVRModelPose(CBasePlayer@ viewer, int nonce, int slot, int generation,
-    int sequence, int mask, int yaw, const Vector& in left, const Vector& in right)
+    int sequence, int mask, int yaw, bool relative, const Vector& in left, const Vector& in right)
 {
-    string payload = "SVIK1 " + nonce + " " + slot + " " + generation + " " +
+    string payload = (relative ? "SVIK2 " : "SVIK1 ") + nonce + " " + slot + " " + generation + " " +
         sequence + " " + mask + " " + yaw + " " + int(left.x) + " " + int(left.y) + " " +
         int(left.z) + " " + int(right.x) + " " + int(right.y) + " " + int(right.z);
     NetworkMessage message(MSG_ONE_UNRELIABLE, NetworkMessages::TextMsg, viewer.edict());
@@ -175,8 +183,12 @@ void SvenVRPose(const CCommand@ args)
         if (trace.flFraction < 1.0f || trace.fStartSolid != 0)
             continue;
         if (g_svenVrNonce[i] != 0)
+        {
+            bool relative = g_svenVrRelative[i];
+            Vector anchor = relative ? Vector(0, 0, 0) : origin;
             SvenVRModelPose(viewer, g_svenVrNonce[i], slot, generation, g_svenVrSequence[slot],
-                mask, yaw, origin + hands[0], origin + hands[1]);
+                mask, yaw, relative, anchor + hands[0], anchor + hands[1]);
+        }
         else
         {
             if ((mask & 1) != 0)

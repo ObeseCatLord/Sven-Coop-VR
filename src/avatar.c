@@ -70,6 +70,7 @@ _Static_assert(sizeof(StudioHeader) == 148 && sizeof(StudioBone) == 112, "Studio
 typedef struct {
     int generation, sequence, mask, yaw;
     uint32_t received;
+    bool relative;
     VrVec3 hand[2], previous[2];
 } RemotePose;
 
@@ -96,6 +97,9 @@ static void subscribe_avatar(void)
     subscription = (int)(SDL_GetPerformanceCounter() % 90000) + 10000;
     char command[40];
     snprintf(command, sizeof(command), ".svenvrwatch 2 %d", subscription);
+    game_engine.server_command(command);
+    /* Older plugins accept mode 2 and ignore the upgrade to relative poses. */
+    snprintf(command, sizeof(command), ".svenvrwatch 3 %d", subscription);
     game_engine.server_command(command);
 }
 
@@ -130,7 +134,9 @@ static int text_message(const char *name, int length, void *message)
 {
     const char *text = message;
     if (text && length >= 8 && length <= 113 && text[0] == 2 &&
-        memcmp(text + 1, "SVIK1 ", 6) == 0 && memchr(text+1, '\0', (size_t)length-1) == text+length-1) {
+        memcmp(text + 1, "SVIK", 4) == 0 && (text[5] == '1' || text[5] == '2') &&
+        text[6] == ' ' && memchr(text+1, '\0', (size_t)length-1) == text+length-1) {
+        bool relative = text[5] == '2';
         int v[12];
         if (!subscription || !vr_pose_net_peer() || !parse(text + 6, v) ||
             v[0] != subscription || v[1] < 1 || v[1] > PlayerSlots ||
@@ -140,6 +146,17 @@ static int text_message(const char *name, int length, void *message)
 
         for (unsigned i = 6; i < 12; ++i)
             if (v[i] > 32767) return 1;
+        if (relative) {
+            for (unsigned i = 0; i < 2; ++i) {
+                const int *hand = &v[6+i*3];
+                if (hand[0] < -80 || hand[0] > 80 || hand[1] < -80 || hand[1] > 80 ||
+                    hand[2] < -55 || hand[2] > 80)
+                    return 1;
+                if ((v[4] & (1 << i)) &&
+                    hand[0]*hand[0] + hand[1]*hand[1] + hand[2]*hand[2] > 85*85)
+                    return 1;
+            }
+        }
         RemotePose *pose = &poses[v[1]];
         uint32_t now = SDL_GetTicks();
         if (pose->generation > v[2]) return 1;
@@ -148,13 +165,15 @@ static int text_message(const char *name, int length, void *message)
         if (same && (ahead == 0 || ahead >= 16384)) return 1;
         for (unsigned i = 0; i < 2; ++i) {
             VrVec3 target = {(float)v[6+i*3], (float)v[7+i*3], (float)v[8+i*3]};
-            pose->previous[i] = same && (pose->mask & (1<<i)) ? pose->hand[i] : target;
+            pose->previous[i] = same && pose->relative == relative && (pose->mask & (1<<i)) ?
+                pose->hand[i] : target;
             pose->hand[i] = target;
         }
         pose->generation = v[2];
         pose->sequence = v[3];
         pose->mask = v[4];
         pose->yaw = v[5];
+        pose->relative = relative;
         pose->received = now;
         if (!traced_pose) {
             vr_log("SvenVR: received network model pose for player %d\n", v[1]);
@@ -266,12 +285,19 @@ static void draw_points(void)
     float interp = fminf(1, age / 85.0f);
     float blend = fminf(1, (350.0f - age) / 110.0f);
     float angle = pose->yaw * .01745329252f;
+    VrVec3 render_origin = {0};
+    if (pose->relative)
+        memcpy(&render_origin, (const unsigned char *)entity + offsetof(ViewEntity, render.origin),
+               sizeof(render_origin));
     bool solved = false;
     for (unsigned i = 0; i < 2; ++i) {
         if (!(pose->mask & (1 << i))) continue;
         float side = i ? 1 : -1;
         VrVec3 a = pose->previous[i], b = pose->hand[i];
         VrVec3 target = {a.x+(b.x-a.x)*interp, a.y+(b.y-a.y)*interp, a.z+(b.z-a.z)*interp};
+        target.x += render_origin.x;
+        target.y += render_origin.y;
+        target.z += render_origin.z;
         VrVec3 pole = {side*sinf(angle), -side*cosf(angle), -.8f};
         solved |= vr_arm_apply(world, light, parents, header->bones, arms[i], target, pole, blend);
     }

@@ -12,10 +12,15 @@ static bool configured_peer;
 static Uint32 ticks;
 static unsigned commands;
 static char last_command[40];
+static char previous_command[40];
 typedef int (*TextMessage)(const char *, int, void *);
 static TextMessage receive_pose;
 
-typedef struct { int index, player; } Entity;
+typedef struct {
+    int index, player;
+    unsigned char before_origin[0xb48 - 2*sizeof(int)];
+    float origin[3];
+} Entity;
 typedef struct {
     void *before_entity[6];
     const Entity *(*current_entity)(void);
@@ -65,7 +70,7 @@ static VrBoneMatrix stock[] = {
 };
 static VrBoneMatrix world[3], light[3], drawn[3], drawn_light[3];
 static const StudioApi *wrapped;
-static const Entity remote = {2, 1};
+static Entity remote = {.index = 2, .player = 1};
 static unsigned char weapon[0xb60];
 static bool drawing_weapon;
 static VrViewmodelPose drawn_viewmodel;
@@ -85,6 +90,7 @@ static int add_command(const char *name, void (*callback)(void))
 static int server_command(const char *command)
 {
     ++commands;
+    memcpy(previous_command, last_command, sizeof(previous_command));
     snprintf(last_command, sizeof(last_command), "%s", command);
     return 1;
 }
@@ -147,13 +153,18 @@ static void simulate_render(const StudioInterface *studio)
     Player state = {.number = remote.index};
     memcpy(world, stock, sizeof(world));
     memcpy(light, stock, sizeof(light));
+    for (unsigned bone = 0; bone < 3; ++bone)
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            world[bone].row[axis][3] += remote.origin[axis];
+            light[bone].row[axis][3] += remote.origin[axis];
+        }
     studio->draw_player(1, &state);
 }
 
-static void deliver_pose(const char *text)
+static void deliver_pose(char version, const char *text)
 {
     char message[112];
-    int n = snprintf(message, sizeof(message), "%cSVIK1 %s", 2, text);
+    int n = snprintf(message, sizeof(message), "%cSVIK%c %s", 2, version, text);
     receive_pose("TextMsg", n + 1, message);
 }
 
@@ -184,22 +195,25 @@ int main(void)
 
     configured_peer = true;
     toggle();
-    if (commands != 1 || strcmp(last_command, ".svenvrwatch 2 10000")) return 4;
+    if (commands != 2 || strcmp(previous_command, ".svenvrwatch 2 10000") ||
+        strcmp(last_command, ".svenvrwatch 3 10000")) return 4;
     vr_avatar_reset();
     poll(false);
-    if (commands != 1) return 5;
+    if (commands != 2) return 5;
     poll(true);
-    if (commands != 2 || strcmp(last_command, ".svenvrwatch 2 10600")) return 6;
+    if (commands != 4 || strcmp(previous_command, ".svenvrwatch 2 10600") ||
+        strcmp(last_command, ".svenvrwatch 3 10600")) return 6;
 
     configured_peer = false;
     poll(true);
     poll(true);
-    if (commands != 2) return 7;
+    if (commands != 4) return 7;
     configured_peer = true;
     poll(false);
-    if (commands != 2) return 8;
+    if (commands != 4) return 8;
     poll(true);
-    if (commands != 3 || strcmp(last_command, ".svenvrwatch 2 11800")) return 9;
+    if (commands != 6 || strcmp(previous_command, ".svenvrwatch 2 11800") ||
+        strcmp(last_command, ".svenvrwatch 3 11800")) return 9;
 
     StudioApi engine = {.current_entity = current_entity, .bone_transform = bone_transform,
         .light_transform = light_transform, .set_header = set_header, .draw_points = draw_points};
@@ -207,15 +221,36 @@ int main(void)
     if (!receive_pose || !vr_avatar_studio_interface(load_studio, 1, &interface, &engine, true))
         return 11;
     const StudioInterface *studio = interface;
-    deliver_pose("10600 2 7 1 2 0 0 0 0 8 8 26");
+    deliver_pose('1', "10600 2 7 1 2 0 0 0 0 8 8 26");
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) return 12;
-    deliver_pose("11800 2 7 1 2 0 0 0 0 8 8 26");
+    deliver_pose('1', "11800 2 7 1 2 0 0 0 0 8 8 26");
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - 26) > .01f ||
         fabsf(length_between(0, 1) - 12) > .01f || fabsf(length_between(1, 2) - 10) > .01f ||
         memcmp(drawn, drawn_light, sizeof(drawn)) || memcmp(world, stock, sizeof(stock)) ||
         memcmp(light, stock, sizeof(stock))) return 13;
+
+    /* Upgrade an active sender's world-space stream without interpolating
+       from its world coordinates to its new local offsets. */
+    remote.origin[0] = 1000.25f;
+    deliver_pose('2', "11800 2 7 2 2 0 0 0 0 8 8 26");
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[0][3] - 1008.25f) > .01f ||
+        fabsf(drawn[2].row[2][3] - 26) > .01f) return 20;
+    /* A delayed sample follows the current interpolated entity, including
+       its fractional position, while corrupt offsets are ignored. */
+    remote.origin[0] += 18.5f;
+    remote.origin[1] = -11.75f;
+    deliver_pose('2', "11800 2 7 3 2 0 0 0 0 80 80 26");
+    ticks += 85;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[0][3] - 1026.75f) > .01f ||
+        fabsf(drawn[2].row[1][3] + 3.75f) > .01f ||
+        fabsf(length_between(0, 1) - 12) > .01f ||
+        fabsf(length_between(1, 2) - 10) > .01f ||
+        memcmp(drawn, drawn_light, sizeof(drawn))) return 21;
+    remote.origin[0] = remote.origin[1] = 0;
     ticks += 351;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) return 14;
@@ -223,7 +258,7 @@ int main(void)
     toggle();
     vr_avatar_reset();
     poll(true);
-    if (commands != 4 || strcmp(last_command, ".svenvrwatch 0")) return 10;
+    if (commands != 7 || strcmp(last_command, ".svenvrwatch 0")) return 10;
 
     unsetenv("SVENVR_POSE_SERVER");
     vr_avatar_prepare_engine(&api, 7);
