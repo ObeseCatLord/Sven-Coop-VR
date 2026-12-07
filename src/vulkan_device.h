@@ -1,0 +1,24 @@
+#ifndef SVENVR_VULKAN_DEVICE_H
+#define SVENVR_VULKAN_DEVICE_H
+
+#define XR_USE_GRAPHICS_API_VULKAN
+#include <vulkan/vulkan.h>
+#include <openxr/openxr.h>
+#include <openxr/openxr_platform.h>
+#include <stdbool.h>
+
+typedef struct {
+    XrGraphicsBindingVulkan2KHR binding;
+    VkQueue queue;
+    VkPhysicalDeviceFragmentDensityMapFeaturesEXT density;
+    bool subsampled;
+} VrVulkanDevice;
+
+/* The XR instance must enable XR_KHR_vulkan_enable2. Allow subsampled images
+   only if the renderer can consume them and enabled the XR META extension. */
+XrResult vr_vulkan_device_create(VrVulkanDevice *device, XrInstance instance, XrSystemId system,
+    bool request_density, bool allow_subsampled, VkResult *vulkan_result);
+/* Release renderer resources and the XR session before destroying the device. */
+void vr_vulkan_device_destroy(VrVulkanDevice *device);
+
+#endif

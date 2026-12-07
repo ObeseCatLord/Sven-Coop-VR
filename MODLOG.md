@@ -108,3 +108,8 @@
 
 - Scanned 98 installed Studio player models with the `Bip01 Head` bone. Its local +Z axis pointed forward in each model’s reference pose. The observer uses the existing headset-heading field to align that axis in yaw. The rotation stays within a neck angle limit, leaves the head pivot fixed, preserves the stock pitch and roll, and fades out when poses stop.
 - Isolated tests cover the packet-to-mesh path, heading interpolation across ±180°, a malformed hierarchy, fixed head and arm lengths, lighting transforms, and restoration of the original matrices. Both desktop adapters built. Live two-client head tracking still needs validation.
+
+## OpenXR Vulkan device setup
+
+- Added `XR_KHR_vulkan_enable2` device creation. The runtime chooses the physical device and adds its interop requirements. The adapter detects the Vulkan density-map extension and features, requests a graphics queue, and exposes the features it enabled to the foveated eye-rendering code. It uses subsampled attachments only when needed and supported by the caller.
+- All ten desktop tests passed inside the isolated runner. Tests cover runtime version negotiation, selecting a graphics queue, ordinary Vulkan fallback, subsampled and ordinary density-map attachments, and cleanup after device creation fails. A private Monado instance opened a Vulkan session on Lavapipe and reported 13 swapchain formats. The software driver did not offer fragment-density maps. The stock Sven renderer still needs to be connected to a Vulkan world pass.
