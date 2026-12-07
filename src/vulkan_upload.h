@@ -1,0 +1,28 @@
+#ifndef SVENVR_VULKAN_UPLOAD_H
+#define SVENVR_VULKAN_UPLOAD_H
+
+#include "vulkan_device.h"
+
+typedef struct {
+    VkDevice device;
+    VkQueue queue;
+    VkExtent2D extent;
+    VkBuffer buffer;
+    VkDeviceMemory memory;
+    VkCommandPool pool;
+    VkCommandBuffer commands;
+    VkFence fence;
+    void *pixels;
+    bool coherent, pending;
+} VrVulkanUpload;
+
+VkResult vr_vulkan_upload_create(VrVulkanUpload *upload, const VrVulkanDevice *device,
+    uint32_t width, uint32_t height);
+/* Wait before writing tightly packed, top-down, four-byte color pixels. */
+VkResult vr_vulkan_upload_begin(VrVulkanUpload *upload);
+/* Submit after xrWaitSwapchainImage, then release the image on this thread. */
+VkResult vr_vulkan_upload_submit(VrVulkanUpload *upload, VkImage image);
+/* The caller must retire GPU work before destroying upload buffers or swapchains. */
+void vr_vulkan_upload_destroy(VrVulkanUpload *upload);
+
+#endif

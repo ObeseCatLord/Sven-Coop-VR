@@ -119,4 +119,8 @@ The foveation code checks the OpenXR extensions, queries eye-tracked foveation s
 
 The Vulkan module creates the device and graphics binding through `XR_KHR_vulkan_enable2`, using the runtime’s physical-device selection. The `vulkan_xr_probe` test executable checks session creation and swapchain format enumeration in the isolated runner with a private Monado runtime and a Lavapipe ICD. The software test exercised ordinary Vulkan. Density-map and subsampled-image negotiation are covered by mocks. [Khronos Vulkan binding](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/extensions/khr/khr_vulkan_enable2.adoc)
 
+Build with Vulkan headers and a loader library matching the game’s 32-bit architecture to enable Vulkan presentation. Set `SVENVR_GRAPHICS=vulkan` to select it explicitly. It is also available as a fallback after the platform’s existing OpenXR graphics paths. Windows builds with this option require a 32-bit `vulkan-1.dll` at runtime. This transport copies Sven’s OpenGL eyes and menu through CPU memory into OpenXR Vulkan swapchains, which carries a per-frame cost. Foveation requires moving the world draws to Vulkan.
+
+The software-only `vulkan_gl_probe` submits stereo frames and menu panels through the adapter’s capture path and checks the staging image orientation. Run it with the isolated runner’s private X11 display, a Lavapipe ICD, and a private Monado null compositor with a simulated headset.
+
 See [the implementation plan](MODDING_PLAN.md) for the Lambda1VR feature targets, stock-server interoperability, and the planned optional server component.

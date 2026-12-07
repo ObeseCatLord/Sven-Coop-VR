@@ -113,3 +113,8 @@
 
 - Added `XR_KHR_vulkan_enable2` device creation. The runtime chooses the physical device and adds its interop requirements. The adapter detects the Vulkan density-map extension and features, requests a graphics queue, and exposes the features it enabled to the foveated eye-rendering code. It uses subsampled attachments only when needed and supported by the caller.
 - All ten desktop tests passed inside the isolated runner. Tests cover runtime version negotiation, selecting a graphics queue, ordinary Vulkan fallback, subsampled and ordinary density-map attachments, and cleanup after device creation fails. A private Monado instance opened a Vulkan session on Lavapipe and reported 13 swapchain formats. The software driver did not offer fragment-density maps. The stock Sven renderer still needs to be connected to a Vulkan world pass.
+
+## Vulkan presentation for OpenGL frames
+
+- Added an optional Vulkan OpenXR transport for the stock OpenGL renderer. Each eye and the panel use a fenced staging buffer. Transfers return the acquired image to the OpenXR color-attachment layout before release. Normal GL and D3D11 selection remains available.
+- The software probe used the adapter’s capture path to submit stereo and panel layers to Monado, with OpenGL on llvmpipe and Vulkan on Lavapipe. It verified the captured top and bottom pixels and flipped row order. Linux and both Windows build configurations compiled and linked. The Vulkan-enabled Windows build used a local import library for cross-compilation. Stock-game Vulkan presentation, native Windows execution, and on-device Steam Frame testing remain pending. Vulkan presentation of an OpenGL image does not exercise the native foveated world renderer.

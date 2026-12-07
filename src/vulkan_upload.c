@@ -1,0 +1,133 @@
+#include "vulkan_upload.h"
+
+static uint32_t memory_type(VkPhysicalDevice physical, uint32_t allowed, bool *coherent)
+{
+    VkPhysicalDeviceMemoryProperties properties;
+    vkGetPhysicalDeviceMemoryProperties(physical, &properties);
+    uint32_t fallback = UINT32_MAX;
+    for (uint32_t i = 0; i < properties.memoryTypeCount; ++i) {
+        VkMemoryPropertyFlags flags = properties.memoryTypes[i].propertyFlags;
+        if (!(allowed & (1u << i)) || !(flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) continue;
+        if (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) {
+            *coherent = true;
+            return i;
+        }
+        fallback = i;
+    }
+    return fallback;
+}
+
+VkResult vr_vulkan_upload_create(VrVulkanUpload *upload, const VrVulkanDevice *device,
+    uint32_t width, uint32_t height)
+{
+    if (upload->device || !device->binding.device || !width || !height ||
+        (size_t)width > SIZE_MAX / 4 / height)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    VrVulkanUpload pending = {.device = device->binding.device, .queue = device->queue,
+        .extent = {width, height}};
+    VkDevice logical = pending.device;
+    VkBufferCreateInfo buffer = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = (VkDeviceSize)width * height * 4, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+    VkResult result = vkCreateBuffer(logical, &buffer, NULL, &pending.buffer);
+    if (result != VK_SUCCESS) goto fail;
+    VkMemoryRequirements requirements;
+    vkGetBufferMemoryRequirements(logical, pending.buffer, &requirements);
+    uint32_t index = memory_type(device->binding.physicalDevice, requirements.memoryTypeBits, &pending.coherent);
+    if (index == UINT32_MAX) {
+        result = VK_ERROR_FEATURE_NOT_PRESENT;
+        goto fail;
+    }
+    VkMemoryAllocateInfo allocate = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize = requirements.size, .memoryTypeIndex = index};
+    result = vkAllocateMemory(logical, &allocate, NULL, &pending.memory);
+    if (result != VK_SUCCESS) goto fail;
+    result = vkBindBufferMemory(logical, pending.buffer, pending.memory, 0);
+    if (result != VK_SUCCESS) goto fail;
+    result = vkMapMemory(logical, pending.memory, 0, VK_WHOLE_SIZE, 0, &pending.pixels);
+    if (result != VK_SUCCESS) goto fail;
+
+    VkCommandPoolCreateInfo pool = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+        .queueFamilyIndex = device->binding.queueFamilyIndex};
+    result = vkCreateCommandPool(logical, &pool, NULL, &pending.pool);
+    if (result != VK_SUCCESS) goto fail;
+    VkCommandBufferAllocateInfo commands = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = pending.pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
+    result = vkAllocateCommandBuffers(logical, &commands, &pending.commands);
+    if (result != VK_SUCCESS) goto fail;
+    VkFenceCreateInfo fence = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    result = vkCreateFence(logical, &fence, NULL, &pending.fence);
+    if (result != VK_SUCCESS) goto fail;
+    *upload = pending;
+    return VK_SUCCESS;
+
+fail:
+    vr_vulkan_upload_destroy(&pending);
+    return result;
+}
+
+VkResult vr_vulkan_upload_begin(VrVulkanUpload *upload)
+{
+    if (!upload->pixels) return VK_ERROR_INITIALIZATION_FAILED;
+    if (!upload->pending) return VK_SUCCESS;
+    VkResult result = vkWaitForFences(upload->device, 1, &upload->fence, VK_TRUE, 250000000);
+    if (result == VK_SUCCESS) upload->pending = false;
+    return result;
+}
+
+VkResult vr_vulkan_upload_submit(VrVulkanUpload *upload, VkImage image)
+{
+    if (upload->pending || !image || !upload->pixels) return VK_ERROR_INITIALIZATION_FAILED;
+    if (!upload->coherent) {
+        VkMappedMemoryRange range = {.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+            .memory = upload->memory, .size = VK_WHOLE_SIZE};
+        VkResult result = vkFlushMappedMemoryRanges(upload->device, 1, &range);
+        if (result != VK_SUCCESS) return result;
+    }
+    VkCommandBuffer cmd = upload->commands;
+    VkResult result = vkResetCommandBuffer(cmd, 0);
+    if (result != VK_SUCCESS) return result;
+    VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    result = vkBeginCommandBuffer(cmd, &begin);
+    if (result != VK_SUCCESS) return result;
+
+    VkImageMemoryBarrier barrier = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = image, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &barrier);
+    VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .imageExtent = {upload->extent.width, upload->extent.height, 1}};
+    vkCmdCopyBufferToImage(cmd, upload->buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, NULL, 0, NULL, 1, &barrier);
+    result = vkEndCommandBuffer(cmd);
+    if (result != VK_SUCCESS) return result;
+    result = vkResetFences(upload->device, 1, &upload->fence);
+    if (result != VK_SUCCESS) return result;
+    VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .commandBufferCount = 1, .pCommandBuffers = &cmd};
+    result = vkQueueSubmit(upload->queue, 1, &submit, upload->fence);
+    upload->pending = result == VK_SUCCESS;
+    return result;
+}
+
+void vr_vulkan_upload_destroy(VrVulkanUpload *upload)
+{
+    VkDevice device = upload->device;
+    if (upload->fence) vkDestroyFence(device, upload->fence, NULL);
+    if (upload->pool) vkDestroyCommandPool(device, upload->pool, NULL);
+    if (upload->pixels) vkUnmapMemory(device, upload->memory);
+    if (upload->buffer) vkDestroyBuffer(device, upload->buffer, NULL);
+    if (upload->memory) vkFreeMemory(device, upload->memory, NULL);
+    *upload = (VrVulkanUpload){0};
+}

@@ -1,0 +1,93 @@
+#include <GL/gl.h>
+#include <SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include "session.h"
+
+static void paint(int width, int height)
+{
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(1, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(0, 0, width, height/2);
+    glClearColor(0, 0, 1, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+}
+
+static bool top_down_pixels(const VrImage *image)
+{
+    const unsigned char *top = image->vk_upload.pixels;
+    const unsigned char *bottom = top + (size_t)(image->height - 1) * image->width * 4;
+    bool bgra = image->staging_read_format == GL_BGRA;
+    return top[bgra ? 2 : 0] == 255 && top[bgra ? 0 : 2] == 0 &&
+        bottom[bgra ? 2 : 0] == 0 && bottom[bgra ? 0 : 2] == 255 &&
+        top[3] == 255 && bottom[3] == 255;
+}
+
+int main(void)
+{
+    const char *icd = getenv("VK_DRIVER_FILES");
+    if (!getenv("SVENVR_TEST_OUTPUT") || !getenv("DISPLAY") || !icd || !strcmp(icd, "/dev/null") ||
+        access("/dev/dri", F_OK) == 0 || access("/dev/nvidiactl", F_OK) == 0 ||
+        access("/dev/kfd", F_OK) == 0) {
+        fputs("Use the isolated runner with private X11 and software Vulkan.\n", stderr);
+        return 1;
+    }
+    if (SDL_Init(SDL_INIT_VIDEO) < 0) return 2;
+    SDL_Window *window = SDL_CreateWindow("SvenVR Vulkan transport probe", 0, 0, 96, 80, SDL_WINDOW_OPENGL);
+    SDL_GLContext context = window ? SDL_GL_CreateContext(window) : NULL;
+    if (!context) return 3;
+    const char *renderer = (const char *)glGetString(GL_RENDERER);
+    if (!renderer || !strstr(renderer, "llvmpipe")) return 4;
+    if (setenv("SVENVR_GRAPHICS", "vulkan", 1) != 0) return 5;
+
+    int status = 6;
+    VrSession vr = {0};
+    if (!vr_session_create(&vr) || !vr.vulkan.binding.device) goto done;
+    VkPhysicalDeviceProperties properties;
+    vkGetPhysicalDeviceProperties(vr.vulkan.binding.physicalDevice, &properties);
+    if (properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) goto done;
+    vr.panel_layout = (VrPanelLayout){.width = 1.6f, .height = .9f, .distance = 2};
+    unsigned stereo_frames = 0, panel_frames = 0;
+    int width, height;
+    SDL_GL_GetDrawableSize(window, &width, &height);
+    for (unsigned attempt = 0; attempt < 40 && panel_frames < 2 && !vr.stopping; ++attempt) {
+        if (!vr_begin_frame(&vr)) {
+            SDL_Delay(20);
+            continue;
+        }
+        if (!vr.render) {
+            vr_end_frame(&vr, false, false);
+            continue;
+        }
+        paint(width, height);
+        if (stereo_frames < 2) {
+            bool eyes = vr_capture(&vr, &vr.eyes[0], width, height) &&
+                vr_capture(&vr, &vr.eyes[1], width, height);
+            if (!vr_end_frame(&vr, eyes, false) ||
+                !top_down_pixels(&vr.eyes[0]) || !top_down_pixels(&vr.eyes[1]))
+                goto done;
+            ++stereo_frames;
+        } else {
+            bool panel = vr_capture(&vr, &vr.panel, width, height);
+            if (!vr_end_frame(&vr, false, panel) || !top_down_pixels(&vr.panel)) goto done;
+            ++panel_frames;
+        }
+    }
+    if (stereo_frames == 2 && panel_frames == 2 && glGetError() == GL_NO_ERROR) {
+        printf("Submitted %u Vulkan stereo frames and %u panels from OpenGL on %s\n",
+            stereo_frames, panel_frames, properties.deviceName);
+        status = 0;
+    }
+
+done:
+    vr_session_destroy(&vr);
+    SDL_GL_DeleteContext(context);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return status;
+}

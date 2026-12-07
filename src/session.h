@@ -2,6 +2,9 @@
 #define SVEN_VR_SESSION_H
 #include "controls.h"
 #include "menu_panel.h"
+#ifdef SVENVR_HAVE_VULKAN
+#include "vulkan_upload.h"
+#endif
 
 typedef struct {
     XrSwapchain swapchain;
@@ -10,9 +13,13 @@ typedef struct {
     unsigned *textures;
 #ifdef _WIN32
     struct XrSwapchainImageD3D11KHR *d3d_images;
-    unsigned staging_texture, staging_read_format;
     void *staging_pixels;
 #endif
+#ifdef SVENVR_HAVE_VULKAN
+    XrSwapchainImageVulkan2KHR *vk_images;
+    VrVulkanUpload vk_upload;
+#endif
+    unsigned staging_texture, staging_read_format;
 } VrImage;
 
 typedef struct {
@@ -25,6 +32,9 @@ typedef struct {
     VrHand hands[2];
     VrImage eyes[2], panel;
     unsigned blit_fbo;
+#ifdef SVENVR_HAVE_VULKAN
+    VrVulkanDevice vulkan;
+#endif
 #ifdef _WIN32
     struct ID3D11Device *d3d_device;
     struct ID3D11DeviceContext *d3d_context;

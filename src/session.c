@@ -15,8 +15,8 @@
 #endif
 #include <GL/gl.h>
 #include <GL/glext.h>
-#include <openxr/openxr_platform.h>
 #include "session.h"
+#include <openxr/openxr_platform.h>
 #include "eye_mask.h"
 #include "foveation.h"
 #include <stdio.h>
@@ -96,6 +96,25 @@ static bool extension(const XrExtensionProperties *properties, uint32_t count, c
     return false;
 }
 
+#if defined(_WIN32) || defined(SVENVR_HAVE_VULKAN)
+static bool make_staging_texture(VrImage *image, bool srgb, bool bgra)
+{
+    GLint previous_texture, previous_unpack;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previous_unpack);
+    glGenTextures(1, &image->staging_texture);
+    if (!image->staging_texture) return false;
+    glBindTexture(GL_TEXTURE_2D, image->staging_texture);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    image->staging_read_format = bgra ? GL_BGRA : GL_RGBA;
+    glTexImage2D(GL_TEXTURE_2D, 0, srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8,
+        image->width, image->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, previous_unpack);
+    glBindTexture(GL_TEXTURE_2D, previous_texture);
+    return true;
+}
+#endif
+
 static bool make_image(VrSession *vr, VrImage *image, int width, int height, int64_t format)
 {
     if (width <= 0 || height <= 0) return false;
@@ -107,6 +126,9 @@ static bool make_image(VrSession *vr, VrImage *image, int width, int height, int
     image->height = height;
 #ifdef _WIN32
     if (vr->d3d_device) info.usageFlags |= XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+#endif
+#ifdef SVENVR_HAVE_VULKAN
+    if (vr->vulkan.binding.device) info.usageFlags |= XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
 #endif
     if (!ok(vr, xrCreateSwapchain(vr->session, &info, &image->swapchain), "xrCreateSwapchain") ||
         XR_FAILED(xrEnumerateSwapchainImages(image->swapchain, 0, &image->count, NULL)) ||
@@ -121,20 +143,28 @@ static bool make_image(VrSession *vr, VrImage *image, int width, int height, int
             image->d3d_images[i].type = XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR;
         if (!ok(vr, xrEnumerateSwapchainImages(image->swapchain, image->count, &image->count,
             (XrSwapchainImageBaseHeader *)image->d3d_images), "enumerate D3D11 images")) return false;
-        GLint previous_texture, previous_unpack;
-        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
-        glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previous_unpack);
-        glGenTextures(1, &image->staging_texture);
-        glBindTexture(GL_TEXTURE_2D, image->staging_texture);
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
         bool srgb = format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
         bool bgra = format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
-        GLint internal = srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8;
-        image->staging_read_format = bgra ? GL_BGRA : GL_RGBA;
-        glTexImage2D(GL_TEXTURE_2D, 0, internal, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, previous_unpack);
-        glBindTexture(GL_TEXTURE_2D, previous_texture);
-        return image->staging_texture != 0;
+        return make_staging_texture(image, srgb, bgra);
+    }
+#endif
+#ifdef SVENVR_HAVE_VULKAN
+    if (vr->vulkan.binding.device) {
+        image->vk_images = calloc(image->count, sizeof(*image->vk_images));
+        if (!image->vk_images) return false;
+        for (uint32_t i = 0; i < image->count; ++i)
+            image->vk_images[i].type = XR_TYPE_SWAPCHAIN_IMAGE_VULKAN2_KHR;
+        if (!ok(vr, xrEnumerateSwapchainImages(image->swapchain, image->count, &image->count,
+            (XrSwapchainImageBaseHeader *)image->vk_images), "enumerate Vulkan images"))
+            return false;
+        VkResult result = vr_vulkan_upload_create(&image->vk_upload, &vr->vulkan, width, height);
+        if (result != VK_SUCCESS) {
+            vr_log("SvenVR: Vulkan upload buffer creation failed (%d)\n", (int)result);
+            return false;
+        }
+        bool srgb = format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_B8G8R8A8_SRGB;
+        bool bgra = format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_B8G8R8A8_SRGB;
+        return make_staging_texture(image, srgb, bgra);
     }
 #endif
     XrSwapchainImageOpenGLKHR *typed = calloc(image->count, sizeof(*typed));
@@ -178,6 +208,26 @@ static bool make_session(VrSession *vr, XrSystemId system, const char *graphics)
     }
 #else
     (void)graphics;
+#endif
+#ifdef SVENVR_HAVE_VULKAN
+    if (!strcmp(graphics, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME)) {
+#ifdef _WIN32
+        if (!glBindBuffer) return false;
+#endif
+        VkResult vk_result;
+        XrResult result = vr_vulkan_device_create(&vr->vulkan, vr->instance, system, false, false, &vk_result);
+        if (!ok(vr, result, "Vulkan device creation")) {
+            if (vk_result != VK_SUCCESS) vr_log("SvenVR: Vulkan status %d\n", (int)vk_result);
+            return false;
+        }
+        session.next = &vr->vulkan.binding;
+        XrSession handle = XR_NULL_HANDLE;
+        result = xrCreateSession(vr->instance, &session, &handle);
+        if (!ok(vr, result, "xrCreateSession Vulkan")) return false;
+        vr->session = handle;
+        vr_log("SvenVR: using Vulkan OpenXR with OpenGL readback\n");
+        return true;
+    }
 #endif
     PFN_xrGetOpenGLGraphicsRequirementsKHR requirements_proc = NULL;
     if (XR_FAILED(xrGetInstanceProcAddr(vr->instance, "xrGetOpenGLGraphicsRequirementsKHR",
@@ -262,10 +312,21 @@ static bool initialize_session(VrSession *vr, const char *graphics, bool frame_p
     if (!formats) goto fail;
     XrResult result = xrEnumerateSwapchainFormats(vr->session, count, &count, formats);
     int64_t srgb = GL_SRGB8_ALPHA8, rgba = GL_RGBA8;
+    int64_t srgb_bgra = 0, bgra = 0;
 #ifdef _WIN32
     if (vr->d3d_device) {
         srgb = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         rgba = DXGI_FORMAT_R8G8B8A8_UNORM;
+        srgb_bgra = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+        bgra = DXGI_FORMAT_B8G8R8A8_UNORM;
+    }
+#endif
+#ifdef SVENVR_HAVE_VULKAN
+    if (vr->vulkan.binding.device) {
+        srgb = VK_FORMAT_R8G8B8A8_SRGB;
+        rgba = VK_FORMAT_R8G8B8A8_UNORM;
+        srgb_bgra = VK_FORMAT_B8G8R8A8_SRGB;
+        bgra = VK_FORMAT_B8G8R8A8_UNORM;
     }
 #endif
     int64_t format = 0;
@@ -274,14 +335,12 @@ static bool initialize_session(VrSession *vr, const char *graphics, bool frame_p
             if (formats[i] == srgb) { format = formats[i]; break; }
             if (formats[i] == rgba) format = formats[i];
         }
-#ifdef _WIN32
-        if (!format && vr->d3d_device) {
+        if (!format && srgb_bgra) {
             for (uint32_t i = 0; i < count; ++i) {
-                if (formats[i] == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) { format = formats[i]; break; }
-                if (formats[i] == DXGI_FORMAT_B8G8R8A8_UNORM) format = formats[i];
+                if (formats[i] == srgb_bgra) { format = formats[i]; break; }
+                if (formats[i] == bgra) format = formats[i];
             }
         }
-#endif
     }
     free(formats);
     if (!format) {
@@ -313,6 +372,9 @@ bool vr_session_create(VrSession *vr)
     result = xrEnumerateInstanceExtensionProperties(NULL, count, &count, properties);
     bool frame_profile = XR_SUCCEEDED(result) && extension(properties, count, SVENVR_FRAME_EXTENSION);
     bool gl = XR_SUCCEEDED(result) && extension(properties, count, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME);
+#ifdef SVENVR_HAVE_VULKAN
+    bool vulkan = XR_SUCCEEDED(result) && extension(properties, count, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME);
+#endif
 #ifdef _WIN32
     bool d3d = XR_SUCCEEDED(result) && extension(properties, count, XR_KHR_D3D11_ENABLE_EXTENSION_NAME);
 #endif
@@ -321,15 +383,29 @@ bool vr_session_create(VrSession *vr)
         XR_SUCCEEDED(result) && vr_foveation_extensions(properties, count).vulkan_images ?
             "advertised" : "unavailable");
     free(properties);
+    const char *graphics = getenv("SVENVR_GRAPHICS");
+    if (graphics && !strcmp(graphics, "vulkan")) {
+#ifdef SVENVR_HAVE_VULKAN
+        if (vulkan) return initialize_session(vr, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, frame_profile);
+#endif
+        vr_log("SvenVR: Vulkan OpenXR transport unavailable in this build or runtime\n");
+        return false;
+    }
     if (gl && initialize_session(vr, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME, frame_profile)) return true;
 #ifdef _WIN32
     if (d3d && initialize_session(vr, XR_KHR_D3D11_ENABLE_EXTENSION_NAME, frame_profile)) return true;
+#endif
+#ifdef SVENVR_HAVE_VULKAN
+    if (vulkan && initialize_session(vr, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, frame_profile)) return true;
 #endif
     return false;
 }
 
 void vr_session_destroy(VrSession *vr)
 {
+#ifdef SVENVR_HAVE_VULKAN
+    if (vr->vulkan.binding.device) vkDeviceWaitIdle(vr->vulkan.binding.device);
+#endif
     if (vr->blit_fbo) glDeleteFramebuffers(1, &vr->blit_fbo);
     VrImage *images[] = {&vr->eyes[0], &vr->eyes[1], &vr->panel};
     for (unsigned i = 0; i < 3; ++i) {
@@ -338,8 +414,12 @@ void vr_session_destroy(VrSession *vr)
 #ifdef _WIN32
         free(images[i]->d3d_images);
         free(images[i]->staging_pixels);
-        if (images[i]->staging_texture) glDeleteTextures(1, &images[i]->staging_texture);
 #endif
+#ifdef SVENVR_HAVE_VULKAN
+        vr_vulkan_upload_destroy(&images[i]->vk_upload);
+        free(images[i]->vk_images);
+#endif
+        if (images[i]->staging_texture) glDeleteTextures(1, &images[i]->staging_texture);
     }
     for (unsigned hand = 0; hand < 2; ++hand) {
         if (vr->controls.aim[hand]) xrDestroySpace(vr->controls.aim[hand]);
@@ -349,6 +429,9 @@ void vr_session_destroy(VrSession *vr)
     if (vr->head) xrDestroySpace(vr->head);
     if (vr->session) xrDestroySession(vr->session);
     if (vr->controls.set) xrDestroyActionSet(vr->controls.set);
+#ifdef SVENVR_HAVE_VULKAN
+    vr_vulkan_device_destroy(&vr->vulkan);
+#endif
     if (vr->instance) xrDestroyInstance(vr->instance);
 #ifdef _WIN32
     if (vr->d3d_context) ID3D11DeviceContext_Release(vr->d3d_context);
@@ -425,8 +508,8 @@ bool vr_begin_frame(VrSession *vr)
     return true;
 }
 
-#ifdef _WIN32
-static void upload_d3d_image(VrSession *vr, const VrImage *image, uint32_t index)
+#if defined(_WIN32) || defined(SVENVR_HAVE_VULKAN)
+static void read_staging_pixels(VrSession *vr, const VrImage *image, void *pixels)
 {
     const GLenum parameters[] = {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS,
         GL_PACK_SKIP_PIXELS, GL_PIXEL_PACK_BUFFER_BINDING};
@@ -438,9 +521,16 @@ static void upload_d3d_image(VrSession *vr, const VrImage *image, uint32_t index
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
     for (unsigned i = 1; i < 4; ++i) glPixelStorei(parameters[i], 0);
     glReadPixels(0, 0, image->width, image->height, image->staging_read_format, GL_UNSIGNED_BYTE,
-        image->staging_pixels);
+        pixels);
     for (unsigned i = 0; i < 4; ++i) glPixelStorei(parameters[i], before[i]);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, before[4]);
+}
+#endif
+
+#ifdef _WIN32
+static void upload_d3d_image(VrSession *vr, const VrImage *image, uint32_t index)
+{
+    read_staging_pixels(vr, image, image->staging_pixels);
     ID3D11DeviceContext_UpdateSubresource(vr->d3d_context,
         (ID3D11Resource *)image->d3d_images[index].texture,
         0, NULL, image->staging_pixels, (UINT)image->width * 4, 0);
@@ -493,15 +583,9 @@ bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vr->blit_fbo);
     GLuint texture = 0;
-    bool flip = false;
+    bool flip = image->staging_texture != 0;
     if (index < image->count) {
-#ifdef _WIN32
-        if (vr->d3d_device) {
-            texture = image->d3d_images[index].texture ? image->staging_texture : 0;
-            flip = true;
-        } else
-#endif
-            texture = image->textures[index];
+        texture = flip ? image->staging_texture : image->textures[index];
     }
     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                            texture, 0);
@@ -515,7 +599,24 @@ bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
         if (image != &vr->panel)
             vr_draw_eye_mask(image->width, image->height, vr->comfort_level);
 #ifdef _WIN32
-        if (flip) upload_d3d_image(vr, image, index);
+        if (vr->d3d_device) {
+            if (image->d3d_images[index].texture) upload_d3d_image(vr, image, index);
+            else complete = false;
+        }
+#endif
+#ifdef SVENVR_HAVE_VULKAN
+        if (vr->vulkan.binding.device) {
+            VkResult result = vr_vulkan_upload_begin(&image->vk_upload);
+            if (result == VK_SUCCESS) {
+                read_staging_pixels(vr, image, image->vk_upload.pixels);
+                result = vr_vulkan_upload_submit(&image->vk_upload, image->vk_images[index].image);
+            }
+            if (result != VK_SUCCESS) {
+                vr_log("SvenVR: Vulkan frame upload failed (%d)\n", (int)result);
+                complete = false;
+                vr->stopping = true;
+            }
+        }
 #endif
     }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, previous_read);
