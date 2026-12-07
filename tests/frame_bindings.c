@@ -141,6 +141,64 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateFloat(XrSession session,
     return XR_SUCCESS;
 }
 
+static bool weapon_gestures(void)
+{
+    VrWeaponInput input = {0};
+    VrHand hand = {.grip_valid = true, .aim_valid = true, .squeeze = 1};
+    if (vr_controls_weapon(&input, &hand, false, 0).reload) return false;
+    hand.squeeze = .6f;
+    if (vr_controls_weapon(&input, &hand, false, 100).reload) return false;
+    hand.squeeze = 0;
+    if (!vr_controls_weapon(&input, &hand, false, 199).reload ||
+        vr_controls_weapon(&input, &hand, false, 200).reload) return false;
+
+    hand.squeeze = 1;
+    vr_controls_weapon(&input, &hand, false, 300);
+    hand.trigger = 1;
+    if (vr_controls_weapon(&input, &hand, false, 499).fire != VR_FIRE_PRIMARY ||
+        vr_controls_weapon(&input, &hand, false, 500).fire != VR_FIRE_PRIMARY) return false;
+    hand.trigger = 0;
+    if (vr_controls_weapon(&input, &hand, false, 510).fire != VR_FIRE_NONE) return false;
+    hand.trigger = 1;
+    if (vr_controls_weapon(&input, &hand, false, 520).fire != VR_FIRE_SECONDARY) return false;
+    hand.squeeze = 0;
+    VrWeaponActions action = vr_controls_weapon(&input, &hand, false, 525);
+    if (action.reload || action.fire != VR_FIRE_SECONDARY) return false;
+    hand.trigger = .50f;
+    if (vr_controls_weapon(&input, &hand, false, 530).fire != VR_FIRE_SECONDARY) return false;
+    hand.trigger = .44f;
+    if (vr_controls_weapon(&input, &hand, false, 540).fire != VR_FIRE_NONE) return false;
+
+    hand.squeeze = hand.trigger = 1;
+    if (vr_controls_weapon(&input, &hand, true, 550).fire != VR_FIRE_NONE ||
+        vr_controls_weapon(&input, &hand, false, 560).fire != VR_FIRE_NONE) return false;
+    hand.aim_valid = false;
+    vr_controls_weapon(&input, &hand, false, 565);
+    hand.aim_valid = true;
+    action = vr_controls_weapon(&input, &hand, false, 570);
+    if (action.reload || action.fire != VR_FIRE_NONE) return false;
+    hand.squeeze = hand.trigger = 0;
+    action = vr_controls_weapon(&input, &hand, false, 580);
+    if (action.reload || action.fire != VR_FIRE_NONE) return false;
+    hand.trigger = 1;
+    return vr_controls_weapon(&input, &hand, false, 590).fire == VR_FIRE_PRIMARY;
+}
+
+static bool flashlight_release(void)
+{
+    VrButtonState state = VR_BUTTON_WAIT_RELEASE;
+    return !vr_controls_button_released(&state, true, true) &&
+        !vr_controls_button_released(&state, true, false) &&
+        !vr_controls_button_released(&state, true, true) &&
+        !vr_controls_button_released(&state, true, true) &&
+        vr_controls_button_released(&state, true, false) &&
+        !vr_controls_button_released(&state, true, false) &&
+        !vr_controls_button_released(&state, true, true) &&
+        !vr_controls_button_released(&state, false, true) &&
+        !vr_controls_button_released(&state, true, true) &&
+        !vr_controls_button_released(&state, true, false);
+}
+
 int main(void)
 {
     VrControls controls = {0};
@@ -188,5 +246,7 @@ int main(void)
         hands[0].stick.x != .5f || hands[1].stick.y != -.5f ||
         hands[0].trigger || hands[1].trigger)
         return 12;
+    if (!weapon_gestures()) return 13;
+    if (!flashlight_release()) return 14;
     return 0;
 }

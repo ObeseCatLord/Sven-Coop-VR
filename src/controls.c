@@ -253,3 +253,53 @@ bool vr_controls_brace_aim(VrAimBrace *brace, const VrHand *dominant,
     *aim = direction;
     return true;
 }
+
+VrWeaponActions vr_controls_weapon(VrWeaponInput *input, const VrHand *hand,
+    bool trigger_consumed, uint32_t now)
+{
+    const uint32_t reload_window_ms = 200;
+    VrWeaponActions actions = {0};
+    if (!hand || !hand->aim_valid) {
+        *input = (VrWeaponInput){.grip_blocked = true, .trigger_blocked = true};
+        return actions;
+    }
+
+    if (!hand->grip_valid || !isfinite(hand->squeeze)) {
+        input->grip_blocked = true;
+        input->grip_down = false;
+    } else if (hand->squeeze <= .55f) {
+        actions.reload = input->grip_down && now - input->grip_pressed < reload_window_ms;
+        input->grip_blocked = input->grip_down = false;
+    } else if (hand->squeeze > .75f && !input->grip_blocked && !input->grip_down) {
+        input->grip_pressed = now;
+        input->grip_down = true;
+    }
+
+    if (trigger_consumed || !isfinite(hand->trigger)) {
+        input->fire = VR_FIRE_NONE;
+        input->trigger_blocked = true;
+    } else if (hand->trigger <= .45f) {
+        input->fire = VR_FIRE_NONE;
+        input->trigger_blocked = false;
+    } else if (hand->trigger > .55f && !input->trigger_blocked && input->fire == VR_FIRE_NONE) {
+        /* Keep the attack selected at trigger press until the player releases it. */
+        input->fire = input->grip_down && now - input->grip_pressed >= reload_window_ms ?
+            VR_FIRE_SECONDARY : VR_FIRE_PRIMARY;
+    }
+    actions.fire = input->fire;
+    return actions;
+}
+
+bool vr_controls_button_released(VrButtonState *state, bool available, bool pressed)
+{
+    if (!available) {
+        *state = VR_BUTTON_WAIT_RELEASE;
+    } else if (!pressed) {
+        bool released = *state == VR_BUTTON_DOWN;
+        *state = VR_BUTTON_UP;
+        return released;
+    } else if (*state == VR_BUTTON_UP) {
+        *state = VR_BUTTON_DOWN;
+    }
+    return false;
+}

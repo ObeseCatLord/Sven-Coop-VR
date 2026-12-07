@@ -2,6 +2,7 @@
 #define SVEN_VR_CONTROLS_H
 #include <openxr/openxr.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #define SVENVR_FRAME_PROFILE "/interaction_profiles/valve/frame_controller_valve"
 #define SVENVR_FRAME_EXTENSION "XR_VALVE_frame_controller_interaction"
@@ -30,6 +31,19 @@ typedef struct {
 typedef struct { bool grip_down, engaged; } VrAimBrace;
 bool vr_controls_brace_aim(VrAimBrace *brace, const VrHand *dominant,
     const VrHand *support, XrVector3f *aim);
+
+typedef enum { VR_FIRE_NONE, VR_FIRE_PRIMARY, VR_FIRE_SECONDARY } VrFireMode;
+typedef struct {
+    uint32_t grip_pressed;
+    VrFireMode fire;
+    bool grip_down, grip_blocked, trigger_blocked;
+} VrWeaponInput;
+typedef struct { bool reload; VrFireMode fire; } VrWeaponActions;
+VrWeaponActions vr_controls_weapon(VrWeaponInput *input, const VrHand *hand,
+    bool trigger_consumed, uint32_t now);
+
+typedef enum { VR_BUTTON_WAIT_RELEASE, VR_BUTTON_UP, VR_BUTTON_DOWN } VrButtonState;
+bool vr_controls_button_released(VrButtonState *state, bool available, bool pressed);
 
 XrResult vr_controls_create(VrControls *controls, XrInstance instance, bool frame_supported);
 XrResult vr_controls_attach(VrControls *controls, XrSession session);

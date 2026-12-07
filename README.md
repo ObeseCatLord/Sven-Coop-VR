@@ -35,6 +35,10 @@ The default controls are right-handed with 30° snap turning and body-relative m
 
 Squeeze the off-hand grip with the controllers within 50 cm to steady your aim with both hands. Bring the controllers within 15 cm for one-handed aim, or release the grip to stop bracing. This affects aim direction. The weapon model and scope still use Sven’s own presentation.
 
+Tap the dominant grip and release within 200 ms to reload. Hold it for 200 ms before pulling the trigger to use secondary fire. Each trigger pull keeps its fire mode until released. The dominant bumper and second face button also give direct reload and secondary fire where available.
+
+Press and release the off-hand second face button to toggle Sven’s flashlight. The default right-handed bindings use left Y on Touch, left B on Index, and left D-pad Right on Steam Frame. The game and server apply their usual flashlight rules. [Sven flashlight command](https://wiki.svencoop.com/Console/Commands/Impulse)
+
 Set `SVENVR_PHYSICAL_CROUCH=1` on Linux or Windows to crouch by lowering your headset. Recenter in your normal playing posture first. Lowering your head by 32 cm presses Sven’s normal crouch, and rising within 23 cm of the starting height releases it. Button crouch remains available.
 
 Press jump twice within 300 ms and hold the second press to crouch mid-jump, as in Lambda1VR. Set `SVENVR_QUICK_CROUCH_JUMP=0` to make every press a normal jump.

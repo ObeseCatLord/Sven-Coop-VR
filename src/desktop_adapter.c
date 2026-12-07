@@ -32,8 +32,11 @@ typedef struct {
     float angles[3], forward, side, up;
     uint8_t light, pad;
     uint16_t buttons;
+    uint8_t impulse;
 } UserCmd;
 _Static_assert(offsetof(UserCmd, buttons) == 30, "GoldSrc usercmd ABI");
+_Static_assert(offsetof(UserCmd, impulse) == 32, "Sven 5.26 usercmd impulse ABI");
+enum { SVEN_FLASHLIGHT_IMPULSE = 100 };
 
 typedef int (*Initialize)(const void *, int);
 typedef void (*CalcRefdef)(RefParams *);
@@ -59,6 +62,9 @@ static bool physical_crouch, head_crouched, head_drives_duck_view;
 static bool quick_crouch_jump = true;
 static VrQuickJump jump;
 static VrAimBrace aim_brace;
+static VrWeaponInput weapon_input;
+static VrButtonState flashlight_button;
+static bool flashlight_pending;
 static unsigned dominant_hand = 1;
 static VrMoveDirection move_direction;
 static int eye = -1;
@@ -97,13 +103,21 @@ static float pose_yaw(XrQuaternionf orientation)
     return yaw_from(rotate(orientation, (XrVector3f){0, 0, -1}));
 }
 
+static void reset_controller_gestures(void)
+{
+    vr_quick_jump(&jump, false, false, 0);
+    vr_controls_weapon(&weapon_input, NULL, false, 0);
+    flashlight_button = VR_BUTTON_WAIT_RELEASE;
+    flashlight_pending = false;
+}
+
 static void recenter(void)
 {
     centered = false;
     snap_held = false;
     turn_yaw = 0;
     aim_brace = (VrAimBrace){.grip_down = true};
-    vr_quick_jump(&jump, false, false, 0);
+    reset_controller_gestures();
     head_crouched = head_drives_duck_view = false;
     standing_view_height = NAN;
     crouch_compensation = 0;
@@ -253,19 +267,20 @@ static void move(float frametime, UserCmd *cmd, int active)
 {
     real_move(frametime, cmd, active);
     bool gameplay = active && vr.focused && world_input && vr.running && !menu_down && vr.render;
-    const VrHand *dominant = &vr.hands[dominant_hand];
-    VrJumpAction jump_action = VR_JUMP_NONE;
-    if (quick_crouch_jump)
-        jump_action = vr_quick_jump(&jump, gameplay && seen_stereo && dominant->aim_valid,
-            dominant->primary, SDL_GetTicks());
     if (!gameplay) {
         head_crouched = false;
         aim_brace = (VrAimBrace){.grip_down = true};
+        reset_controller_gestures();
         return;
     }
     transmit_pose();
     if (!seen_stereo) return;
     const VrHand *support = &vr.hands[1-dominant_hand];
+    const VrHand *dominant = &vr.hands[dominant_hand];
+    uint32_t now = SDL_GetTicks();
+    VrJumpAction jump_action = quick_crouch_jump ?
+        vr_quick_jump(&jump, dominant->aim_valid, dominant->primary, now) : VR_JUMP_NONE;
+    VrWeaponActions weapon = vr_controls_weapon(&weapon_input, dominant, trigger_consumed, now);
     XrVector3f braced_aim;
     bool braced = vr_controls_brace_aim(&aim_brace, dominant, support, &braced_aim);
     float stock_yaw = cmd->angles[1] * pi/180;
@@ -284,18 +299,24 @@ static void move(float frametime, UserCmd *cmd, int active)
             cmd->angles[0] = -atan2f(aim.y, hypotf(aim.x, aim.z)) * 180/pi;
             cmd->angles[1] = command_yaw * 180/pi;
         }
-        if (!trigger_consumed && dominant->trigger > .55f) cmd->buttons |= 1u; /* attack */
+        if (weapon.fire == VR_FIRE_PRIMARY) cmd->buttons |= 1u; /* attack */
         if (jump_action == VR_JUMP_NORMAL || (!quick_crouch_jump && dominant->primary))
             cmd->buttons |= 1u << 1; /* jump */
         if (jump_action == VR_JUMP_DUCK) cmd->buttons |= 1u << 2; /* duck */
-        if (dominant->secondary) cmd->buttons |= 1u << 11; /* attack2 */
-        if (dominant->bumper || dominant->squeeze > .75f) cmd->buttons |= 1u << 13; /* reload */
+        if (weapon.fire == VR_FIRE_SECONDARY || dominant->secondary) cmd->buttons |= 1u << 11; /* attack2 */
+        if (weapon.reload || dominant->bumper) cmd->buttons |= 1u << 13; /* reload */
     } else {
         snap_held = false;
     }
     VrMoveAxes desktop = vr_move_to_command((VrMoveAxes){cmd->forward, cmd->side}, stock_yaw, command_yaw);
     cmd->forward = desktop.forward;
     cmd->side = desktop.side;
+    if (vr_controls_button_released(&flashlight_button, support->grip_valid, support->secondary))
+        flashlight_pending = !flashlight_pending;
+    if (flashlight_pending && cmd->impulse == 0) {
+        cmd->impulse = SVEN_FLASHLIGHT_IMPULSE;
+        flashlight_pending = false;
+    }
     if (support->grip_valid) {
         float reference_yaw = stock_yaw;
         if (centered) {
@@ -483,7 +504,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         bool panel = !stereo && vr_capture(&vr, &vr.panel, width, height);
         menu_events(win, panel);
         if (!stereo || !vr.focused || menu_down)
-            vr_quick_jump(&jump, false, false, 0);
+            reset_controller_gestures();
         bool submitted = vr_end_frame(&vr, stereo, panel);
         if (stereo && submitted && !seen_stereo) {
             vr_log("SvenVR: submitted separate Sven eye passes\n");
@@ -520,6 +541,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         if (!openxr || strcmp(openxr, "0")) vr_session_create(&vr);
     }
     if (vr.stopping) {
+        reset_controller_gestures();
         menu_events(win, false);
         vr_log("SvenVR: runtime lost, continuing in desktop mode\n");
         vr_session_destroy(&vr);

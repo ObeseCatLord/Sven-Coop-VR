@@ -65,3 +65,8 @@
 
 - Match Lambda1VR's jump gesture using Sven's existing jump and duck command bits. A quick second press holds duck until release. Menus, focus loss and lost aim tracking clear the gesture and require a fresh press. Tests cover ordinary jumps, a second press before the deadline, holding and releasing duck, cancellation, and clock rollover.
 - Suggest HTC Vive and OpenXR Simple Controller bindings. The Vive trackpad axes require touch, and Simple Controller Select drives the existing trigger input. The mocked action tests verify both hands. The Linux and Windows adapters build, and all nine Linux desktop checks passed in the GPU-isolated runner. Physical controller validation is pending.
+
+## Weapon grip and flashlight controls
+
+- A short dominant grip tap reloads, and a hold before pulling the trigger selects secondary fire. Each trigger pull keeps its attack mode until released. The existing dedicated inputs still work on controllers that expose them. Cancellation and analog input thresholds are covered by the isolated tests.
+- Releasing the off-hand second face button requests the stock flashlight impulse. Verified that Sven 5.26's Linux and Windows client callbacks both store the impulse byte at command offset 32. The adapter writes the same field and preserves a pending stock impulse. Both adapters built and all nine desktop tests passed inside the isolated runner. The new gestures still need live gameplay validation.
