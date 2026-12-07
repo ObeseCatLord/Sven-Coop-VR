@@ -39,7 +39,7 @@ Set `SVENVR_COMFORT_MASK` to a value from 0 to 1 to narrow the view while moving
 
 Squeeze the off-hand grip with the controllers within 50 cm to steady your aim with both hands. Bring the controllers within 15 cm for one-handed aim, or release the grip to stop bracing.
 
-In experimental stereo mode, the first-person weapon model follows the dominant grip position and the controller aim, including two-handed aiming. The two eyes share the same weapon pose. Set `SVENVR_TRACKED_VIEWMODEL=0` to use the stock head-mounted model. Weapon-specific grip alignment, scope presentation, and left-hand mesh mirroring still need work. This rendering change leaves Sven’s stock firing origin in use.
+In experimental stereo mode, the first-person weapon model follows the dominant grip position and the controller aim, including two-handed aiming. The two eyes share the same weapon pose. Set `SVENVR_TRACKED_VIEWMODEL=0` to use the stock head-mounted model. With `SVENVR_HANDEDNESS=left`, Sven mirrors the tracked viewmodel using its stock Studio rendering path. Weapon-specific grip alignment and scope presentation still need work. This rendering change leaves Sven’s stock firing origin in use.
 
 Tap the dominant grip and release within 200 ms to reload. Hold it for 200 ms before pulling the trigger to use secondary fire. Each trigger pull keeps its fire mode until released. The dominant bumper and second face button also give direct reload and secondary fire where available.
 

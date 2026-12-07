@@ -89,7 +89,14 @@ static Entity remote = {.index = 2, .player = 1};
 static unsigned char weapon[0xb60];
 static bool drawing_weapon;
 static VrViewmodelPose drawn_viewmodel;
-static float drawn_angles[3];
+static float drawn_angles[3], drawn_hand;
+static struct ViewmodelCvar {
+    const char *name, *string;
+    int flags;
+    float value;
+} hand_cvar = {"cl_righthand", "0.25", 7, .25f};
+static bool has_hand_cvar;
+static unsigned hand_regs;
 
 Uint32 SDLCALL SDL_GetTicks(void) { return ticks; }
 Uint64 SDLCALL SDL_GetPerformanceCounter(void) { return ticks; }
@@ -98,6 +105,19 @@ void vr_pose_net_accept_capability(uint32_t now, unsigned version)
 {
     capability_time = now;
     capability_version = version;
+}
+
+static struct ViewmodelCvar *find_cvar(const char *name)
+{
+    return has_hand_cvar && !strcmp(name, "cl_righthand") ? &hand_cvar : NULL;
+}
+
+static struct ViewmodelCvar *register_cvar(const char *name, const char *value, int flags)
+{
+    if (flags || strcmp(name, "cl_righthand") || strcmp(value, "0")) return NULL;
+    ++hand_regs;
+    has_hand_cvar = true;
+    return &hand_cvar;
 }
 
 static int add_command(const char *name, void (*callback)(void))
@@ -150,6 +170,7 @@ static int draw_model(int flags)
 {
     memcpy(&drawn_viewmodel, weapon + 0xb48, sizeof(drawn_viewmodel));
     memcpy(drawn_angles, weapon + 0x2cc, sizeof(drawn_angles));
+    drawn_hand = hand_cvar.value;
     return flags;
 }
 
@@ -199,12 +220,16 @@ static void poll(bool in_world)
 int main(void)
 {
     struct {
-        void *before_add[17];
+        void *before_register[14];
+        struct ViewmodelCvar *(*register_var)(const char *, const char *, int);
+        void *before_add[2];
         int (*add_command)(const char *, void (*)(void));
         int (*hook_message)(const char *, TextMessage);
         int (*server_command)(const char *);
-        void *remaining[114];
-    } api = {.add_command = add_command, .hook_message = hook_message, .server_command = server_command};
+        void *before_find[52];
+        struct ViewmodelCvar *(*find_var)(const char *);
+        void *remaining[61];
+    } api = {.register_var = register_cvar, .find_var = find_cvar, .add_command = add_command, .hook_message = hook_message, .server_command = server_command};
     if (setenv("SVENVR_POSE_SERVER", "127.0.0.1:27137", 1) != 0) return 1;
     const void *wrapped_engine = vr_avatar_prepare_engine(&api, 7);
     int (*hook_text)(const char *, TextMessage);
@@ -359,20 +384,28 @@ int main(void)
     float stock_angles[] = {1, 46, 2};
     memcpy(weapon + 0xb48, &stock_pose, sizeof(stock_pose));
     memcpy(weapon + 0x2cc, stock_angles, sizeof(stock_angles));
-    vr_avatar_set_viewmodel(weapon, &pose);
-    if (studio->draw_model(1) != 1 || memcmp(&drawn_viewmodel, &stock_pose, sizeof(stock_pose)))
+    vr_avatar_bind_viewmodel(&api, 7, false);
+    if (hand_regs) return 35;
+    vr_avatar_bind_viewmodel(&api, 7, true);
+    vr_avatar_bind_viewmodel(&api, 7, true);
+    if (hand_regs != 1) return 36;
+    vr_avatar_set_viewmodel(weapon, &pose, true);
+    if (studio->draw_model(1) != 1 || memcmp(&drawn_viewmodel, &stock_pose, sizeof(stock_pose)) || drawn_hand != .25f)
         return 16;
     drawing_weapon = true;
-    if (studio->draw_model(2) != 2 || memcmp(&drawn_viewmodel, &stock_pose, sizeof(stock_pose)))
+    if (studio->draw_model(2) != 2 || memcmp(&drawn_viewmodel, &stock_pose, sizeof(stock_pose)) || drawn_hand != .25f)
         return 17;
     for (unsigned eye = 0; eye < 2; ++eye) {
         if (studio->draw_model(1) != 1 || memcmp(&drawn_viewmodel, &pose, sizeof(pose)) ||
             memcmp(drawn_angles, pose.angles, sizeof(drawn_angles)) ||
             memcmp(weapon + 0xb48, &stock_pose, sizeof(stock_pose)) ||
-            memcmp(weapon + 0x2cc, stock_angles, sizeof(stock_angles)))
+            memcmp(weapon + 0x2cc, stock_angles, sizeof(stock_angles)) ||
+            drawn_hand != 1 || hand_cvar.value != .25f || strcmp(hand_cvar.string, "0.25") || hand_cvar.flags != 7)
             return 18;
     }
-    vr_avatar_set_viewmodel(NULL, NULL);
+    vr_avatar_set_viewmodel(weapon, &pose, false);
+    if (studio->draw_model(1) != 1 || drawn_hand != 0 || hand_cvar.value != .25f) return 37;
+    vr_avatar_set_viewmodel(NULL, NULL, false);
     if (studio->draw_model(1) != 1 || memcmp(&drawn_viewmodel, &stock_pose, sizeof(stock_pose)))
         return 19;
     return 0;

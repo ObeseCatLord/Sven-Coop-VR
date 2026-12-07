@@ -11,6 +11,7 @@ void vr_avatar_reset(void);
 void vr_avatar_poll(bool in_world);
 int vr_avatar_studio_interface(VrStudioInit original, int version, void **interface,
     const void *engine, bool viewmodel);
-void vr_avatar_set_viewmodel(void *entity, const VrViewmodelPose *pose);
+void vr_avatar_bind_viewmodel(const void *engine, int version, bool tracked_stereo);
+void vr_avatar_set_viewmodel(void *entity, const VrViewmodelPose *pose, bool left_handed);
 
 #endif

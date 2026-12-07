@@ -13,6 +13,16 @@
 enum { PlayerSlots = 64, StudioVersion = 1, ClientApiVersion = 7 };
 enum { PoseIntervalMs = 85, PoseFadeMs = 110, PoseTimeoutMs = 350 };
 typedef int (*UserMessage)(const char *, int, void *);
+typedef struct ViewmodelCvar {
+    const char *name, *string;
+    int flags;
+    float value;
+} ViewmodelCvar;
+typedef ViewmodelCvar *(*FindCvar)(const char *);
+typedef ViewmodelCvar *(*RegisterCvar)(const char *, const char *, int);
+#if UINTPTR_MAX == UINT32_MAX
+_Static_assert(offsetof(ViewmodelCvar, value) == 0xc, "Sven 5.26 cvar value ABI");
+#endif
 typedef struct {
     void *before_add_command[17];
     int (*add_command)(const char *, void (*)(void));
@@ -92,6 +102,8 @@ static int subscription, active_slot;
 static bool enabled, viewing_requested, traced_pose, traced_mesh;
 static unsigned char *tracked_weapon;
 static VrViewmodelPose weapon_pose;
+static ViewmodelCvar *viewmodel_hand;
+static bool mirror_weapon;
 static const StudioHeader *active_header;
 static RemotePose poses[PlayerSlots+1];
 
@@ -401,10 +413,29 @@ static void draw_points(void)
     memcpy(light, original_light, size);
 }
 
-void vr_avatar_set_viewmodel(void *entity, const VrViewmodelPose *pose)
+void vr_avatar_bind_viewmodel(const void *engine, int version, bool tracked_stereo)
+{
+    viewmodel_hand = NULL;
+    if (!engine || version != ClientApiVersion || !tracked_stereo) return;
+    const unsigned char *table = engine;
+    FindCvar find;
+    RegisterCvar register_cvar;
+    enum { RegisterVariableSlot = 14, GetCvarPointerSlot = 72 };
+    memcpy(&find, table + GetCvarPointerSlot*sizeof(void *), sizeof(find));
+    memcpy(&register_cvar, table + RegisterVariableSlot*sizeof(void *), sizeof(register_cvar));
+    if (find) viewmodel_hand = find("cl_righthand");
+    /* The stock renderer looks up the cvar once after the client's HUD_Init. */
+    if (!viewmodel_hand && find && register_cvar)
+        viewmodel_hand = register_cvar("cl_righthand", "0", 0);
+}
+
+void vr_avatar_set_viewmodel(void *entity, const VrViewmodelPose *pose, bool left_handed)
 {
     tracked_weapon = pose ? entity : NULL;
-    if (tracked_weapon) weapon_pose = *pose;
+    if (tracked_weapon) {
+        weapon_pose = *pose;
+        mirror_weapon = left_handed;
+    }
 }
 
 static int draw_model(int flags)
@@ -423,7 +454,12 @@ static int draw_model(int flags)
     memcpy(saved_state_angles, state_angles, sizeof(saved_state_angles));
     memcpy(render, &weapon_pose, sizeof(weapon_pose));
     memcpy(state_angles, weapon_pose.angles, sizeof(saved_state_angles));
+    /* Sven tests this numeric field directly. Keep its console value and flags. */
+    ViewmodelCvar *hand = viewmodel_hand;
+    float saved_hand = hand ? hand->value : 0;
+    if (hand) hand->value = mirror_weapon ? 1 : 0;
     int result = studio_client.draw_model(flags);
+    if (hand) hand->value = saved_hand;
     memcpy(render, &saved_pose, sizeof(saved_pose));
     memcpy(state_angles, saved_state_angles, sizeof(saved_state_angles));
     static bool traced;

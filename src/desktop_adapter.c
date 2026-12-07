@@ -129,7 +129,7 @@ static void reset_controller_gestures(void)
 
 static void recenter(void)
 {
-    vr_avatar_set_viewmodel(NULL, NULL);
+    vr_avatar_set_viewmodel(NULL, NULL, false);
     centered = false;
     snap_held = false;
     turn_yaw = 0;
@@ -244,7 +244,7 @@ static void track_viewmodel(void)
     tracking_origin(pose.origin, hand->grip.position, body);
     for (unsigned i = 0; i < 3; ++i)
         if (!isfinite(pose.origin[i]) || fabsf(pose.origin[i] - base.origin[i]) > 100) return;
-    vr_avatar_set_viewmodel(get_viewmodel(), &pose);
+    vr_avatar_set_viewmodel(get_viewmodel(), &pose, dominant_hand == 0);
 }
 
 static void refdef(RefParams *params)
@@ -266,10 +266,10 @@ static void refdef(RefParams *params)
         eye = 1;
         projection_pending = capture_left;
         if (capture_left) eye_camera(params, 1);
-        else vr_avatar_set_viewmodel(NULL, NULL);
+        else vr_avatar_set_viewmodel(NULL, NULL, false);
         return;
     }
-    vr_avatar_set_viewmodel(NULL, NULL);
+    vr_avatar_set_viewmodel(NULL, NULL, false);
     real_refdef(params);
     world_input = !params->paused && !params->intermission &&
         !params->spectator && !params->only_client_draw;
@@ -349,6 +349,11 @@ static int initialize(const void *engine, int version)
                        sizeof(get_viewmodel));
             }
         }
+        const char *stereo = getenv("SVENVR_STEREO");
+        const char *openxr = getenv("SVENVR_OPENXR");
+        bool tracked_stereo = get_viewmodel && stereo && !strcmp(stereo, "1") &&
+            (!openxr || strcmp(openxr, "0"));
+        vr_avatar_bind_viewmodel(engine, version, tracked_stereo);
     }
     return result;
 }
@@ -692,7 +697,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     native_frame = false;
     brushes.count = 0;
 #endif
-    vr_avatar_set_viewmodel(NULL, NULL);
+    vr_avatar_set_viewmodel(NULL, NULL, false);
     capture_left = projection_pending = false;
     original(win);
     if (!tried) {
