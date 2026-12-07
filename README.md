@@ -62,7 +62,7 @@ $env:SVENVR_STEREO = "1"
 
 The adapter writes diagnostics to `svenvr.log` in that directory. It tries native WGL first. If the runtime rejects WGL and offers D3D11, the adapter copies the rendered OpenGL images into D3D11 swapchains using CPU readback. This path prioritizes compatibility and incurs a per-frame readback and upload.
 
-The stock Windows client submitted its floating menu and separate gameplay eye passes with GE-Proton 11-14 and simulated Monado. Its controller poses reached the optional SvenVR LAN server. Valve’s Proton Experimental failed runtime negotiation in this setup.
+The stock Windows client submitted its floating menu and separate gameplay eye passes with GE-Proton 11-14 and simulated Monado. The optional SvenVR LAN server forwarded its controller poses to a Linux observer, which logged receipt for the remote player's model. This mixed-platform test ended before mesh application was observed. Valve’s Proton Experimental failed runtime negotiation in this setup.
 
 ## Steam Frame engineering notes
 
