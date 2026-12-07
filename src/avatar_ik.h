@@ -10,5 +10,7 @@ typedef struct { int upper, lower, hand; } VrArmChain;
 
 bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
     VrArmChain arm, VrVec3 target, VrVec3 outward, float blend, float wrist_twist);
+bool vr_head_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
+    int head, float body_yaw, float tracked_yaw, float blend);
 
 #endif

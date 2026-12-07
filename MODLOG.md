@@ -103,3 +103,8 @@
 
 - Added Lambda1VR-style edge masking during artificial movement and smooth turning. A frame-time-based fade reproduces the 60 Hz transition rate and shares one mask level across both stereo images. The mask applies only to the submitted eye images, including the Windows staging path.
 - Both desktop adapters built and all nine CPU tests passed inside the isolated runner. The software OpenGL probe additionally verified every pixel at disabled, partial, and full mask levels on llvmpipe, including odd image dimensions, preserved alpha, and restored GL state. In-headset comfort still needs testing.
+
+## Networked head yaw
+
+- Scanned 98 installed Studio player models with the `Bip01 Head` bone. Its local +Z axis pointed forward in each model’s reference pose. The observer uses the existing headset-heading field to align that axis in yaw. The rotation stays within a neck angle limit, leaves the head pivot fixed, preserves the stock pitch and roll, and fades out when poses stop.
+- Isolated tests cover the packet-to-mesh path, heading interpolation across ±180°, a malformed hierarchy, fixed head and arm lengths, lighting transforms, and restoration of the original matrices. Both desktop adapters built. Live two-client head tracking still needs validation.

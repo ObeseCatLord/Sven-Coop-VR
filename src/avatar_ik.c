@@ -88,7 +88,8 @@ static void apply(VrBoneMatrix *matrix, const Shift *change)
 }
 
 /* Classify before writing so an unsupported skeleton keeps its original pose. */
-static bool arm_branches(int branches[], const int parents[], int count, VrArmChain arm)
+static bool classify_branches(int branches[], const int parents[], int count,
+    const int roots[], int root_count)
 {
     for (int i = 0; i < count; ++i) {
         int parent = parents[i];
@@ -97,11 +98,9 @@ static bool arm_branches(int branches[], const int parents[], int count, VrArmCh
     for (int i = 0; i < count; ++i) {
         int ancestor = i, branch = -1, depth = 0;
         while (ancestor != -1 && depth++ < count) {
-            if (branch == -1) {
-                if (ancestor == arm.hand) branch = 2;
-                if (ancestor == arm.lower) branch = 1;
-                if (ancestor == arm.upper) branch = 0;
-            }
+            if (branch == -1)
+                for (int root = 0; root < root_count; ++root)
+                    if (ancestor == roots[root]) branch = root;
             ancestor = parents[ancestor];
         }
         if (ancestor != -1) return false;
@@ -160,7 +159,8 @@ bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents
     Shift twist = {scale(lower_goal, 1/length(lower_goal)), wrist, wrist, sinf(angle), cosf(angle)};
 
     int branches[VR_STUDIO_BONES];
-    if (!arm_branches(branches, parents, count, arm)) return false;
+    const int roots[] = {arm.upper, arm.lower, arm.hand};
+    if (!classify_branches(branches, parents, count, roots, 3)) return false;
     for (int i = 0; i < count; ++i) {
         if (branches[i] == -1) continue;
         const Shift *change = &changes[branches[i] == 0 ? 0 : 1];
@@ -170,6 +170,41 @@ bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents
             apply(&bones[i], &twist);
             if (lights && lights != bones) apply(&lights[i], &twist);
         }
+    }
+    return true;
+}
+
+bool vr_head_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
+    int head, float body_yaw, float tracked_yaw, float blend)
+{
+    if (count < 2 || count > VR_STUDIO_BONES || head < 0 || head >= count ||
+        parents[head] < 0 || !(blend > 0 && blend <= 1) ||
+        !isfinite(body_yaw) || !isfinite(tracked_yaw))
+        return false;
+
+    /* The stock Bip01 Head models point their local +Z axis forward. */
+    float forward_x = bones[head].row[0][2], forward_y = bones[head].row[1][2];
+    if (!isfinite(forward_x) || !isfinite(forward_y) || hypotf(forward_x, forward_y) < .15f)
+        return false;
+    const float pi = 3.14159265359f;
+    float relative = remainderf(tracked_yaw - body_yaw, 2*pi);
+    const float neck_limit = 1.4835298642f;
+    float limited = copysignf(fminf(fabsf(relative), neck_limit), relative);
+    /* Near a fully backward heading, blend out the turn to avoid a left/right flip. */
+    float coverage = fminf(1, (pi - fabsf(relative)) / .6108652382f);
+    float current = atan2f(forward_y, forward_x);
+    float angle = remainderf(body_yaw + limited - current, 2*pi) * blend * coverage;
+    if (!(fabsf(angle) > .00001f)) return false;
+
+    int branches[VR_STUDIO_BONES];
+    if (!classify_branches(branches, parents, count, &head, 1)) return false;
+    VrVec3 pivot = position(&bones[head]);
+    if (!isfinite(pivot.x) || !isfinite(pivot.y) || !isfinite(pivot.z)) return false;
+    Shift turn = {{0,0,1}, pivot, pivot, sinf(angle), cosf(angle)};
+    for (int i = 0; i < count; ++i) {
+        if (branches[i] != 0) continue;
+        apply(&bones[i], &turn);
+        if (lights && lights != bones) apply(&lights[i], &turn);
     }
     return true;
 }

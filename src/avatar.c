@@ -76,7 +76,8 @@ typedef struct {
 } RemoteHand;
 
 typedef struct {
-    int generation, sequence, yaw;
+    int generation, sequence;
+    float previous_yaw, yaw;
     uint32_t received;
     bool relative;
     RemoteHand hands[2];
@@ -153,6 +154,12 @@ static float hand_twist(const RemoteHand *hand, uint32_t now)
     return hand->previous_twist + blend * remainderf(hand->twist - hand->previous_twist, 360);
 }
 
+static float pose_yaw(const RemotePose *pose, uint32_t now)
+{
+    float fraction = fminf(1, (now - pose->received) / (float)PoseIntervalMs);
+    return pose->previous_yaw + fraction * remainderf(pose->yaw - pose->previous_yaw, 360);
+}
+
 static int text_message(const char *name, int length, void *message)
 {
     const char *text = message;
@@ -216,7 +223,8 @@ static int text_message(const char *name, int length, void *message)
         }
         pose->generation = v[2];
         pose->sequence = v[3];
-        pose->yaw = v[5];
+        pose->previous_yaw = same ? pose_yaw(pose, now) : (float)v[5];
+        pose->yaw = (float)v[5];
         pose->relative = relative;
         pose->received = now;
         if (!traced_pose) {
@@ -309,9 +317,11 @@ static void draw_points(void)
 
     const StudioBone *bones = (const void *)((const unsigned char *)header + header->bone_offset);
     VrArmChain arms[2] = {{-1,-1,-1}, {-1,-1,-1}};
+    int head = -1;
     int parents[VR_STUDIO_BONES];
     for (int i = 0; i < header->bones; ++i) {
         parents[i] = bones[i].parent;
+        if (!strncmp(bones[i].name, "Bip01 Head", 32)) head = i;
         if (!strncmp(bones[i].name, "Bip01 L Arm1", 32)) arms[0].upper = i;
         if (!strncmp(bones[i].name, "Bip01 L Arm2", 32)) arms[0].lower = i;
         if (!strncmp(bones[i].name, "Bip01 L Hand", 32)) arms[0].hand = i;
@@ -326,7 +336,8 @@ static void draw_points(void)
     size_t size = (size_t)header->bones * sizeof(*world);
     memcpy(original, world, size);
     memcpy(original_light, light, size);
-    float angle = pose->yaw * .01745329252f;
+    const float radians = .01745329252f;
+    float angle = pose_yaw(pose, now) * radians;
     VrVec3 render_origin = {0};
     if (pose->relative)
         memcpy(&render_origin, (const unsigned char *)entity + offsetof(ViewEntity, render.origin),
@@ -350,6 +361,14 @@ static void draw_points(void)
         VrVec3 pole = {side*sinf(angle), -side*cosf(angle), -.8f};
         float twist = hand_twist(hand, now) * .01745329252f;
         solved |= vr_arm_apply(world, light, parents, header->bones, arms[i], target, pole, blend, twist);
+    }
+    if (head >= 0) {
+        float body_yaw;
+        memcpy(&body_yaw, (const unsigned char *)entity + offsetof(ViewEntity, render.angles[1]),
+               sizeof(body_yaw));
+        float head_blend = fminf(1, (PoseTimeoutMs - (now-pose->received)) / (float)PoseFadeMs);
+        solved |= vr_head_apply(world, light, parents, header->bones, head, body_yaw * radians,
+                                angle, head_blend);
     }
     if (solved && !traced_mesh) {
         vr_log("SvenVR: applied network pose to Studio mesh for player %d\n", active_slot);

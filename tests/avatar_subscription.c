@@ -22,6 +22,7 @@ typedef struct {
     int index, player;
     unsigned char before_origin[0xb48 - 2*sizeof(int)];
     float origin[3];
+    float angles[3];
 } Entity;
 typedef struct {
     void *before_entity[6];
@@ -53,12 +54,12 @@ typedef struct {
         char name[32];
         int parent;
         unsigned char remaining[76];
-    } bones[6];
+    } bones[8];
 } StudioModel;
 
 static const StudioModel model = {
     .magic = 0x54534449u, .version = 10, .length = sizeof(StudioModel),
-    .count = 6, .bones_offset = 244,
+    .count = 8, .bones_offset = 244,
     .bones = {
         {.name = "Bip01 R Arm1", .parent = -1},
         {.name = "Bip01 R Arm2", .parent = 0},
@@ -66,6 +67,8 @@ static const StudioModel model = {
         {.name = "Bip01 L Arm1", .parent = -1},
         {.name = "Bip01 L Arm2", .parent = 3},
         {.name = "Bip01 L Hand", .parent = 4},
+        {.name = "Bip01 Head", .parent = 7},
+        {.name = "Bip01 Spine", .parent = -1},
     },
 };
 static VrBoneMatrix stock[] = {
@@ -75,8 +78,10 @@ static VrBoneMatrix stock[] = {
     {{{1,0,0,0}, {0,1,0,-4}, {0,0,1,15}}},
     {{{1,0,0,12}, {0,1,0,-4}, {0,0,1,15}}},
     {{{1,0,0,22}, {0,1,0,-4}, {0,0,1,15}}},
+    {{{0,0,1,0}, {0,1,0,0}, {-1,0,0,35}}},
+    {{{1,0,0,0}, {0,1,0,0}, {0,0,1,29}}},
 };
-static VrBoneMatrix world[6], light[6], drawn[6], drawn_light[6];
+static VrBoneMatrix world[8], light[8], drawn[8], drawn_light[8];
 static const StudioApi *wrapped;
 static Entity remote = {.index = 2, .player = 1};
 static unsigned char weapon[0xb60];
@@ -290,6 +295,25 @@ int main(void)
     if (!memcmp(&without_twist, &drawn[2], sizeof(without_twist)) ||
         fabsf(drawn[2].row[2][3] - 26) > .01f ||
         fabsf(length_between(1, 2) - 10) > .01f) return 27;
+    deliver_pose('3', "11800 2 7 7 2 60 0 0 0 8 8 26 0 90");
+    simulate_render(studio);
+    if (memcmp(&drawn[6], &stock[6], sizeof(*stock))) return 28;
+    ticks += 85;
+    simulate_render(studio);
+    if (fabsf(drawn[6].row[0][2] - .5f) > .001f ||
+        fabsf(drawn[6].row[1][2] - .8660254f) > .001f ||
+        fabsf(drawn[6].row[2][3] - stock[6].row[2][3]) > .001f ||
+        fabsf(length_between(1, 2) - 10) > .01f ||
+        memcmp(drawn, drawn_light, sizeof(drawn)) || memcmp(world, stock, sizeof(stock)))
+        return 29;
+    remote.angles[1] = 175;
+    deliver_pose('2', "11800 2 7 8 2 175 0 0 0 8 8 26");
+    ticks += 85;
+    deliver_pose('2', "11800 2 7 9 2 -175 0 0 0 8 8 26");
+    ticks += 42;
+    simulate_render(studio);
+    if (drawn[6].row[0][2] > -.999f || fabsf(drawn[6].row[1][2]) > .01f)
+        return 30;
     ticks += 351;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) return 14;

@@ -63,6 +63,34 @@ static int preserves_skeleton(void)
     return 0;
 }
 
+static int head_heading(void)
+{
+    const int parents[] = {-1, 0, 1, 0};
+    const VrBoneMatrix stock[] = {at(0,0,20),
+        {{{0,0,1,0}, {0,1,0,0}, {-1,0,0,30}}},
+        at(2,0,31), at(0,3,26)};
+    VrBoneMatrix bones[4], lights[4];
+    memcpy(bones, stock, sizeof(bones));
+    memcpy(lights, stock, sizeof(lights));
+    if (!vr_head_apply(bones, lights, parents, 4, 1, 0, 1.0471975512f, .5f) ||
+        fabsf(bones[1].row[0][2] - .8660254f) > .0001f ||
+        fabsf(bones[1].row[1][2] - .5f) > .0001f ||
+        memcmp(bones, lights, sizeof(bones)) ||
+        memcmp(&bones[0], &stock[0], sizeof(*bones)) ||
+        memcmp(&bones[3], &stock[3], sizeof(*bones)) ||
+        distance(&bones[1], &stock[1]) > .0001f ||
+        fabsf(distance(&bones[1], &bones[2]) - distance(&stock[1], &stock[2])) > .0001f)
+        return 13;
+
+    memcpy(bones, stock, sizeof(bones));
+    const int loop[] = {-1, 0, 2, 0};
+    if (vr_head_apply(bones, NULL, loop, 4, 1, 0, .5f, 1) ||
+        memcmp(bones, stock, sizeof(bones))) return 14;
+    if (vr_head_apply(bones, NULL, parents, 4, 1, 0, 3.14159265359f, 1) ||
+        memcmp(bones, stock, sizeof(bones))) return 15;
+    return 0;
+}
+
 int main(void)
 {
     const int parents[] = {-1, 0, 1, 2, 3, 0};
@@ -107,5 +135,6 @@ int main(void)
         memcmp(&bones[3], &plain[3], sizeof(*bones)) == 0 ||
         fabsf(distance(&bones[3], &bones[4])-2) > .001f)
         return 12;
-    return preserves_skeleton();
+    int result = preserves_skeleton();
+    return result ? result : head_heading();
 }
