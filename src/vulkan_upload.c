@@ -76,7 +76,7 @@ VkResult vr_vulkan_upload_begin(VrVulkanUpload *upload)
     return result;
 }
 
-VkResult vr_vulkan_upload_submit(VrVulkanUpload *upload, VkImage image)
+static VkResult upload_image(VrVulkanUpload *upload, VkImage image, bool sampled)
 {
     if (upload->pending || !image || !upload->pixels) return VK_ERROR_INITIALIZATION_FAILED;
     if (!upload->coherent) {
@@ -94,22 +94,24 @@ VkResult vr_vulkan_upload_submit(VrVulkanUpload *upload, VkImage image)
     if (result != VK_SUCCESS) return result;
 
     VkImageMemoryBarrier barrier = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-        .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .oldLayout = sampled ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .image = image, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+    vkCmdPipelineBarrier(cmd, sampled ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &barrier);
     VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
         .imageExtent = {upload->extent.width, upload->extent.height, 1}};
     vkCmdCopyBufferToImage(cmd, upload->buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
     barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    barrier.newLayout = sampled ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    barrier.dstAccessMask = sampled ? VK_ACCESS_SHADER_READ_BIT :
+        VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, NULL, 0, NULL, 1, &barrier);
+        sampled ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+        0, 0, NULL, 0, NULL, 1, &barrier);
     result = vkEndCommandBuffer(cmd);
     if (result != VK_SUCCESS) return result;
     result = vkResetFences(upload->device, 1, &upload->fence);
@@ -119,6 +121,16 @@ VkResult vr_vulkan_upload_submit(VrVulkanUpload *upload, VkImage image)
     result = vkQueueSubmit(upload->queue, 1, &submit, upload->fence);
     upload->pending = result == VK_SUCCESS;
     return result;
+}
+
+VkResult vr_vulkan_upload_submit(VrVulkanUpload *upload, VkImage image)
+{
+    return upload_image(upload, image, false);
+}
+
+VkResult vr_vulkan_upload_texture(VrVulkanUpload *upload, VkImage image)
+{
+    return upload_image(upload, image, true);
 }
 
 void vr_vulkan_upload_destroy(VrVulkanUpload *upload)

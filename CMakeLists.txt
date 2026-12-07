@@ -58,7 +58,7 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING AND NOT WIN32)
-  add_executable(bsp_world_test tests/bsp_world.c src/bsp_world.c)
+  add_executable(bsp_world_test tests/bsp_world.c src/bsp_world.c src/bsp_wad.c)
   target_include_directories(bsp_world_test PRIVATE src)
   target_link_libraries(bsp_world_test PRIVATE m)
   add_test(NAME bsp_world COMMAND bsp_world_test)
@@ -127,7 +127,7 @@ if(Vulkan_FOUND)
         DEPENDS "src/world.${stage}" VERBATIM)
       list(APPEND world_shaders "${shader_header}")
     endforeach()
-    target_sources(svenvr_vulkan_foveation PRIVATE src/vulkan_world.c src/bsp_world.c
+    target_sources(svenvr_vulkan_foveation PRIVATE src/vulkan_world.c src/vulkan_atlas.c src/bsp_world.c src/bsp_wad.c
       src/world_camera.c src/vulkan_depth.c ${world_shaders})
     target_include_directories(svenvr_vulkan_foveation PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   endif()

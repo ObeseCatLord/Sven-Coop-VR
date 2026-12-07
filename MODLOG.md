@@ -133,3 +133,8 @@
 
 - With native world rendering enabled, the adapter requests the advertised foveation extensions, enables fragment density maps on the runtime-selected device, and creates a complete pair of foveated swapchains. It applies an eye-tracked or fixed profile, pairs each color image with its density map and a device-local depth view, and submits the same swapchains it drew. It keeps ordinary Vulkan available for fallback and for uploading OpenGL captures.
 - Linux and both Windows builds compiled. Thirteen isolated Linux desktop tests passed, including mock checks for rolling back a failed second swapchain and selecting foveated, ordinary, or menu layers at submission. Monado and Lavapipe verified the ordinary stereo and menu fallback with the host GPU devices hidden. Real density-map rendering and standalone Steam Frame gameplay remain unverified.
+
+## Textured static Vulkan world
+
+- Added palette decoding for embedded BSP and referenced WAD3 textures. The Vulkan world pass samples a shared material and lightmap atlas, wraps surface UVs, and clips masked texels. It uses the first baked RGB light style per face. Missing textures and incomplete lightmaps retain the basic material or lighting fallback.
+- The isolated CPU fixture checked embedded and WAD3 sources, alpha masking, wrapped gutters, interpolated lightmap coordinates, and a missing-palette fallback. The installed `svencoop1` map produced 3,257 triangles, 196 material tiles and 1,148 lightmaps. A simulated Monado headset accepted both Vulkan eye frames on Lavapipe with the host GPU devices hidden. The probe checks submission and decoded content. Visual parity, headsets, and live foveation remain unverified.

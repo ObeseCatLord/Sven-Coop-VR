@@ -8,15 +8,19 @@
 typedef struct {
     float position[3];
     float color[3];
+    float uv[2], tile[4], light_uv[2];
 } VrWorldVertex;
 
 typedef struct {
     VrWorldVertex *vertices;
     uint32_t count;
+    unsigned char *atlas;
+    uint32_t atlas_width, atlas_height, materials, lightmaps;
 } VrBspWorld;
 
 /* Decode only the static world model from a little-endian GoldSrc BSP v30. */
 bool vr_bsp_world_decode(VrBspWorld *world, const void *data, size_t size);
+bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, const char *path);
 void vr_bsp_world_destroy(VrBspWorld *world);
 
 #endif

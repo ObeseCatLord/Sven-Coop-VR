@@ -3,9 +3,10 @@
 #include "vr_world_vert.h"
 #include "vr_world_frag.h"
 
-VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *targets)
+VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *targets,
+    VkDescriptorSetLayout atlas)
 {
-    if (world->device || !targets->device || !targets->pass) return VK_ERROR_INITIALIZATION_FAILED;
+    if (world->device || !targets->device || !targets->pass || !atlas) return VK_ERROR_INITIALIZATION_FAILED;
     VkDevice device = targets->device;
     VkShaderModule modules[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
     VrVulkanWorld created = {.device = device};
@@ -19,6 +20,7 @@ VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *
     if (result != VK_SUCCESS) goto done;
     VkPushConstantRange push = {.stageFlags = VK_SHADER_STAGE_VERTEX_BIT, .size = 16*sizeof(float)};
     VkPipelineLayoutCreateInfo layout = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1, .pSetLayouts = &atlas,
         .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
     result = vkCreatePipelineLayout(device, &layout, NULL, &created.layout);
     if (result != VK_SUCCESS) goto done;
@@ -33,10 +35,14 @@ VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *
     const VkVertexInputAttributeDescription attributes[] = {
         {.location = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = offsetof(VrWorldVertex, position)},
         {.location = 1, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = offsetof(VrWorldVertex, color)},
+        {.location = 2, .format = VK_FORMAT_R32G32_SFLOAT, .offset = offsetof(VrWorldVertex, uv)},
+        {.location = 3, .format = VK_FORMAT_R32G32B32A32_SFLOAT, .offset = offsetof(VrWorldVertex, tile)},
+        {.location = 4, .format = VK_FORMAT_R32G32_SFLOAT, .offset = offsetof(VrWorldVertex, light_uv)},
     };
     VkPipelineVertexInputStateCreateInfo input = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
         .vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &binding,
-        .vertexAttributeDescriptionCount = 2, .pVertexAttributeDescriptions = attributes};
+        .vertexAttributeDescriptionCount = sizeof(attributes)/sizeof(*attributes),
+        .pVertexAttributeDescriptions = attributes};
     VkPipelineInputAssemblyStateCreateInfo assembly = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
         .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
@@ -80,7 +86,7 @@ void vr_vulkan_world_destroy(VrVulkanWorld *world)
 }
 
 void vr_vulkan_world_draw(const VrVulkanWorld *world, VkCommandBuffer commands, VkExtent2D extent,
-    VkBuffer vertices, uint32_t count, const float view_projection[16])
+    VkBuffer vertices, uint32_t count, VkDescriptorSet atlas, const float view_projection[16])
 {
     VkViewport viewport = {.width = extent.width, .height = extent.height, .maxDepth = 1};
     VkRect2D scissor = {.extent = extent};
@@ -89,6 +95,7 @@ void vr_vulkan_world_draw(const VrVulkanWorld *world, VkCommandBuffer commands, 
     vkCmdSetViewport(commands, 0, 1, &viewport);
     vkCmdSetScissor(commands, 0, 1, &scissor);
     vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 16*sizeof(float), view_projection);
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, world->layout, 0, 1, &atlas, 0, NULL);
     vkCmdBindVertexBuffers(commands, 0, 1, &vertices, &offset);
     vkCmdDraw(commands, count, 1, 0, 0);
 }
