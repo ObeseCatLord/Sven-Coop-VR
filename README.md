@@ -123,4 +123,6 @@ Build with Vulkan headers and a loader library matching the game’s 32-bit arch
 
 The software-only `vulkan_gl_probe` submits stereo frames and menu panels through the adapter’s capture path and checks the staging image orientation. Run it with the isolated runner’s private X11 display, a Lavapipe ICD, and a private Monado null compositor with a simulated headset.
 
+With `glslangValidator` installed at build time, the same probe can take the path to a locally installed BSP v30 map. It submits the static map geometry directly through a Vulkan graphics pipeline in the eye render pass. This development view uses a top-down camera and one baked light sample per face. Game-driven cameras, materials, dynamic entities, and live density maps still need integration and validation. [Valve’s BSP layout](https://github.com/ValveSoftware/halflife/blob/master/utils/common/bspfile.h)
+
 See [the implementation plan](MODDING_PLAN.md) for the Lambda1VR feature targets, stock-server interoperability, and the planned optional server component.

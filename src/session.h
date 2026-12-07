@@ -17,6 +17,7 @@ typedef struct {
 #endif
 #ifdef SVENVR_HAVE_VULKAN
     XrSwapchainImageVulkan2KHR *vk_images;
+    VkFormat vk_format;
     VrVulkanUpload vk_upload;
 #endif
     unsigned staging_texture, staging_read_format;

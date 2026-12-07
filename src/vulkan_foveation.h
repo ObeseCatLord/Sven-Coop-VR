@@ -37,7 +37,7 @@ typedef struct {
 typedef struct {
     /* The actual features enabled at device creation. */
     VkPhysicalDeviceFragmentDensityMapFeaturesEXT density_features;
-    VkFormat density_format;
+    VkFormat density_format; /* VK_FORMAT_UNDEFINED for an ordinary color pass. */
     /* The runtime's acquired density image layout. The pass preserves it. */
     VkImageLayout density_layout;
     /* Optional renderer-owned depth views, one per swapchain image. They must

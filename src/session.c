@@ -150,6 +150,7 @@ static bool make_image(VrSession *vr, VrImage *image, int width, int height, int
 #endif
 #ifdef SVENVR_HAVE_VULKAN
     if (vr->vulkan.binding.device) {
+        image->vk_format = (VkFormat)format;
         image->vk_images = calloc(image->count, sizeof(*image->vk_images));
         if (!image->vk_images) return false;
         for (uint32_t i = 0; i < image->count; ++i)

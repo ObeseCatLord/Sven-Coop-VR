@@ -28,8 +28,17 @@ static bool top_down_pixels(const VrImage *image)
         top[3] == 255 && bottom[3] == 255;
 }
 
-int main(void)
+#ifdef SVENVR_HAVE_WORLD
+bool probe_bsp_draw(VrSession *vr, const char *path);
+#endif
+
+int main(int argc, char **argv)
 {
+    if (argc > 2) return 1;
+#ifndef SVENVR_HAVE_WORLD
+    if (argc > 1) return 1;
+    (void)argv;
+#endif
     const char *icd = getenv("VK_DRIVER_FILES");
     if (!getenv("SVENVR_TEST_OUTPUT") || !getenv("DISPLAY") || !icd || !strcmp(icd, "/dev/null") ||
         access("/dev/dri", F_OK) == 0 || access("/dev/nvidiactl", F_OK) == 0 ||
@@ -64,6 +73,12 @@ int main(void)
             vr_end_frame(&vr, false, false);
             continue;
         }
+#ifdef SVENVR_HAVE_WORLD
+        if (argc == 2) {
+            status = probe_bsp_draw(&vr, argv[1]) ? 0 : 7;
+            goto done;
+        }
+#endif
         paint(width, height);
         if (stereo_frames < 2) {
             bool eyes = vr_capture(&vr, &vr.eyes[0], width, height) &&

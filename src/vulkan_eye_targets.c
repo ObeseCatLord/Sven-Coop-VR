@@ -6,6 +6,7 @@ static VkResult eye_render_pass(VrVulkanEyeTargets *targets, VkFormat color_form
     const VrVulkanEyeTargetInfo *info)
 {
     uint32_t density_index = targets->depth ? 2u : 1u;
+    bool foveated = info->density_format != VK_FORMAT_UNDEFINED;
     VkAttachmentDescription attachments[3] = {
         {.format = color_format, .samples = VK_SAMPLE_COUNT_1_BIT,
          .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
@@ -23,7 +24,7 @@ static VkResult eye_render_pass(VrVulkanEyeTargets *targets, VkFormat color_form
             .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
             .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
         };
-    attachments[density_index] = (VkAttachmentDescription){
+    if (foveated) attachments[density_index] = (VkAttachmentDescription){
         .format = info->density_format, .samples = VK_SAMPLE_COUNT_1_BIT,
         .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
         .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
@@ -42,8 +43,8 @@ static VkResult eye_render_pass(VrVulkanEyeTargets *targets, VkFormat color_form
         .fragmentDensityMapAttachment = {density_index, info->density_layout},
     };
     VkRenderPassCreateInfo create = {
-        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .pNext = &foveation,
-        .attachmentCount = density_index + 1, .pAttachments = attachments,
+        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .pNext = foveated ? &foveation : NULL,
+        .attachmentCount = density_index + (foveated ? 1 : 0), .pAttachments = attachments,
         .subpassCount = 1, .pSubpasses = &subpass,
     };
     VkRenderPass handle;
@@ -72,17 +73,19 @@ VkResult vr_vulkan_eye_targets_create(VrVulkanEyeTargets *targets, VkDevice devi
 {
     if (!targets || targets->device || !device || !eye || !eye->images || !eye->count ||
         !eye->extent.width || !eye->extent.height || eye->color_format == VK_FORMAT_UNDEFINED ||
-        !info || info->density_format == VK_FORMAT_UNDEFINED ||
-        (info->density_layout != VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT &&
-         info->density_layout != VK_IMAGE_LAYOUT_GENERAL) ||
+        !info ||
         (info->depth_format != VK_FORMAT_UNDEFINED) != (info->depth_views != NULL))
         return VK_ERROR_INITIALIZATION_FAILED;
-    if (!info->density_features.fragmentDensityMap ||
-        (!eye->subsampled && !info->density_features.fragmentDensityMapNonSubsampledImages))
+    bool foveated = info->density_format != VK_FORMAT_UNDEFINED;
+    if (foveated && info->density_layout != VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT &&
+        info->density_layout != VK_IMAGE_LAYOUT_GENERAL)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    if ((eye->subsampled && !foveated) || (foveated && (!info->density_features.fragmentDensityMap ||
+        (!eye->subsampled && !info->density_features.fragmentDensityMapNonSubsampledImages))))
         return VK_ERROR_FEATURE_NOT_PRESENT;
     for (uint32_t i = 0; i < eye->count; ++i)
-        if (!eye->images[i].color || !eye->images[i].density ||
-            !eye->images[i].density_extent.width || !eye->images[i].density_extent.height ||
+        if (!eye->images[i].color || (foveated && (!eye->images[i].density ||
+            !eye->images[i].density_extent.width || !eye->images[i].density_extent.height)) ||
             (info->depth_views && !info->depth_views[i]))
             return VK_ERROR_INITIALIZATION_FAILED;
 
@@ -99,15 +102,17 @@ VkResult vr_vulkan_eye_targets_create(VrVulkanEyeTargets *targets, VkDevice devi
     for (uint32_t i = 0; i < eye->count; ++i) {
         result = image_view(device, eye->images[i].color, eye->color_format, 0, &images[i].color);
         if (result != VK_SUCCESS) goto fail;
-        result = image_view(device, eye->images[i].density, info->density_format,
-            density_flags, &images[i].density);
-        if (result != VK_SUCCESS) goto fail;
+        if (foveated) {
+            result = image_view(device, eye->images[i].density, info->density_format,
+                density_flags, &images[i].density);
+            if (result != VK_SUCCESS) goto fail;
+        }
         VkImageView views[3] = {images[i].color};
         if (targets->depth) views[1] = info->depth_views[i];
         views[targets->depth ? 2 : 1] = images[i].density;
         VkFramebufferCreateInfo framebuffer = {
             .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = targets->pass,
-            .attachmentCount = targets->depth ? 3u : 2u, .pAttachments = views,
+            .attachmentCount = 1u + targets->depth + foveated, .pAttachments = views,
             .width = eye->extent.width, .height = eye->extent.height, .layers = 1,
         };
         VkFramebuffer handle;

@@ -118,3 +118,8 @@
 
 - Added an optional Vulkan OpenXR transport for the stock OpenGL renderer. Each eye and the panel use a fenced staging buffer. Transfers return the acquired image to the OpenXR color-attachment layout before release. Normal GL and D3D11 selection remains available.
 - The software probe used the adapter’s capture path to submit stereo and panel layers to Monado, with OpenGL on llvmpipe and Vulkan on Lavapipe. It verified the captured top and bottom pixels and flipped row order. Linux and both Windows build configurations compiled and linked. The Vulkan-enabled Windows build used a local import library for cross-compilation. Stock-game Vulkan presentation, native Windows execution, and on-device Steam Frame testing remain pending. Vulkan presentation of an OpenGL image does not exercise the native foveated world renderer.
+
+## Native Vulkan static map draw
+
+- Added a bounds-checked BSP v30 mesh reader for the static world model and a native Vulkan vertex/color pipeline for the eye render pass. The reader follows signed surfedges, triangulates world faces, and uses a baked light sample for diagnostic coloring. Special surfaces and dynamic brush models are skipped.
+- The isolated software probe submitted 3,257 triangles per eye from the locally installed `svencoop1` BSP through Monado and Lavapipe. This was a top-down static draw in an ordinary Vulkan eye pass. The gameplay adapter still uses Sven’s OpenGL world renderer. The same draw pipeline can be built against the density-map eye pass, but its foveated behavior awaits a runtime that exposes the required features.

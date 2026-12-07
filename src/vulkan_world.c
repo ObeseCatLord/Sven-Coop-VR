@@ -1,0 +1,94 @@
+#include "vulkan_world.h"
+#include "bsp_world.h"
+#include "vr_world_vert.h"
+#include "vr_world_frag.h"
+
+VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *targets)
+{
+    if (world->device || !targets->device || !targets->pass) return VK_ERROR_INITIALIZATION_FAILED;
+    VkDevice device = targets->device;
+    VkShaderModule modules[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+    VrVulkanWorld created = {.device = device};
+    VkShaderModuleCreateInfo shader = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = sizeof(vr_world_vert), .pCode = vr_world_vert};
+    VkResult result = vkCreateShaderModule(device, &shader, NULL, &modules[0]);
+    if (result != VK_SUCCESS) goto done;
+    shader.codeSize = sizeof(vr_world_frag);
+    shader.pCode = vr_world_frag;
+    result = vkCreateShaderModule(device, &shader, NULL, &modules[1]);
+    if (result != VK_SUCCESS) goto done;
+    VkPushConstantRange push = {.stageFlags = VK_SHADER_STAGE_VERTEX_BIT, .size = 16*sizeof(float)};
+    VkPipelineLayoutCreateInfo layout = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
+    result = vkCreatePipelineLayout(device, &layout, NULL, &created.layout);
+    if (result != VK_SUCCESS) goto done;
+
+    const VkPipelineShaderStageCreateInfo stages[] = {
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
+         .module = modules[0], .pName = "main"},
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+         .module = modules[1], .pName = "main"},
+    };
+    const VkVertexInputBindingDescription binding = {.stride = sizeof(VrWorldVertex)};
+    const VkVertexInputAttributeDescription attributes[] = {
+        {.location = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = offsetof(VrWorldVertex, position)},
+        {.location = 1, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = offsetof(VrWorldVertex, color)},
+    };
+    VkPipelineVertexInputStateCreateInfo input = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &binding,
+        .vertexAttributeDescriptionCount = 2, .pVertexAttributeDescriptions = attributes};
+    VkPipelineInputAssemblyStateCreateInfo assembly = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+    VkPipelineViewportStateCreateInfo viewport = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+        .viewportCount = 1, .scissorCount = 1};
+    VkPipelineRasterizationStateCreateInfo raster = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+        .polygonMode = VK_POLYGON_MODE_FILL, .lineWidth = 1};
+    VkPipelineMultisampleStateCreateInfo samples = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+    VkPipelineDepthStencilStateCreateInfo depth = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO, .depthTestEnable = targets->depth,
+        .depthWriteEnable = targets->depth, .depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL};
+    const VkPipelineColorBlendAttachmentState rgba = {.colorWriteMask =
+        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT};
+    VkPipelineColorBlendStateCreateInfo blend = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        .attachmentCount = 1, .pAttachments = &rgba};
+    const VkDynamicState states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .dynamicStateCount = 2, .pDynamicStates = states};
+    VkGraphicsPipelineCreateInfo pipeline = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .stageCount = 2, .pStages = stages, .pVertexInputState = &input, .pInputAssemblyState = &assembly,
+        .pViewportState = &viewport, .pRasterizationState = &raster, .pMultisampleState = &samples,
+        .pDepthStencilState = &depth, .pColorBlendState = &blend, .pDynamicState = &dynamic,
+        .layout = created.layout, .renderPass = targets->pass};
+    result = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline, NULL, &created.pipeline);
+
+done:
+    for (unsigned i = 0; i < 2; ++i)
+        if (modules[i]) vkDestroyShaderModule(device, modules[i], NULL);
+    if (result == VK_SUCCESS) *world = created;
+    else vr_vulkan_world_destroy(&created);
+    return result;
+}
+
+void vr_vulkan_world_destroy(VrVulkanWorld *world)
+{
+    if (world->pipeline) vkDestroyPipeline(world->device, world->pipeline, NULL);
+    if (world->layout) vkDestroyPipelineLayout(world->device, world->layout, NULL);
+    *world = (VrVulkanWorld){0};
+}
+
+void vr_vulkan_world_draw(const VrVulkanWorld *world, VkCommandBuffer commands, VkExtent2D extent,
+    VkBuffer vertices, uint32_t count, const float view_projection[16])
+{
+    VkViewport viewport = {.width = extent.width, .height = extent.height, .maxDepth = 1};
+    VkRect2D scissor = {.extent = extent};
+    VkDeviceSize offset = 0;
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, world->pipeline);
+    vkCmdSetViewport(commands, 0, 1, &viewport);
+    vkCmdSetScissor(commands, 0, 1, &scissor);
+    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 16*sizeof(float), view_projection);
+    vkCmdBindVertexBuffers(commands, 0, 1, &vertices, &offset);
+    vkCmdDraw(commands, count, 1, 0, 0);
+}
