@@ -8,7 +8,7 @@ Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. The Linux buil
 | Windows x86 | The shared WGL, controller and foveation code cross-compiles. Windows game integration and runtime tests are pending. |
 | Steam Frame controllers | Native left and right profiles are declared with Valve’s paths. Oculus Touch is the fallback. Device validation is pending. |
 | Steam Frame standalone | On-device boot and Vulkan rendering are pending. The current OpenGL path provides no foveation. |
-| Co-op | The adapter uses Sven’s standard movement command structure. An optional Sven server plugin drives both arms of supported player models on a modded Linux observer. Beat-by-beat motion and pose timeout were verified with a synthetic wave on a LAN dedicated server. Internet server compatibility still needs testing. |
+| Co-op | The adapter uses Sven’s standard movement command structure. An optional Sven server plugin drives both arms of supported player models on a modded Linux observer. The arm motion and pose timeout were verified with a synthetic wave on a LAN dedicated server. Internet server compatibility still needs testing. |
 
 ## Build and launch the Linux prototype
 
