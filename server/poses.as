@@ -48,19 +48,8 @@ bool SvenVRInt(const string& in value, int low, int high, int& out number)
 {
     if (value.Length() == 0 || value.Length() > 5)
         return false;
-    bool negative = value[0] == 45;
-    uint first = negative ? 1 : 0;
-    if (first == value.Length())
-        return false;
-    number = 0;
-    for (uint i = first; i < value.Length(); ++i)
-    {
-        int digit = int(value[i]) - 48;
-        if (digit < 0 || digit > 9) return false;
-        number = number * 10 + digit;
-    }
-    if (negative) number = -number;
-    return number >= low && number <= high;
+    number = atoi(value);
+    return number >= low && number <= high && value == ("" + number);
 }
 
 void SvenVRBeam(CBasePlayer@ viewer, const Vector& in from, const Vector& in to, bool left)
