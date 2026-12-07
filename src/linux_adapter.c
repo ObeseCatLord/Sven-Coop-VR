@@ -3,6 +3,7 @@
 #endif
 #include "session.h"
 #include "pose_net.h"
+#include "avatar.h"
 #include <GL/gl.h>
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
@@ -42,6 +43,8 @@ typedef void (*SwapWindow)(SDL_Window *);
 typedef void *(*Dlsym)(void *, const char *);
 
 static Initialize real_initialize;
+static VrStudioInit real_studio_init;
+static void (*real_hud_reset)(void);
 static CalcRefdef real_refdef;
 static CreateMove real_move;
 static VrSession vr;
@@ -143,9 +146,23 @@ static void refdef(RefParams *params)
 
 static int initialize(const void *engine, int version)
 {
-    int result = real_initialize(engine, version);
-    if (result) vr_pose_net_bind(engine);
+    int result = real_initialize(vr_avatar_prepare_engine(engine, version), version);
+    if (result) {
+        vr_pose_net_bind(engine);
+        vr_avatar_init();
+    }
     return result;
+}
+
+static int studio_init(int version, void **interface, const void *engine)
+{
+    return vr_avatar_studio_interface(real_studio_init, version, interface, engine);
+}
+
+static void reset_hud(void)
+{
+    vr_avatar_reset();
+    real_hud_reset();
 }
 
 static void transmit_pose(void)
@@ -220,11 +237,20 @@ void *dlsym(void *handle, const char *name)
     if (!resolve) resolve = (Dlsym)dlvsym(RTLD_NEXT, "dlsym", "GLIBC_2.0");
     void *address = resolve(handle, name);
     if (!address || (strcmp(name, "V_CalcRefdef") && strcmp(name, "CL_CreateMove") &&
-                     strcmp(name, "Initialize")))
+                     strcmp(name, "Initialize") && strcmp(name, "HUD_GetStudioModelInterface") &&
+                     strcmp(name, "HUD_Reset")))
         return address;
     Dl_info info;
     if (!dladdr(address, &info) || !strstr(info.dli_fname, "/svencoop/cl_dlls/client.so"))
         return address;
+    if (strcmp(name, "HUD_GetStudioModelInterface") == 0) {
+        real_studio_init = (VrStudioInit)address;
+        return (void *)studio_init;
+    }
+    if (strcmp(name, "HUD_Reset") == 0) {
+        real_hud_reset = (void (*)(void))address;
+        return (void *)reset_hud;
+    }
     if (strcmp(name, "Initialize") == 0) {
         real_initialize = (Initialize)address;
         return (void *)initialize;
@@ -319,6 +345,7 @@ void SDL_GL_SwapWindow(SDL_Window *win)
     static SwapWindow original;
     if (!original) original = (SwapWindow)dlsym(RTLD_NEXT, "SDL_GL_SwapWindow");
     window = win;
+    vr_avatar_poll();
     if (vr.begun) {
         int width, height;
         drawable(&width, &height);

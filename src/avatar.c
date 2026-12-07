@@ -1,0 +1,290 @@
+#include "avatar.h"
+#include "avatar_ik.h"
+#include "pose_net.h"
+#include <SDL2/SDL_timer.h>
+#include <errno.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { PlayerSlots = 64, StudioVersion = 1, ClientApiVersion = 7 };
+typedef int (*UserMessage)(const char *, int, void *);
+typedef struct {
+    void *before_add_command[17];
+    int (*add_command)(const char *, void (*)(void));
+    int (*hook_message)(const char *, UserMessage);
+    int (*server_command)(const char *);
+    void *remaining[114];
+} EngineTable;
+
+typedef struct { int index, player; } EntityPrefix;
+typedef struct {
+    void *before_entity[6];
+    const EntityPrefix *(*current_entity)(void);
+    void *before_transforms[9];
+    VrBoneMatrix *(*bone_transform)(void);
+    VrBoneMatrix *(*light_transform)(void);
+    void *before_points[7];
+    void (*draw_points)(void);
+    void *before_header[9];
+    void (*set_header)(const void *);
+    void *remaining[11];
+} StudioTable;
+
+typedef struct { int type, number; } PlayerState;
+typedef struct {
+    int version;
+    int (*draw_model)(int);
+    int (*draw_player)(int, PlayerState *);
+} StudioInterface;
+
+typedef struct {
+    uint32_t magic;
+    int version;
+    char name[64];
+    int length;
+    float bounds[15];
+    int flags, bones, bone_offset;
+} StudioHeader;
+
+typedef struct {
+    char name[32];
+    int parent;
+    unsigned char remaining[76];
+} StudioBone;
+
+_Static_assert(sizeof(EngineTable) == 134 * sizeof(void *), "Sven 5.26 client table");
+_Static_assert(sizeof(StudioTable) == 47 * sizeof(void *), "Sven 5.26 Studio API");
+_Static_assert(sizeof(StudioHeader) == 148 && sizeof(StudioBone) == 112, "Studio v10 layout");
+
+typedef struct {
+    int generation, sequence, mask, yaw;
+    uint32_t received;
+    VrVec3 hand[2], previous[2];
+} RemotePose;
+
+static EngineTable game_engine;
+static StudioTable studio_engine;
+static StudioInterface studio_client, studio_wrapped;
+static UserMessage stock_text_message;
+static int subscription, active_slot;
+static bool enabled, traced_pose, traced_mesh;
+static const StudioHeader *active_header;
+static RemotePose poses[PlayerSlots+1];
+
+void vr_avatar_reset(void)
+{
+    subscription = 0;
+    memset(poses, 0, sizeof(poses));
+    traced_pose = traced_mesh = false;
+}
+
+void vr_avatar_poll(void)
+{
+    static uint32_t last_check;
+    uint32_t now = SDL_GetTicks();
+    if (!subscription || now-last_check < 250) return;
+    last_check = now;
+    if (!vr_pose_net_peer()) vr_avatar_reset();
+}
+
+static bool parse(const char *text, int output[12])
+{
+    for (unsigned i = 0; i < 12; ++i) {
+        if (*text++ != ' ' || (*text != '-' && (*text < '0' || *text > '9'))) return false;
+        char *end;
+        errno = 0;
+        long value = strtol(text, &end, 10);
+        if (end == text || errno || value < -32768 || value > 99999) return false;
+        output[i] = (int)value;
+        text = end;
+    }
+    return *text == '\0';
+}
+
+static int text_message(const char *name, int length, void *message)
+{
+    const char *text = message;
+    if (text && length >= 8 && length <= 113 && text[0] == 2 &&
+        memcmp(text + 1, "SVIK1 ", 6) == 0 && memchr(text+1, '\0', (size_t)length-1) == text+length-1) {
+        int v[12];
+        if (!subscription || !vr_pose_net_peer() || !parse(text + 6, v) ||
+            v[0] != subscription || v[1] < 1 || v[1] > PlayerSlots ||
+            v[2] < 1 || v[3] < 0 || v[3] > 32767 || v[4] < 1 || v[4] > 3 ||
+            v[5] < -180 || v[5] > 180)
+            return 1;
+
+        for (unsigned i = 6; i < 12; ++i)
+            if (v[i] > 32767) return 1;
+        RemotePose *pose = &poses[v[1]];
+        uint32_t now = SDL_GetTicks();
+        if (pose->generation > v[2]) return 1;
+        bool same = pose->mask && pose->generation == v[2] && now-pose->received < 350;
+        unsigned ahead = (unsigned)(v[3] - pose->sequence) & 32767u;
+        if (same && (ahead == 0 || ahead >= 16384)) return 1;
+        for (unsigned i = 0; i < 2; ++i) {
+            VrVec3 target = {(float)v[6+i*3], (float)v[7+i*3], (float)v[8+i*3]};
+            pose->previous[i] = same && (pose->mask & (1<<i)) ? pose->hand[i] : target;
+            pose->hand[i] = target;
+        }
+        pose->generation = v[2];
+        pose->sequence = v[3];
+        pose->mask = v[4];
+        pose->yaw = v[5];
+        pose->received = now;
+        if (!traced_pose) {
+            fprintf(stderr, "SvenVR: received network model pose for player %d\n", v[1]);
+            traced_pose = true;
+        }
+        return 1;
+    }
+    return stock_text_message ? stock_text_message(name, length, message) : 1;
+}
+
+static int hook_message(const char *name, UserMessage original)
+{
+    if (strcmp(name, "TextMsg") != 0) return game_engine.hook_message(name, original);
+    stock_text_message = original;
+    return game_engine.hook_message(name, text_message);
+}
+
+const void *vr_avatar_prepare_engine(const void *engine, int version)
+{
+    enabled = getenv("SVENVR_POSE_SERVER") && engine && version == ClientApiVersion;
+    if (!enabled) return engine;
+    memcpy(&game_engine, engine, sizeof(game_engine));
+    static EngineTable wrapped;
+    wrapped = game_engine;
+    wrapped.hook_message = hook_message;
+    return &wrapped;
+}
+
+static void toggle_avatar(void)
+{
+    if (!vr_pose_net_peer()) {
+        fprintf(stderr, "SvenVR: connect to SVENVR_POSE_SERVER before subscribing to model IK\n");
+        return;
+    }
+    if (subscription) {
+        game_engine.server_command(".svenvrwatch 0");
+        vr_avatar_reset();
+        return;
+    }
+    vr_avatar_reset();
+    subscription = (int)(SDL_GetPerformanceCounter() % 90000) + 10000;
+    char command[40];
+    snprintf(command, sizeof(command), ".svenvrwatch 2 %d", subscription);
+    game_engine.server_command(command);
+}
+
+void vr_avatar_init(void)
+{
+    if (enabled && game_engine.server_command && game_engine.add_command)
+        game_engine.add_command("svenvr_avatar", toggle_avatar);
+}
+
+static void set_header(const void *header)
+{
+    if (active_slot) active_header = header;
+    studio_engine.set_header(header);
+}
+
+static int draw_player(int flags, PlayerState *state)
+{
+    int saved_slot = active_slot;
+    const StudioHeader *saved_header = active_header;
+    active_slot = state && state->number >= 1 && state->number <= PlayerSlots ? state->number : 0;
+    active_header = NULL;
+    int result = studio_client.draw_player(flags, state);
+    active_slot = saved_slot;
+    active_header = saved_header;
+    return result;
+}
+
+static void draw_points(void)
+{
+    const StudioHeader *header = active_header;
+    const EntityPrefix *entity = active_slot ? studio_engine.current_entity() : NULL;
+    if (!subscription || !entity || entity->index != active_slot || !entity->player ||
+        !header || header->magic != 0x54534449u || header->version != 10 ||
+        header->bones < 1 || header->bones > VR_STUDIO_BONES ||
+        header->bone_offset < 244 || header->length < header->bone_offset ||
+        header->bones > (header->length-header->bone_offset) / (int)sizeof(StudioBone)) {
+        studio_engine.draw_points();
+        return;
+    }
+
+    const RemotePose *pose = &poses[active_slot];
+    uint32_t age = SDL_GetTicks() - pose->received;
+    if (!pose->mask || age > 350) {
+        studio_engine.draw_points();
+        return;
+    }
+
+    const StudioBone *bones = (const void *)((const unsigned char *)header + header->bone_offset);
+    VrArmChain arms[2] = {{-1,-1,-1}, {-1,-1,-1}};
+    int parents[VR_STUDIO_BONES];
+    for (int i = 0; i < header->bones; ++i) {
+        parents[i] = bones[i].parent;
+        if (!strncmp(bones[i].name, "Bip01 L Arm1", 32)) arms[0].upper = i;
+        if (!strncmp(bones[i].name, "Bip01 L Arm2", 32)) arms[0].lower = i;
+        if (!strncmp(bones[i].name, "Bip01 L Hand", 32)) arms[0].hand = i;
+        if (!strncmp(bones[i].name, "Bip01 R Arm1", 32)) arms[1].upper = i;
+        if (!strncmp(bones[i].name, "Bip01 R Arm2", 32)) arms[1].lower = i;
+        if (!strncmp(bones[i].name, "Bip01 R Hand", 32)) arms[1].hand = i;
+    }
+    VrBoneMatrix *world = studio_engine.bone_transform(), *light = studio_engine.light_transform();
+    if (!world || !light) { studio_engine.draw_points(); return; }
+
+    VrBoneMatrix original[VR_STUDIO_BONES], original_light[VR_STUDIO_BONES];
+    size_t size = (size_t)header->bones * sizeof(*world);
+    memcpy(original, world, size);
+    memcpy(original_light, light, size);
+    float interp = fminf(1, age / 85.0f);
+    float blend = fminf(1, (350.0f - age) / 110.0f);
+    float angle = pose->yaw * .01745329252f;
+    bool solved = false;
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!(pose->mask & (1 << i))) continue;
+        float side = i ? 1 : -1;
+        VrVec3 a = pose->previous[i], b = pose->hand[i];
+        VrVec3 target = {a.x+(b.x-a.x)*interp, a.y+(b.y-a.y)*interp, a.z+(b.z-a.z)*interp};
+        VrVec3 pole = {side*sinf(angle), -side*cosf(angle), -.8f};
+        solved |= vr_arm_apply(world, light, parents, header->bones, arms[i], target, pole, blend);
+    }
+    if (solved && !traced_mesh) {
+        fprintf(stderr, "SvenVR: applied network pose to Studio mesh for player %d\n", active_slot);
+        traced_mesh = true;
+    }
+    studio_engine.draw_points();
+    memcpy(world, original, size);
+    memcpy(light, original_light, size);
+}
+
+int vr_avatar_studio_interface(VrStudioInit original, int version, void **interface,
+    const void *engine)
+{
+    if (!enabled || version != StudioVersion || !interface || !engine)
+        return original(version, interface, engine);
+
+    memcpy(&studio_engine, engine, sizeof(studio_engine));
+    if (!studio_engine.draw_points || !studio_engine.current_entity ||
+        !studio_engine.set_header || !studio_engine.bone_transform || !studio_engine.light_transform)
+        return original(version, interface, engine);
+    static StudioTable wrapped;
+    wrapped = studio_engine;
+    wrapped.set_header = set_header;
+    wrapped.draw_points = draw_points;
+    int result = original(version, interface, &wrapped);
+    if (result && *interface) {
+        const StudioInterface *loaded = *interface;
+        if (loaded->version == StudioVersion && loaded->draw_player) {
+            studio_client = *loaded;
+            studio_wrapped = studio_client;
+            studio_wrapped.draw_player = draw_player;
+            *interface = &studio_wrapped;
+        }
+    }
+    return result;
+}

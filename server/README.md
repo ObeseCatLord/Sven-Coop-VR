@@ -1,6 +1,6 @@
 # SvenVR pose server
 
-This optional Sven Co-op 5.26 AngelScript plugin receives opt-in tracked hand positions over Sven’s game connection. The server derives the player identity from that connection. It bounds the hand offsets and submission rate, solves a two-segment arm for each tracked hand, and sends cosmetic beam overlays to opted-in nearby viewers with line of sight. This is a networked IK overlay. The original player model animation still runs.
+This optional Sven Co-op 5.26 AngelScript plugin receives opt-in tracked hand positions over Sven’s game connection. The server derives the player identity from that connection. It bounds the hand offsets and submission rate, solves a two-segment arm for each tracked hand, and sends cosmetic beam overlays to opted-in nearby viewers with line of sight. Modded Linux observers can opt into player-model IK. That mode solves against the animated arm lengths and temporarily adjusts the Studio mesh matrices while drawing. Unsupported arm chains retain their stock animation.
 
 Copy `poses.as` into `svencoop/scripts/plugins/SvenVR/` on the server. Add the inner plugin entry in `svenvr_plugins.txt` to the server’s active plugin list, usually `svencoop/default_plugins.txt`. Keep the existing entries. Restart or reload plugins and change maps so the stock beam sprite is precached. [Sven plugin installation](https://wiki.svencoop.com/Running_Scripts#Plugins)
 
@@ -12,3 +12,9 @@ SVENVR_STEREO=1 SVENVR_POSE_SERVER=127.0.0.1:27037 \
 ```
 
 In the observer’s game console, enter `cmd .svenvrwatch 1` and close the menu. Any Sven 5.26 client can opt in. Use `cmd .svenvrwatch 0` to stop viewing. The observer opts in again after a map change. The sender transmits only when connected to the configured endpoint and has valid tracked hands. A lost sample expires visually in a tenth of a second.
+
+## Player-model IK
+
+Launch the observing Linux client with `SVENVR_POSE_SERVER` set to the same server address and port. The observer can use a conventional monitor. After joining, enter `svenvr_avatar` in its console and return to the game. Enter it again to unsubscribe. The renderer applies incoming hand positions to compatible Studio v10 arm chains and blends back to the game animation when the pose stream stops. Subscribe again after reconnecting or changing maps.
+
+The beam overlay remains available through `cmd .svenvrwatch 1` for clients without the mod. The player-model mode preserves the stock lower body and gameplay state. It currently transmits hand positions and body heading. Independent tracked wrist rotation, head pose, and weapon attachment behavior across models still need validation.

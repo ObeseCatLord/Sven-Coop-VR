@@ -63,15 +63,19 @@ void vr_pose_net_bind(const void *engine_table)
     enabled = api.net && api.net->status && api.send_unreliable;
 }
 
-void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3])
+bool vr_pose_net_peer(void)
 {
-    if (!enabled || !mask || now_ms - last_send < 85u) return;
+    if (!enabled) return false;
     NetStatus status = {0};
     api.net->status(&status);
     const int address_type_ipv4 = 3;
-    if (!status.connected || status.remote.type != address_type_ipv4 ||
-        status.remote.port != port || memcmp(status.remote.ip, &host, sizeof(host)))
-        return;
+    return status.connected && status.remote.type == address_type_ipv4 &&
+        status.remote.port == port && !memcmp(status.remote.ip, &host, sizeof(host));
+}
+
+void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3])
+{
+    if (!mask || now_ms - last_send < 85u || !vr_pose_net_peer()) return;
     last_send = now_ms;
     char command[96];
     int written = snprintf(command, sizeof(command), ".svenvrpose 1 %d %d %d %d %d %d %d %d",

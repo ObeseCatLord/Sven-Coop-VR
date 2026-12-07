@@ -14,3 +14,9 @@
 - The live client reported a 36-byte Sven network address with the remote address at offset 40 and the port at offset 34 within that address. Correcting those offsets let the client queue poses only to the configured game endpoint.
 - The server logged acceptance from the sender's slot and delivery to the observer's slot. The observer logged receipt and showed both arm overlays. Consecutive captures showed the right wrist changing height while the original player animation continued. Pausing the sending process cleared the overlays, and resuming it restored them.
 - The local clients used the existing FMOD and transparent HUD diagnostics. The trial verified the actual in-game connection and beam overlay with synthetic input. Full player model IK, a live headset wave, internet server behavior, Windows integration and Steam Frame standalone remain open.
+
+## Player-model IK on a modded observer
+
+- Routed hand targets through Sven 5.26's documented TextMsg message for opted-in clients. The Linux observer verified the configured server, subscription, player generation and sequence before storing the target.
+- The Sven renderer exposed the Studio v10 header, world bone matrices and lighting matrices at the verified draw callback. The adapter solved the upper and lower arms with their animated lengths and restored the matrices after drawing.
+- In a two-client local dedicated-server trial on `svencoop1`, the observer logged a received model pose followed by application to the Studio mesh. Consecutive captures showed the remote player's actual right arm change height while its torso and legs retained their original animation. Pausing the synthetic sender restored the stock pose. The test used the lab-only FMOD and transparent HUD workarounds.

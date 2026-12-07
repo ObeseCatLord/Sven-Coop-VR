@@ -1,0 +1,14 @@
+#ifndef SVENVR_AVATAR_IK_H
+#define SVENVR_AVATAR_IK_H
+
+#include <stdbool.h>
+
+enum { VR_STUDIO_BONES = 128 };
+typedef struct { float x, y, z; } VrVec3;
+typedef struct { float row[3][4]; } VrBoneMatrix;
+typedef struct { int upper, lower, hand; } VrArmChain;
+
+bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
+    VrArmChain arm, VrVec3 target, VrVec3 outward, float blend);
+
+#endif
