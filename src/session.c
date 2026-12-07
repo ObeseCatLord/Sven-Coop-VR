@@ -3,8 +3,11 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define XR_USE_PLATFORM_WIN32
+#define XR_USE_GRAPHICS_API_D3D11
+#define COBJMACROS
 #include <windows.h>
-typedef struct IUnknown IUnknown;
+#include <d3d11.h>
+#include <dxgi.h>
 #else
 #define XR_USE_PLATFORM_XLIB
 #define GL_GLEXT_PROTOTYPES
@@ -26,6 +29,7 @@ static PFNGLBINDFRAMEBUFFERPROC glBindFramebuffer;
 static PFNGLFRAMEBUFFERTEXTURE2DPROC glFramebufferTexture2D;
 static PFNGLCHECKFRAMEBUFFERSTATUSPROC glCheckFramebufferStatus;
 static PFNGLBLITFRAMEBUFFERPROC glBlitFramebuffer;
+static PFNGLBINDBUFFERPROC glBindBuffer;
 
 static void (APIENTRY *wgl_proc(const char *name))(void)
 {
@@ -42,8 +46,36 @@ static bool load_gl(void)
     glFramebufferTexture2D = (PFNGLFRAMEBUFFERTEXTURE2DPROC)wgl_proc("glFramebufferTexture2D");
     glCheckFramebufferStatus = (PFNGLCHECKFRAMEBUFFERSTATUSPROC)wgl_proc("glCheckFramebufferStatus");
     glBlitFramebuffer = (PFNGLBLITFRAMEBUFFERPROC)wgl_proc("glBlitFramebuffer");
+    glBindBuffer = (PFNGLBINDBUFFERPROC)wgl_proc("glBindBuffer");
     return glGenFramebuffers && glDeleteFramebuffers && glBindFramebuffer &&
         glFramebufferTexture2D && glCheckFramebufferStatus && glBlitFramebuffer;
+}
+
+static bool make_d3d_device(VrSession *vr, const XrGraphicsRequirementsD3D11KHR *requirements)
+{
+    IDXGIFactory1 *factory;
+    if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory))) return false;
+    IDXGIAdapter1 *adapter;
+    bool created = false;
+    for (UINT i = 0; IDXGIFactory1_EnumAdapters1(factory, i, &adapter) == S_OK; ++i) {
+        DXGI_ADAPTER_DESC1 desc;
+        if (SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter, &desc)) &&
+            desc.AdapterLuid.HighPart == requirements->adapterLuid.HighPart &&
+            desc.AdapterLuid.LowPart == requirements->adapterLuid.LowPart) {
+            const D3D_FEATURE_LEVEL supported[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
+                D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
+            D3D_FEATURE_LEVEL level;
+            created = SUCCEEDED(D3D11CreateDevice((IDXGIAdapter *)adapter, D3D_DRIVER_TYPE_UNKNOWN,
+                NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, supported,
+                sizeof(supported) / sizeof(*supported), D3D11_SDK_VERSION,
+                &vr->d3d_device, &level, &vr->d3d_context)) && level >= requirements->minFeatureLevel;
+            IDXGIAdapter1_Release(adapter);
+            break;
+        }
+        IDXGIAdapter1_Release(adapter);
+    }
+    IDXGIFactory1_Release(factory);
+    return created;
 }
 #endif
 
@@ -65,15 +97,45 @@ static bool extension(const XrExtensionProperties *properties, uint32_t count, c
 
 static bool make_image(VrSession *vr, VrImage *image, int width, int height, int64_t format)
 {
+    if (width <= 0 || height <= 0) return false;
     XrSwapchainCreateInfo info = {.type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
         .usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT,
         .format = format, .sampleCount = 1, .width = (uint32_t)width,
         .height = (uint32_t)height, .faceCount = 1, .arraySize = 1, .mipCount = 1};
     image->width = width;
     image->height = height;
+#ifdef _WIN32
+    if (vr->d3d_device) info.usageFlags |= XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+#endif
     if (!ok(vr, xrCreateSwapchain(vr->session, &info, &image->swapchain), "xrCreateSwapchain") ||
         XR_FAILED(xrEnumerateSwapchainImages(image->swapchain, 0, &image->count, NULL)) ||
         !image->count) return false;
+#ifdef _WIN32
+    if (vr->d3d_device) {
+        if ((size_t)width > SIZE_MAX / 4 / (size_t)height) return false;
+        image->d3d_images = calloc(image->count, sizeof(*image->d3d_images));
+        image->staging_pixels = malloc((size_t)width * height * 4);
+        if (!image->d3d_images || !image->staging_pixels) return false;
+        for (unsigned i = 0; i < image->count; ++i)
+            image->d3d_images[i].type = XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR;
+        if (!ok(vr, xrEnumerateSwapchainImages(image->swapchain, image->count, &image->count,
+            (XrSwapchainImageBaseHeader *)image->d3d_images), "enumerate D3D11 images")) return false;
+        GLint previous_texture, previous_unpack;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
+        glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previous_unpack);
+        glGenTextures(1, &image->staging_texture);
+        glBindTexture(GL_TEXTURE_2D, image->staging_texture);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        bool srgb = format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+        bool bgra = format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+        GLint internal = srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8;
+        image->staging_read_format = bgra ? GL_BGRA : GL_RGBA;
+        glTexImage2D(GL_TEXTURE_2D, 0, internal, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, previous_unpack);
+        glBindTexture(GL_TEXTURE_2D, previous_texture);
+        return image->staging_texture != 0;
+    }
+#endif
     XrSwapchainImageOpenGLKHR *typed = calloc(image->count, sizeof(*typed));
     image->textures = calloc(image->count, sizeof(*image->textures));
     if (!typed || !image->textures) { free(typed); return false; }
@@ -86,9 +148,36 @@ static bool make_image(VrSession *vr, VrImage *image, int width, int height, int
     return ok(vr, result, "xrEnumerateSwapchainImages");
 }
 
-static bool make_session(VrSession *vr, XrSystemId system)
+static bool make_session(VrSession *vr, XrSystemId system, const char *graphics)
 {
     XrSessionCreateInfo session = {.type = XR_TYPE_SESSION_CREATE_INFO, .systemId = system};
+#ifdef _WIN32
+    if (!load_gl()) return false;
+    if (strcmp(graphics, XR_KHR_D3D11_ENABLE_EXTENSION_NAME) == 0) {
+        if (!glBindBuffer) return false;
+        PFN_xrGetD3D11GraphicsRequirementsKHR get_requirements = NULL;
+        if (XR_FAILED(xrGetInstanceProcAddr(vr->instance, "xrGetD3D11GraphicsRequirementsKHR",
+            (PFN_xrVoidFunction *)&get_requirements)) || !get_requirements) return false;
+        XrGraphicsRequirementsD3D11KHR requirements = {.type = XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR};
+        if (!ok(vr, get_requirements(vr->instance, system, &requirements), "D3D11 requirements"))
+            return false;
+        if (!make_d3d_device(vr, &requirements)) {
+            vr_log("SvenVR: could not create the D3D11 device selected by OpenXR\n");
+            return false;
+        }
+        XrGraphicsBindingD3D11KHR binding = {.type = XR_TYPE_GRAPHICS_BINDING_D3D11_KHR,
+            .device = vr->d3d_device};
+        session.next = &binding;
+        XrSession handle = XR_NULL_HANDLE;
+        if (!ok(vr, xrCreateSession(vr->instance, &session, &handle), "xrCreateSession D3D11"))
+            return false;
+        vr->session = handle;
+        vr_log("SvenVR: using D3D11 OpenXR with OpenGL readback\n");
+        return true;
+    }
+#else
+    (void)graphics;
+#endif
     PFN_xrGetOpenGLGraphicsRequirementsKHR requirements_proc = NULL;
     if (XR_FAILED(xrGetInstanceProcAddr(vr->instance, "xrGetOpenGLGraphicsRequirementsKHR",
         (PFN_xrVoidFunction *)&requirements_proc)) || !requirements_proc) return false;
@@ -105,9 +194,13 @@ static bool make_session(VrSession *vr, XrSystemId system)
 #ifdef _WIN32
     XrGraphicsBindingOpenGLWin32KHR binding = {.type = XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR,
         .hDC = wglGetCurrentDC(), .hGLRC = wglGetCurrentContext()};
-    if (!binding.hDC || !binding.hGLRC || !load_gl()) return false;
+    if (!binding.hDC || !binding.hGLRC) return false;
     session.next = &binding;
-    return ok(vr, xrCreateSession(vr->instance, &session, &vr->session), "xrCreateSession WGL");
+    XrSession handle = XR_NULL_HANDLE;
+    if (!ok(vr, xrCreateSession(vr->instance, &session, &handle), "xrCreateSession WGL"))
+        return false;
+    vr->session = handle;
+    return true;
 #else
     Display *display = glXGetCurrentDisplay();
     GLXContext context = glXGetCurrentContext();
@@ -133,35 +226,23 @@ static bool make_session(VrSession *vr, XrSystemId system)
 #endif
 }
 
-bool vr_session_create(VrSession *vr)
+static bool initialize_session(VrSession *vr, const char *graphics, bool frame_profile)
 {
     uint32_t count = 0;
-    XrResult result = xrEnumerateInstanceExtensionProperties(NULL, 0, &count, NULL);
-    if (!ok(vr, result, "OpenXR runtime extension query") || !count) return false;
-    XrExtensionProperties *properties = calloc(count, sizeof(*properties));
-    if (!properties) return false;
-    for (uint32_t i = 0; i < count; ++i) properties[i].type = XR_TYPE_EXTENSION_PROPERTIES;
-    result = xrEnumerateInstanceExtensionProperties(NULL, count, &count, properties);
-    bool frame_profile = XR_SUCCEEDED(result) && extension(properties, count, SVENVR_FRAME_EXTENSION);
-    bool gl = XR_SUCCEEDED(result) && extension(properties, count, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME);
-    vr_log("SvenVR: Frame profile %s, native Vulkan foveation extension %s\n",
-        frame_profile ? "available" : "unavailable",
-        XR_SUCCEEDED(result) && vr_foveation_extensions(properties, count).vulkan_images ?
-            "advertised" : "unavailable");
-    free(properties);
-    if (!gl) return false;
-    const char *extensions[] = {XR_KHR_OPENGL_ENABLE_EXTENSION_NAME, SVENVR_FRAME_EXTENSION};
+    const char *extensions[] = {graphics, SVENVR_FRAME_EXTENSION};
     XrInstanceCreateInfo instance = {.type = XR_TYPE_INSTANCE_CREATE_INFO,
         .enabledExtensionCount = frame_profile ? 2u : 1u, .enabledExtensionNames = extensions};
     strcpy(instance.applicationInfo.applicationName, "Sven Co-op VR");
     instance.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
-    if (!ok(vr, xrCreateInstance(&instance, &vr->instance), "xrCreateInstance")) return false;
+    XrInstance handle = XR_NULL_HANDLE;
+    if (!ok(vr, xrCreateInstance(&instance, &handle), "xrCreateInstance")) return false;
+    vr->instance = handle;
     XrSystemGetInfo request = {.type = XR_TYPE_SYSTEM_GET_INFO,
         .formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY};
     XrSystemId system;
     if (!ok(vr, xrGetSystem(vr->instance, &request, &system), "xrGetSystem") ||
         !ok(vr, vr_controls_create(&vr->controls, vr->instance, frame_profile), "controller actions") ||
-        !make_session(vr, system) ||
+        !make_session(vr, system, graphics) ||
         !ok(vr, vr_controls_attach(&vr->controls, vr->session), "attach controller actions"))
         goto fail;
 
@@ -178,16 +259,34 @@ bool vr_session_create(VrSession *vr)
     if (XR_FAILED(xrEnumerateSwapchainFormats(vr->session, 0, &count, NULL)) || !count) goto fail;
     int64_t *formats = calloc(count, sizeof(*formats));
     if (!formats) goto fail;
-    result = xrEnumerateSwapchainFormats(vr->session, count, &count, formats);
+    XrResult result = xrEnumerateSwapchainFormats(vr->session, count, &count, formats);
+    int64_t srgb = GL_SRGB8_ALPHA8, rgba = GL_RGBA8;
+#ifdef _WIN32
+    if (vr->d3d_device) {
+        srgb = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+        rgba = DXGI_FORMAT_R8G8B8A8_UNORM;
+    }
+#endif
     int64_t format = 0;
     if (XR_SUCCEEDED(result)) {
         for (uint32_t i = 0; i < count; ++i) {
-            if (formats[i] == GL_SRGB8_ALPHA8) { format = formats[i]; break; }
-            if (formats[i] == GL_RGBA8) format = formats[i];
+            if (formats[i] == srgb) { format = formats[i]; break; }
+            if (formats[i] == rgba) format = formats[i];
         }
+#ifdef _WIN32
+        if (!format && vr->d3d_device) {
+            for (uint32_t i = 0; i < count; ++i) {
+                if (formats[i] == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) { format = formats[i]; break; }
+                if (formats[i] == DXGI_FORMAT_B8G8R8A8_UNORM) format = formats[i];
+            }
+        }
+#endif
     }
     free(formats);
-    if (!format) goto fail;
+    if (!format) {
+        vr_log("SvenVR: OpenXR runtime offered no compatible RGBA8 swapchain format\n");
+        goto fail;
+    }
     for (unsigned eye = 0; eye < 2; ++eye)
         if (!make_image(vr, &vr->eyes[eye], (int)config[eye].recommendedImageRectWidth,
                         (int)config[eye].recommendedImageRectHeight, format)) goto fail;
@@ -202,6 +301,32 @@ fail:
     return false;
 }
 
+bool vr_session_create(VrSession *vr)
+{
+    uint32_t count = 0;
+    XrResult result = xrEnumerateInstanceExtensionProperties(NULL, 0, &count, NULL);
+    if (!ok(vr, result, "OpenXR runtime extension query") || !count) return false;
+    XrExtensionProperties *properties = calloc(count, sizeof(*properties));
+    if (!properties) return false;
+    for (uint32_t i = 0; i < count; ++i) properties[i].type = XR_TYPE_EXTENSION_PROPERTIES;
+    result = xrEnumerateInstanceExtensionProperties(NULL, count, &count, properties);
+    bool frame_profile = XR_SUCCEEDED(result) && extension(properties, count, SVENVR_FRAME_EXTENSION);
+    bool gl = XR_SUCCEEDED(result) && extension(properties, count, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME);
+#ifdef _WIN32
+    bool d3d = XR_SUCCEEDED(result) && extension(properties, count, XR_KHR_D3D11_ENABLE_EXTENSION_NAME);
+#endif
+    vr_log("SvenVR: Frame profile %s, native Vulkan foveation extension %s\n",
+        frame_profile ? "available" : "unavailable",
+        XR_SUCCEEDED(result) && vr_foveation_extensions(properties, count).vulkan_images ?
+            "advertised" : "unavailable");
+    free(properties);
+    if (gl && initialize_session(vr, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME, frame_profile)) return true;
+#ifdef _WIN32
+    if (d3d && initialize_session(vr, XR_KHR_D3D11_ENABLE_EXTENSION_NAME, frame_profile)) return true;
+#endif
+    return false;
+}
+
 void vr_session_destroy(VrSession *vr)
 {
     if (vr->blit_fbo) glDeleteFramebuffers(1, &vr->blit_fbo);
@@ -209,6 +334,11 @@ void vr_session_destroy(VrSession *vr)
     for (unsigned i = 0; i < 3; ++i) {
         if (images[i]->swapchain) xrDestroySwapchain(images[i]->swapchain);
         free(images[i]->textures);
+#ifdef _WIN32
+        free(images[i]->d3d_images);
+        free(images[i]->staging_pixels);
+        if (images[i]->staging_texture) glDeleteTextures(1, &images[i]->staging_texture);
+#endif
     }
     for (unsigned hand = 0; hand < 2; ++hand) {
         if (vr->controls.aim[hand]) xrDestroySpace(vr->controls.aim[hand]);
@@ -219,6 +349,10 @@ void vr_session_destroy(VrSession *vr)
     if (vr->session) xrDestroySession(vr->session);
     if (vr->controls.set) xrDestroyActionSet(vr->controls.set);
     if (vr->instance) xrDestroyInstance(vr->instance);
+#ifdef _WIN32
+    if (vr->d3d_context) ID3D11DeviceContext_Release(vr->d3d_context);
+    if (vr->d3d_device) ID3D11Device_Release(vr->d3d_device);
+#endif
     memset(vr, 0, sizeof(*vr));
 }
 
@@ -288,6 +422,28 @@ bool vr_begin_frame(VrSession *vr)
     return true;
 }
 
+#ifdef _WIN32
+static void upload_d3d_image(VrSession *vr, const VrImage *image, uint32_t index)
+{
+    const GLenum parameters[] = {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS,
+        GL_PACK_SKIP_PIXELS, GL_PIXEL_PACK_BUFFER_BINDING};
+    GLint before[sizeof(parameters) / sizeof(*parameters)];
+    for (unsigned i = 0; i < sizeof(parameters) / sizeof(*parameters); ++i)
+        glGetIntegerv(parameters[i], &before[i]);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, vr->blit_fbo);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    for (unsigned i = 1; i < 4; ++i) glPixelStorei(parameters[i], 0);
+    glReadPixels(0, 0, image->width, image->height, image->staging_read_format, GL_UNSIGNED_BYTE,
+        image->staging_pixels);
+    for (unsigned i = 0; i < 4; ++i) glPixelStorei(parameters[i], before[i]);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, before[4]);
+    ID3D11DeviceContext_UpdateSubresource(vr->d3d_context,
+        (ID3D11Resource *)image->d3d_images[index].texture,
+        0, NULL, image->staging_pixels, (UINT)image->width * 4, 0);
+}
+#endif
+
 bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
 {
     if (!vr->begun || !vr->render || width <= 0 || height <= 0) return false;
@@ -308,12 +464,28 @@ bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vr->blit_fbo);
+    GLuint texture = 0;
+    bool flip = false;
+    if (index < image->count) {
+#ifdef _WIN32
+        if (vr->d3d_device) {
+            texture = image->d3d_images[index].texture ? image->staging_texture : 0;
+            flip = true;
+        } else
+#endif
+            texture = image->textures[index];
+    }
     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           index < image->count ? image->textures[index] : 0, 0);
-    bool complete = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    if (complete)
-        glBlitFramebuffer(0, 0, width, height, 0, 0, image->width, image->height,
+                           texture, 0);
+    bool complete = texture && glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    if (complete) {
+        glBlitFramebuffer(0, 0, width, height, 0, flip ? image->height : 0,
+                          image->width, flip ? 0 : image->height,
                           GL_COLOR_BUFFER_BIT, GL_NEAREST);
+#ifdef _WIN32
+        if (flip) upload_d3d_image(vr, image, index);
+#endif
+    }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, previous_read);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previous_draw);
     if (scissor) glEnable(GL_SCISSOR_TEST);

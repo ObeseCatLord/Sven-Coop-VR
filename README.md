@@ -5,7 +5,7 @@ Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. The Linux buil
 | Target | Status |
 | --- | --- |
 | Linux i386 | Built and tested with simulated OpenXR in the real client. The game submitted the panel. Separate stereo eye passes ran in the stock game on a local LAN with simulated OpenXR and the PipeWire audio profile. Hardware controller behavior still needs validation. |
-| Windows x86 | An experimental adapter loads in the stock Windows game under Proton. Native OpenXR stereo and Windows multiplayer IK are pending runtime tests. |
+| Windows x86 | The experimental adapter submitted stereo gameplay through OpenXR under GE-Proton and sent controller poses to a LAN server. Native Windows hardware validation is pending. |
 | Steam Frame controllers | Native left and right profiles are declared with Valve’s paths. Oculus Touch is the fallback. Device validation is pending. |
 | Steam Frame standalone | On-device boot and Vulkan rendering are pending. The current OpenGL path provides no foveation. |
 | Co-op | The adapter uses Sven’s standard movement command structure. An optional Sven server plugin drives both arms of supported player models on a modded Linux observer. The arm motion and pose timeout were verified with a synthetic wave on a LAN dedicated server. A stock local dedicated server accepted the VR client. Internet server compatibility still needs testing. |
@@ -60,7 +60,9 @@ $env:SVENVR_STEREO = "1"
 ./svencoop.exe -windowed
 ```
 
-The adapter writes diagnostics to `svenvr.log` in that directory. The local Proton test reached Sven’s menu and logged the renderer hook. Its OpenXR runtime query returned `XR_ERROR_RUNTIME_UNAVAILABLE` and the desktop menu remained usable.
+The adapter writes diagnostics to `svenvr.log` in that directory. It tries native WGL first. If the runtime rejects WGL and offers D3D11, the adapter copies the rendered OpenGL images into D3D11 swapchains using CPU readback. This path prioritizes compatibility and incurs a per-frame readback and upload.
+
+The stock Windows client submitted its floating menu and separate gameplay eye passes with GE-Proton 11-14 and simulated Monado. Its controller poses reached the optional SvenVR LAN server. Valve’s Proton Experimental failed runtime negotiation in this setup.
 
 ## Steam Frame engineering notes
 

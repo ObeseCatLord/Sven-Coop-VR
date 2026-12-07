@@ -10,6 +10,11 @@ typedef struct {
     int width, height;
     unsigned count;
     unsigned *textures;
+#ifdef _WIN32
+    struct XrSwapchainImageD3D11KHR *d3d_images;
+    unsigned staging_texture, staging_read_format;
+    void *staging_pixels;
+#endif
 } VrImage;
 
 typedef struct {
@@ -22,6 +27,10 @@ typedef struct {
     VrHand hands[2];
     VrImage eyes[2], panel;
     unsigned blit_fbo;
+#ifdef _WIN32
+    struct ID3D11Device *d3d_device;
+    struct ID3D11DeviceContext *d3d_context;
+#endif
     float panel_height;
     bool running, focused, begun, render, stopping;
 } VrSession;
