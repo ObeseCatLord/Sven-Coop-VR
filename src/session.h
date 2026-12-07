@@ -32,7 +32,7 @@ typedef struct {
     struct ID3D11DeviceContext *d3d_context;
 #endif
     float panel_height;
-    bool running, focused, begun, render, stopping;
+    bool running, focused, begun, render, stopping, position_tracked;
 } VrSession;
 
 bool vr_session_create(VrSession *vr);

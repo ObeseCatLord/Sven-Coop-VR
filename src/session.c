@@ -405,6 +405,7 @@ bool vr_begin_frame(VrSession *vr)
     vr->begun = true;
     vr->time = state.predictedDisplayTime;
     vr->render = false;
+    vr->position_tracked = false;
     if (!state.shouldRender || result == XR_FRAME_DISCARDED || vr->stopping) {
         memset(vr->hands, 0, sizeof(vr->hands));
         return true;
@@ -417,6 +418,7 @@ bool vr_begin_frame(VrSession *vr)
     for (unsigned eye = 0; eye < 2; ++eye) vr->views[eye].type = XR_TYPE_VIEW;
     vr->render = ok(vr, xrLocateViews(vr->session, &locate, &view_state, 2, &count, vr->views),
                     "xrLocateViews") && count == 2 && (view_state.viewStateFlags & valid) == valid;
+    vr->position_tracked = vr->render && (view_state.viewStateFlags & XR_VIEW_STATE_POSITION_TRACKED_BIT);
     if (vr->focused && vr->render) vr_controls_read(&vr->controls, vr->session, vr->local, vr->time, vr->hands);
     else memset(vr->hands, 0, sizeof(vr->hands));
     return true;

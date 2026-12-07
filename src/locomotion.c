@@ -40,3 +40,18 @@ void vr_turn_pivot(float x, float z, float radians, float *center_x, float *cent
     *center_x = x - (cosine*dx - sine*dz);
     *center_z = z - (sine*dx + cosine*dz);
 }
+
+bool vr_head_crouch(bool crouched, bool tracked, float height_delta)
+{
+    return tracked && isfinite(height_delta) && height_delta <= (crouched ? -.23f : -.32f);
+}
+
+/* The eye still follows movement below the stock duck view. Cancel at most
+ * the tracked head drop so the game's hull movement remains intact. */
+float vr_crouch_view_compensation(float head_delta, float standing_height, float view_height)
+{
+    if (!isfinite(head_delta) || !isfinite(standing_height) || !isfinite(view_height) ||
+        head_delta >= 0 || view_height >= standing_height)
+        return 0;
+    return fminf(-40 * head_delta, standing_height - view_height);
+}

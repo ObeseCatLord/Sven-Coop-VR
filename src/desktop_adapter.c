@@ -17,12 +17,15 @@ typedef struct {
     float forward[3], right[3], up[3];
     float frametime, time;
     int intermission, paused, spectator;
-    unsigned char remaining[128];
+    unsigned char before_view_height[32];
+    float view_height[3];
+    unsigned char before_viewport[84];
     int viewport[4];
     int next_view, only_client_draw;
 } RefParams;
 _Static_assert(offsetof(RefParams, viewport) == 0xd0, "GoldSrc viewport ABI");
 _Static_assert(offsetof(RefParams, next_view) == 0xe0, "Sven 5.26 refdef ABI");
+_Static_assert(offsetof(RefParams, view_height) == 0x70, "GoldSrc view-height ABI");
 
 typedef struct {
     unsigned char timing[4];
@@ -49,10 +52,13 @@ static bool capture_left, projection_pending, seen_menu, seen_stereo, seen_refde
 static bool warned_stereo;
 static bool centered, snap_held, world_input, menu_down, mouse_down, trigger_consumed;
 static bool smooth_turn;
+static bool physical_crouch, head_crouched, head_drives_duck_view;
 static unsigned dominant_hand = 1;
 static VrMoveDirection move_direction;
 static int eye = -1;
 static float center_yaw, network_yaw, turn_yaw;
+static float standing_view_height;
+static float crouch_compensation;
 static XrVector3f center_position;
 static const float pi = 3.14159265358979323846f;
 
@@ -90,6 +96,9 @@ static void recenter(void)
     centered = false;
     snap_held = false;
     turn_yaw = 0;
+    head_crouched = head_drives_duck_view = false;
+    standing_view_height = NAN;
+    crouch_compensation = 0;
 }
 
 static void eye_camera(RefParams *params, const XrView *view)
@@ -108,7 +117,7 @@ static void eye_camera(RefParams *params, const XrView *view)
     float z = view->pose.position.z - center_position.z;
     params->origin[0] += 40 * (-z*cosf(body) + x*sinf(body));
     params->origin[1] += 40 * (-z*sinf(body) - x*cosf(body));
-    params->origin[2] += 40 * y;
+    params->origin[2] += 40 * y + crouch_compensation;
     params->angles[0] = -atan2f(look.y, hypotf(look.x, look.z)) * 180/pi;
     params->angles[1] = (body + yaw) * 180/pi;
     XrVector3f right = rotate(view->pose.orientation, (XrVector3f){1, 0, 0});
@@ -152,6 +161,18 @@ static void refdef(RefParams *params)
     if (!enable_stereo || !vr.render || !world_input || params->next_view || eye != -1)
         return;
     base = *params;
+    crouch_compensation = 0;
+    if (physical_crouch && vr.position_tracked) {
+        float game_height = base.view_height[2];
+        if (head_drives_duck_view) {
+            crouch_compensation = vr_crouch_view_compensation(head_position().y - center_position.y,
+                standing_view_height, game_height);
+            if (!head_crouched && game_height >= standing_view_height - .01f)
+                head_drives_duck_view = false;
+        } else if (!head_crouched && isfinite(game_height) && game_height > 20) {
+            standing_view_height = game_height;
+        }
+    }
     eye = 0;
     projection_pending = true;
     params->next_view = 1;
@@ -213,8 +234,10 @@ static void transmit_pose(void)
 static void move(float frametime, UserCmd *cmd, int active)
 {
     real_move(frametime, cmd, active);
-    if (!active || !vr.focused || !world_input || !vr.running || menu_down) return;
-    if (!vr.render) return;
+    if (!active || !vr.focused || !world_input || !vr.running || menu_down || !vr.render) {
+        head_crouched = false;
+        return;
+    }
     transmit_pose();
     if (!seen_stereo) return;
     const VrHand *support = &vr.hands[1-dominant_hand];
@@ -260,6 +283,18 @@ static void move(float frametime, UserCmd *cmd, int active)
         cmd->side += walk.side * 240;
         if (support->primary) cmd->buttons |= 1u << 2; /* duck */
         if (support->bumper || support->trigger > .55f) cmd->buttons |= 1u << 5; /* use */
+    }
+    if (physical_crouch) {
+        const uint16_t duck = 1u << 2;
+        bool before = head_crouched;
+        head_crouched = vr_head_crouch(before, vr.position_tracked && centered,
+            head_position().y - center_position.y);
+        if (head_crouched && !before && !(cmd->buttons & duck) && isfinite(standing_view_height))
+            head_drives_duck_view = true;
+        if (head_crouched) cmd->buttons |= duck;
+        if (enable_trace && before != head_crouched)
+            vr_log("SvenVR: physical crouch %s, head offset %.2f m\n",
+                head_crouched ? "pressed" : "released", head_position().y - center_position.y);
     }
 }
 
@@ -395,6 +430,9 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         tried = true;
         enable_stereo = getenv("SVENVR_STEREO") && !strcmp(getenv("SVENVR_STEREO"), "1");
         enable_trace = getenv("SVENVR_TRACE") && !strcmp(getenv("SVENVR_TRACE"), "1");
+        const char *crouch = getenv("SVENVR_PHYSICAL_CROUCH");
+        physical_crouch = crouch && !strcmp(crouch, "1");
+        standing_view_height = NAN;
         const char *handedness = getenv("SVENVR_HANDEDNESS");
         const char *turn = getenv("SVENVR_TURN");
         const char *direction = getenv("SVENVR_MOVE_DIRECTION");

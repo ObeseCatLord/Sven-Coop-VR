@@ -40,3 +40,8 @@
 
 - The Vulkan backend can create per-eye framebuffers pairing each runtime color image with its own fragment-density map. It begins the render pass with the required color and density layouts and can include caller-owned depth attachments. The tests capture the Vulkan calls for regular and subsampled attachments and check rollback after a partial allocation failure.
 - The stock game’s Windows and Linux adapters still render through OpenGL. The Vulkan tests exercise pass configuration with simulated API calls. Steam Frame hardware and foveated game rendering remain unverified.
+
+## Physical crouch
+
+- The shared desktop adapter can use the headset's tracked height to set Sven's stock duck button. Entry and release use different thresholds. The camera subtracts the overlapping portion of the tracked drop and Sven's duck view-height change while leaving the collision hull and stock movement under Sven's control.
+- In the Windows client on GE-Proton with a private Monado remote headset, the game joined a local dedicated server and submitted both eye passes. The input trace recorded crouch at a 36 cm head drop, held it at 27 cm, and released it at 15 cm. The automated locomotion test checks those transitions, tracking loss, and the camera compensation math.
