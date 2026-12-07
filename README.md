@@ -33,6 +33,8 @@ The menu follows the headset. To adjust it on Linux or Windows, set `SVENVR_PANE
 
 The default controls are right-handed with 30° snap turning and body-relative movement. Set `SVENVR_HANDEDNESS=left` to swap the dominant hand, `SVENVR_TURN=smooth` for smooth turning, or `SVENVR_MOVE_DIRECTION=head` or `hand` to choose the movement reference. Enter `svenvr_recenter` in the game console to reset the calibrated position and heading.
 
+In experimental stereo mode, physical headset movement is clipped against Sven’s solid geometry. Both eyes use the same correction, preserving their separation. Physical leaning moves the camera while the player’s collision hull continues to use ordinary Sven movement. Set `SVENVR_HEAD_COLLISION=0` to disable camera clipping.
+
 Squeeze the off-hand grip with the controllers within 50 cm to steady your aim with both hands. Bring the controllers within 15 cm for one-handed aim, or release the grip to stop bracing.
 
 In experimental stereo mode, the first-person weapon model follows the dominant grip position and the controller aim, including two-handed aiming. The two eyes share the same weapon pose. Set `SVENVR_TRACKED_VIEWMODEL=0` to use the stock head-mounted model. Weapon-specific grip alignment, scope presentation, and left-hand mesh mirroring still need work. This rendering change leaves Sven’s stock firing origin in use.

@@ -41,6 +41,13 @@ enum { SVEN_FLASHLIGHT_IMPULSE = 100 };
 typedef int (*Initialize)(const void *, int);
 typedef void (*CalcRefdef)(RefParams *);
 typedef void (*CreateMove)(float, UserCmd *, int);
+/* Prefix of the trace returned by the Sven 5.26 client engine API. */
+typedef struct {
+    int all_solid, start_solid, in_open, in_water;
+    float fraction;
+} MoveTrace;
+_Static_assert(offsetof(MoveTrace, fraction) == 0x10, "Sven 5.26 trace ABI");
+typedef const MoveTrace *(*TraceLine)(float *, float *, int, int, int);
 
 static Initialize real_initialize;
 static VrStudioInit real_studio_init;
@@ -48,6 +55,7 @@ static void (*real_hud_reset)(void);
 static CalcRefdef real_refdef;
 static CreateMove real_move;
 static void *(*get_viewmodel)(void);
+static TraceLine trace_line;
 static VrSession vr;
 static RefParams base;
 static SDL_Window *window;
@@ -60,6 +68,7 @@ static VrPanelInput menu_input;
 static float panel_width, panel_distance, panel_offset;
 static bool smooth_turn;
 static bool physical_crouch, head_crouched, head_drives_duck_view;
+static bool clip_head = true;
 static bool quick_crouch_jump = true;
 static VrQuickJump jump;
 static VrAimBrace aim_brace;
@@ -70,6 +79,7 @@ static unsigned dominant_hand = 1;
 static VrMoveDirection move_direction;
 static int eye = -1;
 static float center_yaw, network_yaw, turn_yaw;
+static float eye_origins[2][3];
 static float standing_view_height;
 static float crouch_compensation;
 static XrVector3f center_position;
@@ -127,18 +137,42 @@ static void tracking_origin(float origin[3], XrVector3f position, float body)
     origin[2] += crouch_compensation;
 }
 
-static void eye_camera(RefParams *params, const XrView *view)
+static float trace_head(float start[3], float end[3])
 {
-    XrVector3f look = vr_tracking_rotate(view->pose.orientation, (XrVector3f){0, 0, -1});
-    XrVector3f up = vr_tracking_rotate(view->pose.orientation, (XrVector3f){0, 1, 0});
-    float yaw = yaw_from(look);
+    /* Solid movement entities, point hull, and no extra ignored physent. */
+    const MoveTrace *hit = trace_line(start, end, 0, 2, -1);
+    if (!hit || hit->all_solid || hit->start_solid) return 0;
+    return hit->fraction;
+}
+
+static void prepare_eye_origins(void)
+{
     if (!centered) {
         center_position = head_position();
-        center_yaw = yaw;
+        center_yaw = pose_yaw(vr.views[0].pose.orientation);
         centered = true;
     }
     float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
-    tracking_origin(params->origin, view->pose.position, body);
+    for (unsigned i = 0; i < 2; ++i)
+        tracking_origin(eye_origins[i], vr.views[i].pose.position, body);
+    if (clip_head && trace_line && vr.position_tracked) {
+        bool clipped = vr_clip_stereo_view(base.origin, eye_origins, trace_head);
+        static bool traced;
+        if (clipped && enable_trace && !traced) {
+            vr_log("SvenVR: clipped physical headset motion against Sven collision geometry\n");
+            traced = true;
+        }
+    }
+}
+
+static void eye_camera(RefParams *params, unsigned index)
+{
+    const XrView *view = &vr.views[index];
+    XrVector3f look = vr_tracking_rotate(view->pose.orientation, (XrVector3f){0, 0, -1});
+    XrVector3f up = vr_tracking_rotate(view->pose.orientation, (XrVector3f){0, 1, 0});
+    float yaw = yaw_from(look);
+    float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
+    memcpy(params->origin, eye_origins[index], sizeof(params->origin));
     params->angles[0] = -atan2f(look.y, hypotf(look.x, look.z)) * 180/pi;
     params->angles[1] = (body + yaw) * 180/pi;
     XrVector3f right = vr_tracking_rotate(view->pose.orientation, (XrVector3f){1, 0, 0});
@@ -182,7 +216,7 @@ static void refdef(RefParams *params)
         *params = base;
         eye = 1;
         projection_pending = capture_left;
-        if (capture_left) eye_camera(params, &vr.views[1]);
+        if (capture_left) eye_camera(params, 1);
         else vr_avatar_set_viewmodel(NULL, NULL);
         return;
     }
@@ -226,7 +260,8 @@ static void refdef(RefParams *params)
     eye = 0;
     projection_pending = true;
     params->next_view = 1;
-    eye_camera(params, &vr.views[0]);
+    prepare_eye_origins();
+    eye_camera(params, 0);
     track_viewmodel();
 }
 
@@ -237,10 +272,12 @@ static int initialize(const void *engine, int version)
         vr_pose_net_bind(engine);
         vr_avatar_init();
         get_viewmodel = NULL;
+        trace_line = NULL;
         if (engine && version == 7) {
             int (*add_command)(const char *, void (*)(void));
             memcpy(&add_command, (const unsigned char *)engine + 17*sizeof(void *), sizeof(add_command));
             if (add_command) add_command("svenvr_recenter", recenter);
+            memcpy(&trace_line, (const unsigned char *)engine + 59*sizeof(void *), sizeof(trace_line));
             const char *track_model = getenv("SVENVR_TRACKED_VIEWMODEL");
             if (!track_model || strcmp(track_model, "0")) {
                 /* GetViewModel in the stock Sven 5.26 i386 client table. */
@@ -563,6 +600,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         panel_offset = panel_setting("SVENVR_PANEL_OFFSET", 0, -1, 1);
         const char *crouch = getenv("SVENVR_PHYSICAL_CROUCH");
         physical_crouch = crouch && !strcmp(crouch, "1");
+        const char *clip = getenv("SVENVR_HEAD_COLLISION");
+        clip_head = !clip || strcmp(clip, "0");
         const char *quick_jump = getenv("SVENVR_QUICK_CROUCH_JUMP");
         quick_crouch_jump = !quick_jump || strcmp(quick_jump, "0");
         standing_view_height = NAN;

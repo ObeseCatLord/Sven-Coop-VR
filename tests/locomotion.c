@@ -6,6 +6,44 @@ static bool close_to(float actual, float expected)
     return fabsf(actual - expected) < .0001f;
 }
 
+static unsigned traces;
+static float wall;
+
+static float trace_wall(float start[3], float end[3])
+{
+    ++traces;
+    float from = start[0] + .5f * start[1];
+    float to = end[0] + .5f * end[1];
+    if (from >= wall) return 0;
+    return to > wall ? (wall - from)/(to - from) : 1;
+}
+
+static bool clip_head_views(void)
+{
+    const float stock[] = {0, 0, 28};
+    float eyes[2][3] = {{20, -1.2f, 28}, {20, 1.2f, 28}};
+    wall = 100;
+    if (vr_clip_stereo_view(stock, eyes, trace_wall) || traces != 3 ||
+        !close_to(eyes[0][0], 20) || !close_to(eyes[1][0], 20))
+        return false;
+
+    /* The oblique plane hits the right eye before the center or left eye. */
+    wall = 10;
+    if (!vr_clip_stereo_view(stock, eyes, trace_wall) || traces != 6 ||
+        !close_to(eyes[0][0], 8.4f) || !close_to(eyes[1][0], 8.4f) ||
+        !close_to(eyes[1][1] - eyes[0][1], 2.4f))
+        return false;
+
+    wall = .4f;
+    if (!vr_clip_stereo_view(stock, eyes, trace_wall) || traces != 9 ||
+        !close_to(eyes[0][0], 0) || !close_to(eyes[1][0], 0) ||
+        vr_clip_stereo_view(stock, eyes, trace_wall) || traces != 9)
+        return false;
+    eyes[0][1] = NAN;
+    return vr_clip_stereo_view(stock, eyes, trace_wall) && traces == 9 &&
+        close_to(eyes[0][1], 0) && close_to(eyes[1][2], 28);
+}
+
 int main(void)
 {
     const float quarter = 1.57079632679f;
@@ -75,5 +113,6 @@ int main(void)
         vr_quick_jump(&jump, true, false, UINT32_MAX) != VR_JUMP_NONE ||
         vr_quick_jump(&jump, true, true, 5) != VR_JUMP_DUCK)
         return 12;
+    if (!clip_head_views()) return 13;
     return 0;
 }

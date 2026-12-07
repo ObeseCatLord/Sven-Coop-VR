@@ -93,3 +93,8 @@
 - Updated clients send controller roll for each tracked hand after the server responds to a capability probe. The server sends extended data only to observers that request it. Older senders, servers, and viewers continue to use the hand-position formats.
 - The Studio solver twists each hand and its descendants rigidly around the forearm after solving the elbow and wrist. The wrist target and all segment lengths are preserved. Tests cover both arms, hand descendants, lighting matrices, continuous pose updates, fallback and expiration of the capability, and receipt of an extended pose.
 - Linux and Windows builds passed, as did all nine desktop tests inside the isolated runner. An isolated stock Sven 5.26 dedicated server compiled the updated script and listed it active on `svencoop1`. Wrist twist still needs a live two-client gameplay check.
+
+## Room-scale camera collision
+
+- Verified client engine table slot 59 (`PM_TraceLine`) in the Linux and Windows Sven 5.26 binaries. Both clients use the solid-entity point trace and read the hit fraction at offset 16. The adapter traces the head center and each eye from Sven’s stock camera to the tracked location before either eye renders. It applies the earliest collision to both eyes, with a small retreat from contact.
+- The isolated locomotion test checks clear space, an oblique wall that hits one eye first, preservation of stereo separation, a solid trace start, and invalid tracking coordinates. Both desktop adapters built and all nine isolated desktop tests passed. Actual map geometry, moving brush entities, and headset comfort still need gameplay validation.

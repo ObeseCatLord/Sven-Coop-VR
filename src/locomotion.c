@@ -49,6 +49,44 @@ void vr_tracking_offset(float out[3], float x, float y, float z, float body_yaw)
     out[2] = 40 * y;
 }
 
+bool vr_clip_stereo_view(const float stock_origin[3], float eyes[2][3], VrViewTrace trace)
+{
+    float center[3], displacement[3];
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        center[axis] = eyes[0][axis] + (eyes[1][axis] - eyes[0][axis]) * .5f;
+        displacement[axis] = center[axis] - stock_origin[axis];
+    }
+    float length = hypotf(hypotf(displacement[0], displacement[1]), displacement[2]);
+    if (!isfinite(length)) {
+        for (unsigned eye = 0; eye < 2; ++eye)
+            for (unsigned axis = 0; axis < 3; ++axis)
+                eyes[eye][axis] = stock_origin[axis];
+        return true;
+    }
+    if (length <= .001f) return false;
+
+    /* A single fraction keeps the original eye separation at a wall. */
+    float fraction = 1;
+    for (unsigned ray = 0; ray < 3; ++ray) {
+        float start[3], end[3];
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            end[axis] = ray < 2 ? eyes[ray][axis] : center[axis];
+            start[axis] = end[axis] - displacement[axis];
+        }
+        float hit = trace(start, end);
+        if (!(hit >= 0 && hit <= 1)) hit = 0;
+        fraction = fminf(fraction, hit);
+    }
+    if (fraction == 1) return false;
+
+    const float clearance = 1;
+    float correction = 1 - fmaxf(0, fraction - clearance/length);
+    for (unsigned eye = 0; eye < 2; ++eye)
+        for (unsigned axis = 0; axis < 3; ++axis)
+            eyes[eye][axis] -= displacement[axis] * correction;
+    return true;
+}
+
 bool vr_head_crouch(bool crouched, bool tracked, float height_delta)
 {
     return tracked && isfinite(height_delta) && height_delta <= (crouched ? -.23f : -.32f);
