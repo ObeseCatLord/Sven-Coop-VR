@@ -33,6 +33,17 @@ float vr_turn_delta(float axis, float dt, bool smooth, bool *snap_held)
     return -input * 2.094395102f * fminf(dt, .05f);
 }
 
+float vr_comfort_step(float level, float strength, bool moving, float frame_seconds)
+{
+    if (!(strength > 0 && strength <= 1)) return 0;
+    if (!isfinite(level)) level = 0;
+    level = fmaxf(0, fminf(level, strength));
+    if (!isfinite(frame_seconds) || frame_seconds <= 0) return level;
+    /* Lambda1VR advances by 5% per frame. Use its 60 Hz rate across displays. */
+    float step = 3 * strength * fminf(.05f, frame_seconds);
+    return moving ? fminf(strength, level + step) : fmaxf(0, level - step);
+}
+
 void vr_turn_pivot(float x, float z, float radians, float *center_x, float *center_z)
 {
     float dx = x - *center_x, dz = z - *center_z;

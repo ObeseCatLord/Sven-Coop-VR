@@ -114,5 +114,15 @@ int main(void)
         vr_quick_jump(&jump, true, true, 5) != VR_JUMP_DUCK)
         return 12;
     if (!clip_head_views()) return 13;
+
+    float at60 = 0, at90 = 0;
+    for (unsigned i = 0; i < 10; ++i) at60 = vr_comfort_step(at60, .7f, true, 1.0f/60);
+    for (unsigned i = 0; i < 15; ++i) at90 = vr_comfort_step(at90, .7f, true, 1.0f/90);
+    if (!close_to(at60, .35f) || !close_to(at60, at90)) return 14;
+    for (unsigned i = 0; i < 40; ++i) at90 = vr_comfort_step(at90, .7f, false, 1.0f/90);
+    if (at90 || vr_comfort_step(.4f, 0, true, .01f) ||
+        !close_to(vr_comfort_step(.4f, .7f, false, NAN), .4f) ||
+        !close_to(vr_comfort_step(.4f, .7f, true, 20), .505f))
+        return 15;
     return 0;
 }

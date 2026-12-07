@@ -21,6 +21,7 @@ typedef struct {
 VrMoveAxes vr_move_to_command(VrMoveAxes axes, float reference_yaw, float command_yaw);
 VrMoveAxes vr_move_stick(float forward, float side);
 float vr_turn_delta(float axis, float dt, bool smooth, bool *snap_held);
+float vr_comfort_step(float level, float strength, bool moving, float frame_seconds);
 void vr_turn_pivot(float x, float z, float radians, float *center_x, float *center_z);
 void vr_tracking_offset(float out[3], float x, float y, float z, float body_yaw);
 typedef float (*VrViewTrace)(float start[3], float end[3]);

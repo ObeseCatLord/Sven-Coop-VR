@@ -98,3 +98,8 @@
 
 - Verified client engine table slot 59 (`PM_TraceLine`) in the Linux and Windows Sven 5.26 binaries. Both clients use the solid-entity point trace and read the hit fraction at offset 16. The adapter traces the head center and each eye from Sven’s stock camera to the tracked location before either eye renders. It applies the earliest collision to both eyes, with a small retreat from contact.
 - The isolated locomotion test checks clear space, an oblique wall that hits one eye first, preservation of stereo separation, a solid trace start, and invalid tracking coordinates. Both desktop adapters built and all nine isolated desktop tests passed. Actual map geometry, moving brush entities, and headset comfort still need gameplay validation.
+
+## Movement comfort mask
+
+- Added Lambda1VR-style edge masking during artificial movement and smooth turning. A frame-time-based fade reproduces the 60 Hz transition rate and shares one mask level across both stereo images. The mask applies only to the submitted eye images, including the Windows staging path.
+- Both desktop adapters built and all nine CPU tests passed inside the isolated runner. The software OpenGL probe additionally verified every pixel at disabled, partial, and full mask levels on llvmpipe, including odd image dimensions, preserved alpha, and restored GL state. In-headset comfort still needs testing.

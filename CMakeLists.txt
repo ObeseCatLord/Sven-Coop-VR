@@ -13,9 +13,9 @@ if(SVENVR_BUILD_DESKTOP)
   endif()
   find_package(OpenGL REQUIRED)
   set(desktop_sources src/desktop_adapter.c src/locomotion.c src/menu_panel.c src/avatar.c
-    src/avatar_ik.c src/pose_net.c src/session.c src/controls.c src/foveation.c)
+    src/avatar_ik.c src/pose_net.c src/session.c src/controls.c src/foveation.c src/eye_mask.c)
   if(WIN32)
-    add_library(svenvr_wgl STATIC src/session.c src/controls.c src/foveation.c)
+    add_library(svenvr_wgl STATIC src/session.c src/controls.c src/foveation.c src/eye_mask.c)
     target_link_libraries(svenvr_wgl PUBLIC OpenXR::openxr_loader OpenGL::GL d3d11 dxgi dxguid)
     if(SVENVR_STOCK_SDL_DLL)
       if(NOT MINGW)
@@ -82,6 +82,11 @@ if(BUILD_TESTING AND NOT WIN32)
     target_include_directories(avatar_subscription_test PRIVATE src)
     target_link_libraries(avatar_subscription_test PRIVATE PkgConfig::SDL m)
     add_test(NAME avatar_subscription COMMAND avatar_subscription_test)
+
+    # The software GL probe runs separately under the private Xvfb sandbox.
+    add_executable(eye_mask_gl_probe tests/eye_mask_gl.c src/eye_mask.c)
+    target_include_directories(eye_mask_gl_probe PRIVATE src)
+    target_link_libraries(eye_mask_gl_probe PRIVATE PkgConfig::SDL OpenGL::GL)
   endif()
 
   add_executable(locomotion_test tests/locomotion.c src/locomotion.c)

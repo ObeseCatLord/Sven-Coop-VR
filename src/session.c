@@ -17,6 +17,7 @@
 #include <GL/glext.h>
 #include <openxr/openxr_platform.h>
 #include "session.h"
+#include "eye_mask.h"
 #include "foveation.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -511,6 +512,8 @@ bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
                           GL_COLOR_BUFFER_BIT, GL_NEAREST);
         if (image == &vr->panel && vr->panel_pointer.inside)
             draw_panel_pointer(image, vr->panel_pointer, flip);
+        if (image != &vr->panel)
+            vr_draw_eye_mask(image->width, image->height, vr->comfort_level);
 #ifdef _WIN32
         if (flip) upload_d3d_image(vr, image, index);
 #endif

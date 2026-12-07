@@ -31,6 +31,7 @@ typedef struct {
 #endif
     VrPanelLayout panel_layout;
     VrPanelHit panel_pointer;
+    float comfort_level;
     bool running, focused, begun, render, stopping, position_tracked;
 } VrSession;
 

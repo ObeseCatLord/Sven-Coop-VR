@@ -35,6 +35,8 @@ The default controls are right-handed with 30° snap turning and body-relative m
 
 In experimental stereo mode, physical headset movement is clipped against Sven’s solid geometry. Both eyes use the same correction, preserving their separation. Physical leaning moves the camera while the player’s collision hull continues to use ordinary Sven movement. Set `SVENVR_HEAD_COLLISION=0` to disable camera clipping.
 
+Set `SVENVR_COMFORT_MASK` to a value from 0 to 1 to narrow the view while moving or using smooth turning. The default is 0. A value of 0.7 produces a strong mask. Both eyes fade together, and the floating menu stays clear.
+
 Squeeze the off-hand grip with the controllers within 50 cm to steady your aim with both hands. Bring the controllers within 15 cm for one-handed aim, or release the grip to stop bracing.
 
 In experimental stereo mode, the first-person weapon model follows the dominant grip position and the controller aim, including two-handed aiming. The two eyes share the same weapon pose. Set `SVENVR_TRACKED_VIEWMODEL=0` to use the stock head-mounted model. Weapon-specific grip alignment, scope presentation, and left-hand mesh mirroring still need work. This rendering change leaves Sven’s stock firing origin in use.
@@ -74,6 +76,12 @@ To run CTest through the sandbox, copy its test manifest into the writable scrat
   cp "$SVENVR_TEST_ROOT/build-linux/CTestTestfile.cmake" .
   ctest --output-on-failure
 '
+```
+
+Run the desktop comfort-mask pixel check under the private software display.
+
+```sh
+./scripts/run-isolated-test.sh --x11 -- "$PWD/build-linux/eye_mask_gl_probe"
 ```
 
 ## Build and run the experimental Windows adapter

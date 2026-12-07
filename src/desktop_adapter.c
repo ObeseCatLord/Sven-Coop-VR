@@ -67,6 +67,8 @@ static bool menu_screen, relative_play, menu_released_mouse;
 static VrPanelInput menu_input;
 static float panel_width, panel_distance, panel_offset;
 static bool smooth_turn;
+static bool comfort_moving;
+static float comfort_strength;
 static bool physical_crouch, head_crouched, head_drives_duck_view;
 static bool clip_head = true;
 static bool quick_crouch_jump = true;
@@ -260,6 +262,8 @@ static void refdef(RefParams *params)
     eye = 0;
     projection_pending = true;
     params->next_view = 1;
+    vr.comfort_level = vr.focused ?
+        vr_comfort_step(vr.comfort_level, comfort_strength, comfort_moving, params->frametime) : 0;
     prepare_eye_origins();
     eye_camera(params, 0);
     track_viewmodel();
@@ -299,6 +303,8 @@ static void reset_hud(void)
     vr_avatar_reset();
     vr_pose_net_reset();
     world_input = false;
+    vr.comfort_level = 0;
+    comfort_moving = false;
     recenter();
     menu_screen = relative_play = menu_released_mouse = false;
     real_hud_reset();
@@ -338,6 +344,7 @@ static void transmit_pose(void)
 static void move(float frametime, UserCmd *cmd, int active)
 {
     real_move(frametime, cmd, active);
+    comfort_moving = false;
     bool gameplay = active && vr.focused && world_input && vr.running && !menu_down && vr.render;
     if (!gameplay) {
         head_crouched = false;
@@ -418,6 +425,8 @@ static void move(float frametime, UserCmd *cmd, int active)
             vr_log("SvenVR: physical crouch %s, head offset %.2f m\n",
                 head_crouched ? "pressed" : "released", head_position().y - center_position.y);
     }
+    comfort_moving = fabsf(cmd->forward) + fabsf(cmd->side) > 2.4f ||
+        (smooth_turn && centered && dominant->aim_valid && fabsf(dominant->stick.x) > .6f);
 }
 
 void vr_desktop_projection(double *left, double *right, double *bottom, double *top, double near)
@@ -568,6 +577,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         }
         if (!stereo) {
             world_input = false;
+            vr.comfort_level = 0;
+            comfort_moving = false;
             vr.panel_layout = (VrPanelLayout){panel_width,
                 width > 0 ? panel_width * (float)height / (float)width : 0,
                 panel_distance, panel_offset};
@@ -598,6 +609,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         panel_width = panel_setting("SVENVR_PANEL_WIDTH", 2, .75f, 4);
         panel_distance = panel_setting("SVENVR_PANEL_DISTANCE", 2, .75f, 5);
         panel_offset = panel_setting("SVENVR_PANEL_OFFSET", 0, -1, 1);
+        comfort_strength = panel_setting("SVENVR_COMFORT_MASK", 0, 0, 1);
         const char *crouch = getenv("SVENVR_PHYSICAL_CROUCH");
         physical_crouch = crouch && !strcmp(crouch, "1");
         const char *clip = getenv("SVENVR_HEAD_COLLISION");
