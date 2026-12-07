@@ -183,6 +183,22 @@ static bool make_image(VrSession *vr, VrImage *image, int width, int height, int
     return ok(vr, result, "xrEnumerateSwapchainImages");
 }
 
+static void destroy_image(VrImage *image)
+{
+    if (image->swapchain) xrDestroySwapchain(image->swapchain);
+    free(image->textures);
+#ifdef _WIN32
+    free(image->d3d_images);
+    free(image->staging_pixels);
+#endif
+#ifdef SVENVR_HAVE_VULKAN
+    vr_vulkan_upload_destroy(&image->vk_upload);
+    free(image->vk_images);
+#endif
+    if (image->staging_texture) glDeleteTextures(1, &image->staging_texture);
+    *image = (VrImage){0};
+}
+
 static bool make_session(VrSession *vr, XrSystemId system, const char *graphics,
     bool density_maps, bool subsampled)
 {
@@ -396,6 +412,14 @@ static bool initialize_session(VrSession *vr, const char *graphics, bool frame_p
         if (!make_image(vr, &vr->eyes[eye], (int)config[eye].recommendedImageRectWidth,
                         (int)config[eye].recommendedImageRectHeight, format)) goto fail;
     if (!make_image(vr, &vr->panel, 1280, 720, format)) goto fail;
+    const char *stereo = getenv("SVENVR_STEREO");
+    if (stereo && !strcmp(stereo, "1")) {
+        XrSystemProperties limits = {.type = XR_TYPE_SYSTEM_PROPERTIES};
+        if (XR_SUCCEEDED(xrGetSystemProperties(vr->instance, system, &limits)) &&
+            limits.graphicsProperties.maxLayerCount >= 2 &&
+            !make_image(vr, &vr->scope, 512, 512, format))
+            destroy_image(&vr->scope);
+    }
 #ifdef SVENVR_HAVE_WORLD
     if (extra && vr->vulkan.density.fragmentDensityMap)
         make_foveated_views(vr, system, format, config, foveation.eye_tracked);
@@ -480,20 +504,9 @@ void vr_session_destroy(VrSession *vr)
     if (vr->vulkan.binding.device) vkDeviceWaitIdle(vr->vulkan.binding.device);
 #endif
     if (vr->blit_fbo) glDeleteFramebuffers(1, &vr->blit_fbo);
-    VrImage *images[] = {&vr->eyes[0], &vr->eyes[1], &vr->panel};
-    for (unsigned i = 0; i < 3; ++i) {
-        if (images[i]->swapchain) xrDestroySwapchain(images[i]->swapchain);
-        free(images[i]->textures);
-#ifdef _WIN32
-        free(images[i]->d3d_images);
-        free(images[i]->staging_pixels);
-#endif
-#ifdef SVENVR_HAVE_VULKAN
-        vr_vulkan_upload_destroy(&images[i]->vk_upload);
-        free(images[i]->vk_images);
-#endif
-        if (images[i]->staging_texture) glDeleteTextures(1, &images[i]->staging_texture);
-    }
+    for (unsigned eye = 0; eye < 2; ++eye) destroy_image(&vr->eyes[eye]);
+    destroy_image(&vr->panel);
+    destroy_image(&vr->scope);
     for (unsigned hand = 0; hand < 2; ++hand) {
         if (vr->controls.aim[hand]) xrDestroySpace(vr->controls.aim[hand]);
         if (vr->controls.grip[hand]) xrDestroySpace(vr->controls.grip[hand]);
@@ -614,7 +627,7 @@ static void upload_d3d_image(VrSession *vr, const VrImage *image, uint32_t index
 }
 #endif
 
-static void draw_panel_pointer(const VrImage *image, VrPanelHit hit, bool flipped)
+static void draw_marker(const VrImage *image, VrPanelHit hit, bool flipped)
 {
     GLint previous_box[4];
     GLfloat previous_color[4];
@@ -672,8 +685,9 @@ bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
                           image->width, flip ? 0 : image->height,
                           GL_COLOR_BUFFER_BIT, GL_NEAREST);
         if (image == &vr->panel && vr->panel_pointer.inside)
-            draw_panel_pointer(image, vr->panel_pointer, flip);
-        if (image != &vr->panel)
+            draw_marker(image, vr->panel_pointer, flip);
+        if (image == &vr->scope) draw_marker(image, (VrPanelHit){.u = .5f, .v = .5f}, flip);
+        if (image == &vr->eyes[0] || image == &vr->eyes[1])
             vr_draw_eye_mask(image->width, image->height, vr->comfort_level);
 #ifdef _WIN32
         if (vr->d3d_device) {
@@ -732,15 +746,24 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
         .size = {vr->panel_layout.width, vr->panel_layout.height}};
     screen.subImage.swapchain = vr->panel.swapchain;
     screen.subImage.imageRect.extent = (XrExtent2Di){vr->panel.width, vr->panel.height};
-    const XrCompositionLayerBaseHeader *layer = stereo ? (const void *)&view : (const void *)&screen;
+    XrCompositionLayerQuad scope = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = vr->head,
+        .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = {.orientation.w = 1,
+            .position = {0, 0, -1.5f}}, .size = {.38f, .38f}};
+    scope.subImage.swapchain = vr->scope.swapchain;
+    scope.subImage.imageRect.extent = (XrExtent2Di){vr->scope.width, vr->scope.height};
+    const XrCompositionLayerBaseHeader *layers[] = {
+        stereo ? (const void *)&view : (const void *)&screen, (const void *)&scope,
+    };
+    bool show_scope = stereo && vr->scope_ready && vr->scope.swapchain;
     XrFrameEndInfo end = {.type = XR_TYPE_FRAME_END_INFO, .displayTime = vr->time,
         .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE,
-        .layerCount = (stereo || panel) && !vr->stopping ? 1u : 0u};
-    end.layers = end.layerCount ? &layer : NULL;
+        .layerCount = (stereo || panel) && !vr->stopping ? 1u + show_scope : 0u};
+    end.layers = end.layerCount ? layers : NULL;
     XrResult result = xrEndFrame(vr->session, &end);
     ok(vr, result, "xrEndFrame");
     vr->begun = false;
     vr->render = false;
+    vr->scope_ready = false;
 #ifdef SVENVR_HAVE_WORLD
     vr->foveated_frame = false;
 #endif

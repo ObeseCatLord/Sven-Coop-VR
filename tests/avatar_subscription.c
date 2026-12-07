@@ -405,6 +405,11 @@ int main(void)
     }
     vr_avatar_set_viewmodel(weapon, &pose, false);
     if (studio->draw_model(1) != 1 || drawn_hand != 0 || hand_cvar.value != .25f) return 37;
+    vr_avatar_hide_viewmodel(weapon);
+    drawn_hand = -1;
+    if (studio->draw_model(1) != 1 || drawn_hand != -1 || hand_cvar.value != .25f) return 38;
+    if (studio->draw_model(3) != 2 || drawn_hand != .25f) return 39;
+    vr_avatar_hide_viewmodel(NULL);
     vr_avatar_set_viewmodel(NULL, NULL, false);
     if (studio->draw_model(1) != 1 || memcmp(&drawn_viewmodel, &stock_pose, sizeof(stock_pose)))
         return 19;

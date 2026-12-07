@@ -12,7 +12,7 @@ if(SVENVR_BUILD_DESKTOP)
     message(FATAL_ERROR "The stock Sven Co-op 5.26 client needs a 32-bit build")
   endif()
   find_package(OpenGL REQUIRED)
-  set(desktop_sources src/desktop_adapter.c src/locomotion.c src/menu_panel.c src/avatar.c
+  set(desktop_sources src/desktop_adapter.c src/scope_view.c src/locomotion.c src/menu_panel.c src/avatar.c
     src/avatar_ik.c src/pose_net.c src/session.c src/controls.c src/foveation.c src/eye_mask.c)
   if(WIN32)
     add_library(svenvr_wgl STATIC src/session.c src/controls.c src/foveation.c src/eye_mask.c)
@@ -71,6 +71,11 @@ if(BUILD_TESTING AND NOT WIN32)
   target_include_directories(world_camera_test PRIVATE src)
   target_link_libraries(world_camera_test PRIVATE m)
   add_test(NAME world_camera COMMAND world_camera_test)
+
+  add_executable(scope_view_test tests/scope_view.c src/scope_view.c)
+  target_include_directories(scope_view_test PRIVATE src)
+  target_link_libraries(scope_view_test PRIVATE m)
+  add_test(NAME scope_view COMMAND scope_view_test)
 
   add_executable(world_brush_test tests/world_brush.c src/world_brush.c)
   target_include_directories(world_brush_test PRIVATE src)

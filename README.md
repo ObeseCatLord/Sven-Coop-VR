@@ -39,7 +39,9 @@ Set `SVENVR_COMFORT_MASK` to a value from 0 to 1 to narrow the view while moving
 
 Squeeze the off-hand grip with the controllers within 50 cm to steady your aim with both hands. Bring the controllers within 15 cm for one-handed aim, or release the grip to stop bracing.
 
-In experimental stereo mode, the first-person weapon model follows the dominant grip position and the controller aim, including two-handed aiming. The two eyes share the same weapon pose. Set `SVENVR_TRACKED_VIEWMODEL=0` to use the stock head-mounted model. With `SVENVR_HANDEDNESS=left`, Sven mirrors the tracked viewmodel using its stock Studio rendering path. Weapon-specific grip alignment and scope presentation still need work. This rendering change leaves Sven’s stock firing origin in use.
+In experimental stereo mode, the first-person weapon model follows the dominant grip position and the controller aim, including two-handed aiming. The two eyes share the same weapon pose. Set `SVENVR_TRACKED_VIEWMODEL=0` to use the stock head-mounted model. With `SVENVR_HANDEDNESS=left`, Sven mirrors the tracked viewmodel using its stock Studio rendering path. Weapon-specific grip alignment still needs work. This rendering change leaves Sven’s stock firing origin in use.
+
+In stereo mode, use a weapon’s normal zoom control to open a **picture-in-picture scope**. The surrounding view stays at normal magnification. The centered inset shows a separate render aimed with the dominant controller or two-handed aim. Its magnification follows Sven’s reported weapon zoom. This path uses ordinary eye capture while scoped, including when the experimental Vulkan world renderer is selected. It requires an OpenXR runtime that supports two simultaneous composition layers. The third Sven render pass still needs verification in live gameplay.
 
 Tap the dominant grip and release within 200 ms to reload. Hold it for 200 ms before pulling the trigger to use secondary fire. Each trigger pull keeps its fire mode until released. The dominant bumper and second face button also give direct reload and secondary fire where available.
 
@@ -121,7 +123,7 @@ The Vulkan module creates the device and graphics binding through `XR_KHR_vulkan
 
 Build with Vulkan headers and a loader library matching the game’s 32-bit architecture to enable Vulkan presentation. Set `SVENVR_GRAPHICS=vulkan` to select it explicitly. It is also available as a fallback after the platform’s existing OpenXR graphics paths. Windows builds with this option require a 32-bit `vulkan-1.dll` at runtime. This transport copies Sven’s OpenGL eyes and menu through CPU memory into OpenXR Vulkan swapchains, which carries a per-frame cost. Foveation requires moving the world draws to Vulkan.
 
-The software-only `vulkan_gl_probe` submits stereo frames and menu panels through the adapter’s capture path and checks the staging image orientation. Run it with the isolated runner’s private X11 display, a Lavapipe ICD, and a private Monado null compositor with a simulated headset.
+The software-only `vulkan_gl_probe` submits stereo frames, a scope inset and menu panels through the adapter’s capture path and checks the staging image orientation. Run it with the isolated runner’s private X11 display, a Lavapipe ICD, and a private Monado null compositor with a simulated headset.
 
 With `glslangValidator` installed at build time, the same probe can take the path to a locally installed BSP v30 map. Set `SVENVR_PROBE_CAMERA` to the eye-center X, Y, Z and yaw in game coordinates. The probe draws a depth-tested map with each eye’s OpenXR field of view, using the map’s textures and baked lighting. Optionally set `SVENVR_PROBE_BRUSH` to an inline model index followed by X, Y, Z, pitch, yaw and roll to draw a simulated brush entity. [Valve’s BSP layout](https://github.com/ValveSoftware/halflife/blob/master/utils/common/bspfile.h)
 

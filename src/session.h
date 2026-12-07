@@ -34,7 +34,8 @@ typedef struct {
     XrTime time;
     VrControls controls;
     VrHand hands[2];
-    VrImage eyes[2], panel;
+    VrImage eyes[2], panel, scope;
+    bool scope_ready;
     unsigned blit_fbo;
 #ifdef SVENVR_HAVE_VULKAN
     VrVulkanDevice vulkan;

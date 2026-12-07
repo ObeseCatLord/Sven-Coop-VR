@@ -1,7 +1,7 @@
 #include "session.h"
 #include <stdint.h>
 
-static enum { REGULAR, FOVEATED, PANEL } expected;
+static enum { REGULAR, FOVEATED, PANEL, SCOPED } expected;
 
 static XrSwapchain swapchain(unsigned index)
 {
@@ -11,7 +11,7 @@ static XrSwapchain swapchain(unsigned index)
 XRAPI_ATTR XrResult XRAPI_CALL xrEndFrame(XrSession session, const XrFrameEndInfo *end)
 {
     (void)session;
-    if (end->layerCount != 1 || !end->layers) return XR_ERROR_VALIDATION_FAILURE;
+    if (end->layerCount != (expected == SCOPED ? 2u : 1u) || !end->layers) return XR_ERROR_VALIDATION_FAILURE;
     if (expected == PANEL) {
         if (end->layers[0]->type != XR_TYPE_COMPOSITION_LAYER_QUAD) return XR_ERROR_VALIDATION_FAILURE;
         const XrCompositionLayerQuad *panel = (const void *)end->layers[0];
@@ -24,6 +24,14 @@ XRAPI_ATTR XrResult XRAPI_CALL xrEndFrame(XrSession session, const XrFrameEndInf
         const XrSwapchainSubImage *image = &projection->views[i].subImage;
         unsigned index = i + (expected == FOVEATED ? 3 : 1);
         if (image->swapchain != swapchain(index) || image->imageRect.extent.width != (int32_t)(index * 10))
+            return XR_ERROR_VALIDATION_FAILURE;
+    }
+    if (expected == SCOPED) {
+        if (end->layers[1]->type != XR_TYPE_COMPOSITION_LAYER_QUAD) return XR_ERROR_VALIDATION_FAILURE;
+        const XrCompositionLayerQuad *scope = (const void *)end->layers[1];
+        if (scope->subImage.swapchain != swapchain(6) || scope->subImage.imageRect.extent.width != 512 ||
+            scope->space != (XrSpace)(uintptr_t)1 || scope->eyeVisibility != XR_EYE_VISIBILITY_BOTH ||
+            scope->size.width != scope->size.height || scope->pose.position.z >= 0)
             return XR_ERROR_VALIDATION_FAILURE;
     }
     return XR_SUCCESS;
@@ -48,5 +56,16 @@ int main(void)
     vr.begun = true;
     expected = PANEL;
     if (!vr_end_frame(&vr, false, true)) return 3;
+    vr.head = (XrSpace)(uintptr_t)1;
+    vr.scope = (VrImage){.swapchain = swapchain(6), .width = 512, .height = 512};
+    vr.begun = vr.scope_ready = true;
+    expected = SCOPED;
+    if (!vr_end_frame(&vr, true, false) || vr.scope_ready) return 4;
+    vr.begun = true;
+    expected = REGULAR;
+    if (!vr_end_frame(&vr, true, false)) return 5;
+    vr.begun = vr.scope_ready = true;
+    expected = PANEL;
+    if (!vr_end_frame(&vr, false, true) || vr.scope_ready) return 6;
     return 0;
 }

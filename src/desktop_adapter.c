@@ -1,6 +1,7 @@
 #include "diagnostics.h"
 #include "desktop_adapter.h"
 #include "session.h"
+#include "scope_view.h"
 #include "pose_net.h"
 #include "avatar.h"
 #include "locomotion.h"
@@ -58,6 +59,12 @@ static VrStudioInit real_studio_init;
 static void (*real_hud_reset)(void);
 static CalcRefdef real_refdef;
 static CreateMove real_move;
+static int (*real_update_client_data)(void *, float);
+static float (*get_cvar_float)(const char *);
+static double scope_tangent;
+static float hud_fov, nominal_fov = 90;
+static bool capture_right;
+enum { ScopePass = 2 };
 static void *(*get_viewmodel)(void);
 static TraceLine trace_line;
 #ifdef SVENVR_HAVE_WORLD
@@ -247,6 +254,26 @@ static void track_viewmodel(void)
     vr_avatar_set_viewmodel(get_viewmodel(), &pose, dominant_hand == 0);
 }
 
+static XrVector3f tracked_aim(const VrHand *hand, const XrVector3f *brace)
+{
+    return brace ? *brace : vr_tracking_rotate(hand->aim.orientation, (XrVector3f){0, 0, -1});
+}
+
+static void scope_camera(RefParams *params)
+{
+    const VrHand *hand = &vr.hands[dominant_hand];
+    VrAimBrace brace = aim_brace;
+    XrVector3f braced;
+    bool stabilized = vr_controls_brace_aim(&brace, hand, &vr.hands[1-dominant_hand], &braced);
+    XrVector3f aim = tracked_aim(hand, stabilized ? &braced : NULL);
+    float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
+    for (unsigned axis = 0; axis < 3; ++axis)
+        params->origin[axis] = (eye_origins[0][axis] + eye_origins[1][axis]) * .5f;
+    params->angles[0] = -atan2f(aim.y, hypotf(aim.x, aim.z)) * 180/pi;
+    params->angles[1] = (body + yaw_from(aim)) * 180/pi;
+    params->angles[2] = 0;
+}
+
 static void refdef(RefParams *params)
 {
     if (!seen_refdef) {
@@ -265,8 +292,22 @@ static void refdef(RefParams *params)
         *params = base;
         eye = 1;
         projection_pending = capture_left;
-        if (capture_left) eye_camera(params, 1);
-        else vr_avatar_set_viewmodel(NULL, NULL, false);
+        if (capture_left) {
+            eye_camera(params, 1);
+            params->next_view = scope_tangent > 0;
+        } else vr_avatar_set_viewmodel(NULL, NULL, false);
+        return;
+    }
+    if (eye == 1 && scope_tangent > 0 && params->next_view == 1) {
+        int width, height;
+        drawable(&width, &height);
+        capture_right = !projection_pending && vr_capture(&vr, &vr.eyes[1], width, height);
+        *params = base;
+        eye = ScopePass;
+        projection_pending = capture_right;
+        vr_avatar_hide_viewmodel(capture_right && get_viewmodel ? get_viewmodel() : NULL);
+        vr_avatar_set_viewmodel(NULL, NULL, false);
+        if (capture_right) scope_camera(params);
         return;
     }
     vr_avatar_set_viewmodel(NULL, NULL, false);
@@ -314,8 +355,11 @@ static void refdef(RefParams *params)
     prepare_eye_origins();
     eye_camera(params, 0);
     track_viewmodel();
+    scope_tangent = 0;
+    if (vr.focused && vr.scope.swapchain && vr.hands[dominant_hand].aim_valid)
+        scope_tangent = vr_scope_tangent(hud_fov, nominal_fov);
 #ifdef SVENVR_HAVE_WORLD
-    native_frame = prepare_native_frame();
+    native_frame = scope_tangent == 0 && prepare_native_frame();
     if (native_frame) {
         /* One stock pass is still drawn for the desktop window. */
         params->next_view = 0;
@@ -330,6 +374,7 @@ static int initialize(const void *engine, int version)
         vr_pose_net_bind(engine);
         vr_avatar_init();
         get_viewmodel = NULL;
+        get_cvar_float = NULL;
         trace_line = NULL;
 #ifdef SVENVR_HAVE_WORLD
         get_level_name = NULL;
@@ -338,6 +383,7 @@ static int initialize(const void *engine, int version)
             int (*add_command)(const char *, void (*)(void));
             memcpy(&add_command, (const unsigned char *)engine + 17*sizeof(void *), sizeof(add_command));
             if (add_command) add_command("svenvr_recenter", recenter);
+            memcpy(&get_cvar_float, (const unsigned char *)engine + 15*sizeof(void *), sizeof(get_cvar_float));
             memcpy(&trace_line, (const unsigned char *)engine + 59*sizeof(void *), sizeof(trace_line));
 #ifdef SVENVR_HAVE_WORLD
             memcpy(&get_level_name, (const unsigned char *)engine + 74*sizeof(void *), sizeof(get_level_name));
@@ -367,6 +413,7 @@ static void reset_hud(void)
 {
     vr_avatar_reset();
     vr_pose_net_reset();
+    hud_fov = 0;
     world_input = false;
     vr.comfort_level = 0;
     comfort_moving = false;
@@ -443,8 +490,7 @@ static void move(float frametime, UserCmd *cmd, int active)
                 vr_turn_pivot(head.x, head.z, turn, &center_position.x, &center_position.z);
                 turn_yaw = remainderf(turn_yaw + turn, 2*pi);
             }
-            XrVector3f aim = vr_tracking_rotate(dominant->aim.orientation, (XrVector3f){0, 0, -1});
-            if (braced) aim = braced_aim;
+            XrVector3f aim = tracked_aim(dominant, braced ? &braced_aim : NULL);
             command_yaw = base.angles[1] * pi/180 + turn_yaw - center_yaw + yaw_from(aim);
             cmd->angles[0] = -atan2f(aim.y, hypotf(aim.x, aim.z)) * 180/pi;
             cmd->angles[1] = command_yaw * 180/pi;
@@ -508,8 +554,13 @@ void vr_desktop_projection(double *left, double *right, double *bottom, double *
         vr_log("SvenVR: world glFrustum observed after refdef\n");
         traced = true;
     }
-    XrFovf fov = vr.views[eye].fov;
     projection_pending = false;
+    if (eye == ScopePass) {
+        *right = *top = near * scope_tangent;
+        *left = *bottom = -*right;
+        return;
+    }
+    XrFovf fov = vr.views[eye].fov;
     *left = near * tan(fov.angleLeft);
     *right = near * tan(fov.angleRight);
     *bottom = near * tan(fov.angleDown);
@@ -526,6 +577,23 @@ static int add_entity(int type, void *entity, const char *name)
 }
 #endif
 
+static int update_client_data(void *data, float time)
+{
+    int updated = real_update_client_data(data, time);
+    /* HUD_UpdateClientData writes a floating-point FOV at 0x1c on both clients. */
+    if (updated && data) {
+        unsigned char *fov = (unsigned char *)data + 0x1c;
+        memcpy(&hud_fov, fov, sizeof(hud_fov));
+        if (enable_stereo && vr.focused && world_input && vr.scope.swapchain &&
+            vr.hands[dominant_hand].aim_valid) {
+            nominal_fov = vr_scope_default_fov(get_cvar_float ? get_cvar_float("default_fov") : 90);
+            /* Keep the engine culling frustum wide, including the peripheral passes. */
+            if (vr_scope_tangent(hud_fov, nominal_fov) > 0) memcpy(fov, &nominal_fov, sizeof(nominal_fov));
+        }
+    }
+    return updated;
+}
+
 void *vr_desktop_client_export(const char *name, void *address)
 {
     if (!address) return NULL;
@@ -538,6 +606,10 @@ void *vr_desktop_client_export(const char *name, void *address)
     if (!strcmp(name, "HUD_GetStudioModelInterface")) {
         real_studio_init = (VrStudioInit)address;
         return (void *)studio_init;
+    }
+    if (!strcmp(name, "HUD_UpdateClientData")) {
+        real_update_client_data = (int (*)(void *, float))address;
+        return (void *)update_client_data;
     }
     if (!strcmp(name, "HUD_Reset")) {
         real_hud_reset = (void (*)(void))address;
@@ -658,6 +730,10 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         drawable(&width, &height);
         bool stereo = eye == 1 && capture_left && !projection_pending &&
             vr_capture(&vr, &vr.eyes[1], width, height);
+        if (eye == ScopePass) {
+            stereo = capture_left && capture_right;
+            vr.scope_ready = stereo && !projection_pending && vr_capture(&vr, &vr.scope, width, height);
+        }
         bool expected_second_view = eye == 0;
 #ifdef SVENVR_HAVE_WORLD
         if (native_frame) {
@@ -682,7 +758,13 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         menu_events(win, panel);
         if (!stereo || !vr.focused || menu_down)
             reset_controller_gestures();
+        bool scope_captured = vr.scope_ready;
         bool submitted = vr_end_frame(&vr, stereo, panel);
+        static bool logged_scope;
+        if (scope_captured && submitted && !logged_scope) {
+            vr_log("SvenVR: submitted the zoomed scope inset over stereo gameplay\n");
+            logged_scope = true;
+        }
         if (stereo && submitted && !seen_stereo) {
             vr_log("SvenVR: submitted separate Sven eye passes\n");
             seen_stereo = true;
@@ -698,7 +780,9 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     brushes.count = 0;
 #endif
     vr_avatar_set_viewmodel(NULL, NULL, false);
-    capture_left = projection_pending = false;
+    vr_avatar_hide_viewmodel(NULL);
+    capture_left = capture_right = projection_pending = false;
+    scope_tangent = 0;
     original(win);
     if (!tried) {
         tried = true;

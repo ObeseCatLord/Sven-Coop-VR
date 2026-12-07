@@ -17,6 +17,7 @@ void *dlsym(void *handle, const char *name)
     void *address = resolve(handle, name);
     if (!address || (strcmp(name, "V_CalcRefdef") && strcmp(name, "CL_CreateMove") &&
                      strcmp(name, "Initialize") && strcmp(name, "HUD_GetStudioModelInterface") &&
+                     strcmp(name, "HUD_UpdateClientData") &&
 #ifdef SVENVR_HAVE_WORLD
                      strcmp(name, "HUD_AddEntity") &&
 #endif

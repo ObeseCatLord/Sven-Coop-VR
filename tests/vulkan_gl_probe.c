@@ -52,11 +52,11 @@ int main(int argc, char **argv)
     if (!context) return 3;
     const char *renderer = (const char *)glGetString(GL_RENDERER);
     if (!renderer || !strstr(renderer, "llvmpipe")) return 4;
-    if (setenv("SVENVR_GRAPHICS", "vulkan", 1) != 0) return 5;
+    if (setenv("SVENVR_GRAPHICS", "vulkan", 1) != 0 || setenv("SVENVR_STEREO", "1", 1) != 0) return 5;
 
     int status = 6;
     VrSession vr = {0};
-    if (!vr_session_create(&vr) || !vr.vulkan.binding.device) goto done;
+    if (!vr_session_create(&vr) || !vr.vulkan.binding.device || !vr.scope.swapchain) goto done;
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(vr.vulkan.binding.physicalDevice, &properties);
     if (properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) goto done;
@@ -83,6 +83,17 @@ int main(int argc, char **argv)
         if (stereo_frames < 2) {
             bool eyes = vr_capture(&vr, &vr.eyes[0], width, height) &&
                 vr_capture(&vr, &vr.eyes[1], width, height);
+            if (stereo_frames == 1) {
+                glClearColor(0, 1, 0, 1);
+                glClear(GL_COLOR_BUFFER_BIT);
+                vr.scope_ready = vr_capture(&vr, &vr.scope, width, height);
+                if (!vr.scope_ready) goto done;
+                const unsigned char *pixels = vr.scope.vk_upload.pixels;
+                const unsigned char *dot = pixels + ((size_t)(vr.scope.height / 2) * vr.scope.width +
+                    vr.scope.width / 2) * 4;
+                if (pixels[0] != 0 || pixels[1] != 255 || pixels[2] != 0 ||
+                    dot[0] < 230 || dot[1] < 230 || dot[2] < 230) goto done;
+            }
             if (!vr_end_frame(&vr, eyes, false) ||
                 !top_down_pixels(&vr.eyes[0]) || !top_down_pixels(&vr.eyes[1]))
                 goto done;
@@ -94,7 +105,7 @@ int main(int argc, char **argv)
         }
     }
     if (stereo_frames == 2 && panel_frames == 2 && glGetError() == GL_NO_ERROR) {
-        printf("Submitted %u Vulkan stereo frames and %u panels from OpenGL on %s\n",
+        printf("Submitted %u Vulkan stereo frames, one scope inset, and %u panels from OpenGL on %s\n",
             stereo_frames, panel_frames, properties.deviceName);
         status = 0;
     }

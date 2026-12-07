@@ -101,6 +101,7 @@ static UserMessage stock_text_message;
 static int subscription, active_slot;
 static bool enabled, viewing_requested, traced_pose, traced_mesh;
 static unsigned char *tracked_weapon;
+static void *hidden_weapon;
 static VrViewmodelPose weapon_pose;
 static ViewmodelCvar *viewmodel_hand;
 static bool mirror_weapon;
@@ -438,13 +439,23 @@ void vr_avatar_set_viewmodel(void *entity, const VrViewmodelPose *pose, bool lef
     }
 }
 
+void vr_avatar_hide_viewmodel(void *entity)
+{
+    hidden_weapon = entity;
+}
+
 static int draw_model(int flags)
 {
     const int studio_render = 1;
-    unsigned char *entity = tracked_weapon;
-    if (!(flags & studio_render) || !entity ||
-        (const void *)studio_engine.current_entity() != entity)
+    if (!(flags & studio_render) || (!tracked_weapon && !hidden_weapon))
         return studio_client.draw_model(flags);
+    const void *current = studio_engine.current_entity();
+    if (hidden_weapon && current == hidden_weapon) {
+        int events = flags & ~studio_render;
+        return events ? studio_client.draw_model(events) : 1;
+    }
+    unsigned char *entity = tracked_weapon;
+    if (!entity || current != entity) return studio_client.draw_model(flags);
 
     unsigned char *render = entity + offsetof(ViewEntity, render);
     unsigned char *state_angles = entity + offsetof(ViewEntity, state_angles);
