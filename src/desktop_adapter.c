@@ -56,6 +56,8 @@ static VrPanelInput menu_input;
 static float panel_width, panel_distance, panel_offset;
 static bool smooth_turn;
 static bool physical_crouch, head_crouched, head_drives_duck_view;
+static bool quick_crouch_jump = true;
+static VrQuickJump jump;
 static VrAimBrace aim_brace;
 static unsigned dominant_hand = 1;
 static VrMoveDirection move_direction;
@@ -101,6 +103,7 @@ static void recenter(void)
     snap_held = false;
     turn_yaw = 0;
     aim_brace = (VrAimBrace){.grip_down = true};
+    vr_quick_jump(&jump, false, false, 0);
     head_crouched = head_drives_duck_view = false;
     standing_view_height = NAN;
     crouch_compensation = 0;
@@ -249,7 +252,13 @@ static void transmit_pose(void)
 static void move(float frametime, UserCmd *cmd, int active)
 {
     real_move(frametime, cmd, active);
-    if (!active || !vr.focused || !world_input || !vr.running || menu_down || !vr.render) {
+    bool gameplay = active && vr.focused && world_input && vr.running && !menu_down && vr.render;
+    const VrHand *dominant = &vr.hands[dominant_hand];
+    VrJumpAction jump_action = VR_JUMP_NONE;
+    if (quick_crouch_jump)
+        jump_action = vr_quick_jump(&jump, gameplay && seen_stereo && dominant->aim_valid,
+            dominant->primary, SDL_GetTicks());
+    if (!gameplay) {
         head_crouched = false;
         aim_brace = (VrAimBrace){.grip_down = true};
         return;
@@ -257,7 +266,6 @@ static void move(float frametime, UserCmd *cmd, int active)
     transmit_pose();
     if (!seen_stereo) return;
     const VrHand *support = &vr.hands[1-dominant_hand];
-    const VrHand *dominant = &vr.hands[dominant_hand];
     XrVector3f braced_aim;
     bool braced = vr_controls_brace_aim(&aim_brace, dominant, support, &braced_aim);
     float stock_yaw = cmd->angles[1] * pi/180;
@@ -277,7 +285,9 @@ static void move(float frametime, UserCmd *cmd, int active)
             cmd->angles[1] = command_yaw * 180/pi;
         }
         if (!trigger_consumed && dominant->trigger > .55f) cmd->buttons |= 1u; /* attack */
-        if (dominant->primary) cmd->buttons |= 1u << 1; /* jump */
+        if (jump_action == VR_JUMP_NORMAL || (!quick_crouch_jump && dominant->primary))
+            cmd->buttons |= 1u << 1; /* jump */
+        if (jump_action == VR_JUMP_DUCK) cmd->buttons |= 1u << 2; /* duck */
         if (dominant->secondary) cmd->buttons |= 1u << 11; /* attack2 */
         if (dominant->bumper || dominant->squeeze > .75f) cmd->buttons |= 1u << 13; /* reload */
     } else {
@@ -472,6 +482,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         vr.panel_pointer = stereo ? (VrPanelHit){0} : menu_hit(vr.panel_layout);
         bool panel = !stereo && vr_capture(&vr, &vr.panel, width, height);
         menu_events(win, panel);
+        if (!stereo || !vr.focused || menu_down)
+            vr_quick_jump(&jump, false, false, 0);
         bool submitted = vr_end_frame(&vr, stereo, panel);
         if (stereo && submitted && !seen_stereo) {
             vr_log("SvenVR: submitted separate Sven eye passes\n");
@@ -494,6 +506,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         panel_offset = panel_setting("SVENVR_PANEL_OFFSET", 0, -1, 1);
         const char *crouch = getenv("SVENVR_PHYSICAL_CROUCH");
         physical_crouch = crouch && !strcmp(crouch, "1");
+        const char *quick_jump = getenv("SVENVR_QUICK_CROUCH_JUMP");
+        quick_crouch_jump = !quick_jump || strcmp(quick_jump, "0");
         standing_view_height = NAN;
         const char *handedness = getenv("SVENVR_HANDEDNESS");
         const char *turn = getenv("SVENVR_TURN");

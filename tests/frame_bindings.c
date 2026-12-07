@@ -2,12 +2,14 @@
 #include <stdint.h>
 #include <string.h>
 
-static char paths[128][XR_MAX_PATH_LENGTH];
+static char paths[192][XR_MAX_PATH_LENGTH];
 static unsigned path_count;
 static char action_names[VR_ACTION_COUNT][XR_MAX_ACTION_NAME_SIZE];
 static unsigned action_count;
 static unsigned frame_bindings;
 static unsigned frame_profiles;
+static unsigned fallback_bindings;
+static bool touch_active, touched, selected;
 
 XRAPI_ATTR XrResult XRAPI_CALL xrStringToPath(XrInstance instance, const char *name, XrPath *path)
 {
@@ -42,7 +44,26 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSuggestInteractionProfileBindings(XrInstance in
     const XrInteractionProfileSuggestedBinding *info)
 {
     (void)instance;
-    if (strcmp(paths[info->interactionProfile - 1], SVENVR_FRAME_PROFILE)) return XR_SUCCESS;
+    const char *profile = paths[info->interactionProfile - 1];
+    if (strcmp(profile, SVENVR_FRAME_PROFILE)) {
+        bool vive = !strcmp(profile, "/interaction_profiles/htc/vive_controller");
+        bool simple = !strcmp(profile, "/interaction_profiles/khr/simple_controller");
+        if (!vive && !simple) return XR_SUCCESS;
+        for (uint32_t i = 0; i < info->countSuggestedBindings; ++i) {
+            const XrActionSuggestedBinding *binding = &info->suggestedBindings[i];
+            const char *path = paths[binding->binding - 1];
+            const char *action = action_names[(uintptr_t)binding->action - 1];
+            unsigned hand = !strncmp(path, "/user/hand/right/", 17);
+            const char *component = path + (hand ? 16 : 15);
+            if (vive && !strcmp(component, "/input/trackpad") && !strcmp(action, "stick"))
+                fallback_bindings |= 1u << hand;
+            if (vive && !strcmp(component, "/input/trackpad/touch") && !strcmp(action, "trackpad_touch"))
+                fallback_bindings |= 1u << (2 + hand);
+            if (simple && !strcmp(component, "/input/select/click") && !strcmp(action, "trigger_click"))
+                fallback_bindings |= 1u << (4 + hand);
+        }
+        return XR_SUCCESS;
+    }
     ++frame_profiles;
     static const struct { const char *path, *action; } expected[] = {
         {"/user/hand/left/input/grip/pose", "grip_pose"},
@@ -65,6 +86,58 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSuggestInteractionProfileBindings(XrInstance in
                 frame_bindings |= 1u << j;
         }
     }
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrSyncActions(XrSession session, const XrActionsSyncInfo *info)
+{
+    (void)session;
+    (void)info;
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrLocateSpace(XrSpace source, XrSpace base, XrTime time,
+    XrSpaceLocation *location)
+{
+    (void)source;
+    (void)base;
+    (void)time;
+    location->locationFlags = 0;
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateBoolean(XrSession session,
+    const XrActionStateGetInfo *info, XrActionStateBoolean *state)
+{
+    (void)session;
+    const char *name = action_names[(uintptr_t)info->action - 1];
+    if (!strcmp(name, "trackpad_touch")) {
+        state->isActive = touch_active;
+        state->currentState = touched;
+    }
+    if (!strcmp(name, "trigger_click")) {
+        state->isActive = XR_TRUE;
+        state->currentState = selected;
+    }
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateVector2f(XrSession session,
+    const XrActionStateGetInfo *info, XrActionStateVector2f *state)
+{
+    (void)session;
+    (void)info;
+    state->isActive = XR_TRUE;
+    state->currentState = (XrVector2f){.5f, -.5f};
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateFloat(XrSession session,
+    const XrActionStateGetInfo *info, XrActionStateFloat *state)
+{
+    (void)session;
+    (void)info;
+    state->isActive = XR_FALSE;
     return XR_SUCCESS;
 }
 
@@ -99,5 +172,21 @@ int main(void)
     support.grip_valid = true;
     support.grip.position.z = -.3f;
     if (vr_controls_brace_aim(&brace, &dominant, &support, &aim)) return 8;
+    if (fallback_bindings != 0x3f) return 9;
+    VrHand hands[2];
+    touch_active = true;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].stick.x || hands[1].stick.y || hands[0].trigger || hands[1].trigger)
+        return 10;
+    touched = selected = true;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].stick.x != .5f || hands[1].stick.y != -.5f ||
+        hands[0].trigger != 1 || hands[1].trigger != 1)
+        return 11;
+    touch_active = touched = selected = false;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].stick.x != .5f || hands[1].stick.y != -.5f ||
+        hands[0].trigger || hands[1].trigger)
+        return 12;
     return 0;
 }

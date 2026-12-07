@@ -60,3 +60,8 @@
 
 - Model viewing restores its subscription when play resumes on the configured server after a reconnect or map change. The isolated regression test feeds a pose through the actual client message and Studio callbacks with a mock player model. It verifies a fresh subscription, rejection of the old subscription's pose, fixed arm lengths, matrix restoration, and expiry.
 - The desktop controls now follow Lambda1VR's default off-hand grip gesture for two-handed aim. The controller test covers the engagement range, close-grip fallback, and a fresh squeeze after tracking loss. Both desktop targets build. Verification in this change used the GPU-isolated CPU/mock suite.
+
+## Quick crouch jump and controller fallbacks
+
+- Match Lambda1VR's jump gesture using Sven's existing jump and duck command bits. A quick second press holds duck until release. Menus, focus loss and lost aim tracking clear the gesture and require a fresh press. Tests cover ordinary jumps, a second press before the deadline, holding and releasing duck, cancellation, and clock rollover.
+- Suggest HTC Vive and OpenXR Simple Controller bindings. The Vive trackpad axes require touch, and Simple Controller Select drives the existing trigger input. The mocked action tests verify both hands. The Linux and Windows adapters build, and all nine Linux desktop checks passed in the GPU-isolated runner. Physical controller validation is pending.

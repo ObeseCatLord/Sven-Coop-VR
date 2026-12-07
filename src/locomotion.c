@@ -55,3 +55,29 @@ float vr_crouch_view_compensation(float head_delta, float standing_height, float
         return 0;
     return fminf(-40 * head_delta, standing_height - view_height);
 }
+
+VrJumpAction vr_quick_jump(VrQuickJump *jump, bool available, bool pressed, uint32_t now)
+{
+    if (!available) {
+        *jump = (VrQuickJump){.wait_for_release = true};
+        return VR_JUMP_NONE;
+    }
+    if (!pressed) {
+        jump->held = VR_JUMP_NONE;
+        jump->wait_for_release = false;
+        return VR_JUMP_NONE;
+    }
+    if (jump->wait_for_release || jump->held != VR_JUMP_NONE) return jump->held;
+
+    /* Lambda1VR uses the time between presses, including the initial hold. */
+    uint32_t elapsed = now - jump->first_press;
+    if (jump->primed && elapsed > 1 && elapsed < 300) {
+        jump->held = VR_JUMP_DUCK;
+        jump->primed = false;
+    } else {
+        jump->held = VR_JUMP_NORMAL;
+        jump->first_press = now;
+        jump->primed = true;
+    }
+    return jump->held;
+}

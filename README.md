@@ -37,6 +37,10 @@ Squeeze the off-hand grip with the controllers within 50 cm to steady your aim w
 
 Set `SVENVR_PHYSICAL_CROUCH=1` on Linux or Windows to crouch by lowering your headset. Recenter in your normal playing posture first. Lowering your head by 32 cm presses Sven’s normal crouch, and rising within 23 cm of the starting height releases it. Button crouch remains available.
 
+Press jump twice within 300 ms and hold the second press to crouch mid-jump, as in Lambda1VR. Set `SVENVR_QUICK_CROUCH_JUMP=0` to make every press a normal jump.
+
+On Vive wands, touching the off-hand trackpad moves and touching the dominant trackpad turns. Clicking the pads crouches and jumps, respectively. The generic OpenXR Simple Controller profile supports tracked pointing, Select for the menu pointer or trigger, and Menu to open or close the floating panel. It has no movement axes. [OpenXR interaction profiles](https://registry.khronos.org/OpenXR/specs/1.0-khr/html/xrspec.html#well-known-paths)
+
 On PipeWire systems where FMOD crashes while enumerating audio devices, install the 32-bit PipeWire ALSA module and launch with `SVENVR_AUDIO=pipewire`. This selects the PipeWire PCM for Sven and keeps normal audio mixing.
 
 Set `SVENVR_TRACE=1` for renderer diagnostics. Set `SVENVR_STEREO=1` only when testing the experimental two-view path locally. If the game does not complete both passes, the adapter uses the panel.
@@ -54,6 +58,15 @@ Run automated graphics and game tests on a Linux host inside the software-only t
 ```
 
 This requires Bubblewrap, Xvfb, xauth, and Mesa software GL. Vulkan is disabled by default. To test software Vulkan, set `SVENVR_LAVAPIPE_ICD` to an installed Lavapipe manifest. A sandbox or software runtime failure ends the test. Ordinary CTest runs use CPU code and mocked graphics calls.
+
+To run CTest through the sandbox, copy its test manifest into the writable scratch directory. The built test binaries are executed from the read-only build directory.
+
+```sh
+./scripts/run-isolated-test.sh -- bash -ceu '
+  cp "$SVENVR_TEST_ROOT/build-linux/CTestTestfile.cmake" .
+  ctest --output-on-failure
+'
+```
 
 ## Build and run the experimental Windows adapter
 

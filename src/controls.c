@@ -6,7 +6,8 @@
 
 static const char *const action_names[] = {
     "grip_pose", "aim_pose", "trigger", "squeeze", "stick", "stick_click",
-    "primary", "secondary", "menu", "bumper", "haptic", "squeeze_click"
+    "primary", "secondary", "menu", "bumper", "haptic", "squeeze_click",
+    "trigger_click", "trackpad_touch"
 };
 static const XrActionType action_types[] = {
     XR_ACTION_TYPE_POSE_INPUT, XR_ACTION_TYPE_POSE_INPUT,
@@ -14,7 +15,7 @@ static const XrActionType action_types[] = {
     XR_ACTION_TYPE_VECTOR2F_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT,
     XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT,
     XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_VIBRATION_OUTPUT,
-    XR_ACTION_TYPE_BOOLEAN_INPUT
+    XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT
 };
 
 typedef struct {
@@ -54,6 +55,24 @@ static const Profile wmr = {"/interaction_profiles/microsoft/motion_controller",
     {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", NULL,
      "/input/thumbstick", "/input/thumbstick/click", "/input/trackpad/click", NULL,
      "/input/menu/click", NULL, "/output/haptic", "/input/squeeze/click"}};
+
+static const Profile vive = {"/interaction_profiles/htc/vive_controller",
+    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", NULL,
+     "/input/trackpad", NULL, "/input/trackpad/click", NULL,
+     "/input/menu/click", NULL, "/output/haptic", "/input/squeeze/click",
+     NULL, "/input/trackpad/touch"},
+    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", NULL,
+     "/input/trackpad", NULL, "/input/trackpad/click", NULL,
+     "/input/menu/click", NULL, "/output/haptic", "/input/squeeze/click",
+     NULL, "/input/trackpad/touch"}};
+
+static const Profile simple = {"/interaction_profiles/khr/simple_controller",
+    {[VR_GRIP] = "/input/grip/pose", [VR_AIM] = "/input/aim/pose",
+     [VR_MENU] = "/input/menu/click", [VR_HAPTIC] = "/output/haptic",
+     [VR_TRIGGER_CLICK] = "/input/select/click"},
+    {[VR_GRIP] = "/input/grip/pose", [VR_AIM] = "/input/aim/pose",
+     [VR_MENU] = "/input/menu/click", [VR_HAPTIC] = "/output/haptic",
+     [VR_TRIGGER_CLICK] = "/input/select/click"}};
 
 static const char *const hand_paths[] = {"/user/hand/left", "/user/hand/right"};
 
@@ -103,6 +122,8 @@ XrResult vr_controls_create(VrControls *controls, XrInstance instance, bool fram
     suggest(controls, instance, &touch);
     suggest(controls, instance, &index_profile);
     suggest(controls, instance, &wmr);
+    suggest(controls, instance, &vive);
+    suggest(controls, instance, &simple);
     if (frame_supported) {
         result = suggest(controls, instance, &frame);
         vr_log("SvenVR: Steam Frame native bindings result %d\n", (int)result);
@@ -148,13 +169,21 @@ static float analog(const VrControls *controls, XrSession session, unsigned hand
         value.currentState : 0.0f;
 }
 
-static bool button(const VrControls *controls, XrSession session, unsigned hand, VrAction action)
+static XrActionStateBoolean button_state(const VrControls *controls, XrSession session,
+                                        unsigned hand, VrAction action)
 {
     XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
         .action = controls->actions[action], .subactionPath = controls->hands[hand]};
     XrActionStateBoolean value = {.type = XR_TYPE_ACTION_STATE_BOOLEAN};
-    return XR_SUCCEEDED(xrGetActionStateBoolean(session, &info, &value)) &&
-        value.isActive && value.currentState;
+    if (XR_FAILED(xrGetActionStateBoolean(session, &info, &value)))
+        return (XrActionStateBoolean){0};
+    return value;
+}
+
+static bool button(const VrControls *controls, XrSession session, unsigned hand, VrAction action)
+{
+    XrActionStateBoolean state = button_state(controls, session, hand, action);
+    return state.isActive && state.currentState;
 }
 
 bool vr_controls_read(const VrControls *controls, XrSession session, XrSpace space,
@@ -172,9 +201,12 @@ bool vr_controls_read(const VrControls *controls, XrSession session, XrSpace spa
         XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
             .action = controls->actions[VR_STICK], .subactionPath = controls->hands[hand]};
         XrActionStateVector2f stick = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
-        if (XR_SUCCEEDED(xrGetActionStateVector2f(session, &info, &stick)) && stick.isActive)
+        XrActionStateBoolean touch_state = button_state(controls, session, hand, VR_TRACKPAD_TOUCH);
+        if ((!touch_state.isActive || touch_state.currentState) &&
+            XR_SUCCEEDED(xrGetActionStateVector2f(session, &info, &stick)) && stick.isActive)
             out->stick = stick.currentState;
-        out->trigger = analog(controls, session, hand, VR_TRIGGER);
+        out->trigger = button(controls, session, hand, VR_TRIGGER_CLICK) ?
+            1.0f : analog(controls, session, hand, VR_TRIGGER);
         out->squeeze = button(controls, session, hand, VR_SQUEEZE_CLICK) ?
             1.0f : analog(controls, session, hand, VR_SQUEEZE);
         out->stick_click = button(controls, session, hand, VR_STICK_CLICK);

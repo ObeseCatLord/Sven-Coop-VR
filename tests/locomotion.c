@@ -56,5 +56,29 @@ int main(void)
         vr_crouch_view_compensation(.1f, 28, 12) || vr_crouch_view_compensation(-.4f, 28, 28) ||
         vr_crouch_view_compensation(-.4f, NAN, 12))
         return 9;
+
+    VrQuickJump jump = {0};
+    if (vr_quick_jump(&jump, true, true, 0) != VR_JUMP_NORMAL ||
+        vr_quick_jump(&jump, true, true, 100) != VR_JUMP_NORMAL ||
+        vr_quick_jump(&jump, true, false, 125) != VR_JUMP_NONE ||
+        vr_quick_jump(&jump, true, true, 299) != VR_JUMP_DUCK ||
+        vr_quick_jump(&jump, true, true, 450) != VR_JUMP_DUCK ||
+        vr_quick_jump(&jump, true, false, 460) != VR_JUMP_NONE ||
+        vr_quick_jump(&jump, true, true, 470) != VR_JUMP_NORMAL)
+        return 10;
+
+    if (vr_quick_jump(&jump, false, true, 480) != VR_JUMP_NONE ||
+        vr_quick_jump(&jump, true, true, 485) != VR_JUMP_NONE ||
+        vr_quick_jump(&jump, true, false, 490) != VR_JUMP_NONE ||
+        vr_quick_jump(&jump, true, true, 500) != VR_JUMP_NORMAL ||
+        vr_quick_jump(&jump, true, false, 530) != VR_JUMP_NONE ||
+        vr_quick_jump(&jump, true, true, 800) != VR_JUMP_NORMAL)
+        return 11;
+
+    jump = (VrQuickJump){0};
+    if (vr_quick_jump(&jump, true, true, UINT32_MAX - 30) != VR_JUMP_NORMAL ||
+        vr_quick_jump(&jump, true, false, UINT32_MAX) != VR_JUMP_NONE ||
+        vr_quick_jump(&jump, true, true, 5) != VR_JUMP_DUCK)
+        return 12;
     return 0;
 }
