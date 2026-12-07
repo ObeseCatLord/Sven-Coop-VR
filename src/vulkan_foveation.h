@@ -52,6 +52,9 @@ typedef struct {
  * is enabled, and the renderer can use subsampled attachments. */
 XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
     XrSession session, int64_t format, uint32_t width, uint32_t height, bool subsampled);
+/* Provision or roll back both swapchains as a unit. */
+XrResult vr_vulkan_eye_pair_create(VrVulkanEye eyes[2], const VrFoveation *profile,
+    XrSession session, int64_t format, const VkExtent2D extents[2], bool subsampled);
 void vr_vulkan_eye_destroy(VrVulkanEye *eye);
 
 /* Destroy the targets after completing GPU work and before the XR swapchain. */

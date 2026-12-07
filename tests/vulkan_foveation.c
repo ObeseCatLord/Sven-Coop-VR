@@ -1,7 +1,7 @@
 #include "vulkan_foveation.h"
 
-static const XrSwapchain swapchain = (XrSwapchain)1;
-static bool expect_subsampled, drop_map, destroyed, updated;
+static unsigned created, destroyed, updated, invalid_eye;
+static bool expect_subsampled, drop_map;
 
 XRAPI_ATTR XrResult XRAPI_CALL xrCreateSwapchain(XrSession session,
     const XrSwapchainCreateInfo *info, XrSwapchain *out)
@@ -15,14 +15,14 @@ XRAPI_ATTR XrResult XRAPI_CALL xrCreateSwapchain(XrSession session,
     if (expect_subsampled != (meta != NULL)) return XR_ERROR_VALIDATION_FAILURE;
     if (meta && !(meta->additionalCreateFlags & VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT))
         return XR_ERROR_VALIDATION_FAILURE;
-    *out = swapchain;
+    *out = (XrSwapchain)(uintptr_t)++created;
     return XR_SUCCESS;
 }
 
 XRAPI_ATTR XrResult XRAPI_CALL xrEnumerateSwapchainImages(XrSwapchain handle,
     uint32_t capacity, uint32_t *count, XrSwapchainImageBaseHeader *out)
 {
-    if (handle != swapchain) return XR_ERROR_HANDLE_INVALID;
+    if (!handle || (uintptr_t)handle > created) return XR_ERROR_HANDLE_INVALID;
     *count = 2;
     if (!capacity) return XR_SUCCESS;
     if (capacity < *count) return XR_ERROR_SIZE_INSUFFICIENT;
@@ -32,7 +32,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrEnumerateSwapchainImages(XrSwapchain handle,
         if (!map || map->type != XR_TYPE_SWAPCHAIN_IMAGE_FOVEATION_VULKAN_FB)
             return XR_ERROR_VALIDATION_FAILURE;
         colors[i].image = (VkImage)(uintptr_t)(i + 1u);
-        map->image = drop_map && i == 1 ? VK_NULL_HANDLE : (VkImage)(uintptr_t)(i + 3u);
+        map->image = (drop_map || (uintptr_t)handle == invalid_eye) && i == 1 ? VK_NULL_HANDLE : (VkImage)(uintptr_t)(i + 3u);
         map->width = 64;
         map->height = 64;
     }
@@ -41,16 +41,16 @@ XRAPI_ATTR XrResult XRAPI_CALL xrEnumerateSwapchainImages(XrSwapchain handle,
 
 XRAPI_ATTR XrResult XRAPI_CALL xrDestroySwapchain(XrSwapchain handle)
 {
-    if (handle != swapchain) return XR_ERROR_HANDLE_INVALID;
-    destroyed = true;
+    if (!handle || (uintptr_t)handle > created) return XR_ERROR_HANDLE_INVALID;
+    destroyed |= 1u << (uintptr_t)handle;
     return XR_SUCCESS;
 }
 
 static XrResult XRAPI_CALL apply(XrSwapchain handle, const XrSwapchainStateBaseHeaderFB *state)
 {
-    if (handle != swapchain || state->type != XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB)
+    if (!handle || (uintptr_t)handle > created || state->type != XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB)
         return XR_ERROR_VALIDATION_FAILURE;
-    updated = true;
+    updated |= 1u << (uintptr_t)handle;
     return XR_SUCCESS;
 }
 
@@ -66,7 +66,7 @@ int main(void)
         eye.images[1].density_extent.width != 64 || !updated)
         return 2;
     vr_vulkan_eye_destroy(&eye);
-    if (!destroyed || eye.handle) return 3;
+    if (destroyed != 2 || eye.handle) return 3;
 
     expect_subsampled = false;
     drop_map = true;
@@ -74,5 +74,23 @@ int main(void)
     if (vr_vulkan_eye_create(&eye, &profile, XR_NULL_HANDLE,
             VK_FORMAT_R8G8B8A8_SRGB, 1280, 720, false) != XR_ERROR_RUNTIME_FAILURE)
         return 4;
-    return destroyed && !updated && !eye.handle && !eye.images ? 0 : 5;
+    if (destroyed != 4 || updated || eye.handle || eye.images) return 5;
+
+    VrVulkanEye stereo[2] = {0};
+    const VkExtent2D extents[2] = {{1280, 720}, {1320, 740}};
+    drop_map = false;
+    invalid_eye = created + 2;
+    destroyed = updated = 0;
+    if (vr_vulkan_eye_pair_create(stereo, &profile, XR_NULL_HANDLE, VK_FORMAT_R8G8B8A8_SRGB,
+        extents, false) != XR_ERROR_RUNTIME_FAILURE || stereo[0].handle || stereo[1].handle ||
+        stereo[0].images || stereo[1].images || destroyed != 24 || updated != 8)
+        return 6;
+
+    if (XR_FAILED(vr_vulkan_eye_pair_create(stereo, &profile, XR_NULL_HANDLE, VK_FORMAT_R8G8B8A8_SRGB,
+        extents, false)) || !stereo[0].handle || !stereo[1].handle ||
+        stereo[0].handle == stereo[1].handle || stereo[1].extent.width != 1320 || updated != 104)
+        return 7;
+    vr_vulkan_eye_destroy(&stereo[0]);
+    vr_vulkan_eye_destroy(&stereo[1]);
+    return 0;
 }

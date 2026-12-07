@@ -5,6 +5,9 @@
 #ifdef SVENVR_HAVE_VULKAN
 #include "vulkan_upload.h"
 #endif
+#ifdef SVENVR_HAVE_WORLD
+#include "vulkan_foveation.h"
+#endif
 
 typedef struct {
     XrSwapchain swapchain;
@@ -37,6 +40,9 @@ typedef struct {
     VrVulkanDevice vulkan;
 #endif
 #ifdef SVENVR_HAVE_WORLD
+    VrFoveation foveation;
+    VrVulkanEye foveated_eyes[2];
+    bool foveated_frame;
     struct VrVulkanScene *native_scene;
 #endif
 #ifdef _WIN32

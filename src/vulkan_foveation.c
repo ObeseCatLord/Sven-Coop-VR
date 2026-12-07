@@ -69,6 +69,20 @@ done:
     return result;
 }
 
+XrResult vr_vulkan_eye_pair_create(VrVulkanEye eyes[2], const VrFoveation *profile,
+    XrSession session, int64_t format, const VkExtent2D extents[2], bool subsampled)
+{
+    if (eyes[0].handle || eyes[0].images || eyes[1].handle || eyes[1].images)
+        return XR_ERROR_CALL_ORDER_INVALID;
+    XrResult result = vr_vulkan_eye_create(&eyes[0], profile, session, format,
+        extents[0].width, extents[0].height, subsampled);
+    if (XR_FAILED(result)) return result;
+    result = vr_vulkan_eye_create(&eyes[1], profile, session, format,
+        extents[1].width, extents[1].height, subsampled);
+    if (XR_FAILED(result)) vr_vulkan_eye_destroy(&eyes[0]);
+    return result;
+}
+
 void vr_vulkan_eye_destroy(VrVulkanEye *eye)
 {
     if (eye->handle) xrDestroySwapchain(eye->handle);

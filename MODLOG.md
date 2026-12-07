@@ -128,3 +128,8 @@
 
 - The experimental Vulkan world renderer gets the current map through the Sven 5.26 client API and uses the same collision-corrected head positions as stock stereo. Each eye uses its own OpenXR field of view and a depth attachment for the acquired image. The OpenGL gameplay path stays the default.
 - Twelve Linux desktop CPU and mock tests passed in the isolated runner. The Linux adapter and both Windows build variants compiled. A simulated Monado headset accepted depth-tested Vulkan eye draws from the installed `svencoop1` map. A second software probe verified OpenGL capture into Vulkan eye and menu swapchains. The probes used private Xvfb, llvmpipe and Lavapipe with no host GPU device access. Native-renderer gameplay, Steam Frame foveation, and dynamic world objects remain unverified or pending.
+
+## OpenXR foveation for the experimental Vulkan renderer
+
+- With native world rendering enabled, the adapter requests the advertised foveation extensions, enables fragment density maps on the runtime-selected device, and creates a complete pair of foveated swapchains. It applies an eye-tracked or fixed profile, pairs each color image with its density map and a device-local depth view, and submits the same swapchains it drew. It keeps ordinary Vulkan available for fallback and for uploading OpenGL captures.
+- Linux and both Windows builds compiled. Thirteen isolated Linux desktop tests passed, including mock checks for rolling back a failed second swapchain and selecting foveated, ordinary, or menu layers at submission. Monado and Lavapipe verified the ordinary stereo and menu fallback with the host GPU devices hidden. Real density-map rendering and standalone Steam Frame gameplay remain unverified.

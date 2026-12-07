@@ -183,8 +183,13 @@ static bool make_image(VrSession *vr, VrImage *image, int width, int height, int
     return ok(vr, result, "xrEnumerateSwapchainImages");
 }
 
-static bool make_session(VrSession *vr, XrSystemId system, const char *graphics)
+static bool make_session(VrSession *vr, XrSystemId system, const char *graphics,
+    bool density_maps, bool subsampled)
 {
+#ifndef SVENVR_HAVE_VULKAN
+    (void)density_maps;
+    (void)subsampled;
+#endif
     XrSessionCreateInfo session = {.type = XR_TYPE_SESSION_CREATE_INFO, .systemId = system};
 #ifdef _WIN32
     if (!load_gl()) return false;
@@ -219,7 +224,7 @@ static bool make_session(VrSession *vr, XrSystemId system, const char *graphics)
         if (!glBindBuffer) return false;
 #endif
         VkResult vk_result;
-        XrResult result = vr_vulkan_device_create(&vr->vulkan, vr->instance, system, false, false, &vk_result);
+        XrResult result = vr_vulkan_device_create(&vr->vulkan, vr->instance, system, density_maps, subsampled, &vk_result);
         if (!ok(vr, result, "Vulkan device creation")) {
             if (vk_result != VK_SUCCESS) vr_log("SvenVR: Vulkan status %d\n", (int)vk_result);
             return false;
@@ -281,12 +286,48 @@ static bool make_session(VrSession *vr, XrSystemId system, const char *graphics)
 #endif
 }
 
-static bool initialize_session(VrSession *vr, const char *graphics, bool frame_profile)
+#ifdef SVENVR_HAVE_WORLD
+static XrResult make_foveated_pair(VrSession *vr, XrSystemId system, int64_t format,
+    const VkExtent2D extents[2], bool eye_tracked)
+{
+    XrResult status = vr_foveation_create(&vr->foveation, vr->instance, system, vr->session, eye_tracked);
+    if (XR_SUCCEEDED(status))
+        status = vr_vulkan_eye_pair_create(vr->foveated_eyes, &vr->foveation, vr->session,
+            format, extents, vr->vulkan.subsampled);
+    return status;
+}
+
+static void make_foveated_views(VrSession *vr, XrSystemId system, int64_t format,
+    const XrViewConfigurationView config[2], bool eye_tracked)
+{
+    const VkExtent2D extents[2] = {
+        {config[0].recommendedImageRectWidth, config[0].recommendedImageRectHeight},
+        {config[1].recommendedImageRectWidth, config[1].recommendedImageRectHeight},
+    };
+    XrResult status = make_foveated_pair(vr, system, format, extents, eye_tracked);
+    if (XR_FAILED(status) && vr->foveation.eye_tracked) {
+        vr_foveation_destroy(&vr->foveation);
+        status = make_foveated_pair(vr, system, format, extents, false);
+    }
+    if (XR_SUCCEEDED(status))
+        vr_log("SvenVR: Vulkan foveation swapchains ready (%s)\n",
+            vr->foveation.eye_tracked ? "eye-tracked" : "fixed");
+    else {
+        vr_log("SvenVR: foveated swapchains unavailable (%d), retaining ordinary stereo\n", (int)status);
+        vr_foveation_destroy(&vr->foveation);
+    }
+}
+#endif
+
+static bool initialize_session(VrSession *vr, const char *graphics, bool frame_profile,
+    VrFoveationExtensions foveation)
 {
     uint32_t count = 0;
-    const char *extensions[] = {graphics, SVENVR_FRAME_EXTENSION};
+    const char *extensions[8] = {graphics, SVENVR_FRAME_EXTENSION};
+    unsigned base_count = frame_profile ? 2u : 1u;
+    unsigned extra = vr_foveation_request(foveation, true, extensions + base_count);
     XrInstanceCreateInfo instance = {.type = XR_TYPE_INSTANCE_CREATE_INFO,
-        .enabledExtensionCount = frame_profile ? 2u : 1u, .enabledExtensionNames = extensions};
+        .enabledExtensionCount = base_count + extra, .enabledExtensionNames = extensions};
     strcpy(instance.applicationInfo.applicationName, "Sven Co-op VR");
     instance.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
     XrInstance handle = XR_NULL_HANDLE;
@@ -297,7 +338,7 @@ static bool initialize_session(VrSession *vr, const char *graphics, bool frame_p
     XrSystemId system;
     if (!ok(vr, xrGetSystem(vr->instance, &request, &system), "xrGetSystem") ||
         !ok(vr, vr_controls_create(&vr->controls, vr->instance, frame_profile), "controller actions") ||
-        !make_session(vr, system, graphics) ||
+        !make_session(vr, system, graphics, extra != 0, foveation.vulkan_create_info) ||
         !ok(vr, vr_controls_attach(&vr->controls, vr->session), "attach controller actions"))
         goto fail;
 
@@ -355,6 +396,10 @@ static bool initialize_session(VrSession *vr, const char *graphics, bool frame_p
         if (!make_image(vr, &vr->eyes[eye], (int)config[eye].recommendedImageRectWidth,
                         (int)config[eye].recommendedImageRectHeight, format)) goto fail;
     if (!make_image(vr, &vr->panel, 1280, 720, format)) goto fail;
+#ifdef SVENVR_HAVE_WORLD
+    if (extra && vr->vulkan.density.fragmentDensityMap)
+        make_foveated_views(vr, system, format, config, foveation.eye_tracked);
+#endif
     glGenFramebuffers(1, &vr->blit_fbo);
     if (!vr->blit_fbo) goto fail;
     vr_log("SvenVR: OpenXR session initialized (%dx%d per eye)\n",
@@ -364,6 +409,25 @@ fail:
     vr_session_destroy(vr);
     return false;
 }
+
+#ifdef SVENVR_HAVE_VULKAN
+static bool initialize_vulkan_session(VrSession *vr, bool frame_profile, VrFoveationExtensions advertised)
+{
+#ifdef SVENVR_HAVE_WORLD
+    const char *native = getenv("SVENVR_VULKAN_WORLD");
+    const char *stereo = getenv("SVENVR_STEREO");
+    const char *extensions[6];
+    if (native && !strcmp(native, "1") && stereo && !strcmp(stereo, "1") &&
+        vr_foveation_request(advertised, true, extensions) &&
+        initialize_session(vr, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, frame_profile, advertised))
+        return true;
+#else
+    (void)advertised;
+#endif
+    return initialize_session(vr, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, frame_profile,
+        (VrFoveationExtensions){0});
+}
+#endif
 
 bool vr_session_create(VrSession *vr)
 {
@@ -382,25 +446,27 @@ bool vr_session_create(VrSession *vr)
 #ifdef _WIN32
     bool d3d = XR_SUCCEEDED(result) && extension(properties, count, XR_KHR_D3D11_ENABLE_EXTENSION_NAME);
 #endif
+    VrFoveationExtensions advertised = {0};
+    if (XR_SUCCEEDED(result)) advertised = vr_foveation_extensions(properties, count);
     vr_log("SvenVR: Frame profile %s, native Vulkan foveation extension %s\n",
         frame_profile ? "available" : "unavailable",
-        XR_SUCCEEDED(result) && vr_foveation_extensions(properties, count).vulkan_images ?
-            "advertised" : "unavailable");
+        advertised.vulkan_images ? "advertised" : "unavailable");
     free(properties);
     const char *graphics = getenv("SVENVR_GRAPHICS");
+    const VrFoveationExtensions ordinary = {0};
     if (graphics && !strcmp(graphics, "vulkan")) {
 #ifdef SVENVR_HAVE_VULKAN
-        if (vulkan) return initialize_session(vr, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, frame_profile);
+        if (vulkan) return initialize_vulkan_session(vr, frame_profile, advertised);
 #endif
         vr_log("SvenVR: Vulkan OpenXR transport unavailable in this build or runtime\n");
         return false;
     }
-    if (gl && initialize_session(vr, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME, frame_profile)) return true;
+    if (gl && initialize_session(vr, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME, frame_profile, ordinary)) return true;
 #ifdef _WIN32
-    if (d3d && initialize_session(vr, XR_KHR_D3D11_ENABLE_EXTENSION_NAME, frame_profile)) return true;
+    if (d3d && initialize_session(vr, XR_KHR_D3D11_ENABLE_EXTENSION_NAME, frame_profile, ordinary)) return true;
 #endif
 #ifdef SVENVR_HAVE_VULKAN
-    if (vulkan && initialize_session(vr, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, frame_profile)) return true;
+    if (vulkan) return initialize_vulkan_session(vr, frame_profile, advertised);
 #endif
     return false;
 }
@@ -432,6 +498,10 @@ void vr_session_destroy(VrSession *vr)
         if (vr->controls.aim[hand]) xrDestroySpace(vr->controls.aim[hand]);
         if (vr->controls.grip[hand]) xrDestroySpace(vr->controls.grip[hand]);
     }
+#ifdef SVENVR_HAVE_WORLD
+    for (unsigned i = 0; i < 2; ++i) vr_vulkan_eye_destroy(&vr->foveated_eyes[i]);
+    vr_foveation_destroy(&vr->foveation);
+#endif
     if (vr->local) xrDestroySpace(vr->local);
     if (vr->head) xrDestroySpace(vr->head);
     if (vr->session) xrDestroySession(vr->session);
@@ -645,6 +715,14 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
         eyes[eye].fov = vr->views[eye].fov;
         eyes[eye].subImage.swapchain = vr->eyes[eye].swapchain;
         eyes[eye].subImage.imageRect.extent = (XrExtent2Di){vr->eyes[eye].width, vr->eyes[eye].height};
+#ifdef SVENVR_HAVE_WORLD
+        if (vr->foveated_frame) {
+            const VrVulkanEye *target = &vr->foveated_eyes[eye];
+            eyes[eye].subImage.swapchain = target->handle;
+            eyes[eye].subImage.imageRect.extent = (XrExtent2Di){(int32_t)target->extent.width,
+                (int32_t)target->extent.height};
+        }
+#endif
     }
     XrCompositionLayerProjection view = {.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION,
         .space = vr->local, .viewCount = 2, .views = eyes};
@@ -663,5 +741,8 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     ok(vr, result, "xrEndFrame");
     vr->begun = false;
     vr->render = false;
+#ifdef SVENVR_HAVE_WORLD
+    vr->foveated_frame = false;
+#endif
     return result == XR_SUCCESS && end.layerCount != 0;
 }

@@ -1,5 +1,6 @@
 #include "vulkan_scene.h"
 #include "bsp_world.h"
+#include "diagnostics.h"
 #include "vulkan_world.h"
 #include "vulkan_depth.h"
 #include <stdio.h>
@@ -11,6 +12,7 @@ struct VrVulkanScene {
     VkBuffer vertices;
     VkDeviceMemory memory;
     uint32_t count;
+    bool foveated, warned_update;
     VrVulkanDepth depth[2];
     VrVulkanEyeTargets targets[2];
     VrVulkanWorld renderer[2];
@@ -58,17 +60,16 @@ static bool make_vertices(const VrVulkanDevice *vulkan, const VrBspWorld *mesh,
     return true;
 }
 
-static bool draw_eye(VrImage *image, const VrVulkanEyeTargets *targets, const VrVulkanWorld *renderer,
-    VkBuffer vertices, uint32_t count, const float matrix[16])
+static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, const VrVulkanEyeTargets *targets,
+    const VrVulkanWorld *renderer, VkBuffer vertices, uint32_t count, const float matrix[16])
 {
-    VrVulkanUpload *upload = &image->vk_upload;
     if (vr_vulkan_upload_begin(upload) != VK_SUCCESS) return false;
     XrSwapchainImageAcquireInfo acquire = {.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
     XrSwapchainImageWaitInfo wait = {.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, .timeout = XR_INFINITE_DURATION};
     XrSwapchainImageReleaseInfo release = {.type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     uint32_t index;
-    if (XR_FAILED(xrAcquireSwapchainImage(image->swapchain, &acquire, &index)) ||
-        XR_FAILED(xrWaitSwapchainImage(image->swapchain, &wait))) return false;
+    if (XR_FAILED(xrAcquireSwapchainImage(swapchain, &acquire, &index)) ||
+        XR_FAILED(xrWaitSwapchainImage(swapchain, &wait))) return false;
     VkCommandBuffer cmd = upload->commands;
     VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
@@ -85,18 +86,25 @@ static bool draw_eye(VrImage *image, const VrVulkanEyeTargets *targets, const Vr
             vkQueueSubmit(upload->queue, 1, &submit, upload->fence) == VK_SUCCESS;
         upload->pending = ok;
     }
-    return XR_SUCCEEDED(xrReleaseSwapchainImage(image->swapchain, &release)) && ok;
+    return XR_SUCCEEDED(xrReleaseSwapchainImage(swapchain, &release)) && ok;
 }
 
-static void free_resources(VkDevice device, struct VrVulkanScene *scene)
+static void free_targets(struct VrVulkanScene *scene)
 {
     for (unsigned i = 0; i < 2; ++i) {
         vr_vulkan_world_destroy(&scene->renderer[i]);
         vr_vulkan_eye_targets_destroy(&scene->targets[i]);
         vr_vulkan_depth_destroy(&scene->depth[i]);
     }
+}
+
+static void free_resources(VkDevice device, struct VrVulkanScene *scene)
+{
+    free_targets(scene);
     if (scene->vertices) vkDestroyBuffer(device, scene->vertices, NULL);
     if (scene->memory) vkFreeMemory(device, scene->memory, NULL);
+    scene->vertices = VK_NULL_HANDLE;
+    scene->memory = VK_NULL_HANDLE;
     scene->count = 0;
 }
 
@@ -108,6 +116,46 @@ void vr_vulkan_scene_destroy(VrSession *vr)
     free_resources(device, vr->native_scene);
     free(vr->native_scene);
     vr->native_scene = NULL;
+}
+
+static VkResult prepare_eye(VrSession *vr, struct VrVulkanScene *scene, unsigned i, bool foveated)
+{
+    const VrImage *regular = &vr->eyes[i];
+    VrVulkanEye eye = vr->foveated_eyes[i];
+    if (!foveated) {
+        eye = (VrVulkanEye){.count = regular->count, .color_format = regular->vk_format,
+            .extent = {(uint32_t)regular->width, (uint32_t)regular->height}};
+        eye.images = calloc(eye.count, sizeof(*eye.images));
+        if (!eye.images) return VK_ERROR_OUT_OF_HOST_MEMORY;
+        for (uint32_t j = 0; j < eye.count; ++j) eye.images[j].color = regular->vk_images[j].image;
+    }
+    VrVulkanDepth *depth = &scene->depth[i];
+    VkResult result = vr_vulkan_depth_create(depth, &vr->vulkan, eye.extent, eye.count, eye.subsampled);
+    if (result == VK_SUCCESS) {
+        const VrVulkanEyeTargetInfo info = {
+            .density_features = vr->vulkan.density,
+            .density_format = foveated ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_UNDEFINED,
+            .density_layout = VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT,
+            .depth_format = depth->format, .depth_views = depth->views,
+        };
+        result = vr_vulkan_eye_targets_create(&scene->targets[i], vr->vulkan.binding.device, &eye, &info);
+    }
+    if (!foveated) free(eye.images);
+    if (result != VK_SUCCESS) return result;
+    return vr_vulkan_world_create(&scene->renderer[i], &scene->targets[i]);
+}
+
+static VkResult prepare_targets(VrSession *vr, struct VrVulkanScene *scene, bool foveated)
+{
+    for (unsigned i = 0; i < 2; ++i) {
+        VkResult result = prepare_eye(vr, scene, i, foveated);
+        if (result != VK_SUCCESS) {
+            free_targets(scene);
+            return result;
+        }
+    }
+    scene->foveated = foveated;
+    return VK_SUCCESS;
 }
 
 bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
@@ -123,30 +171,19 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
     VrBspWorld mesh = {0};
     if (!load_map(&mesh, path) || !make_vertices(&vr->vulkan, &mesh, &scene->vertices, &scene->memory))
         goto fail;
-    for (unsigned i = 0; i < 2; ++i) {
-        VrImage *image = &vr->eyes[i];
-        VkExtent2D extent = {(uint32_t)image->width, (uint32_t)image->height};
-        if (vr_vulkan_depth_create(&scene->depth[i], &vr->vulkan, extent, image->count, false) != VK_SUCCESS)
-            goto fail;
-        VrVulkanEyeImage *images = calloc(image->count, sizeof(*images));
-        if (!images) goto fail;
-        for (uint32_t j = 0; j < image->count; ++j) images[j].color = image->vk_images[j].image;
-        const VrVulkanEye eye = {.images = images, .count = image->count, .extent = extent,
-            .color_format = image->vk_format};
-        const VrVulkanEyeTargetInfo info = {.depth_format = scene->depth[i].format,
-            .depth_views = scene->depth[i].views};
-        VkResult result = vr_vulkan_eye_targets_create(&scene->targets[i], device, &eye, &info);
-        free(images);
-        if (result != VK_SUCCESS || vr_vulkan_world_create(&scene->renderer[i], &scene->targets[i]) != VK_SUCCESS)
-            goto fail;
+    VkResult targets = VK_ERROR_FEATURE_NOT_PRESENT;
+    if (vr->foveated_eyes[0].handle && vr->foveated_eyes[1].handle) {
+        targets = prepare_targets(vr, scene, true);
+        if (targets != VK_SUCCESS)
+            vr_log("SvenVR: foveated world targets failed (%d), trying ordinary Vulkan\n", (int)targets);
     }
+    if (targets != VK_SUCCESS && prepare_targets(vr, scene, false) != VK_SUCCESS)
+        goto fail;
     scene->count = mesh.count;
     vr_bsp_world_destroy(&mesh);
     return true;
 fail:
     free_resources(device, scene);
-    scene->vertices = VK_NULL_HANDLE;
-    scene->memory = VK_NULL_HANDLE;
     vr_bsp_world_destroy(&mesh);
     return false;
 }
@@ -155,11 +192,23 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16])
 {
     struct VrVulkanScene *scene = vr->native_scene;
     if (!scene || !scene->count || !vr->begun || !vr->render) return false;
-    for (unsigned i = 0; i < 2; ++i)
-        if (!draw_eye(&vr->eyes[i], &scene->targets[i], &scene->renderer[i],
+    if (scene->foveated && vr->foveation.eye_tracked) {
+        for (unsigned i = 0; i < 2; ++i) {
+            XrResult status = vr_foveation_apply(&vr->foveation, vr->foveated_eyes[i].handle);
+            if (XR_FAILED(status) && !scene->warned_update) {
+                vr_log("SvenVR: eye-tracked foveation update failed (%d)\n", (int)status);
+                scene->warned_update = true;
+            }
+        }
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        XrSwapchain swapchain = scene->foveated ? vr->foveated_eyes[i].handle : vr->eyes[i].swapchain;
+        if (!draw_eye(&vr->eyes[i].vk_upload, swapchain, &scene->targets[i], &scene->renderer[i],
                 scene->vertices, scene->count, matrices[i])) {
             vr->stopping = true;
             return false;
         }
+    }
+    vr->foveated_frame = scene->foveated;
     return true;
 }
