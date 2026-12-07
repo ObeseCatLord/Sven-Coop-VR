@@ -213,6 +213,7 @@ static int studio_init(int version, void **interface, const void *engine)
 static void reset_hud(void)
 {
     vr_avatar_reset();
+    world_input = false;
     recenter();
     menu_screen = relative_play = menu_released_mouse = false;
     real_hud_reset();
@@ -446,7 +447,7 @@ static float panel_setting(const char *key, float fallback, float minimum, float
 void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
 {
     window = win;
-    vr_avatar_poll();
+    vr_avatar_poll(world_input);
     if (vr.begun) {
         int width, height;
         drawable(&width, &height);

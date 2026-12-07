@@ -15,6 +15,6 @@ In the observer’s game console, enter `cmd .svenvrwatch 1` and close the menu.
 
 ## Player-model IK
 
-Launch the observing Linux client with `SVENVR_POSE_SERVER` set to the same server address and port. For a monitor-only observer, launch with `SVENVR_OPENXR=0`. After joining, enter `svenvr_avatar` in its console and return to the game. Enter it again to unsubscribe. The renderer applies incoming hand positions to compatible Studio v10 arm chains and blends back to the game animation when the pose stream stops. Subscribe again after reconnecting or changing maps.
+Launch the observing Linux client with `SVENVR_POSE_SERVER` set to the same server address and port. For a monitor-only observer, launch with `SVENVR_OPENXR=0`. After joining, enter `svenvr_avatar` in its console and return to the game. Enter it again to unsubscribe. The renderer applies incoming hand positions to compatible Studio v10 arm chains and blends back to the game animation when the pose stream stops. The client restores model viewing after reconnecting to the configured server or entering the next map. Switching model viewing off clears that preference.
 
 The beam overlay remains available through `cmd .svenvrwatch 1` for clients without the mod. The player-model mode preserves the stock lower body and gameplay state. It currently transmits hand positions and body heading. Independent tracked wrist rotation, head pose, and weapon attachment behavior across models still need validation.

@@ -70,7 +70,7 @@ static StudioTable studio_engine;
 static StudioInterface studio_client, studio_wrapped;
 static UserMessage stock_text_message;
 static int subscription, active_slot;
-static bool enabled, traced_pose, traced_mesh;
+static bool enabled, viewing_requested, traced_pose, traced_mesh;
 static const StudioHeader *active_header;
 static RemotePose poses[PlayerSlots+1];
 
@@ -81,13 +81,25 @@ void vr_avatar_reset(void)
     traced_pose = traced_mesh = false;
 }
 
-void vr_avatar_poll(void)
+static void subscribe_avatar(void)
+{
+    subscription = (int)(SDL_GetPerformanceCounter() % 90000) + 10000;
+    char command[40];
+    snprintf(command, sizeof(command), ".svenvrwatch 2 %d", subscription);
+    game_engine.server_command(command);
+}
+
+void vr_avatar_poll(bool in_world)
 {
     static uint32_t last_check;
     uint32_t now = SDL_GetTicks();
-    if (!subscription || now-last_check < 250) return;
+    if (!viewing_requested || now-last_check < 250) return;
     last_check = now;
-    if (!vr_pose_net_peer()) vr_avatar_reset();
+    if (!vr_pose_net_peer()) {
+        if (subscription) vr_avatar_reset();
+    } else if (!subscription && in_world) {
+        subscribe_avatar();
+    }
 }
 
 static bool parse(const char *text, int output[12])
@@ -163,20 +175,19 @@ const void *vr_avatar_prepare_engine(const void *engine, int version)
 
 static void toggle_avatar(void)
 {
+    if (viewing_requested) {
+        viewing_requested = false;
+        if (subscription && vr_pose_net_peer())
+            game_engine.server_command(".svenvrwatch 0");
+        vr_avatar_reset();
+        return;
+    }
     if (!vr_pose_net_peer()) {
         vr_log("SvenVR: connect to SVENVR_POSE_SERVER before subscribing to model IK\n");
         return;
     }
-    if (subscription) {
-        game_engine.server_command(".svenvrwatch 0");
-        vr_avatar_reset();
-        return;
-    }
-    vr_avatar_reset();
-    subscription = (int)(SDL_GetPerformanceCounter() % 90000) + 10000;
-    char command[40];
-    snprintf(command, sizeof(command), ".svenvrwatch 2 %d", subscription);
-    game_engine.server_command(command);
+    viewing_requested = true;
+    subscribe_avatar();
 }
 
 void vr_avatar_init(void)
