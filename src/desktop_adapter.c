@@ -56,6 +56,7 @@ static VrPanelInput menu_input;
 static float panel_width, panel_distance, panel_offset;
 static bool smooth_turn;
 static bool physical_crouch, head_crouched, head_drives_duck_view;
+static VrAimBrace aim_brace;
 static unsigned dominant_hand = 1;
 static VrMoveDirection move_direction;
 static int eye = -1;
@@ -99,6 +100,7 @@ static void recenter(void)
     centered = false;
     snap_held = false;
     turn_yaw = 0;
+    aim_brace = (VrAimBrace){.grip_down = true};
     head_crouched = head_drives_duck_view = false;
     standing_view_height = NAN;
     crouch_compensation = 0;
@@ -249,12 +251,15 @@ static void move(float frametime, UserCmd *cmd, int active)
     real_move(frametime, cmd, active);
     if (!active || !vr.focused || !world_input || !vr.running || menu_down || !vr.render) {
         head_crouched = false;
+        aim_brace = (VrAimBrace){.grip_down = true};
         return;
     }
     transmit_pose();
     if (!seen_stereo) return;
     const VrHand *support = &vr.hands[1-dominant_hand];
     const VrHand *dominant = &vr.hands[dominant_hand];
+    XrVector3f braced_aim;
+    bool braced = vr_controls_brace_aim(&aim_brace, dominant, support, &braced_aim);
     float stock_yaw = cmd->angles[1] * pi/180;
     float command_yaw = stock_yaw;
     if (dominant->aim_valid) {
@@ -266,6 +271,7 @@ static void move(float frametime, UserCmd *cmd, int active)
                 turn_yaw = remainderf(turn_yaw + turn, 2*pi);
             }
             XrVector3f aim = rotate(dominant->aim.orientation, (XrVector3f){0, 0, -1});
+            if (braced) aim = braced_aim;
             command_yaw = base.angles[1] * pi/180 + turn_yaw - center_yaw + yaw_from(aim);
             cmd->angles[0] = -atan2f(aim.y, hypotf(aim.x, aim.z)) * 180/pi;
             cmd->angles[1] = command_yaw * 180/pi;

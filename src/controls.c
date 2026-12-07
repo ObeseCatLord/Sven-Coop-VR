@@ -1,5 +1,6 @@
 #include "diagnostics.h"
 #include "controls.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -193,4 +194,30 @@ void vr_controls_pulse(const VrControls *controls, XrSession session, unsigned h
     XrHapticVibration pulse = {.type = XR_TYPE_HAPTIC_VIBRATION,
         .duration = 18000000, .frequency = XR_FREQUENCY_UNSPECIFIED, .amplitude = .25f};
     xrApplyHapticFeedback(session, &action, (const XrHapticBaseHeader *)&pulse);
+}
+
+bool vr_controls_brace_aim(VrAimBrace *brace, const VrHand *dominant,
+    const VrHand *support, XrVector3f *aim)
+{
+    if (!dominant->grip_valid || !support->grip_valid) {
+        /* Tracking recovery requires a fresh squeeze. */
+        *brace = (VrAimBrace){.grip_down = true};
+        return false;
+    }
+    XrVector3f direction = {
+        support->grip.position.x - dominant->grip.position.x,
+        support->grip.position.y - dominant->grip.position.y,
+        support->grip.position.z - dominant->grip.position.z,
+    };
+    float horizontal = direction.x * direction.x + direction.z * direction.z;
+    float distance = horizontal + direction.y * direction.y;
+    bool down = support->squeeze > (brace->grip_down ? .55f : .75f);
+    if (!down) brace->engaged = false;
+    else if (!brace->grip_down) brace->engaged = distance < .50f * .50f;
+    brace->grip_down = down;
+    if (!brace->engaged || !isfinite(distance) ||
+        !(distance > .15f * .15f && horizontal > .000001f))
+        return false;
+    *aim = direction;
+    return true;
 }

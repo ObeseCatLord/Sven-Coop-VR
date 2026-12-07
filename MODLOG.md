@@ -55,3 +55,8 @@
 
 - On December 7, 2026 at 13:59:23 local time, the NVIDIA kernel driver reported `Xid 51 BAD_TSG`, followed by `Xid 154` requesting a PCI function reset. The Gamescope and Monado lab logs show that the tests selected the host RTX 4090. The logs establish the driver failure and the test's access to the GPU. They do not identify the exact triggering command.
 - Automated graphics tests now require the isolated runner. It supplies a private device filesystem and Xvfb server, clears inherited graphics settings, pins software GL and the optional software Vulkan ICD, and stops if isolation is unavailable.
+
+## IK reconnects and two-handed aim
+
+- Model viewing restores its subscription when play resumes on the configured server after a reconnect or map change. The isolated regression test feeds a pose through the actual client message and Studio callbacks with a mock player model. It verifies a fresh subscription, rejection of the old subscription's pose, fixed arm lengths, matrix restoration, and expiry.
+- The desktop controls now follow Lambda1VR's default off-hand grip gesture for two-handed aim. The controller test covers the engagement range, close-grip fallback, and a fresh squeeze after tracking loss. Both desktop targets build. Verification in this change used the GPU-isolated CPU/mock suite.

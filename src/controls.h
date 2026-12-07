@@ -26,6 +26,10 @@ typedef struct {
     bool stick_click, primary, secondary, menu, bumper;
 } VrHand;
 
+typedef struct { bool grip_down, engaged; } VrAimBrace;
+bool vr_controls_brace_aim(VrAimBrace *brace, const VrHand *dominant,
+    const VrHand *support, XrVector3f *aim);
+
 XrResult vr_controls_create(VrControls *controls, XrInstance instance, bool frame_supported);
 XrResult vr_controls_attach(VrControls *controls, XrSession session);
 bool vr_controls_read(const VrControls *controls, XrSession session, XrSpace space,
