@@ -29,7 +29,7 @@ static VrVec3 cross(VrVec3 a, VrVec3 b)
 
 static float length(VrVec3 a)
 {
-    return sqrtf(dot(a, a));
+    return hypotf(hypotf(a.x, a.y), a.z);
 }
 
 static VrVec3 orthogonal(VrVec3 axis)
@@ -49,15 +49,19 @@ typedef struct {
 
 static Shift shift(VrVec3 from, VrVec3 to, VrVec3 source, VrVec3 dest)
 {
-    float cosine = fmaxf(-1, fminf(1, dot(from, to)));
+    float cosine = dot(from, to);
     VrVec3 axis = cross(from, to);
     float sine = length(axis);
-    if (sine > .0001f)
+    if (sine > .000001f) {
         axis = scale(axis, 1/sine);
-    else {
+        float magnitude = hypotf(sine, cosine);
+        sine /= magnitude;
+        cosine /= magnitude;
+    } else {
         axis = orthogonal(from);
         axis = scale(axis, 1/length(axis));
         sine = 0;
+        cosine = cosine < 0 ? -1 : 1;
     }
     return (Shift){axis, source, dest, sine, cosine};
 }
@@ -83,11 +87,34 @@ static void apply(VrBoneMatrix *matrix, const Shift *change)
     matrix->row[2][3] = p.z;
 }
 
+/* Classify before writing so an unsupported skeleton keeps its original pose. */
+static bool arm_branches(int branches[], const int parents[], int count, VrArmChain arm)
+{
+    for (int i = 0; i < count; ++i) {
+        int parent = parents[i];
+        if (parent < -1 || parent >= count) return false;
+    }
+    for (int i = 0; i < count; ++i) {
+        int ancestor = i, branch = -1, depth = 0;
+        while (ancestor != -1 && depth++ < count) {
+            if (branch == -1) {
+                if (ancestor == arm.lower) branch = 1;
+                if (ancestor == arm.upper) branch = 0;
+            }
+            ancestor = parents[ancestor];
+        }
+        if (ancestor != -1) return false;
+        branches[i] = branch;
+    }
+    return true;
+}
+
 bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
     VrArmChain arm, VrVec3 target, VrVec3 outward, float blend)
 {
-    if (count < 3 || count > VR_STUDIO_BONES || arm.upper < 0 || arm.lower <= arm.upper ||
-        arm.hand <= arm.lower || arm.hand >= count || parents[arm.lower] != arm.upper ||
+    if (count < 3 || count > VR_STUDIO_BONES ||
+        arm.upper < 0 || arm.upper >= count || arm.lower < 0 || arm.lower >= count ||
+        arm.hand < 0 || arm.hand >= count || parents[arm.lower] != arm.upper ||
         parents[arm.hand] != arm.lower || !(blend > 0 && blend <= 1))
         return false;
 
@@ -95,39 +122,44 @@ bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents
     VrVec3 old_wrist = position(&bones[arm.hand]);
     VrVec3 upper = subtract(old_elbow, shoulder), lower = subtract(old_wrist, old_elbow);
     float a = length(upper), b = length(lower);
-    VrVec3 aim = subtract(add(old_wrist, scale(subtract(target, old_wrist), blend)), shoulder);
-    float reach = length(aim);
-    if (!(a > .1f && a < 40 && b > .1f && b < 40 && reach > .01f && reach < 100))
-        return false;
+    if (!(a > .1f && a < 40 && b > .1f && b < 40)) return false;
 
-    VrVec3 direction = scale(aim, 1/reach);
-    reach = fmaxf(fabsf(a-b) + .02f, fminf(a+b-.02f, reach));
+    const float maximum = a+b-.02f, minimum = fabsf(a-b)+.02f;
+    VrVec3 aimed = subtract(target, shoulder), old_aim = subtract(old_wrist, shoulder);
+    float reach = length(aimed);
+    if (!isfinite(reach)) return false;
+    if (reach > maximum) aimed = scale(aimed, maximum/reach);
+    VrVec3 aim = add(scale(old_aim, 1-blend), scale(aimed, blend));
+    reach = length(aim);
+    float old_reach = length(old_aim);
+    VrVec3 direction = reach > .00001f ? scale(aim, 1/reach) :
+        (old_reach > .00001f ? scale(old_aim, 1/old_reach) : scale(upper, 1/a));
+    reach = fmaxf(minimum, fminf(maximum, reach));
     VrVec3 pole = subtract(outward, scale(direction, dot(outward, direction)));
     VrVec3 old_pole = subtract(upper, scale(direction, dot(upper, direction)));
     if (length(old_pole) > .01f)
         pole = add(scale(pole, blend), scale(old_pole, (1-blend)/length(old_pole)));
     float side = length(pole);
-    if (!(side > .001f)) {
+    if (!(side > .001f && isfinite(side))) {
         pole = orthogonal(direction);
         side = length(pole);
     }
-    float along = (a*a - b*b + reach*reach) / (2*reach);
-    VrVec3 elbow = add(shoulder, add(scale(direction, along),
-        scale(pole, sqrtf(fmaxf(0, a*a - along*along)) / side)));
-    VrVec3 wrist = add(shoulder, scale(direction, reach));
 
+    const float along = (a*a - b*b + reach*reach) / (2*reach);
+    VrVec3 upper_goal = add(scale(direction, along),
+        scale(pole, sqrtf(fmaxf(0, a*a - along*along)) / side));
+    VrVec3 lower_goal = subtract(scale(direction, reach), upper_goal);
+    VrVec3 elbow = add(shoulder, scale(upper_goal, a/length(upper_goal)));
     Shift changes[2] = {
-        shift(scale(upper, 1/a), scale(subtract(elbow, shoulder), 1/a), shoulder, shoulder),
-        shift(scale(lower, 1/b), scale(subtract(wrist, elbow), 1/b), old_elbow, elbow),
+        shift(scale(upper, 1/a), scale(upper_goal, 1/length(upper_goal)), shoulder, shoulder),
+        shift(scale(lower, 1/b), scale(lower_goal, 1/length(lower_goal)), old_elbow, elbow),
     };
-    for (int i = arm.upper; i < count; ++i) {
-        int ancestor = i;
-        while (ancestor >= 0 && ancestor != arm.lower && ancestor != arm.upper) {
-            int parent = parents[ancestor];
-            ancestor = parent < ancestor ? parent : -1;
-        }
-        if (ancestor != arm.lower && ancestor != arm.upper) continue;
-        const Shift *change = &changes[ancestor == arm.lower];
+
+    int branches[VR_STUDIO_BONES];
+    if (!arm_branches(branches, parents, count, arm)) return false;
+    for (int i = 0; i < count; ++i) {
+        if (branches[i] == -1) continue;
+        const Shift *change = &changes[branches[i]];
         apply(&bones[i], change);
         if (lights && lights != bones) apply(&lights[i], change);
     }

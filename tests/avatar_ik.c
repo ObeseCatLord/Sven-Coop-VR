@@ -13,6 +13,56 @@ static float distance(const VrBoneMatrix *a, const VrBoneMatrix *b)
         a->row[2][3]-b->row[2][3]);
 }
 
+static int preserves_skeleton(void)
+{
+    const int parents[] = {-1, 0, 1, 4, 2, 0, 7, 5, 6, 0};
+    const VrBoneMatrix stock[] = {at(2048,60,12), at(2048,66,25), at(2057,66,25),
+        at(2069,68,25), at(2067,66,25), at(2048,54,25), at(2067,54,25),
+        at(2057,54,25), at(2070,53,25), at(2048,60,1)};
+    const VrArmChain left = {1,2,4}, right = {5,7,6};
+    const VrVec3 goals[] = {{32767,32767,-32768}, {-32768,32767,32767},
+        {2048,66,25}, {2030,66.0001f,25}, {2058,61,35}};
+    const float blends[] = {.02f, .3f, .6f, 1};
+    VrBoneMatrix bones[10], lights[10];
+
+    for (unsigned t = 0; t < sizeof(goals)/sizeof(*goals); ++t) {
+        for (unsigned j = 0; j < sizeof(blends)/sizeof(*blends); ++j) {
+            memcpy(bones, stock, sizeof(bones));
+            memcpy(lights, stock, sizeof(lights));
+            VrVec3 mirror = {goals[t].x, 120-goals[t].y, goals[t].z};
+            if (!vr_arm_apply(bones, lights, parents, 10, left, goals[t],
+                    (VrVec3){0,1,-.8f}, blends[j]) ||
+                !vr_arm_apply(bones, lights, parents, 10, right, mirror,
+                    (VrVec3){0,-1,-.8f}, blends[j]))
+                return 7;
+            if (memcmp(bones, lights, sizeof(bones)) ||
+                memcmp(&bones[0], &stock[0], sizeof(*bones)) ||
+                memcmp(&bones[9], &stock[9], sizeof(*bones)))
+                return 8;
+            for (int k = 1; k < 10; ++k) {
+                int parent = parents[k];
+                float expected = distance(&stock[k], &stock[parent]);
+                if (!(fabsf(distance(&bones[k], &bones[parent])-expected) < .001f))
+                    return 9;
+                for (int col = 0; col < 3; ++col)
+                    for (int other = 0; other < 3; ++other) {
+                        float dot = 0;
+                        for (int row = 0; row < 3; ++row)
+                            dot += bones[k].row[row][col] * bones[k].row[row][other];
+                        if (!(fabsf(dot-(col == other ? 1 : 0)) < .00001f))
+                            return 10;
+                    }
+            }
+        }
+    }
+    const int malformed[] = {-1, 0, 1, 3, 2, 0, 7, 5, 6, 0};
+    memcpy(bones, stock, sizeof(bones));
+    if (vr_arm_apply(bones, NULL, malformed, 10, left, goals[0],
+            (VrVec3){0,1,0}, 1) || memcmp(bones, stock, sizeof(bones)))
+        return 11;
+    return 0;
+}
+
 int main(void)
 {
     const int parents[] = {-1, 0, 1, 2, 3, 0};
@@ -44,5 +94,6 @@ int main(void)
             (VrVec3){-40,0,15}, (VrVec3){1,0,0}, 1))
         return 5;
     float reach = distance(&bones[1], &bones[3]);
-    return isfinite(reach) && reach < 22 && reach > 21.95f ? 0 : 6;
+    if (!(isfinite(reach) && reach < 22 && reach > 21.95f)) return 6;
+    return preserves_skeleton();
 }
