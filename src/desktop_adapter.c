@@ -260,6 +260,7 @@ static int studio_init(int version, void **interface, const void *engine)
 static void reset_hud(void)
 {
     vr_avatar_reset();
+    vr_pose_net_reset();
     world_input = false;
     recenter();
     menu_screen = relative_play = menu_released_mouse = false;
@@ -277,6 +278,7 @@ static void transmit_pose(void)
     XrVector3f tracking_center = calibrated ? center_position : head_position();
     float eye_height = calibrated ? base.view_height[2] + crouch_compensation : 26;
     int hands[2][3] = {{0}};
+    int twist[2] = {0};
     int mask = 0;
     for (unsigned i = 0; i < 2; ++i) {
         if (!vr.hands[i].grip_valid) continue;
@@ -285,10 +287,15 @@ static void transmit_pose(void)
         vr_tracking_offset(point, grip.x - tracking_center.x, grip.y - tracking_center.y,
                            grip.z - tracking_center.z, body);
         point[2] += eye_height;
-        if (vr_pose_hand_offset(point, hands[i])) mask |= 1 << i;
+        if (!vr_pose_hand_offset(point, hands[i])) continue;
+        mask |= 1 << i;
+        float angles[3];
+        if (vr_controls_viewmodel_angles(vr.hands[i].grip.orientation, NULL, 0, angles))
+            twist[i] = (int)lroundf(angles[2]);
     }
     if (isfinite(facing))
-        vr_pose_net_send(SDL_GetTicks(), mask, (int)lroundf(remainderf(facing * 180 / pi, 360)), hands);
+        vr_pose_net_send(SDL_GetTicks(), mask, (int)lroundf(remainderf(facing * 180 / pi, 360)),
+                         hands, twist);
 }
 
 static void move(float frametime, UserCmd *cmd, int active)

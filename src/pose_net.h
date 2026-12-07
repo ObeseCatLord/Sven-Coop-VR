@@ -4,8 +4,10 @@
 #include <stdbool.h>
 
 void vr_pose_net_bind(const void *engine_table);
+void vr_pose_net_reset(void);
 bool vr_pose_net_peer(void);
+void vr_pose_net_accept_twist(uint32_t now_ms);
 bool vr_pose_hand_offset(const float point[3], int hand[3]);
-void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3]);
+void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3], const int twist[2]);
 
 #endif

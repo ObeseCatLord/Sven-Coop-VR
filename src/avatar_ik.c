@@ -98,6 +98,7 @@ static bool arm_branches(int branches[], const int parents[], int count, VrArmCh
         int ancestor = i, branch = -1, depth = 0;
         while (ancestor != -1 && depth++ < count) {
             if (branch == -1) {
+                if (ancestor == arm.hand) branch = 2;
                 if (ancestor == arm.lower) branch = 1;
                 if (ancestor == arm.upper) branch = 0;
             }
@@ -110,12 +111,12 @@ static bool arm_branches(int branches[], const int parents[], int count, VrArmCh
 }
 
 bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
-    VrArmChain arm, VrVec3 target, VrVec3 outward, float blend)
+    VrArmChain arm, VrVec3 target, VrVec3 outward, float blend, float wrist_twist)
 {
     if (count < 3 || count > VR_STUDIO_BONES ||
         arm.upper < 0 || arm.upper >= count || arm.lower < 0 || arm.lower >= count ||
         arm.hand < 0 || arm.hand >= count || parents[arm.lower] != arm.upper ||
-        parents[arm.hand] != arm.lower || !(blend > 0 && blend <= 1))
+        parents[arm.hand] != arm.lower || !(blend > 0 && blend <= 1) || !isfinite(wrist_twist))
         return false;
 
     VrVec3 shoulder = position(&bones[arm.upper]), old_elbow = position(&bones[arm.lower]);
@@ -154,14 +155,21 @@ bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents
         shift(scale(upper, 1/a), scale(upper_goal, 1/length(upper_goal)), shoulder, shoulder),
         shift(scale(lower, 1/b), scale(lower_goal, 1/length(lower_goal)), old_elbow, elbow),
     };
+    VrVec3 wrist = add(shoulder, scale(direction, reach));
+    float angle = remainderf(wrist_twist, 6.28318530718f) * blend;
+    Shift twist = {scale(lower_goal, 1/length(lower_goal)), wrist, wrist, sinf(angle), cosf(angle)};
 
     int branches[VR_STUDIO_BONES];
     if (!arm_branches(branches, parents, count, arm)) return false;
     for (int i = 0; i < count; ++i) {
         if (branches[i] == -1) continue;
-        const Shift *change = &changes[branches[i]];
+        const Shift *change = &changes[branches[i] == 0 ? 0 : 1];
         apply(&bones[i], change);
         if (lights && lights != bones) apply(&lights[i], change);
+        if (branches[i] == 2 && angle != 0) {
+            apply(&bones[i], &twist);
+            if (lights && lights != bones) apply(&lights[i], &twist);
+        }
     }
     return true;
 }

@@ -48,11 +48,22 @@ static struct in_addr host;
 static uint16_t port;
 static uint32_t last_send;
 static bool enabled;
+static bool twist_supported;
+static uint32_t twist_confirmed;
+static uint32_t last_probe;
+static bool probed;
+
+void vr_pose_net_reset(void)
+{
+    last_send = 0;
+    twist_supported = false;
+    probed = false;
+}
 
 void vr_pose_net_bind(const void *engine_table)
 {
     enabled = false;
-    last_send = 0;
+    vr_pose_net_reset();
     const char *endpoint = getenv("SVENVR_POSE_SERVER");
     char address[16], extra;
     unsigned port_number;
@@ -75,8 +86,17 @@ bool vr_pose_net_peer(void)
     NetStatus status = {0};
     api.net->status(&status);
     const int address_type_ipv4 = 3;
-    return status.connected && status.remote.type == address_type_ipv4 &&
+    bool matching = status.connected && status.remote.type == address_type_ipv4 &&
         status.remote.port == port && !memcmp(status.remote.ip, &host, sizeof(host));
+    if (!matching) twist_supported = false;
+    return matching;
+}
+
+void vr_pose_net_accept_twist(uint32_t now_ms)
+{
+    if (!vr_pose_net_peer()) return;
+    twist_supported = true;
+    twist_confirmed = now_ms;
 }
 
 bool vr_pose_hand_offset(const float point[3], int hand[3])
@@ -92,13 +112,25 @@ bool vr_pose_hand_offset(const float point[3], int hand[3])
     return true;
 }
 
-void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3])
+void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3], const int twist[2])
 {
     if (!mask || now_ms - last_send < 85u || !vr_pose_net_peer()) return;
     last_send = now_ms;
     char command[96];
-    int written = snprintf(command, sizeof(command), ".svenvrpose 1 %d %d %d %d %d %d %d %d",
-        mask, yaw, hands[0][0], hands[0][1], hands[0][2], hands[1][0], hands[1][1], hands[1][2]);
-    if (written > 0 && (size_t)written < sizeof(command))
-        api.send_unreliable(command);
+    if (!probed || now_ms - last_probe >= 1000u) {
+        api.send_unreliable(".svenvrpose 0");
+        last_probe = now_ms;
+        probed = true;
+    }
+    bool extended = twist_supported && now_ms - twist_confirmed < 2500u;
+    int written = snprintf(command, sizeof(command), ".svenvrpose %d %d %d %d %d %d %d %d %d",
+        extended ? 2 : 1, mask, yaw, hands[0][0], hands[0][1], hands[0][2],
+        hands[1][0], hands[1][1], hands[1][2]);
+    if (written < 0 || (size_t)written >= sizeof(command)) return;
+    if (extended) {
+        size_t available = sizeof(command) - (size_t)written;
+        int extra = snprintf(command + written, available, " %d %d", twist[0], twist[1]);
+        if (extra < 0 || (size_t)extra >= available) return;
+    }
+    api.send_unreliable(command);
 }

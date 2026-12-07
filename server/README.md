@@ -21,4 +21,6 @@ Update both the plugin and the observing client to use player-relative hand pose
 
 Updated stereo senders include physical leaning and crouching in their hand offsets. If one controller loses tracking while the other keeps sending, the observer blends that arm back to the stock animation over 110 ms. If both controllers stop sending, the pose expires after 350 ms.
 
-The beam overlay remains available through `cmd .svenvrwatch 1` for clients without the mod. The player-model mode preserves the stock lower body and gameplay state. It currently transmits hand positions and body heading. Independent tracked wrist rotation, head pose, and weapon attachment behavior across models still need validation.
+Update the sender, server plugin, and observer to see wrist twist. The controller’s roll twists the hand and its attached bones around the solved forearm without moving the wrist. Clients continue to exchange position-only poses when wrist twist is unavailable.
+
+The beam overlay remains available through `cmd .svenvrwatch 1` for clients without the mod. The player-model mode preserves the stock lower body and gameplay state. Independent head pose, full wrist articulation, and weapon attachment behavior across models still need validation.

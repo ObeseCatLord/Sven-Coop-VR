@@ -9,6 +9,6 @@ typedef struct { float row[3][4]; } VrBoneMatrix;
 typedef struct { int upper, lower, hand; } VrArmChain;
 
 bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
-    VrArmChain arm, VrVec3 target, VrVec3 outward, float blend);
+    VrArmChain arm, VrVec3 target, VrVec3 outward, float blend, float wrist_twist);
 
 #endif

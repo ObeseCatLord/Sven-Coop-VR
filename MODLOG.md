@@ -87,3 +87,9 @@
 
 - Stereo senders now derive remote hand offsets from the same tracking origin, body yaw, and view height used for the first-person weapon. This preserves physical leaning and crouching in the transmitted targets. Per-hand range checks keep an invalid controller sample from preventing delivery of the other hand.
 - After one hand loses tracking, the observer holds its last interpolated target while blending that arm back to its stock pose. Other valid arms keep updating. The mocked Studio test verifies loss over several packets, the halfway pose, full recovery to stock animation, and fixed upper-arm and forearm lengths throughout. Linux and Windows builds and nine isolated desktop tests passed.
+
+## Networked wrist twist
+
+- Updated clients send controller roll for each tracked hand after the server responds to a capability probe. The server sends extended data only to observers that request it. Older senders, servers, and viewers continue to use the hand-position formats.
+- The Studio solver twists each hand and its descendants rigidly around the forearm after solving the elbow and wrist. The wrist target and all segment lengths are preserved. Tests cover both arms, hand descendants, lighting matrices, continuous pose updates, fallback and expiration of the capability, and receipt of an extended pose.
+- Linux and Windows builds passed, as did all nine desktop tests inside the isolated runner. An isolated stock Sven 5.26 dedicated server compiled the updated script and listed it active on `svencoop1`. Wrist twist still needs a live two-client gameplay check.

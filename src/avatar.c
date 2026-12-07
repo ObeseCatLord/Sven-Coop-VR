@@ -70,6 +70,7 @@ _Static_assert(sizeof(StudioHeader) == 148 && sizeof(StudioBone) == 112, "Studio
 
 typedef struct {
     VrVec3 previous, target;
+    float previous_twist, twist;
     uint32_t received, lost;
     bool valid, fading;
 } RemoteHand;
@@ -105,8 +106,10 @@ static void subscribe_avatar(void)
     char command[40];
     snprintf(command, sizeof(command), ".svenvrwatch 2 %d", subscription);
     game_engine.server_command(command);
-    /* Older plugins accept mode 2 and ignore the upgrade to relative poses. */
+    /* Each older plugin retains the newest mode it understands. */
     snprintf(command, sizeof(command), ".svenvrwatch 3 %d", subscription);
+    game_engine.server_command(command);
+    snprintf(command, sizeof(command), ".svenvrwatch 4 %d", subscription);
     game_engine.server_command(command);
 }
 
@@ -123,9 +126,9 @@ void vr_avatar_poll(bool in_world)
     }
 }
 
-static bool parse(const char *text, int output[12])
+static bool parse(const char *text, int *output, unsigned fields)
 {
-    for (unsigned i = 0; i < 12; ++i) {
+    for (unsigned i = 0; i < fields; ++i) {
         if (*text++ != ' ' || (*text != '-' && (*text < '0' || *text > '9'))) return false;
         char *end;
         errno = 0;
@@ -144,18 +147,29 @@ static VrVec3 hand_target(const RemoteHand *hand, uint32_t now)
     return (VrVec3){a.x+(b.x-a.x)*blend, a.y+(b.y-a.y)*blend, a.z+(b.z-a.z)*blend};
 }
 
+static float hand_twist(const RemoteHand *hand, uint32_t now)
+{
+    float blend = fminf(1, (now - hand->received) / (float)PoseIntervalMs);
+    return hand->previous_twist + blend * remainderf(hand->twist - hand->previous_twist, 360);
+}
+
 static int text_message(const char *name, int length, void *message)
 {
     const char *text = message;
-    if (text && length >= 8 && length <= 113 && text[0] == 2 &&
-        memcmp(text + 1, "SVIK", 4) == 0 && (text[5] == '1' || text[5] == '2') &&
+    if (text && length == 7 && memcmp(text, "\002SVCP2", 7) == 0) {
+        vr_pose_net_accept_twist(SDL_GetTicks());
+        return 1;
+    }
+    if (text && length >= 8 && length <= 128 && text[0] == 2 &&
+        memcmp(text + 1, "SVIK", 4) == 0 && text[5] >= '1' && text[5] <= '3' &&
         text[6] == ' ' && memchr(text+1, '\0', (size_t)length-1) == text+length-1) {
-        bool relative = text[5] == '2';
-        int v[12];
-        if (!subscription || !vr_pose_net_peer() || !parse(text + 6, v) ||
+        bool relative = text[5] >= '2', extended = text[5] == '3';
+        int v[14] = {0};
+        if (!subscription || !vr_pose_net_peer() || !parse(text + 6, v, extended ? 14 : 12) ||
             v[0] != subscription || v[1] < 1 || v[1] > PlayerSlots ||
             v[2] < 1 || v[3] < 0 || v[3] > 32767 || v[4] < 1 || v[4] > 3 ||
-            v[5] < -180 || v[5] > 180)
+            v[5] < -180 || v[5] > 180 || v[12] < -180 || v[12] > 180 ||
+            v[13] < -180 || v[13] > 180)
             return 1;
 
         for (unsigned i = 6; i < 12; ++i)
@@ -184,6 +198,8 @@ static int text_message(const char *name, int length, void *message)
                 if (hand->valid && !hand->fading) {
                     hand->target = hand_target(hand, now);
                     hand->previous = hand->target;
+                    hand->twist = hand_twist(hand, now);
+                    hand->previous_twist = hand->twist;
                     hand->lost = now;
                     hand->fading = true;
                 }
@@ -193,7 +209,10 @@ static int text_message(const char *name, int length, void *message)
             bool continuous = hand->valid && now-hand->received < PoseTimeoutMs &&
                 (!hand->fading || now-hand->lost < PoseFadeMs);
             VrVec3 previous = continuous ? hand_target(hand, now) : target;
-            *hand = (RemoteHand){.previous = previous, .target = target, .received = now, .valid = true};
+            float twist = (float)v[12+i];
+            float previous_twist = continuous ? hand_twist(hand, now) : twist;
+            *hand = (RemoteHand){.previous = previous, .target = target, .received = now, .valid = true,
+                .previous_twist = previous_twist, .twist = twist};
         }
         pose->generation = v[2];
         pose->sequence = v[3];
@@ -329,7 +348,8 @@ static void draw_points(void)
         target.y += render_origin.y;
         target.z += render_origin.z;
         VrVec3 pole = {side*sinf(angle), -side*cosf(angle), -.8f};
-        solved |= vr_arm_apply(world, light, parents, header->bones, arms[i], target, pole, blend);
+        float twist = hand_twist(hand, now) * .01745329252f;
+        solved |= vr_arm_apply(world, light, parents, header->bones, arms[i], target, pole, blend, twist);
     }
     if (solved && !traced_mesh) {
         vr_log("SvenVR: applied network pose to Studio mesh for player %d\n", active_slot);
