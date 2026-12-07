@@ -6,12 +6,13 @@
 #include <string.h>
 
 enum {
-    GoldSrcBspVersion = 30, LumpCount = 15, LumpEntities = 0, LumpTextures = 2, LumpVertices = 3, LumpTexinfo = 6,
-    LumpFaces = 7, LumpLighting = 8, LumpEdges = 12, LumpSurfedges = 13, LumpModels = 14,
+    GoldSrcBspVersion = 30, LumpCount = 15, LumpEntities = 0, LumpPlanes = 1, LumpTextures = 2, LumpVertices = 3,
+    LumpVis = 4, LumpNodes = 5, LumpTexinfo = 6,
+    LumpFaces = 7, LumpLighting = 8, LumpLeaves = 10, LumpMarks = 11, LumpEdges = 12, LumpSurfedges = 13, LumpModels = 14,
     MaxWorldVertices = 3000000, AtlasSize = 4096, MaxTextures = 4096,
 };
 
-typedef struct { const unsigned char *data; size_t count; } Lump;
+typedef VrBspLump Lump;
 typedef struct { unsigned x, y, w, h; } Tile;
 typedef struct {
     unsigned char *pixels;
@@ -173,6 +174,18 @@ static void material_vertex(VrWorldVertex *vertex, Tile material, Tile light, co
         vertex->color[axis] = fallback_rgb ? .12f + .88f * fallback_rgb[axis] / 255.0f : 1;
 }
 
+static VrBspVisibility *read_visibility(const unsigned char *file, size_t size, const unsigned char *world)
+{
+    Lump lumps[VrVisLumpCount];
+    if (!read_lump(file, size, LumpPlanes, 20, &lumps[VrVisPlanes]) ||
+        !read_lump(file, size, LumpNodes, 24, &lumps[VrVisNodes]) ||
+        !read_lump(file, size, LumpLeaves, 28, &lumps[VrVisLeaves]) ||
+        !read_lump(file, size, LumpMarks, 2, &lumps[VrVisMarks]) ||
+        !read_lump(file, size, LumpVis, 1, &lumps[VrVisCompressed]))
+        return NULL;
+    return vr_bsp_visibility_create(lumps, u32(world+36), u32(world+52), u32(world+56), u32(world+60));
+}
+
 bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, const char *path)
 {
     const unsigned char *file = data;
@@ -208,6 +221,7 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
         }
         if (!model && !capacity) return false;
     }
+    VrBspVisibility *visibility = read_visibility(file, size, models.data);
     VrWorldVertex *mesh = malloc(capacity * sizeof(*mesh));
     VrWorldMesh *model_meshes = calloc(models.count, sizeof(*model_meshes));
     VrWorldVertex *corners = malloc(max_corners * sizeof(*corners));
@@ -262,22 +276,26 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
             }
             for (uint16_t j = 0; j < corner_count; ++j)
                 material_vertex(&corners[j], material, light, grid, fallback_rgb);
+            uint32_t first_vertex = written;
             for (uint16_t j = 2; j < corner_count; ++j) {
                 mesh[written++] = corners[0];
                 mesh[written++] = corners[j-1];
                 mesh[written++] = corners[j];
             }
+            if (!model) vr_bsp_visibility_set_face(visibility, i,
+                (VrWorldMesh){first_vertex, written-first_vertex});
         }
         model_meshes[model] = (VrWorldMesh){start_vertex, written-start_vertex};
     }
     *world = (VrBspWorld){.vertices = mesh, .models = model_meshes, .model_count = (unsigned)models.count,
-        .count = written, .atlas = atlas.pixels,
+        .count = written, .visibility = visibility, .atlas = atlas.pixels,
         .atlas_width = AtlasSize, .atlas_height = atlas.y + atlas.row_height,
         .materials = material_count, .lightmaps = lightmap_count};
     free(materials);
     free(corners);
     return true;
 fail:
+    vr_bsp_visibility_destroy(visibility);
     free(materials);
     free(corners);
     free(atlas.pixels);
@@ -293,6 +311,7 @@ bool vr_bsp_world_decode(VrBspWorld *world, const void *data, size_t size)
 
 void vr_bsp_world_destroy(VrBspWorld *world)
 {
+    vr_bsp_visibility_destroy(world->visibility);
     free(world->atlas);
     free(world->vertices);
     free(world->models);

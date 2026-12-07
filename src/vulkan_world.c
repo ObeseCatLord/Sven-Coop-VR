@@ -98,9 +98,7 @@ void vr_vulkan_world_bind(const VrVulkanWorld *world, VkCommandBuffer commands, 
     vkCmdBindVertexBuffers(commands, 0, 1, &vertices, &offset);
 }
 
-void vr_vulkan_world_draw(const VrVulkanWorld *world, VkCommandBuffer commands, uint32_t first,
-    uint32_t count, const float view_projection[16])
+void vr_vulkan_world_matrix(const VrVulkanWorld *world, VkCommandBuffer commands, const float matrix[16])
 {
-    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 16*sizeof(float), view_projection);
-    vkCmdDraw(commands, count, 1, first, 0);
+    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 16*sizeof(float), matrix);
 }

@@ -22,18 +22,18 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         return false;
     }
     if (!vr_vulkan_scene_prepare(vr, path)) return false;
-    float matrices[2][16];
+    float matrices[2][16], origins[2][3];
     float yaw = degrees * .01745329252f;
     for (unsigned i = 0; i < 2; ++i) {
         const XrView *view = &vr->views[i];
         XrQuaternionf q = view->pose.orientation;
-        float right[3], up[3], forward[3], origin[3];
+        float right[3], up[3], forward[3];
         world_axis(right, vr_tracking_rotate(q, (XrVector3f){1,0,0}), yaw);
         world_axis(up, vr_tracking_rotate(q, (XrVector3f){0,1,0}), yaw);
         world_axis(forward, vr_tracking_rotate(q, (XrVector3f){0,0,-1}), yaw);
         for (unsigned axis = 0; axis < 3; ++axis)
-            origin[axis] = position[axis] + (i ? 1.25f : -1.25f) * right[axis];
-        if (!vr_world_view_projection(matrices[i], origin, right, up, forward,
+            origins[i][axis] = position[axis] + (i ? 1.25f : -1.25f) * right[axis];
+        if (!vr_world_view_projection(matrices[i], origins[i], right, up, forward,
             tanf(view->fov.angleLeft), tanf(view->fov.angleRight), tanf(view->fov.angleDown),
             tanf(view->fov.angleUp), 2, 8192))
             return false;
@@ -55,7 +55,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         instance->model = model;
         brushes.count = 1;
     }
-    bool drawn = vr_vulkan_scene_draw(vr, matrices, &brushes);
+    bool drawn = vr_vulkan_scene_draw(vr, matrices, origins, &brushes);
     bool complete = vr_end_frame(vr, drawn, false);
     if (drawn && complete) puts("Submitted a depth-tested native Vulkan BSP scene with both eye projections");
     return drawn && complete;

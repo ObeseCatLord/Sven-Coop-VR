@@ -1,0 +1,212 @@
+#include "bsp_visibility.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { MaxLeaves = 32767, MaxFaces = 65536, MaxSpans = 256 };
+
+struct VrBspVisibility {
+    VrBspLump lumps[VrVisLumpCount];
+    unsigned char *lump_bytes, *rows, *marked;
+    VrWorldMesh *faces;
+    uint32_t root, vis_leaves, first_face, face_count, span_count;
+    int cached_leaves[4];
+    VrWorldMesh spans[MaxSpans];
+};
+
+static uint32_t le32(const unsigned char *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1]<<8 | (uint32_t)p[2]<<16 | (uint32_t)p[3]<<24;
+}
+
+static unsigned le16(const unsigned char *p)
+{
+    return (unsigned)p[0] | (unsigned)p[1]<<8;
+}
+
+static float real32(const unsigned char *p)
+{
+    uint32_t bits = le32(p);
+    float value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+VrBspVisibility *vr_bsp_visibility_create(const VrBspLump lumps[VrVisLumpCount],
+    uint32_t root, uint32_t vis_leaves, uint32_t first_face, uint32_t face_count)
+{
+    static const unsigned strides[VrVisLumpCount] = {
+        [VrVisPlanes] = 20, [VrVisNodes] = 24, [VrVisLeaves] = 28,
+        [VrVisMarks] = 2, [VrVisCompressed] = 1,
+    };
+    if (!vis_leaves || vis_leaves > MaxLeaves || vis_leaves >= lumps[VrVisLeaves].count ||
+        root >= lumps[VrVisNodes].count || lumps[VrVisNodes].count > MaxLeaves ||
+        !lumps[VrVisPlanes].count || !lumps[VrVisMarks].count || !lumps[VrVisCompressed].count ||
+        !face_count || first_face >= MaxFaces || face_count > MaxFaces-first_face)
+        return NULL;
+    size_t length = 0;
+    for (unsigned i = 0; i < VrVisLumpCount; ++i) {
+        if (lumps[i].count > (SIZE_MAX-length)/strides[i]) return NULL;
+        length += lumps[i].count * strides[i];
+    }
+    VrBspVisibility *vis = calloc(1, sizeof(*vis));
+    if (!vis) return NULL;
+    vis->lump_bytes = malloc(length);
+    vis->rows = malloc((vis_leaves + 7)/8);
+    vis->marked = malloc(face_count);
+    vis->faces = calloc(face_count, sizeof(*vis->faces));
+    if (!vis->lump_bytes || !vis->rows || !vis->marked || !vis->faces) {
+        vr_bsp_visibility_destroy(vis);
+        return NULL;
+    }
+    unsigned char *dest = vis->lump_bytes;
+    for (unsigned i = 0; i < VrVisLumpCount; ++i) {
+        size_t bytes = lumps[i].count * strides[i];
+        memcpy(dest, lumps[i].data, bytes);
+        vis->lumps[i] = (VrBspLump){dest, lumps[i].count};
+        dest += bytes;
+    }
+    vis->root = root;
+    vis->vis_leaves = vis_leaves;
+    vis->first_face = first_face;
+    vis->face_count = face_count;
+    vis->cached_leaves[0] = -1;
+    return vis;
+}
+
+void vr_bsp_visibility_destroy(VrBspVisibility *vis)
+{
+    if (!vis) return;
+    free(vis->faces);
+    free(vis->marked);
+    free(vis->rows);
+    free(vis->lump_bytes);
+    free(vis);
+}
+
+void vr_bsp_visibility_set_face(VrBspVisibility *vis, uint32_t index, VrWorldMesh mesh)
+{
+    if (vis && index < vis->face_count) vis->faces[index] = mesh;
+}
+
+static int find_leaf(const VrBspVisibility *vis, const float point[3])
+{
+    const VrBspLump nodes = vis->lumps[VrVisNodes], planes = vis->lumps[VrVisPlanes];
+    uint32_t index = vis->root;
+    for (size_t step = 0; step < nodes.count && index < nodes.count; ++step) {
+        const unsigned char *node = nodes.data + index*24;
+        uint32_t plane_index = le32(node);
+        if (plane_index >= planes.count) break;
+        const unsigned char *plane = planes.data + plane_index*20;
+        float d = point[0]*real32(plane) + point[1]*real32(plane+4) +
+            point[2]*real32(plane+8) - real32(plane+12);
+        if (!isfinite(d)) break;
+        index = le16(node + (d > 0 ? 4 : 6));
+        if (index & 0x8000u) {
+            unsigned leaf = 0xffffu - index;
+            return leaf < vis->lumps[VrVisLeaves].count ? (int)leaf : -1;
+        }
+    }
+    return -1;
+}
+
+static uint32_t leaf_contents(const VrBspVisibility *vis, int leaf)
+{
+    return le32(vis->lumps[VrVisLeaves].data + (unsigned)leaf*28);
+}
+
+static bool is_solid(const VrBspVisibility *vis, int leaf)
+{
+    return leaf == 0 || leaf_contents(vis, leaf) == UINT32_MAX-1; /* CONTENTS_SOLID = -2 */
+}
+
+static bool add_row(VrBspVisibility *vis, unsigned leaf, unsigned char *row, unsigned bytes)
+{
+    const VrBspLump compressed = vis->lumps[VrVisCompressed];
+    size_t offset = le32(vis->lumps[VrVisLeaves].data + leaf*28 + 4);
+    for (unsigned written = 0; written < bytes;) {
+        if (offset >= compressed.count) return false;
+        unsigned char value = compressed.data[offset++];
+        if (value) {
+            row[written++] |= value;
+            continue;
+        }
+        if (offset >= compressed.count) return false;
+        unsigned skip = compressed.data[offset++];
+        if (!skip || skip > bytes-written) return false;
+        written += skip;
+    }
+    row[(leaf-1)/8] |= 1u << ((leaf-1)%8);
+    return true;
+}
+
+static bool mark_faces(VrBspVisibility *vis, const unsigned char *row)
+{
+    memset(vis->marked, 0, vis->face_count);
+    const VrBspLump marks = vis->lumps[VrVisMarks];
+    for (uint32_t i = 0; i < vis->vis_leaves; ++i) {
+        if (!(row[i/8] & (1u << (i%8)))) continue;
+        const unsigned char *leaf = vis->lumps[VrVisLeaves].data + (i+1)*28;
+        unsigned first = le16(leaf+20), count = le16(leaf+22);
+        if (first > marks.count || count > marks.count-first) return false;
+        for (unsigned j = 0; j < count; ++j) {
+            uint32_t face = le16(marks.data + 2*(first+j));
+            if (face < vis->first_face || face-vis->first_face >= vis->face_count) return false;
+            vis->marked[face-vis->first_face] = 1;
+        }
+    }
+    return true;
+}
+
+const VrWorldMesh *vr_bsp_visibility_spans(VrBspVisibility *vis,
+    const float eyes[2][3], uint32_t *count)
+{
+    *count = 0;
+    if (!vis) return NULL;
+    int leaves[4] = {0};
+    for (unsigned eye = 0; eye < 2; ++eye) {
+        int leaf = find_leaf(vis, eyes[eye]);
+        if (leaf <= 0 || (unsigned)leaf > vis->vis_leaves || is_solid(vis, leaf))
+            return NULL;
+        leaves[eye] = leaf;
+        /* Match the renderer's secondary sample across a water boundary. */
+        float sample[] = {eyes[eye][0], eyes[eye][1], eyes[eye][2] +
+            (leaf_contents(vis, leaf) == UINT32_MAX ? -16.f : 16.f)};
+        int neighbor = find_leaf(vis, sample);
+        if (neighbor < 0) return NULL;
+        if (neighbor != leaf && !is_solid(vis, neighbor)) {
+            if ((unsigned)neighbor > vis->vis_leaves) return NULL;
+            leaves[2+eye] = neighbor;
+        }
+    }
+    if (!memcmp(leaves, vis->cached_leaves, sizeof(leaves))) {
+        *count = vis->span_count;
+        return *count ? vis->spans : NULL;
+    }
+    memcpy(vis->cached_leaves, leaves, sizeof(leaves));
+    if (leaves[1] == leaves[0]) leaves[1] = 0;
+    if (leaves[3] == leaves[2]) leaves[3] = 0;
+    vis->span_count = 0;
+    unsigned bytes = (vis->vis_leaves + 7)/8;
+    memset(vis->rows, 0, bytes);
+    for (unsigned i = 0; i < 4; ++i)
+        if (leaves[i] && !add_row(vis, (unsigned)leaves[i], vis->rows, bytes)) return NULL;
+    if (!mark_faces(vis, vis->rows)) return NULL;
+
+    uint32_t written = 0;
+    for (uint32_t i = 0; i < vis->face_count; ++i) {
+        VrWorldMesh mesh = vis->faces[i];
+        if (!vis->marked[i] || !mesh.count) continue;
+        VrWorldMesh *last = written ? &vis->spans[written-1] : NULL;
+        /* Include up to eight neighboring triangles to avoid another draw call. */
+        if (last && mesh.first - (last->first + last->count) <= 24)
+            last->count = mesh.first + mesh.count - last->first;
+        else {
+            if (written == MaxSpans) return NULL;
+            vis->spans[written++] = mesh;
+        }
+    }
+    vis->span_count = written;
+    *count = written;
+    return written ? vis->spans : NULL;
+}

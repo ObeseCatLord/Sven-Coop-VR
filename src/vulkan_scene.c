@@ -14,7 +14,8 @@ struct VrVulkanScene {
     VkDeviceMemory memory;
     uint32_t model_count;
     VrWorldMesh *models;
-    bool foveated, warned_update, reported_brushes;
+    VrBspVisibility *visibility;
+    bool foveated, warned_update, reported_brushes, reported_visibility;
     VrVulkanAtlas atlas;
     VrVulkanDepth depth[2];
     VrVulkanEyeTargets targets[2];
@@ -64,11 +65,16 @@ static bool make_vertices(const VrVulkanDevice *vulkan, const VrBspWorld *mesh,
 }
 
 static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
-    const float matrix[16], const VrBrushFrame *brushes)
+    const float matrix[16], const VrBrushFrame *brushes, const VrWorldMesh *spans, uint32_t span_count)
 {
     const VrVulkanWorld *renderer = &scene->renderer[eye];
     vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices, scene->atlas.descriptor);
-    vr_vulkan_world_draw(renderer, cmd, 0, scene->models[0].count, matrix);
+    vr_vulkan_world_matrix(renderer, cmd, matrix);
+    if (!spans) vkCmdDraw(cmd, scene->models[0].count, 1, 0, 0);
+    else {
+        for (uint32_t i = 0; i < span_count; ++i)
+            vkCmdDraw(cmd, spans[i].count, 1, spans[i].first, 0);
+    }
     unsigned drawn = 0;
     if (brushes) {
         for (unsigned i = 0; i < brushes->count; ++i) {
@@ -78,7 +84,8 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
             if (!mesh->count) continue;
             float projection[16];
             vr_brush_projection(projection, matrix, instance);
-            vr_vulkan_world_draw(renderer, cmd, mesh->first, mesh->count, projection);
+            vr_vulkan_world_matrix(renderer, cmd, projection);
+            vkCmdDraw(cmd, mesh->count, 1, mesh->first, 0);
             ++drawn;
         }
     }
@@ -86,7 +93,8 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
 }
 
 static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVulkanScene *scene,
-    unsigned eye, const float matrix[16], const VrBrushFrame *brushes, unsigned *drawn)
+    unsigned eye, const float matrix[16], const VrBrushFrame *brushes,
+    const VrWorldMesh *spans, uint32_t span_count, unsigned *drawn)
 {
     if (vr_vulkan_upload_begin(upload) != VK_SUCCESS) return false;
     XrSwapchainImageAcquireInfo acquire = {.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -102,7 +110,7 @@ static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVul
         vkBeginCommandBuffer(cmd, &begin) == VK_SUCCESS &&
         vr_vulkan_eye_begin(&scene->targets[eye], index, cmd, (VkClearColorValue){.float32 = {0,0,0,1}});
     if (ok) {
-        *drawn = draw_world(scene, eye, cmd, matrix, brushes);
+        *drawn = draw_world(scene, eye, cmd, matrix, brushes, spans, span_count);
         vkCmdEndRenderPass(cmd);
         VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
             .commandBufferCount = 1, .pCommandBuffers = &cmd};
@@ -131,6 +139,8 @@ static void free_resources(VkDevice device, struct VrVulkanScene *scene)
     if (scene->memory) vkFreeMemory(device, scene->memory, NULL);
     scene->vertices = VK_NULL_HANDLE;
     scene->memory = VK_NULL_HANDLE;
+    vr_bsp_visibility_destroy(scene->visibility);
+    scene->visibility = NULL;
     free(scene->models);
     scene->models = NULL;
     scene->model_count = 0;
@@ -214,6 +224,8 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
         goto fail;
     scene->models = mesh.models;
     scene->model_count = mesh.model_count;
+    scene->visibility = mesh.visibility;
+    mesh.visibility = NULL;
     mesh.models = NULL;
     vr_log("SvenVR: native map uses %u material tiles and %u baked lightmaps\n", mesh.materials, mesh.lightmaps);
     vr_bsp_world_destroy(&mesh);
@@ -225,7 +237,8 @@ fail:
     return false;
 }
 
-bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16], const VrBrushFrame *brushes)
+bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
+    const float origins[2][3], const VrBrushFrame *brushes)
 {
     struct VrVulkanScene *scene = vr->native_scene;
     if (!scene || !scene->models || !vr->begun || !vr->render) return false;
@@ -239,13 +252,22 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16], const VrBr
             }
         }
     }
+    uint32_t span_count;
+    const VrWorldMesh *spans = vr_bsp_visibility_spans(scene->visibility, origins, &span_count);
     unsigned drawn = 0;
     for (unsigned i = 0; i < 2; ++i) {
         XrSwapchain swapchain = scene->foveated ? vr->foveated_eyes[i].handle : vr->eyes[i].swapchain;
-        if (!draw_eye(&vr->eyes[i].vk_upload, swapchain, scene, i, matrices[i], brushes, &drawn)) {
+        if (!draw_eye(&vr->eyes[i].vk_upload, swapchain, scene, i, matrices[i], brushes, spans, span_count, &drawn)) {
             vr->stopping = true;
             return false;
         }
+    }
+    if (spans && !scene->reported_visibility) {
+        uint32_t vertices = 0;
+        for (uint32_t i = 0; i < span_count; ++i) vertices += spans[i].count;
+        vr_log("SvenVR: BSP visibility submitted %u of %u world triangles per eye in %u draws\n",
+            vertices/3, scene->models[0].count/3, span_count);
+        scene->reported_visibility = true;
     }
     if (drawn && !scene->reported_brushes) {
         vr_log("SvenVR: submitted %u inline brush instances per eye\n", drawn);

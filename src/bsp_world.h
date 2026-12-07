@@ -1,6 +1,7 @@
 #ifndef SVENVR_BSP_WORLD_H
 #define SVENVR_BSP_WORLD_H
 
+#include "bsp_visibility.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -11,11 +12,10 @@ typedef struct {
     float uv[2], tile[4], light_uv[2];
 } VrWorldVertex;
 
-typedef struct { uint32_t first, count; } VrWorldMesh;
-
 typedef struct {
     VrWorldVertex *vertices;
     VrWorldMesh *models;
+    VrBspVisibility *visibility;
     unsigned model_count;
     uint32_t count;
     unsigned char *atlas;
