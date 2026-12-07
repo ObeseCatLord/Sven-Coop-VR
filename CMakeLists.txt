@@ -101,10 +101,11 @@ if(BUILD_TESTING AND NOT WIN32)
   target_link_libraries(avatar_ik_test PRIVATE m)
   add_test(NAME avatar_ik COMMAND avatar_ik_test)
   if(SVENVR_BUILD_DESKTOP)
-    add_executable(avatar_subscription_test tests/avatar_subscription.c src/avatar.c src/avatar_ik.c)
+    add_executable(avatar_subscription_test tests/avatar_subscription.c src/avatar.c src/avatar_ik.c src/pose_net.c)
     target_include_directories(avatar_subscription_test PRIVATE src)
     target_link_libraries(avatar_subscription_test PRIVATE PkgConfig::SDL m)
     add_test(NAME avatar_subscription COMMAND avatar_subscription_test)
+    add_test(NAME avatar_loopback COMMAND avatar_subscription_test --loopback)
 
     # The software GL probe runs separately under the private Xvfb sandbox.
     add_executable(eye_mask_gl_probe tests/eye_mask_gl.c src/eye_mask.c)

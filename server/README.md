@@ -15,7 +15,7 @@ In the observer’s game console, enter `cmd .svenvrwatch 1` and close the menu.
 
 ## Player-model IK
 
-Launch the observing client with `SVENVR_POSE_SERVER` set to the same server address and port. For a monitor-only observer, launch with `SVENVR_OPENXR=0`. After joining, enter `svenvr_avatar` in its console and return to the game. Enter it again to unsubscribe. The renderer applies incoming hand positions to compatible Studio v10 arm chains and blends back to the game animation when the pose stream stops. The client restores model viewing after reconnecting to the configured server or entering the next map. Switching model viewing off clears that preference.
+Launch the observing client with `SVENVR_POSE_SERVER` set to the same server address and port. For a monitor-only observer, launch with `SVENVR_OPENXR=0`. Set `SVENVR_AVATAR=1` to start model viewing when you join the configured server. You can also enter `svenvr_avatar` after joining and return to the game. Use the same command to toggle viewing off or back on. The renderer applies incoming hand positions to compatible Studio v10 arm chains and blends back to the game animation when the pose stream stops. The client restores model viewing after reconnecting to the configured server or entering the next map. Switching model viewing off clears that preference.
 
 Update both the plugin and the observing client to use player-relative hand poses. The observer anchors the hands to the player’s current rendered position, so they follow the body between network updates. Older servers and observers continue using the world-space format. Existing senders work with either relay format.
 
@@ -26,3 +26,15 @@ Update the sender, server plugin, and observer to see wrist twist. The controlle
 Update the sender, plugin, and observer to see head pitch and roll as well as yaw. The observer limits the motion and rotates the head and its descendants around the stock neck pivot. The head can keep moving when both controllers lose tracking and blends back to the stock animation when headset poses stop. Older senders and servers continue to provide heading-only motion.
 
 The beam overlay remains available through `cmd .svenvrwatch 1` for clients without the mod. The player-model mode preserves the stock lower body and gameplay state. Full wrist articulation and weapon attachment behavior across models still need validation.
+
+## Verification
+
+A smoke test on a stock Sven 5.26 LAN dedicated server forwarded a synthetic wave to a second game client. The observer logged application of the pose to the remote player’s Studio mesh.
+
+The `avatar_loopback` test runs the current client sender and observer over real UDP loopback with a test relay and synthetic Studio skeleton. It verifies wrist motion, head pitch, fixed arm lengths, rejection of a late packet, and restoration of stock animation after a timeout. Run it through the repository’s GPU-isolated test runner.
+
+```sh
+./scripts/run-isolated-test.sh -- "$PWD/build-linux/avatar_subscription_test" --loopback
+```
+
+The loopback fixture verifies the client pose path. Live two-client verification of the latest protocol on an authenticated Steam session remains open.

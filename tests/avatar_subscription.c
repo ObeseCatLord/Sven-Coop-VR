@@ -2,6 +2,10 @@
 #include "avatar_ik.h"
 #include "pose_net.h"
 #include <SDL_timer.h>
+#include <arpa/inet.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,8 +19,7 @@ static char last_command[40];
 static char previous_command[40];
 static char first_command[40];
 static char second_command[40];
-static Uint32 capability_time;
-static unsigned capability_version;
+
 typedef int (*TextMessage)(const char *, int, void *);
 static TextMessage receive_pose;
 
@@ -100,11 +103,32 @@ static unsigned hand_regs;
 
 Uint32 SDLCALL SDL_GetTicks(void) { return ticks; }
 Uint64 SDLCALL SDL_GetPerformanceCounter(void) { return ticks; }
-bool vr_pose_net_peer(void) { return configured_peer; }
-void vr_pose_net_accept_capability(uint32_t now, unsigned version)
+typedef struct {
+    int type;
+    unsigned char ip[4], unused[26];
+    uint16_t port;
+} NetAddress;
+
+typedef struct {
+    int connected;
+    NetAddress local, remote;
+    unsigned char remaining[64];
+} NetStatus;
+
+static uint16_t connection_port;
+static int sender_socket = -1;
+
+static void connection_status(NetStatus *out)
 {
-    capability_time = now;
-    capability_version = version;
+    *out = (NetStatus){.connected = configured_peer,
+        .remote = {.type = 3, .ip = {127, 0, 0, 1}, .port = connection_port}};
+}
+
+static int send_unreliable(const char *command)
+{
+    if (sender_socket < 0) return 1;
+    size_t length = strlen(command) + 1;
+    return send(sender_socket, command, length, 0) == (ssize_t)length;
 }
 
 static struct ViewmodelCvar *find_cvar(const char *name)
@@ -211,14 +235,123 @@ static void deliver_pose(char version, const char *text)
     receive_pose("TextMsg", n + 1, message);
 }
 
-static void poll(bool in_world)
+static int bind_loopback(struct sockaddr_in *address)
+{
+    *address = (struct sockaddr_in){.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return -1;
+    socklen_t length = sizeof(*address);
+    if (!bind(fd, (const struct sockaddr *)address, length) &&
+        !getsockname(fd, (struct sockaddr *)address, &length)) return fd;
+    close(fd);
+    return -1;
+}
+
+static int receive_datagram(int fd, char *message, size_t length)
+{
+    struct pollfd ready = {.fd = fd, .events = POLLIN};
+    if (poll(&ready, 1, 500) != 1 || !(ready.revents & POLLIN)) return -1;
+    ssize_t bytes = recv(fd, message, length, 0);
+    return bytes > 0 && message[bytes-1] == 0 ? (int)bytes : -1;
+}
+
+static bool deliver_datagram(int relay, const struct sockaddr_in *address, int receiver, const char *payload)
+{
+    size_t length = strlen(payload) + 1;
+    if (sendto(relay, payload, length, 0, (const struct sockaddr *)address, sizeof(*address)) !=
+        (ssize_t)length) return false;
+    char received[128];
+    int bytes = receive_datagram(receiver, received, sizeof(received));
+    return bytes > 0 && receive_pose("TextMsg", bytes, received) == 1;
+}
+
+/* The fixture bridges the game callbacks over UDP. Production client code handles
+ * the endpoints, capability, serialization, observer parsing and Studio IK. */
+static bool loopback_wave(const StudioInterface *studio, const void *api)
+{
+    struct sockaddr_in relay_address, observer_address;
+    int relay = bind_loopback(&relay_address), observer = bind_loopback(&observer_address);
+    sender_socket = socket(AF_INET, SOCK_DGRAM, 0);
+    bool ok = false;
+    if (relay < 0 || observer < 0 || sender_socket < 0 ||
+        connect(sender_socket, (const struct sockaddr *)&relay_address, sizeof(relay_address))) goto done;
+    connection_port = relay_address.sin_port;
+    char endpoint[24];
+    snprintf(endpoint, sizeof(endpoint), "127.0.0.1:%u", (unsigned)ntohs(connection_port));
+    if (setenv("SVENVR_POSE_SERVER", endpoint, 1)) goto done;
+    vr_pose_net_bind(api);
+    if (!vr_pose_net_peer()) goto done;
+    vr_avatar_reset();
+    ticks += 300;
+    vr_avatar_poll(true);
+    int nonce;
+    if (sscanf(last_command, ".svenvrwatch 5 %d", &nonce) != 1) goto done;
+
+    const int twist[2] = {0, 30}, head[2] = {30, 0};
+    int hands[2][3] = {{8, -8, 24}, {8, 8, 20}};
+    char command[96], payload[128];
+    vr_pose_net_send(ticks, 3, 0, hands, twist, head);
+    const char *initial[] = {".svenvrpose 0", ".svenvrpose 0 3", ".svenvrpose 1 3 0 8 -8 24 8 8 20"};
+    for (unsigned i = 0; i < sizeof(initial)/sizeof(initial[0]); ++i)
+        if (receive_datagram(relay, command, sizeof(command)) < 0 || strcmp(command, initial[i])) goto done;
+    if (!deliver_datagram(relay, &observer_address, observer, "\002SVCP3")) goto done;
+
+    const int wrist_z[] = {20, 26, 20};
+    for (unsigned i = 0; i < sizeof(wrist_z)/sizeof(wrist_z[0]); ++i) {
+        ticks += 85;
+        hands[1][2] = wrist_z[i];
+        vr_pose_net_send(ticks, 3, 0, hands, twist, head);
+        if (receive_datagram(relay, command, sizeof(command)) < 0 ||
+            strncmp(command, ".svenvrpose 3 ", 14)) goto done;
+        /* Match the real relay's full-pose envelope. It prepends the
+           observer nonce, authenticated sender slot, generation and sequence. */
+        int n = snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 7 %u %s", nonce, i+1, command+14);
+        if (n < 0 || (size_t)n >= sizeof(payload) ||
+            !deliver_datagram(relay, &observer_address, observer, payload)) goto done;
+        ticks += 85;
+        simulate_render(studio);
+        if (fabsf(drawn[2].row[2][3] - wrist_z[i]) > .01f ||
+            fabsf(drawn[5].row[2][3] - 24) > .01f ||
+            fabsf(drawn[6].row[2][2] - .5f) > .001f) goto done;
+        for (unsigned arm = 0; arm < 6; arm += 3)
+            if (fabsf(length_between(arm, arm+1) - 12) > .01f ||
+                fabsf(length_between(arm+1, arm+2) - 10) > .01f) goto done;
+        if (memcmp(world, stock, sizeof(stock)) || memcmp(light, stock, sizeof(stock))) goto done;
+    }
+    /* A delayed earlier sample must not put the hand back at its peak. */
+    int n = snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 7 2 3 0 8 -8 24 8 8 26 0 30 30 0", nonce);
+    if (n < 0 || (size_t)n >= sizeof(payload) ||
+        !deliver_datagram(relay, &observer_address, observer, payload)) goto done;
+    ticks += 100;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 20) > .01f) goto done;
+
+    ticks += 260;
+    simulate_render(studio);
+    ok = memcmp(drawn, stock, sizeof(stock)) == 0;
+done:
+    if (sender_socket >= 0) close(sender_socket);
+    if (observer >= 0) close(observer);
+    if (relay >= 0) close(relay);
+    if (ok) puts("UDP loopback wave reached Studio IK with fixed arm lengths and expired to stock animation");
+    return ok;
+}
+
+static void poll_avatar(bool in_world)
 {
     ticks += 300;
     vr_avatar_poll(in_world);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    unsetenv("SVENVR_AVATAR");
+    bool loopback = argc == 2 && !strcmp(argv[1], "--loopback");
+    if (argc != 1 && !loopback) return 1;
+    struct {
+        void (*init)(void);
+        void (*status)(NetStatus *);
+    } net = {.status = connection_status};
     struct {
         void *before_register[14];
         struct ViewmodelCvar *(*register_var)(const char *, const char *, int);
@@ -228,9 +361,15 @@ int main(void)
         int (*server_command)(const char *);
         void *before_find[52];
         struct ViewmodelCvar *(*find_var)(const char *);
-        void *remaining[61];
-    } api = {.register_var = register_cvar, .find_var = find_cvar, .add_command = add_command, .hook_message = hook_message, .server_command = server_command};
+        void *before_net[13];
+        void *net;
+        void *before_send[10];
+        int (*send)(const char *);
+        void *remaining[36];
+    } api = {.net = &net, .send = send_unreliable, .register_var = register_cvar, .find_var = find_cvar, .add_command = add_command, .hook_message = hook_message, .server_command = server_command};
     if (setenv("SVENVR_POSE_SERVER", "127.0.0.1:27137", 1) != 0) return 1;
+    connection_port = htons(27137);
+    vr_pose_net_bind(&api);
     const void *wrapped_engine = vr_avatar_prepare_engine(&api, 7);
     int (*hook_text)(const char *, TextMessage);
     memcpy(&hook_text, (const unsigned char *)wrapped_engine + 18 * sizeof(void *), sizeof(hook_text));
@@ -246,20 +385,20 @@ int main(void)
         strcmp(second_command, ".svenvrwatch 3 10000") ||
         strcmp(previous_command, ".svenvrwatch 4 10000") || strcmp(last_command, ".svenvrwatch 5 10000")) return 4;
     vr_avatar_reset();
-    poll(false);
+    poll_avatar(false);
     if (commands != 4) return 5;
-    poll(true);
+    poll_avatar(true);
     if (commands != 8 || strcmp(first_command, ".svenvrwatch 2 10600") ||
         strcmp(last_command, ".svenvrwatch 5 10600")) return 6;
 
     configured_peer = false;
-    poll(true);
-    poll(true);
+    poll_avatar(true);
+    poll_avatar(true);
     if (commands != 8) return 7;
     configured_peer = true;
-    poll(false);
+    poll_avatar(false);
     if (commands != 8) return 8;
-    poll(true);
+    poll_avatar(true);
     if (commands != 12 || strcmp(first_command, ".svenvrwatch 2 11800") ||
         strcmp(last_command, ".svenvrwatch 5 11800")) return 9;
 
@@ -269,12 +408,7 @@ int main(void)
     if (!receive_pose || !vr_avatar_studio_interface(load_studio, 1, &interface, &engine, true))
         return 11;
     const StudioInterface *studio = interface;
-    char capability[] = "\002SVCP2";
-    receive_pose("TextMsg", sizeof(capability), capability);
-    if (capability_time != ticks || capability_version != 2) return 26;
-    capability[5] = '3';
-    receive_pose("TextMsg", sizeof(capability), capability);
-    if (capability_time != ticks || capability_version != 3) return 31;
+    if (loopback) return loopback_wave(studio, &api) ? 0 : 40;
     deliver_pose('1', "10600 2 7 1 2 0 0 0 0 8 8 26");
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) return 12;
@@ -372,9 +506,16 @@ int main(void)
 
     toggle();
     vr_avatar_reset();
-    poll(true);
+    poll_avatar(true);
     if (commands != 13 || strcmp(last_command, ".svenvrwatch 0")) return 10;
 
+    if (setenv("SVENVR_AVATAR", "1", 1)) return 41;
+    vr_avatar_init();
+    poll_avatar(false);
+    if (commands != 13) return 42;
+    poll_avatar(true);
+    if (commands != 17 || strncmp(last_command, ".svenvrwatch 5 ", 15)) return 43;
+    unsetenv("SVENVR_AVATAR");
     unsetenv("SVENVR_POSE_SERVER");
     vr_avatar_prepare_engine(&api, 7);
     if (!vr_avatar_studio_interface(load_studio, 1, &interface, &engine, true)) return 15;
