@@ -50,3 +50,8 @@
 
 - The submitted panel and controller ray use the same dimensions and offset. The XR image includes a pointer marker. Input holds a drag at the panel edge and releases it on lost tracking or focus. Off-hand stick scrolling repeats at a controlled rate.
 - The Windows Sven client on GE-Proton and simulated Monado dismissed a LAN server's message of the day with the tracked pointer. Both thumbsticks opened the pause menu over the live game. The trace recorded scroll and a captured drag released at the panel edge. Clicking Resume restored the stereo world view. The Linux adapter compiles the same menu code.
+
+## Graphics test isolation
+
+- On December 7, 2026 at 13:59:23 local time, the NVIDIA kernel driver reported `Xid 51 BAD_TSG`, followed by `Xid 154` requesting a PCI function reset. The Gamescope and Monado lab logs show that the tests selected the host RTX 4090. The logs establish the driver failure and the test's access to the GPU. They do not identify the exact triggering command.
+- Automated graphics tests now require the isolated runner. It supplies a private device filesystem and Xvfb server, clears inherited graphics settings, pins software GL and the optional software Vulkan ICD, and stops if isolation is unavailable.

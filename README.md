@@ -43,6 +43,16 @@ Set `SVENVR_TRACE=1` for renderer diagnostics. Set `SVENVR_STEREO=1` only when t
 
 See the [server setup](server/README.md) for the built-in AngelScript plugin, sender configuration, and viewer opt-in.
 
+## Isolated development tests
+
+Run automated graphics and game tests on a Linux host inside the software-only test sandbox. The runner hides the host GPU devices and display sockets, starts a private Xvfb display with `--x11`, and uses private loopback networking. The source tree is read-only inside the sandbox. `SVENVR_TEST_OUTPUT` points to a writable directory under `.lab` for logs and fixtures.
+
+```sh
+./scripts/run-isolated-test.sh --x11 -- glxinfo -B
+```
+
+This requires Bubblewrap, Xvfb, xauth, and Mesa software GL. Vulkan is disabled by default. To test software Vulkan, set `SVENVR_LAVAPIPE_ICD` to an installed Lavapipe manifest. A sandbox or software runtime failure ends the test. Ordinary CTest runs use CPU code and mocked graphics calls.
+
 ## Build and run the experimental Windows adapter
 
 Use an i686 MinGW toolchain, Python 3, SDL2 development headers and the 32-bit OpenXR SDK. Point `SVENVR_STOCK_SDL_DLL` to the original `SDL2.dll` from the Steam Windows depot for Sven Co-op 5.26. Set `SDL2_DIR` and `OpenXR_DIR` to the corresponding CMake package directories if needed.
