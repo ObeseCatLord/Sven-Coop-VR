@@ -14,7 +14,9 @@ static unsigned commands;
 static char last_command[40];
 static char previous_command[40];
 static char first_command[40];
+static char second_command[40];
 static Uint32 capability_time;
+static unsigned capability_version;
 typedef int (*TextMessage)(const char *, int, void *);
 static TextMessage receive_pose;
 
@@ -92,7 +94,11 @@ static float drawn_angles[3];
 Uint32 SDLCALL SDL_GetTicks(void) { return ticks; }
 Uint64 SDLCALL SDL_GetPerformanceCounter(void) { return ticks; }
 bool vr_pose_net_peer(void) { return configured_peer; }
-void vr_pose_net_accept_twist(uint32_t now) { capability_time = now; }
+void vr_pose_net_accept_capability(uint32_t now, unsigned version)
+{
+    capability_time = now;
+    capability_version = version;
+}
 
 static int add_command(const char *name, void (*callback)(void))
 {
@@ -104,7 +110,8 @@ static int add_command(const char *name, void (*callback)(void))
 static int server_command(const char *command)
 {
     ++commands;
-    memcpy(first_command, previous_command, sizeof(first_command));
+    memcpy(first_command, second_command, sizeof(first_command));
+    memcpy(second_command, previous_command, sizeof(second_command));
     memcpy(previous_command, last_command, sizeof(previous_command));
     snprintf(last_command, sizeof(last_command), "%s", command);
     return 1;
@@ -210,26 +217,26 @@ int main(void)
 
     configured_peer = true;
     toggle();
-    if (commands != 3 || strcmp(first_command, ".svenvrwatch 2 10000") ||
-        strcmp(previous_command, ".svenvrwatch 3 10000") ||
-        strcmp(last_command, ".svenvrwatch 4 10000")) return 4;
+    if (commands != 4 || strcmp(first_command, ".svenvrwatch 2 10000") ||
+        strcmp(second_command, ".svenvrwatch 3 10000") ||
+        strcmp(previous_command, ".svenvrwatch 4 10000") || strcmp(last_command, ".svenvrwatch 5 10000")) return 4;
     vr_avatar_reset();
     poll(false);
-    if (commands != 3) return 5;
+    if (commands != 4) return 5;
     poll(true);
-    if (commands != 6 || strcmp(first_command, ".svenvrwatch 2 10600") ||
-        strcmp(last_command, ".svenvrwatch 4 10600")) return 6;
+    if (commands != 8 || strcmp(first_command, ".svenvrwatch 2 10600") ||
+        strcmp(last_command, ".svenvrwatch 5 10600")) return 6;
 
     configured_peer = false;
     poll(true);
     poll(true);
-    if (commands != 6) return 7;
+    if (commands != 8) return 7;
     configured_peer = true;
     poll(false);
-    if (commands != 6) return 8;
+    if (commands != 8) return 8;
     poll(true);
-    if (commands != 9 || strcmp(first_command, ".svenvrwatch 2 11800") ||
-        strcmp(last_command, ".svenvrwatch 4 11800")) return 9;
+    if (commands != 12 || strcmp(first_command, ".svenvrwatch 2 11800") ||
+        strcmp(last_command, ".svenvrwatch 5 11800")) return 9;
 
     StudioApi engine = {.current_entity = current_entity, .bone_transform = bone_transform,
         .light_transform = light_transform, .set_header = set_header, .draw_points = draw_points};
@@ -239,7 +246,10 @@ int main(void)
     const StudioInterface *studio = interface;
     char capability[] = "\002SVCP2";
     receive_pose("TextMsg", sizeof(capability), capability);
-    if (capability_time != ticks) return 26;
+    if (capability_time != ticks || capability_version != 2) return 26;
+    capability[5] = '3';
+    receive_pose("TextMsg", sizeof(capability), capability);
+    if (capability_time != ticks || capability_version != 3) return 31;
     deliver_pose('1', "10600 2 7 1 2 0 0 0 0 8 8 26");
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) return 12;
@@ -314,6 +324,23 @@ int main(void)
     simulate_render(studio);
     if (drawn[6].row[0][2] > -.999f || fabsf(drawn[6].row[1][2]) > .01f)
         return 30;
+    remote.angles[1] = 0;
+    deliver_pose('4', "11800 2 7 10 2 0 0 0 0 8 8 26 0 0 30 -30");
+    ticks += 85;
+    simulate_render(studio);
+    if (fabsf(drawn[6].row[2][2] - .5f) > .001f ||
+        fabsf(drawn[6].row[1][0] + .5f) > .001f ||
+        fabsf(drawn[6].row[2][3] - stock[6].row[2][3]) > .001f ||
+        fabsf(length_between(1, 2) - 10) > .01f) return 32;
+    deliver_pose('4', "11800 2 7 11 2 0 0 0 0 8 8 26 0 0 -91 0");
+    ticks += 85;
+    simulate_render(studio);
+    if (fabsf(drawn[6].row[2][2] - .5f) > .001f) return 33;
+    deliver_pose('4', "11800 2 7 11 0 0 0 0 0 0 0 0 0 0 30 -30");
+    ticks += 111;
+    simulate_render(studio);
+    if (fabsf(drawn[6].row[2][2] - .5f) > .001f ||
+        memcmp(&drawn[0], &stock[0], 6 * sizeof(*stock))) return 34;
     ticks += 351;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) return 14;
@@ -321,7 +348,7 @@ int main(void)
     toggle();
     vr_avatar_reset();
     poll(true);
-    if (commands != 10 || strcmp(last_command, ".svenvrwatch 0")) return 10;
+    if (commands != 13 || strcmp(last_command, ".svenvrwatch 0")) return 10;
 
     unsetenv("SVENVR_POSE_SERVER");
     vr_avatar_prepare_engine(&api, 7);

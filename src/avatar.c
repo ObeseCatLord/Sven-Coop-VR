@@ -78,8 +78,9 @@ typedef struct {
 typedef struct {
     int generation, sequence;
     float previous_yaw, yaw;
+    VrHeadTilt previous_tilt, tilt;
     uint32_t received;
-    bool relative;
+    bool relative, head_tracking;
     RemoteHand hands[2];
 } RemotePose;
 
@@ -111,6 +112,8 @@ static void subscribe_avatar(void)
     snprintf(command, sizeof(command), ".svenvrwatch 3 %d", subscription);
     game_engine.server_command(command);
     snprintf(command, sizeof(command), ".svenvrwatch 4 %d", subscription);
+    game_engine.server_command(command);
+    snprintf(command, sizeof(command), ".svenvrwatch 5 %d", subscription);
     game_engine.server_command(command);
 }
 
@@ -160,23 +163,34 @@ static float pose_yaw(const RemotePose *pose, uint32_t now)
     return pose->previous_yaw + fraction * remainderf(pose->yaw - pose->previous_yaw, 360);
 }
 
+static VrHeadTilt pose_tilt(const RemotePose *pose, uint32_t now)
+{
+    float fraction = fminf(1, (now - pose->received) / (float)PoseIntervalMs);
+    return (VrHeadTilt){
+        pose->previous_tilt.pitch + fraction * (pose->tilt.pitch - pose->previous_tilt.pitch),
+        pose->previous_tilt.roll + fraction * (pose->tilt.roll - pose->previous_tilt.roll),
+    };
+}
+
 static int text_message(const char *name, int length, void *message)
 {
     const char *text = message;
-    if (text && length == 7 && memcmp(text, "\002SVCP2", 7) == 0) {
-        vr_pose_net_accept_twist(SDL_GetTicks());
+    if (text && length == 7 && !memcmp(text, "\002SVCP", 5) && !text[6] &&
+        (text[5] == '2' || text[5] == '3')) {
+        vr_pose_net_accept_capability(SDL_GetTicks(), (unsigned)(text[5] - '0'));
         return 1;
     }
     if (text && length >= 8 && length <= 128 && text[0] == 2 &&
-        memcmp(text + 1, "SVIK", 4) == 0 && text[5] >= '1' && text[5] <= '3' &&
+        memcmp(text + 1, "SVIK", 4) == 0 && text[5] >= '1' && text[5] <= '4' &&
         text[6] == ' ' && memchr(text+1, '\0', (size_t)length-1) == text+length-1) {
-        bool relative = text[5] >= '2', extended = text[5] == '3';
-        int v[14] = {0};
-        if (!subscription || !vr_pose_net_peer() || !parse(text + 6, v, extended ? 14 : 12) ||
+        bool relative = text[5] >= '2', extended = text[5] >= '3', head_tracking = text[5] == '4';
+        int v[16] = {0};
+        if (!subscription || !vr_pose_net_peer() || !parse(text + 6, v, head_tracking ? 16 : (extended ? 14 : 12)) ||
             v[0] != subscription || v[1] < 1 || v[1] > PlayerSlots ||
-            v[2] < 1 || v[3] < 0 || v[3] > 32767 || v[4] < 1 || v[4] > 3 ||
+            v[2] < 1 || v[3] < 0 || v[3] > 32767 || v[4] < (head_tracking ? 0 : 1) || v[4] > 3 ||
             v[5] < -180 || v[5] > 180 || v[12] < -180 || v[12] > 180 ||
-            v[13] < -180 || v[13] > 180)
+            v[13] < -180 || v[13] > 180 || v[14] < -90 || v[14] > 90 ||
+            v[15] < -180 || v[15] > 180)
             return 1;
 
         for (unsigned i = 6; i < 12; ++i)
@@ -226,6 +240,11 @@ static int text_message(const char *name, int length, void *message)
         pose->previous_yaw = same ? pose_yaw(pose, now) : (float)v[5];
         pose->yaw = (float)v[5];
         pose->relative = relative;
+        VrHeadTilt tilt = {fmaxf(-60, fminf(60, (float)v[14])),
+                           fmaxf(-45, fminf(45, (float)v[15]))};
+        pose->previous_tilt = same && pose->head_tracking ? pose_tilt(pose, now) : tilt;
+        pose->tilt = tilt;
+        pose->head_tracking = head_tracking;
         pose->received = now;
         if (!traced_pose) {
             vr_log("SvenVR: received network model pose for player %d\n", v[1]);
@@ -367,8 +386,11 @@ static void draw_points(void)
         memcpy(&body_yaw, (const unsigned char *)entity + offsetof(ViewEntity, render.angles[1]),
                sizeof(body_yaw));
         float head_blend = fminf(1, (PoseTimeoutMs - (now-pose->received)) / (float)PoseFadeMs);
+        VrHeadTilt tilt = pose_tilt(pose, now);
+        tilt.pitch *= radians;
+        tilt.roll *= radians;
         solved |= vr_head_apply(world, light, parents, header->bones, head, body_yaw * radians,
-                                angle, head_blend);
+                                angle, pose->head_tracking ? &tilt : NULL, head_blend);
     }
     if (solved && !traced_mesh) {
         vr_log("SvenVR: applied network pose to Studio mesh for player %d\n", active_slot);

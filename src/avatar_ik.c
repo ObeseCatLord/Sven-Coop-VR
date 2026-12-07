@@ -174,8 +174,36 @@ bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents
     return true;
 }
 
+static Shift head_turn(VrVec3 axis, VrVec3 pivot, float angle)
+{
+    return (Shift){axis, pivot, pivot, sinf(angle), cosf(angle)};
+}
+
+static VrVec3 basis_axis(const VrBoneMatrix *bone, unsigned axis)
+{
+    return (VrVec3){bone->row[0][axis], bone->row[1][axis], bone->row[2][axis]};
+}
+
+static unsigned head_tilt(Shift turns[3], VrVec3 forward, VrVec3 pivot,
+    const VrHeadTilt *tilt, float blend)
+{
+    if (!tilt || !isfinite(tilt->pitch) || !isfinite(tilt->roll)) return 1;
+    forward = rotate(&turns[0], forward);
+    float yaw = atan2f(forward.y, forward.x);
+    VrVec3 right = {sinf(yaw), -cosf(yaw), 0};
+    float elevation = atan2f(forward.z, hypotf(forward.x, forward.y));
+    float pitch = fmaxf(-1.04719755f, fminf(1.04719755f, tilt->pitch));
+    turns[1] = head_turn(right, pivot, (pitch-elevation)*blend);
+
+    /* Tilt relative to the animated head to keep each model's rest orientation. */
+    forward = rotate(&turns[1], forward);
+    float roll = fmaxf(-.78539816f, fminf(.78539816f, tilt->roll));
+    turns[2] = head_turn(scale(forward, 1/length(forward)), pivot, roll*blend);
+    return 3;
+}
+
 bool vr_head_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
-    int head, float body_yaw, float tracked_yaw, float blend)
+    int head, float body_yaw, float tracked_yaw, const VrHeadTilt *tilt, float blend)
 {
     if (count < 2 || count > VR_STUDIO_BONES || head < 0 || head >= count ||
         parents[head] < 0 || !(blend > 0 && blend <= 1) ||
@@ -183,28 +211,32 @@ bool vr_head_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parent
         return false;
 
     /* The stock Bip01 Head models point their local +Z axis forward. */
-    float forward_x = bones[head].row[0][2], forward_y = bones[head].row[1][2];
-    if (!isfinite(forward_x) || !isfinite(forward_y) || hypotf(forward_x, forward_y) < .15f)
-        return false;
+    VrVec3 forward = basis_axis(&bones[head], 2);
+    float horizontal = hypotf(forward.x, forward.y);
+    if (!(horizontal >= .15f) || !isfinite(length(forward))) return false;
     const float pi = 3.14159265359f;
     float relative = remainderf(tracked_yaw - body_yaw, 2*pi);
     const float neck_limit = 1.4835298642f;
     float limited = copysignf(fminf(fabsf(relative), neck_limit), relative);
     /* Near a fully backward heading, blend out the turn to avoid a left/right flip. */
     float coverage = fminf(1, (pi - fabsf(relative)) / .6108652382f);
-    float current = atan2f(forward_y, forward_x);
+    float current = atan2f(forward.y, forward.x);
     float angle = remainderf(body_yaw + limited - current, 2*pi) * blend * coverage;
-    if (!(fabsf(angle) > .00001f)) return false;
+    if (!tilt && !(fabsf(angle) > .00001f)) return false;
 
     int branches[VR_STUDIO_BONES];
     if (!classify_branches(branches, parents, count, &head, 1)) return false;
     VrVec3 pivot = position(&bones[head]);
     if (!isfinite(pivot.x) || !isfinite(pivot.y) || !isfinite(pivot.z)) return false;
-    Shift turn = {{0,0,1}, pivot, pivot, sinf(angle), cosf(angle)};
+    Shift turns[3] = {head_turn((VrVec3){0, 0, 1}, pivot, angle)};
+    unsigned turn_count = head_tilt(turns, forward, pivot, tilt, blend);
     for (int i = 0; i < count; ++i) {
         if (branches[i] != 0) continue;
-        apply(&bones[i], &turn);
-        if (lights && lights != bones) apply(&lights[i], &turn);
+        for (unsigned turn = 0; turn < turn_count; ++turn) {
+            if (fabsf(turns[turn].sine) <= .00001f && turns[turn].cosine > 0) continue;
+            apply(&bones[i], &turns[turn]);
+            if (lights && lights != bones) apply(&lights[i], &turns[turn]);
+        }
     }
     return true;
 }

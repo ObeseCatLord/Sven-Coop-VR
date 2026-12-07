@@ -5,6 +5,7 @@ array<int> g_svenVrMode;
 array<int> g_svenVrSequence;
 array<float> g_svenVrNextPose;
 array<float> g_svenVrNextCapability;
+array<float> g_svenVrNextHeadCapability;
 array<bool> g_svenVrReported;
 array<bool> g_svenVrAccepted;
 int g_svenVrSprite = 0;
@@ -26,6 +27,7 @@ void MapInit()
     g_svenVrSequence.resize(0);
     g_svenVrNextPose.resize(0);
     g_svenVrNextCapability.resize(0);
+    g_svenVrNextHeadCapability.resize(0);
     g_svenVrReported.resize(0);
     g_svenVrAccepted.resize(0);
     g_svenVrViewers.resize(g_Engine.maxClients + 1);
@@ -34,6 +36,7 @@ void MapInit()
     g_svenVrSequence.resize(g_Engine.maxClients + 1);
     g_svenVrNextPose.resize(g_Engine.maxClients + 1);
     g_svenVrNextCapability.resize(g_Engine.maxClients + 1);
+    g_svenVrNextHeadCapability.resize(g_Engine.maxClients + 1);
     g_svenVrReported.resize(g_Engine.maxClients + 1);
     g_svenVrAccepted.resize(g_Engine.maxClients + 1);
     g_svenVrSprite = g_Game.PrecacheModel(g_svenVrBeam);
@@ -48,7 +51,7 @@ void SvenVRWatch(const CCommand@ args)
     if (slot <= 0 || uint(slot) >= g_svenVrViewers.length())
         return;
     int mode, nonce;
-    if (args.ArgC() == 3 && SvenVRInt(args[1], 2, 4, mode) &&
+    if (args.ArgC() == 3 && SvenVRInt(args[1], 2, 5, mode) &&
         SvenVRInt(args[2], 10000, 99999, nonce))
     {
         bool alreadyViewing = g_svenVrViewers[slot].GetEntity() is player && g_svenVrNonce[slot] == nonce;
@@ -136,13 +139,15 @@ void SvenVRText(CBasePlayer@ recipient, const string& in payload)
 
 void SvenVRModelPose(CBasePlayer@ viewer, int nonce, int slot, int generation,
     int sequence, int mask, int yaw, int version, const Vector& in left, const Vector& in right,
-    int leftTwist, int rightTwist)
+    int leftTwist, int rightTwist, int pitch, int roll)
 {
     string payload = "SVIK" + version + " " + nonce + " " + slot + " " + generation + " " +
         sequence + " " + mask + " " + yaw + " " + int(left.x) + " " + int(left.y) + " " +
         int(left.z) + " " + int(right.x) + " " + int(right.y) + " " + int(right.z);
-    if (version == 3)
+    if (version >= 3)
         payload += " " + leftTwist + " " + rightTwist;
+    if (version == 4)
+        payload += " " + pitch + " " + roll;
     SvenVRText(viewer, payload);
 }
 
@@ -164,16 +169,28 @@ void SvenVRPose(const CCommand@ args)
         }
         return;
     }
-    bool extended = argc == 12 && args[1] == "2";
+    if (argc == 3 && args[1] == "0" && args[2] == "3")
+    {
+        if (g_Engine.time >= g_svenVrNextHeadCapability[slot])
+        {
+            SvenVRText(sender, "SVCP3");
+            g_svenVrNextHeadCapability[slot] = g_Engine.time + 0.75f;
+        }
+        return;
+    }
+    bool fullHead = argc == 14 && args[1] == "3";
+    bool extended = fullHead || (argc == 12 && args[1] == "2");
     if ((!extended && (argc != 10 || args[1] != "1")) || g_Engine.time < g_svenVrNextPose[slot])
         return;
     g_svenVrNextPose[slot] = g_Engine.time + 0.075f;
 
-    int mask, yaw, leftTwist = 0, rightTwist = 0;
-    if (!SvenVRInt(args[2], 1, 3, mask) || !SvenVRInt(args[3], -180, 180, yaw))
+    int mask, yaw, leftTwist = 0, rightTwist = 0, pitch = 0, roll = 0;
+    if (!SvenVRInt(args[2], fullHead ? 0 : 1, 3, mask) || !SvenVRInt(args[3], -180, 180, yaw))
         return;
     if (extended && (!SvenVRInt(args[10], -180, 180, leftTwist) ||
                      !SvenVRInt(args[11], -180, 180, rightTwist)))
+        return;
+    if (fullHead && (!SvenVRInt(args[12], -90, 90, pitch) || !SvenVRInt(args[13], -180, 180, roll)))
         return;
     array<Vector> hands(2);
     for (int i = 0; i < 2; ++i)
@@ -203,6 +220,7 @@ void SvenVRPose(const CCommand@ args)
     {
         CBasePlayer@ viewer = cast<CBasePlayer@>(g_svenVrViewers[i].GetEntity());
         if (viewer is null || viewer is sender || !viewer.IsConnected() ||
+            (mask == 0 && g_svenVrMode[i] != 5) ||
             (viewer.pev.origin - origin).Length() > 768.0f)
             continue;
         TraceResult trace;
@@ -211,10 +229,14 @@ void SvenVRPose(const CCommand@ args)
             continue;
         if (g_svenVrNonce[i] != 0)
         {
-            int version = g_svenVrMode[i] == 2 ? 1 : (g_svenVrMode[i] == 4 && extended ? 3 : 2);
+            int mode = g_svenVrMode[i];
+            int version = 2;
+            if (mode == 2) version = 1;
+            else if (mode == 5 && fullHead) version = 4;
+            else if (mode >= 4 && extended) version = 3;
             Vector anchor = version == 1 ? origin : Vector(0, 0, 0);
             SvenVRModelPose(viewer, g_svenVrNonce[i], slot, generation, g_svenVrSequence[slot],
-                mask, yaw, version, anchor + hands[0], anchor + hands[1], leftTwist, rightTwist);
+                mask, yaw, version, anchor + hands[0], anchor + hands[1], leftTwist, rightTwist, pitch, roll);
         }
         else
         {

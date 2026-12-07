@@ -72,7 +72,7 @@ static int head_heading(void)
     VrBoneMatrix bones[4], lights[4];
     memcpy(bones, stock, sizeof(bones));
     memcpy(lights, stock, sizeof(lights));
-    if (!vr_head_apply(bones, lights, parents, 4, 1, 0, 1.0471975512f, .5f) ||
+    if (!vr_head_apply(bones, lights, parents, 4, 1, 0, 1.0471975512f, NULL, .5f) ||
         fabsf(bones[1].row[0][2] - .8660254f) > .0001f ||
         fabsf(bones[1].row[1][2] - .5f) > .0001f ||
         memcmp(bones, lights, sizeof(bones)) ||
@@ -84,10 +84,18 @@ static int head_heading(void)
 
     memcpy(bones, stock, sizeof(bones));
     const int loop[] = {-1, 0, 2, 0};
-    if (vr_head_apply(bones, NULL, loop, 4, 1, 0, .5f, 1) ||
+    if (vr_head_apply(bones, NULL, loop, 4, 1, 0, .5f, NULL, 1) ||
         memcmp(bones, stock, sizeof(bones))) return 14;
-    if (vr_head_apply(bones, NULL, parents, 4, 1, 0, 3.14159265359f, 1) ||
+    if (vr_head_apply(bones, NULL, parents, 4, 1, 0, 3.14159265359f, NULL, 1) ||
         memcmp(bones, stock, sizeof(bones))) return 15;
+    const VrHeadTilt tilt = {.pitch = .5235987756f, .roll = .5235987756f};
+    memcpy(lights, stock, sizeof(lights));
+    if (!vr_head_apply(bones, lights, parents, 4, 1, 0, 0, &tilt, 1) ||
+        fabsf(bones[1].row[2][2] - .5f) > .0001f ||
+        fabsf(bones[1].row[1][0] - .5f) > .0001f ||
+        distance(&bones[1], &stock[1]) > .0001f ||
+        fabsf(distance(&bones[1], &bones[2]) - distance(&stock[1], &stock[2])) > .0001f ||
+        memcmp(bones, lights, sizeof(bones))) return 16;
     return 0;
 }
 

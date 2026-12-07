@@ -399,9 +399,12 @@ static void transmit_pose(void)
         if (vr_controls_viewmodel_angles(vr.hands[i].grip.orientation, NULL, 0, angles))
             twist[i] = (int)lroundf(angles[2]);
     }
-    if (isfinite(facing))
+    float angles[3];
+    if (isfinite(facing) && vr_controls_viewmodel_angles(vr.views[0].pose.orientation, NULL, 0, angles)) {
+        const int head_tilt[2] = {(int)lroundf(angles[0]), (int)lroundf(angles[2])};
         vr_pose_net_send(SDL_GetTicks(), mask, (int)lroundf(remainderf(facing * 180 / pi, 360)),
-                         hands, twist);
+                         hands, twist, head_tilt);
+    }
 }
 
 static void move(float frametime, UserCmd *cmd, int active)

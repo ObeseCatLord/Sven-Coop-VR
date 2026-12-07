@@ -23,6 +23,6 @@ Updated stereo senders include physical leaning and crouching in their hand offs
 
 Update the sender, server plugin, and observer to see wrist twist. The controller’s roll twists the hand and its attached bones around the solved forearm without moving the wrist. Clients continue to exchange position-only poses when wrist twist is unavailable.
 
-Updated observers use the headset heading already carried in the pose stream to turn supported player models’ heads left and right. The head stays attached at its stock pivot, and yaw returns to the stock animation when the pose stream expires. Head pitch and roll still come from the stock animation.
+Update the sender, plugin, and observer to see head pitch and roll as well as yaw. The observer limits the motion and rotates the head and its descendants around the stock neck pivot. The head can keep moving when both controllers lose tracking and blends back to the stock animation when headset poses stop. Older senders and servers continue to provide heading-only motion.
 
 The beam overlay remains available through `cmd .svenvrwatch 1` for clients without the mod. The player-model mode preserves the stock lower body and gameplay state. Full wrist articulation and weapon attachment behavior across models still need validation.
