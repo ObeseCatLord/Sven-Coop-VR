@@ -118,7 +118,7 @@ typedef struct {
     int generation, sequence;
     float previous_yaw, yaw;
     VrHeadTilt previous_tilt, tilt;
-    float previous_tilt_weight, tilt_weight;
+    float previous_tilt_weight, tilt_weight, previous_head_weight;
     uint32_t received;
     bool relative, retired, active;
     RemoteHand hands[2];
@@ -268,6 +268,15 @@ static float hand_weight(const RemoteHand *hand, uint32_t now)
     return fminf(timeout, hand->recovery_from + (1 - hand->recovery_from) * recovery);
 }
 
+static float head_weight(const RemotePose *pose, uint32_t now)
+{
+    uint32_t age = now - pose->received;
+    if (age >= PoseTimeoutMs) return 0;
+    float recovery = fminf(1, age / (float)PoseIntervalMs);
+    float timeout = (PoseTimeoutMs - age) / (float)PoseFadeMs;
+    return fminf(timeout, pose->previous_head_weight + (1 - pose->previous_head_weight) * recovery);
+}
+
 static float pose_yaw(const RemotePose *pose, uint32_t now)
 {
     float fraction = fminf(1, (now - pose->received) / (float)PoseIntervalMs);
@@ -402,6 +411,7 @@ static int text_message(const char *name, int length, void *message)
                 .previous_rotation = old_rotation, .rotation = rotation,
                 .previous_orientation = old_weight, .orientation = (float)wrists};
         }
+        pose->previous_head_weight = same_generation && pose->active ? head_weight(pose, now) : 1;
         pose->generation = v[2];
         pose->retired = false;
         pose->active = true;
@@ -922,7 +932,7 @@ static void draw_points(void)
         float body_yaw;
         memcpy(&body_yaw, (const unsigned char *)entity + offsetof(ViewEntity, render.angles[1]),
                sizeof(body_yaw));
-        float head_blend = fminf(1, (PoseTimeoutMs - (now-pose->received)) / (float)PoseFadeMs);
+        float head_blend = head_weight(pose, now);
         float fraction = fminf(1, (now-pose->received) / (float)PoseIntervalMs);
         float tilt_weight = pose->previous_tilt_weight +
             fraction * (pose->tilt_weight - pose->previous_tilt_weight);

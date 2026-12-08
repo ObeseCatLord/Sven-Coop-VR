@@ -858,7 +858,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     VrBackpackAction grab = vr_controls_backpack(&backpack, dominant, over_shoulder,
         crowbar_owned, client_command && weapon_id > 0, crowbar_active, now);
     if (grab.command) client_command(grab.command);
-    if (grab.pulse) vr_controls_pulse(&vr.controls, vr.session, dominant_hand);
+    if (grab.pulse) vr_controls_pulse(&vr.controls, vr.session, dominant_hand, SDL_GetTicks());
     VrHand weapon_hand = *dominant;
     if (grab.consume_grip || (one_hand && dominant->bumper)) weapon_hand.grip_valid = false;
     VrChooserActions select = {0};
@@ -1232,7 +1232,7 @@ static void menu_events(SDL_Window *win, bool panel)
         event.button.x = x;
         event.button.y = y;
         if (SDL_PushEvent(&event) == 1) {
-            if (pressed) vr_controls_pulse(&vr.controls, vr.session, dominant_hand);
+            if (pressed) vr_controls_pulse(&vr.controls, vr.session, dominant_hand, SDL_GetTicks());
             if (enable_trace) vr_log("SvenVR: panel click %s at %d,%d\n", pressed ? "pressed" : "released", x, y);
         }
     }
@@ -1354,11 +1354,15 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         vr.panel_pointer = stereo || scoreboard.visible || vr.keyboard.external ?
             (VrPanelHit){0} : menu_hit(vr.panel_layout);
         bool panel = !stereo && vr_capture(&vr, &vr.panel, 0, width, height);
+        uint32_t haptic_time = SDL_GetTicks();
+        bool haptic_play = gameplay_haptics && stereo && world_input && !menu_down &&
+            !scoreboard.visible && !vr.keyboard.visible && !controller_menu_pressed();
+        vr_controls_update_haptics(&vr.controls, vr.session, vr.hands,
+            vr.focused && !vr.stopping, haptic_play, haptic_time);
         menu_events(win, panel);
         if (!stereo || !vr.focused || menu_down)
             reset_controller_gestures();
-        if (gameplay_haptics && stereo && vr.focused && world_input && !vr.stopping &&
-            !menu_down && !scoreboard.visible && !vr.keyboard.visible && (feedback.shot || feedback.damage)) {
+        if (haptic_play && vr.focused && !vr.stopping && (feedback.shot || feedback.damage)) {
             float listener[3];
             for (unsigned axis = 0; axis < 3; ++axis)
                 listener[axis] = (eye_origins[0][axis] + eye_origins[1][axis]) * .5f;
@@ -1367,7 +1371,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             bool braced = vr_controls_brace_aim(&brace, &vr.hands[dominant_hand],
                 &vr.hands[1 - dominant_hand], &direction);
             vr_controls_gameplay_haptics(&vr.controls, vr.session, vr.hands, dominant_hand, braced,
-                &feedback, listener, body_yaw() + pose_yaw(vr.views[0].pose.orientation));
+                &feedback, listener, body_yaw() + pose_yaw(vr.views[0].pose.orientation), haptic_time);
         }
         bool scope_captured = vr.scope_ready;
         bool submitted = vr_end_frame(&vr, stereo, panel);
@@ -1488,6 +1492,9 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         vr_session_destroy(&vr);
     } else {
         bool frame = vr_begin_frame(&vr);
+        if (!frame)
+            vr_controls_update_haptics(&vr.controls, vr.session, (VrHand[2]){0},
+                vr.focused && !vr.stopping, false, SDL_GetTicks());
         wand_action = vr_controls_wand_shortcut(&wand_shortcut,
             one_hand && frame && vr.render && vr.focused ? &vr.hands[dominant_hand] : NULL, SDL_GetTicks());
         bool active = frame && enable_stereo && vr.render && vr.focused && world_input &&

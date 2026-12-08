@@ -39,6 +39,7 @@ EXPORTS
   xrPathToString@28
   xrPollEvent@12
   xrReleaseSwapchainImage@12
+  xrStopHapticFeedback@12
   xrStringToPath@16
   xrSuggestInteractionProfileBindings@12
   xrSyncActions@12

@@ -683,7 +683,7 @@ static bool melee_swing(void)
 
 static XrPath haptic_hand[2];
 static XrHapticVibration vibration[2];
-static unsigned pulse_count;
+static unsigned pulse_count, stop_count[2];
 
 XRAPI_ATTR XrResult XRAPI_CALL xrApplyHapticFeedback(XrSession session,
     const XrHapticActionInfo *action, const XrHapticBaseHeader *feedback)
@@ -700,32 +700,60 @@ XRAPI_ATTR XrResult XRAPI_CALL xrApplyHapticFeedback(XrSession session,
     return XR_ERROR_PATH_UNSUPPORTED;
 }
 
-static bool gameplay_haptics(const VrControls *controls)
+XRAPI_ATTR XrResult XRAPI_CALL xrStopHapticFeedback(XrSession session, const XrHapticActionInfo *action)
+{
+    (void)session;
+    for (unsigned hand = 0; hand < 2; ++hand)
+        if (action->action && action->subactionPath == haptic_hand[hand]) {
+            ++stop_count[hand];
+            return XR_SUCCESS;
+        }
+    return XR_ERROR_PATH_UNSUPPORTED;
+}
+
+static bool gameplay_haptics(VrControls *controls)
 {
     VrHand hands[2] = {{.grip_valid = true}, {.aim_valid = true}};
     float origin[3] = {0};
     memcpy(haptic_hand, controls->hands, sizeof(haptic_hand));
     VrGameplayFeedback cue = {.shot = VrShotAutomatic};
-    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 0, true, &cue, origin, 0);
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 0, true, &cue, origin, 0, 0);
     if (pulse_count != 2 || vibration[0].amplitude != .75f || vibration[1].amplitude != .5f ||
         vibration[0].duration != 60000000 || vibration[1].duration != 60000000) return false;
 
     cue = (VrGameplayFeedback){.damage = 10, .damage_origin = {0, -100, 0}};
-    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 0, false, &cue, origin, 0);
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 0, false, &cue, origin, 0, 20);
     if (pulse_count != 3 || vibration[1].amplitude != 1 || vibration[1].duration != 80000000)
         return false;
     cue.damage_origin[1] = -10;
     cue.damage = 100;
-    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 1, false, &cue, origin, 0);
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 1, false, &cue, origin, 0, 30);
     if (pulse_count != 5 || vibration[0].amplitude != 1 || vibration[1].amplitude != 1 ||
         vibration[0].duration != 500000000 || vibration[1].duration != 500000000) return false;
 
     cue = (VrGameplayFeedback){.shot = VrShotShotgun};
-    hands[1].aim_valid = false;
-    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 1, false, &cue, origin, 0);
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 0, false, &cue, origin, 0, 40);
+    vr_controls_pulse(controls, XR_NULL_HANDLE, 0, 40);
     if (pulse_count != 5) return false;
-    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 0, false, &cue, origin, 0);
-    return pulse_count == 6 && vibration[0].amplitude == .9f && vibration[0].duration == 120000000;
+    hands[1].aim_valid = false;
+    vr_controls_update_haptics(controls, XR_NULL_HANDLE, hands, true, true, 50);
+    if (stop_count[0] || stop_count[1] != 1) return false;
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 1, false, &cue, origin, 0, 60);
+    if (pulse_count != 5) return false;
+    vr_controls_update_haptics(controls, XR_NULL_HANDLE, hands, true, false, 70);
+    if (stop_count[0] != 1 || stop_count[1] != 1) return false;
+
+    vr_controls_pulse(controls, XR_NULL_HANDLE, 0, 75);
+    vr_controls_update_haptics(controls, XR_NULL_HANDLE, hands, true, false, 80);
+    if (pulse_count != 6 || stop_count[0] != 1) return false;
+    vr_controls_update_haptics(controls, XR_NULL_HANDLE, hands, false, false, 85);
+    if (stop_count[0] != 1 || controls->haptics[0].duration) return false;
+
+    /* A timed pulse naturally expires across the SDL tick wrap. */
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 0, false, &cue, origin, 0, UINT32_MAX-100);
+    vr_controls_update_haptics(controls, XR_NULL_HANDLE, hands, true, true, 30);
+    return pulse_count == 7 && vibration[0].amplitude == .9f && vibration[0].duration == 120000000 &&
+        stop_count[0] == 1 && !controls->haptics[0].duration;
 }
 
 int main(void)

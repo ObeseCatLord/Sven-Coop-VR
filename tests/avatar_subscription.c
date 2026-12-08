@@ -1301,9 +1301,30 @@ int main(int argc, char **argv)
     if (fabsf(drawn[6].row[2][2] - .5f) > .001f) return 52;
     stock[6] = level_head;
 
+    /* A packet during the fade resumes from exactly the pose already on screen. */
+    ticks += 185;
+    simulate_render(studio);
+    VrBoneMatrix fading_head = drawn[6];
+    if (fabsf(fading_head.row[2][2] - .37166f) > .002f) return 60;
+    deliver_pose('4', "11800 2 7 14 2 0 0 0 0 8 8 26 0 0 30 -30");
+    simulate_render(studio);
+    if (memcmp(&drawn[6], &fading_head, sizeof(fading_head))) return 61;
+
+    /* A fully expired pose starts at the stock neck and then blends both yaw and tilt. */
     ticks += 351;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) return 14;
+    deliver_pose('4', "11800 2 7 15 2 60 0 0 0 8 8 26 0 0 30 -30");
+    simulate_render(studio);
+    if (memcmp(&drawn[6], &stock[6], sizeof(*stock))) return 62;
+    ticks += 42;
+    simulate_render(studio);
+    if (fabsf(drawn[6].row[2][2] - .25584f) > .002f ||
+        fabsf(drawn[6].row[2][3] - stock[6].row[2][3]) > .001f) return 63;
+    ticks += 43;
+    simulate_render(studio);
+    if (fabsf(drawn[6].row[2][2] - .5f) > .001f ||
+        fabsf(drawn[6].row[2][3] - stock[6].row[2][3]) > .001f) return 64;
 
     toggle();
     vr_avatar_reset();

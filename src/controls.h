@@ -24,12 +24,20 @@ enum {
 typedef enum { VR_PAD_NONE, VR_PAD_STICK, VR_PAD_PRIMARY, VR_PAD_SECONDARY, VR_PAD_LEFT, VR_PAD_RIGHT } VrPadButton;
 
 typedef struct {
+    uint32_t started;
+    unsigned duration;
+    float amplitude;
+    bool gameplay;
+} VrActiveHaptic;
+
+typedef struct {
     XrActionSet set;
     XrAction actions[VR_ACTION_COUNT];
     XrPath hands[2];
     XrSpace grip[2], aim[2];
     VrPadButton pad_button[2];
     bool pad_held[2], pad_gripped[2];
+    VrActiveHaptic haptics[2];
 } VrControls;
 
 typedef struct {
@@ -138,8 +146,10 @@ XrResult vr_controls_attach(VrControls *controls, XrSession session);
 bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
                       XrTime time, VrHand hands[2]);
 
-void vr_controls_pulse(const VrControls *controls, XrSession session, unsigned hand);
-void vr_controls_gameplay_haptics(const VrControls *controls, XrSession session, const VrHand hands[2],
-    unsigned dominant, bool braced, const VrGameplayFeedback *feedback, const float listener[3], float yaw);
+void vr_controls_update_haptics(VrControls *controls, XrSession session, const VrHand hands[2],
+    bool focused, bool gameplay, uint32_t now);
+void vr_controls_pulse(VrControls *controls, XrSession session, unsigned hand, uint32_t now);
+void vr_controls_gameplay_haptics(VrControls *controls, XrSession session, const VrHand hands[2],
+    unsigned dominant, bool braced, const VrGameplayFeedback *feedback, const float listener[3], float yaw, uint32_t now);
 
 #endif

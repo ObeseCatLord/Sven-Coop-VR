@@ -306,21 +306,51 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
 
 typedef struct { unsigned ms; float amplitude; } HapticPulse;
 
-static void apply_haptic(const VrControls *controls, XrSession session, unsigned hand, HapticPulse cue)
+static XrHapticActionInfo haptic_action(const VrControls *controls, unsigned hand)
+{
+    return (XrHapticActionInfo){.type = XR_TYPE_HAPTIC_ACTION_INFO,
+        .action = controls->actions[VR_HAPTIC], .subactionPath = controls->hands[hand]};
+}
+
+void vr_controls_update_haptics(VrControls *controls, XrSession session, const VrHand hands[2],
+    bool focused, bool gameplay, uint32_t now)
+{
+    for (unsigned hand = 0; hand < 2; ++hand) {
+        VrActiveHaptic *active = &controls->haptics[hand];
+        if (now - active->started >= active->duration || !focused) {
+            /* OpenXR owns haptic output while the session lacks focus. */
+            active->duration = 0;
+        } else if ((!hands[hand].aim_valid && !hands[hand].grip_valid) ||
+                   (active->gameplay && !gameplay)) {
+            XrHapticActionInfo action = haptic_action(controls, hand);
+            xrStopHapticFeedback(session, &action);
+            active->duration = 0;
+        }
+    }
+}
+
+static void apply_haptic(VrControls *controls, XrSession session, unsigned hand, HapticPulse cue,
+    bool gameplay, uint32_t now)
 {
     if (!controls->actions[VR_HAPTIC] || !controls->hands[hand] || !cue.ms || cue.amplitude <= 0)
         return;
-    XrHapticActionInfo action = {.type = XR_TYPE_HAPTIC_ACTION_INFO,
-        .action = controls->actions[VR_HAPTIC], .subactionPath = controls->hands[hand]};
+    VrActiveHaptic *active = &controls->haptics[hand];
+    unsigned elapsed = now - active->started;
+    if (elapsed < active->duration &&
+        (active->amplitude > cue.amplitude ||
+         (active->amplitude == cue.amplitude && active->duration - elapsed >= cue.ms)))
+        return;
+    XrHapticActionInfo action = haptic_action(controls, hand);
     XrHapticVibration pulse = {.type = XR_TYPE_HAPTIC_VIBRATION,
         .duration = (XrDuration)cue.ms * 1000000, .frequency = XR_FREQUENCY_UNSPECIFIED,
         .amplitude = cue.amplitude};
-    xrApplyHapticFeedback(session, &action, (const XrHapticBaseHeader *)&pulse);
+    if (xrApplyHapticFeedback(session, &action, (const XrHapticBaseHeader *)&pulse) == XR_SUCCESS)
+        *active = (VrActiveHaptic){now, cue.ms, cue.amplitude, gameplay};
 }
 
-void vr_controls_pulse(const VrControls *controls, XrSession session, unsigned hand)
+void vr_controls_pulse(VrControls *controls, XrSession session, unsigned hand, uint32_t now)
 {
-    apply_haptic(controls, session, hand, (HapticPulse){18, .25f});
+    apply_haptic(controls, session, hand, (HapticPulse){18, .25f}, false, now);
 }
 
 static void damage_haptics(float intensity[2], const float origin[3], const float listener[3], float yaw)
@@ -342,8 +372,8 @@ static void damage_haptics(float intensity[2], const float origin[3], const floa
     intensity[1] = fminf(1, hypotf(both, right > .3f ? right : 0));
 }
 
-void vr_controls_gameplay_haptics(const VrControls *controls, XrSession session, const VrHand hands[2],
-    unsigned dominant, bool braced, const VrGameplayFeedback *feedback, const float listener[3], float yaw)
+void vr_controls_gameplay_haptics(VrControls *controls, XrSession session, const VrHand hands[2],
+    unsigned dominant, bool braced, const VrGameplayFeedback *feedback, const float listener[3], float yaw, uint32_t now)
 {
     /* The weapon pulse profiles come from Lambda1VR. */
     static const struct { HapticPulse primary, support; } shots[] = {
@@ -368,7 +398,7 @@ void vr_controls_gameplay_haptics(const VrControls *controls, XrSession session,
     }
     for (unsigned hand = 0; hand < 2; ++hand)
         if (hands[hand].aim_valid || hands[hand].grip_valid)
-            apply_haptic(controls, session, hand, pulse[hand]);
+            apply_haptic(controls, session, hand, pulse[hand], true, now);
 }
 
 VrControlLayout vr_controls_layout(const char *name)

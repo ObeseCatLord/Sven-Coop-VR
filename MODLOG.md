@@ -551,3 +551,9 @@
 
 - Reused the Lambda1VR PC firing pulse timings and strengths along with its directional damage response. The Sven adapter wraps the stock weapon event and damage callbacks and forwards the original arguments. Local player filtering keeps other players’ shots from vibrating the controllers.
 - The Linux and Windows builds passed, including the Windows Vulkan configuration. All 21 isolated tests passed. They verify the 18-byte Sven damage message, callback forwarding, per-hand output, and the damage pulse duration cap. The stock Linux dedicated server still relayed full wrist poses over UDP to three installed player and weapon pairs with fixed joint lengths. Physical controller feedback still needs a headset test.
+
+## Haptic interruption and remote head recovery
+
+- Controller output tracks each hand independently. A weaker cue no longer cuts short a stronger one. The adapter stops gameplay pulses on opening a panel and stops the affected controller’s pulse when tracking drops. The runtime handles output on session focus loss. [OpenXR haptic stop rules](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrStopHapticFeedback.html)
+- When a remote stream resumes during a fade, the head starts from the weight of the pose already on screen. After a full timeout, it starts at the stock animation and blends back into the tracked yaw and tilt. The joint position stays fixed.
+- Linux and both Windows builds passed, as did all 21 isolated tests. Stock Linux and Windows dedicated servers relayed wrist poses with fixed joint lengths on the installed models. The isolated software OpenXR probe verified the simulated Index inputs and submitted stereo, scope and panel frames. Physical haptic output and live headset-to-headset play remain unverified.
