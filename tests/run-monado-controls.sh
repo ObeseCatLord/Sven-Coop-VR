@@ -10,6 +10,12 @@ export XR_RUNTIME_JSON="$1" LD_LIBRARY_PATH="${2:-}"
 export P_OVERRIDE_ACTIVE_CONFIG=remote XRT_COMPOSITOR_NULL=1 SVENVR_PROBE_REMOTE_INPUT=1
 export SVENVR_PROBE_ONE_HAND_TEST=1
 
+wave_hand=${SVENVR_TEST_WAVE_HAND:-right}
+case "$wave_hand" in
+    right|left) ;;
+    *) printf 'SVENVR_TEST_WAVE_HAND must be left or right.\n' >&2; exit 2 ;;
+esac
+
 mkfifo input
 exec 7<>input
 "$SVENVR_TEST_ROOT/build-linux/vulkan_gl_probe" > probe.log 2>&1 &
@@ -41,12 +47,27 @@ check_crouch() {
         wait_for_input 'crouch released at the calibrated height'
 }
 
+raise_wave_hand() {
+    local left_height=1.3 right_height=1.3
+    if [[ $wave_hand == left ]]; then left_height=1.65; else right_height=1.65; fi
+    printf '{"head":{"pose":[0.173648,0,0,0.984808,0,1.6,0]},"left":{"thumbstick":[0,0.8],"pose":[0,0,0,1,-0.2,%s,-0.5]},"right":{"thumbstick":[0.8,0],"trigger_value":1,"squeeze_value":1,"a_click":true,"linear_velocity":[-1,0.5,-2],"pose":[0,0,0,1,0.2,%s,-0.5]}}\n' \
+        "$left_height" "$right_height" >&7
+}
+
+lower_wave_hand() {
+    if [[ $wave_hand == left ]]; then
+        printf '%s\n' '{"head":{"pose":[0,0,0,1,0,1.6,0]},"left":{"pose":[0,0,0,1,-0.2,1.3,-0.5]},"right":{"thumbstick":[0.8,0]}}' >&7
+    else
+        printf '%s\n' '{"head":{"pose":[0,0,0,1,0,1.6,0]},"right":{"thumbstick":[0.8,0],"pose":[0,0,0,1,0.2,1.3,-0.5]}}' >&7
+    fi
+}
+
 if ! { wait_for_input 'initial controls released' && check_crouch &&
     printf '%s\n' '{"right":{"a_click":true}}' >&7 &&
     wait_for_input 'one-hand crouch stayed off on press' &&
     printf '%s\n' '{"right":{"a_click":false}}' >&7 &&
     wait_for_input 'one-hand crouch toggled on release' &&
-    printf '%s\n' '{"head":{"pose":[0.173648,0,0,0.984808,0,1.6,0]},"left":{"thumbstick":[0,0.8]},"right":{"thumbstick":[0.8,0],"trigger_value":1,"squeeze_value":1,"a_click":true,"linear_velocity":[-1,0.5,-2],"pose":[0,0,0,1,0.2,1.65,-0.5]}}' >&7 &&
+    raise_wave_hand &&
     wait_for_input 'detected a raised hand' &&
     printf '%s\n' '{"right":{"active":false}}' >&7 &&
     wait_for_input 'detected inactive right hand' &&
@@ -54,7 +75,7 @@ if ! { wait_for_input 'initial controls released' && check_crouch &&
     wait_for_input 'recovered tracking with held inputs still blocked' &&
     printf '%s\n' '{"left":{"thumbstick":[0,0]},"right":{"thumbstick":[0,0],"trigger_value":0,"squeeze_value":0,"a_click":false}}' >&7 &&
     wait_for_input 'detected trigger, grip and stick release' &&
-    printf '%s\n' '{"head":{"pose":[0,0,0,1,0,1.6,0]},"right":{"thumbstick":[0.8,0],"pose":[0,0,0,1,0.2,1.3,-0.5]}}' >&7 &&
+    lower_wave_hand &&
     wait "$probe" && rg -q 'recovered stick movement after centering' probe.log; }; then
     tail -n 35 probe.log sender.log >&2
     exit 1

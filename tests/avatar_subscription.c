@@ -1150,7 +1150,8 @@ typedef struct {
     char held_name[64];
     int left, right, held_right, held_left, head, held_head;
     float low_wrist;
-    VrBoneMatrix stationary_hand;
+    VrBoneMatrix stationary_hand, stationary_held;
+    bool left_wave;
     float (*low_mesh)[3];
     uint32_t mesh_count;
 } WaveModel;
@@ -1261,7 +1262,8 @@ static bool observe_model(const StudioInterface *studio, WaveModel *probe, WaveS
     if (probe->held_left >= 0 &&
         !(joint_distance(&held_observed[probe->held_left], &held->bones[probe->held_left]) > 1)) return false;
 
-    float wrist = reference_observed[probe->right].row[2][3];
+    int waving_hand = probe->left_wave ? probe->left : probe->right;
+    float wrist = reference_observed[waving_hand].row[2][3];
     if (stage == WaveStart) {
         probe->mesh_count = captured.count;
         probe->low_wrist = wrist;
@@ -1278,7 +1280,7 @@ static bool observe_model(const StudioInterface *studio, WaveModel *probe, WaveS
         return false;
     }
     return raised_vertices(probe, 0, player_vertices, 2) &&
-        raised_vertices(probe, player_vertices, captured.count, 1);
+        (probe->left_wave || raised_vertices(probe, player_vertices, captured.count, 1));
 }
 
 static bool stock_relay_wave(const StudioInterface *studio, const char *recording,
@@ -1290,12 +1292,16 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     TestSocket relay = bind_loopback(&relay_address), observer = bind_loopback(&observer_address);
     char last_pose[128], reset[128];
     bool ok = false;
+    const char *wave_side = getenv("SVENVR_TEST_WAVE_HAND");
+    bool left_wave = monado && wave_side && !strcmp(wave_side, "left");
+    const unsigned waving_bone = left_wave ? 5 : 2, stationary_bone = left_wave ? 2 : 5;
     WaveModel *models = model_count ? calloc(model_count, sizeof(*models)) : NULL;
     if (relay == TestInvalidSocket || observer == TestInvalidSocket || (model_count && !models)) goto done;
     /* The player entity is centered in the standing hull. The model's reference origin is at its feet. */
     const float feet[] = {remote.origin[0], remote.origin[1], remote.origin[2] - 36};
     for (unsigned m = 0; m < model_count; ++m) {
         WaveModel *probe = &models[m];
+        probe->left_wave = left_wave;
         if (!studio_reference_load(&probe->model, paths[2*m], feet)) {
             fprintf(stderr, "Could not load installed player model %s\n", paths[2*m]);
             goto done;
@@ -1369,13 +1375,13 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
                 }
                 continue;
             }
-            float wrist = drawn[2].row[2][3];
+            float wrist = drawn[waving_bone].row[2][3];
             if (!attachment_restored || captured.count != 6 || fields[4] != 3 ||
-                fabsf(captured.vertices[0].position[2] - wrist) > .01f) goto done;
+                fabsf(captured.vertices[0].position[2] - drawn[2].row[2][3]) > .01f) goto done;
             if (i == 0) {
                 low_wrist = wrist;
-                stationary_hand = drawn[5];
-            } else if (!same_transform(&stationary_hand, &drawn[5]) ||
+                stationary_hand = drawn[stationary_bone];
+            } else if (!same_transform(&stationary_hand, &drawn[stationary_bone]) ||
                 (i == 1 ? wrist <= low_wrist + 2 : fabsf(wrist - low_wrist) >= .01f)) {
                 fprintf(stderr, "Monado sample %u moved the wrong hand or failed the wave: %.2f to %.2f\n",
                     i + 1, low_wrist, wrist);
@@ -1383,12 +1389,20 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
             }
             for (unsigned m = 0; m < model_count; ++m) {
                 WaveModel *probe = &models[m];
-                if (!observe_model(studio, probe, i == 3 ? 2 : i) ||
-                    (i && !same_transform(&probe->stationary_hand, &reference_observed[probe->left]))) {
+                if (!observe_model(studio, probe, i == 3 ? WaveEnd : (WaveStage)i)) {
                     fprintf(stderr, "%s with %s failed Monado wave sample %u\n", paths[2*m], paths[2*m+1], i + 1);
                     goto done;
                 }
-                if (!i) probe->stationary_hand = reference_observed[probe->left];
+                const VrBoneMatrix *still = &reference_observed[left_wave ? probe->right : probe->left];
+                const VrBoneMatrix *held = probe->held_right >= 0 ? &held_observed[probe->held_right] : NULL;
+                if (!i) {
+                    probe->stationary_hand = *still;
+                    if (held) probe->stationary_held = *held;
+                } else if (!same_transform(&probe->stationary_hand, still) ||
+                    (left_wave && held && !same_transform(&probe->stationary_held, held))) {
+                    fprintf(stderr, "Monado wave sample %u disturbed the resting hand or its attachment.\n", i + 1);
+                    goto done;
+                }
             }
             continue;
         }
@@ -1638,8 +1652,9 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
 done:
     render_attachment = false;
     if (monado) {
-        if (ok) puts("Monado tracking through the stock Sven relay and UDP replay drove the Gordon model and held Egon. "
-            "The right wrist rose and returned, the left held still during tracking, and both arms preserved their joint lengths. Position loss restored the stock arms and held model.");
+        if (ok) printf("Monado tracking through the stock Sven relay and UDP replay drove the Gordon model and held Egon. "
+            "The %s wrist rose and returned, the %s held still during tracking, and both arms preserved their joint lengths. "
+            "Position loss restored the stock arms and held model.\n", left_wave ? "left" : "right", left_wave ? "right" : "left");
         else fputs("The Monado wave failed the stock Sven relay or observer IK check.\n", stderr);
     } else if (!ok) fputs("Stock-server payload failed the wave, reset, slot reuse, visibility, map transition, tracking or teleport check\n", stderr);
     else {

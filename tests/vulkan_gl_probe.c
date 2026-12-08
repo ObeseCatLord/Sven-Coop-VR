@@ -313,7 +313,7 @@ enum { RemoteAwaitNeutral, RemoteAwaitCrouch, RemoteAwaitRise, RemoteAwaitStand,
     RemoteAwaitDropout, RemoteAwaitRecovery, RemoteAwaitRelease, RemoteAwaitStickReuse, RemoteInputComplete };
 
 static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, VrOneHandInput *solo,
-    unsigned stage, float *neutral_height)
+    unsigned stage, float *neutral_height, unsigned wave_hand)
 {
     const VrHand *left = &vr->hands[0], *right = &vr->hands[1];
     if (!vr->focused || !left->aim_valid || !left->grip_valid || !left->stick_active)
@@ -384,7 +384,7 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, V
         right->stick_active && right->stick.x > .6f &&
         right->grip_velocity_valid && fabsf(right->grip_velocity.x + 1.f) < .05f &&
         fabsf(right->grip_velocity.y - .5f) < .05f && fabsf(right->grip_velocity.z + 2.f) < .05f &&
-        right->grip.position.y > left->grip.position.y + .15f) {
+        vr->hands[wave_hand].grip.position.y > vr->hands[1-wave_hand].grip.position.y + .15f) {
         XrPath index = XR_NULL_PATH;
         if (XR_FAILED(xrStringToPath(vr->instance, "/interaction_profiles/valve/index_controller", &index)))
             return stage;
@@ -736,6 +736,8 @@ int main(int argc, char **argv)
     unsigned cinema_frames = 0;
     bool cinema_test = getenv("SVENVR_PROBE_CINEMA") != NULL && argc == 1 && !multisample;
     bool remote = getenv("SVENVR_PROBE_REMOTE_INPUT") != NULL;
+    const char *wave_side = getenv("SVENVR_TEST_WAVE_HAND");
+    unsigned wave_hand = wave_side && !strcmp(wave_side, "left") ? 0 : 1;
     unsigned input_stage = remote ? 0 : RemoteInputComplete, attempts = remote ? 500 : 40;
     VrWeaponInput remote_weapon = {0};
     VrOneHandInput remote_solo = {0};
@@ -765,7 +767,7 @@ int main(int argc, char **argv)
             continue;
         }
         if (input_stage < RemoteInputComplete) {
-            unsigned next_stage = check_remote_input(&vr, &remote_weapon, &remote_solo, input_stage, &neutral_height);
+            unsigned next_stage = check_remote_input(&vr, &remote_weapon, &remote_solo, input_stage, &neutral_height, wave_hand);
 #ifdef SVENVR_HAVE_WORLD
             const char *pose_wave = getenv("SVENVR_PROBE_POSE_WAVE");
             if (pose_wave && input_stage != next_stage && (next_stage == RemoteAwaitPress ||
