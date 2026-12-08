@@ -1386,3 +1386,8 @@
 
 - Sven now stops and clears the active vibration for the affected hand when its OpenXR profile changes or a profile query fails. This also prevents an old high-amplitude pulse from suppressing new feedback on the replacement controller. While the mapping is unresolved, Sven skips new pulses for that hand and leaves the other controller's feedback active. [OpenXR haptic stop](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrStopHapticFeedback.html)
 - The regression starts a two-hand weapon pulse, replaces one profile, verifies that only the affected hand receives a stop, then checks that a shorter pulse can start immediately. It also covers a failed profile query, no new pulses while that hand is unresolved, and a new pulse after recovery.
+
+## Resume an external keyboard reply after SDL queue pressure
+
+- The desktop adapter records how much of an accepted external keyboard reply SDL has queued. If the event queue temporarily refuses text, the adapter resumes from the first unsent UTF-8 character on a later focused frame. A chat submission retries Enter separately. Changing the game window or disconnecting discards any pending reply. [SDL event queue](https://wiki.libsdl.org/SDL2/SDL_PushEvent)
+- The adapter fixture rejects the second text event at the SDL queue boundary, then checks that the accepted UTF-8 reply arrives exactly once. It also checks that a replacement window discards the remainder and that a failed chat Return can be retried without resending the text. All 32 isolated tests passed.

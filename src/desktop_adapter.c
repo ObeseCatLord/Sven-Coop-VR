@@ -194,6 +194,7 @@ static uint32_t keyboard_window;
 static struct {
     VrExternalKeyboardResult result;
     char text[1024];
+    size_t sent;
 } keyboard_reply;
 static VrScoreboard scoreboard;
 static float panel_width, panel_distance, panel_offset;
@@ -376,21 +377,30 @@ static bool release_keyboard_key(void)
     return true;
 }
 
-static bool push_key(SDL_Window *win, SDL_Keycode key, SDL_Scancode scan)
+typedef enum { InputQueued, InputRetry, InputRejected } InputQueueResult;
+
+static InputQueueResult queue_key(SDL_Window *win, SDL_Keycode key, SDL_Scancode scan)
 {
-    if (!win || !release_keyboard_key()) return false;
+    if (!win) return InputRejected;
+    if (!release_keyboard_key()) return InputRetry;
     SDL_Event event = {.type = SDL_KEYDOWN};
     event.key.windowID = SDL_GetWindowID(win);
     event.key.state = SDL_PRESSED;
     event.key.keysym.sym = key;
     event.key.keysym.scancode = scan;
-    if (SDL_PushEvent(&event) != 1) return false;
+    int result = SDL_PushEvent(&event);
+    if (result != 1) return result < 0 ? InputRetry : InputRejected;
 
     keyboard_release = event;
     keyboard_release.type = SDL_KEYUP;
     keyboard_release.key.state = SDL_RELEASED;
     release_keyboard_key();
-    return true;
+    return InputQueued;
+}
+
+static bool push_key(SDL_Window *win, SDL_Keycode key, SDL_Scancode scan)
+{
+    return queue_key(win, key, scan) == InputQueued;
 }
 
 static void close_keyboard(SDL_Window *win, bool cancel_chat)
@@ -1529,10 +1539,11 @@ static void update_panel_anchor(bool stereo, bool watch_only)
     if (context_changed || anchored != vr.panel_anchor.active) reset_panel_pointer_input();
 }
 
-static bool push_text(SDL_Window *win, const char *text)
+static InputQueueResult queue_text(SDL_Window *win, const char *text, size_t *sent)
 {
-    if (!win) return false;
-    if (!*text) return true;
+    if (!win) return InputRejected;
+    text += *sent;
+    if (!*text) return InputQueued;
     SDL_version version;
     SDL_GetVersion(&version);
     /* sdl2-compat uses patch numbers from 50, or reports 2.0.<minor> in legacy mode.
@@ -1542,7 +1553,7 @@ static bool push_text(SDL_Window *win, const char *text)
         if (!warned)
             vr_log("SvenVR: synthetic text input requires the game's bundled SDL2\n");
         warned = true;
-        return false;
+        return InputRejected;
     }
     while (*text) {
         SDL_Event event = {.type = SDL_TEXTINPUT};
@@ -1552,13 +1563,15 @@ static bool push_text(SDL_Window *win, const char *text)
             bytes = sizeof(event.text.text)-1;
             while (bytes && ((unsigned char)text[bytes] & 0xc0) == 0x80) --bytes;
         }
-        if (!bytes) return false;
+        if (!bytes) return InputRejected;
         memcpy(event.text.text, text, bytes);
         event.text.text[bytes] = '\0';
-        if (SDL_PushEvent(&event) != 1) return false;
+        int result = SDL_PushEvent(&event);
+        if (result != 1) return result < 0 ? InputRetry : InputRejected;
+        *sent += bytes;
         text += bytes;
     }
-    return true;
+    return InputQueued;
 }
 
 static void poll_keyboard(SDL_Window *win, bool focused)
@@ -1580,9 +1593,10 @@ static void poll_keyboard(SDL_Window *win, bool focused)
     } else if (focused && result == VR_EXTERNAL_CANCELED) {
         close_keyboard(win, true);
     } else if (focused && result == VR_EXTERNAL_ACCEPTED) {
-        bool submitted = push_text(win, keyboard_reply.text);
-        if (submitted && vr.keyboard.chat) submitted = push_key(win, SDLK_RETURN, SDL_SCANCODE_RETURN);
-        close_keyboard(win, !submitted);
+        InputQueueResult queued = queue_text(win, keyboard_reply.text, &keyboard_reply.sent);
+        if (queued == InputQueued && vr.keyboard.chat)
+            queued = queue_key(win, SDLK_RETURN, SDL_SCANCODE_RETURN);
+        if (queued != InputRetry) close_keyboard(win, queued == InputRejected);
     }
 }
 
@@ -1603,7 +1617,8 @@ static void keyboard_action(SDL_Window *win, int key)
     } else if (key >= VR_KEY_HOME && key <= VR_KEY_TAB) {
         push_key(win, editing[key-VR_KEY_HOME].key, editing[key-VR_KEY_HOME].scan);
     } else if (key >= 32 && key <= 126) {
-        push_text(win, (const char[2]){(char)key, 0});
+        size_t sent = 0;
+        queue_text(win, (const char[2]){(char)key, 0}, &sent);
     }
 }
 

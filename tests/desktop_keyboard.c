@@ -13,6 +13,11 @@ static bool focused = true, shortcut, open;
 static VrExternalKeyboardResult provider_result;
 static unsigned opens, closes, completions, text_events, unexpected_events, stock_disconnects;
 static Uint32 text_window;
+static const char *keyboard_answer = "foo";
+static bool text_retry_fixture, text_queue_blocked;
+static unsigned text_refusals, chat_commands, chat_enters, chat_enter_refusals;
+static bool chat_enter_blocked;
+static char queued_text[128];
 static bool stereo_dropout, fail_right, submitted_stereo, submitted_panel;
 static unsigned panel_captures;
 static float trigger;
@@ -45,6 +50,26 @@ void SDLCALL SDL_GetVersion(SDL_version *version)
 
 int SDLCALL SDL_PushEvent(SDL_Event *event)
 {
+    if (text_retry_fixture && event->type == SDL_TEXTINPUT) {
+        if (text_queue_blocked && text_events) {
+            ++text_refusals;
+            return -1;
+        }
+        size_t used = strlen(queued_text), bytes = strlen(event->text.text);
+        if (used + bytes >= sizeof(queued_text)) return 0;
+        memcpy(queued_text + used, event->text.text, bytes + 1);
+        ++text_events;
+        text_window = event->text.windowID;
+        return 1;
+    }
+    if (text_retry_fixture && event->type == SDL_KEYDOWN && event->key.keysym.sym == SDLK_RETURN) {
+        if (chat_enter_blocked) {
+            ++chat_enter_refusals;
+            return -1;
+        }
+        ++chat_enters;
+        return 1;
+    }
     if (event->type == SDL_TEXTINPUT && !strcmp(event->text.text, "foo")) {
         ++text_events;
         text_window = event->text.windowID;
@@ -119,7 +144,8 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
 
 bool vr_external_keyboard_open(const char *provider, bool password)
 {
-    if (!provider || (strcmp(provider, "steamvr") && strcmp(provider, "wayvr")) || !password || open)
+    if (!provider || (strcmp(provider, "steamvr") && strcmp(provider, "wayvr")) ||
+        (!text_retry_fixture && !password) || open)
         return false;
     open = true;
     provider_result = VR_EXTERNAL_PENDING;
@@ -130,7 +156,7 @@ bool vr_external_keyboard_open(const char *provider, bool password)
 VrExternalKeyboardResult vr_external_keyboard_poll(char *text, size_t size)
 {
     if (!open || provider_result == VR_EXTERNAL_PENDING) return VR_EXTERNAL_PENDING;
-    if (provider_result == VR_EXTERNAL_ACCEPTED && size) snprintf(text, size, "foo");
+    if (provider_result == VR_EXTERNAL_ACCEPTED && size) snprintf(text, size, "%s", keyboard_answer);
     ++completions;
     open = false;
     return provider_result;
@@ -331,10 +357,83 @@ static int test_scope_release(void)
     return 0;
 }
 
+static int chat_initialize(const void *engine, int version) { return engine && version == 7; }
+
+static int chat_command(const char *command)
+{
+    if (strcmp(command, "messagemode")) return 0;
+    ++chat_commands;
+    return 1;
+}
+
+static int test_external_text_retry(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_KEYBOARD", "steamvr", 1) ||
+        setenv("SVENVR_STEREO", "1", 1) || setenv("SVENVR_VULKAN_WORLD", "0", 1)) return 1;
+    SDL_Window *first = (SDL_Window *)&first_window;
+    SDL_Window *second = (SDL_Window *)&second_window;
+    const char prefix[] = "123456789012345678901234567890";
+    keyboard_answer = "123456789012345678901234567890" "\xc3\xa9" " remaining text";
+    text_retry_fixture = text_queue_blocked = true;
+    show_keyboard(first);
+    if (!open) return 2;
+    provider_result = VR_EXTERNAL_ACCEPTED;
+    vr_desktop_swap(first, swap);
+    if (completions != 1 || text_events != 1 || text_refusals != 1 || strcmp(queued_text, prefix)) return 3;
+    focused = false;
+    text_queue_blocked = false;
+    vr_desktop_swap(first, swap);
+    if (text_events != 1) return 4;
+    focused = true;
+    vr_desktop_swap(first, swap);
+    vr_desktop_swap(first, swap);
+    if (completions != 1 || text_events != 2 || text_window != 1 || strcmp(queued_text, keyboard_answer)) return 5;
+
+    text_events = 0;
+    queued_text[0] = '\0';
+    text_queue_blocked = true;
+    show_keyboard(first);
+    if (!open) return 6;
+    provider_result = VR_EXTERNAL_ACCEPTED;
+    vr_desktop_swap(first, swap);
+    if (completions != 2 || text_events != 1 || text_refusals != 2) return 7;
+    text_queue_blocked = false;
+    vr_desktop_swap(second, swap);
+    vr_desktop_swap(first, swap);
+    if (text_events != 1 || strcmp(queued_text, prefix)) return 8;
+    puts("External text resumed at the unsent UTF-8 character, and a new window discarded queued text.");
+
+    const void *symbols[134] = {[20] = (void *)chat_command};
+    int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)chat_initialize);
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    if (!initialize || !refdef || !initialize(symbols, 7)) return 9;
+    stereo_dropout = true;
+    vr_desktop_swap(first, swap);
+    if (!draw_stereo(refdef)) return 10;
+    shortcut = true;
+    vr_desktop_swap(first, swap);
+    shortcut = false;
+    if (!open || chat_commands != 1) return 11;
+    text_events = 0;
+    queued_text[0] = '\0';
+    keyboard_answer = "foo";
+    chat_enter_blocked = true;
+    provider_result = VR_EXTERNAL_ACCEPTED;
+    vr_desktop_swap(first, swap);
+    if (text_events != 1 || chat_enters || chat_enter_refusals != 1) return 12;
+    chat_enter_blocked = false;
+    vr_desktop_swap(first, swap);
+    vr_desktop_swap(first, swap);
+    if (text_events != 1 || chat_enters != 1 || strcmp(queued_text, "foo")) return 13;
+    puts("Chat retried Enter without resending the accepted text.");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--stereo-dropout")) return test_stereo_dropout();
     if (argc == 2 && !strcmp(argv[1], "--scope-release")) return test_scope_release();
+    if (argc == 2 && !strcmp(argv[1], "--external-text-retry")) return test_external_text_retry();
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_KEYBOARD", "steamvr", 1)) return 1;
     SDL_Window *first = (SDL_Window *)&first_window;
     SDL_Window *second = (SDL_Window *)&second_window;
