@@ -125,12 +125,13 @@ unsigned vr_controller_request(unsigned enabled, const char **names)
 
 static const char *const hand_paths[] = {"/user/hand/left", "/user/hand/right"};
 
-static XrResult suggest(const VrControls *controls, XrInstance instance, const Profile *profile)
+static XrResult suggest(VrControls *controls, XrInstance instance, const Profile *profile)
 {
     XrActionSuggestedBinding bindings[2 * VR_ACTION_COUNT];
     XrInteractionProfileSuggestedBinding info = {.type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
     XrResult result = xrStringToPath(instance, profile->path, &info.interactionProfile);
     if (XR_FAILED(result)) return result;
+    if (profile->left == vive_bindings) controls->vive_profile = info.interactionProfile;
     for (unsigned hand = 0; hand < 2; ++hand) {
         const char *const *paths = hand == 0 ? profile->left : profile->right;
         for (unsigned action = 0; action < VR_ACTION_COUNT; ++action) {
@@ -379,12 +380,16 @@ XrResult vr_controls_read(VrControls *controls, XrSession session, XrSpace space
         bool has_stick = status == XR_SUCCESS &&
             input_ok(xrGetActionStateVector2f(session, &info, &stick), &status) &&
             stick.isActive && isfinite(stick.currentState.x) && isfinite(stick.currentState.y);
-        out->stick_is_trackpad = touch_state.isActive;
+        out->stick_is_trackpad = touch_state.isActive ||
+            (controls->vive_profile && controls->profiles[hand] == controls->vive_profile);
+        bool lost_touch = out->stick_is_trackpad && !touch_state.isActive;
         bool untouched = touch_state.isActive && !touch_state.currentState;
         /* An inactive axis cannot show that a held control has returned to neutral.
          * Lifting a thumb from a trackpad counts as neutral even if it retains its last position. */
         const uint32_t stick_bit = 1u << VR_STICK;
-        if (untouched || (has_stick && fabsf(stick.currentState.x) < .25f && fabsf(stick.currentState.y) < .25f))
+        if (lost_touch)
+            controls->release_pending[hand] |= stick_bit;
+        else if (untouched || (has_stick && fabsf(stick.currentState.x) < .25f && fabsf(stick.currentState.y) < .25f))
             controls->release_pending[hand] &= ~stick_bit;
         else if (!has_stick)
             controls->release_pending[hand] |= stick_bit;
@@ -414,7 +419,7 @@ XrResult vr_controls_read(VrControls *controls, XrSession session, XrSpace space
             XrVector2f position = {NAN, NAN};
             if (separate) position = pad.currentState;
             else if (shared_pad && untouched) position = (XrVector2f){0};
-            else if (shared_pad && has_stick) position = stick.currentState;
+            else if (shared_pad && has_stick && !lost_touch) position = stick.currentState;
             if (!isfinite(position.x) || !isfinite(position.y)) {
                 controls->pad_button[hand] = VR_PAD_NONE;
                 controls->pad_gripped[hand] = false;

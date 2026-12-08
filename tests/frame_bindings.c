@@ -16,7 +16,7 @@ static bool keyboard_active = true;
 static XrPath runtime_profiles[2];
 static XrResult sync_result = XR_SUCCESS, profile_result = XR_SUCCESS;
 static bool click_active = true, pad_click_active = true, analog_active;
-static unsigned inactive_click_hand, inactive_secondary_hand, pending_pose_source;
+static unsigned inactive_click_hand, inactive_secondary_hand, inactive_touch_hand, pending_pose_source;
 static unsigned inactive_pose_source, located_poses;
 static unsigned untracked_orientation_source;
 static float aim_orientation_w = 1.0f;
@@ -303,7 +303,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateBoolean(XrSession session,
     (void)session;
     const char *name = action_names[(uintptr_t)info->action - 1];
     if (!strcmp(name, "trackpad_touch")) {
-        state->isActive = touch_active;
+        state->isActive = touch_active && info->subactionPath != inactive_touch_hand;
         state->currentState = touched;
     }
     if (!strcmp(name, "pad_click")) {
@@ -1239,6 +1239,8 @@ static bool pad_position_dropout(VrControls controls)
 
     /* A lost Vive pad position must cancel a pending menu gesture, not release it. */
     VrWandShortcut wand = {0};
+    if (!controls.vive_profile) return false;
+    controls.profiles[0] = controls.vive_profile;
     touch_active = touched = true;
     pad_pressed = false;
     if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
@@ -1247,17 +1249,26 @@ static bool pad_position_dropout(VrControls controls)
     if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         vr_controls_wand_shortcut(&wand, &hands[0], 10) != VR_WAND_NO_SHORTCUT || !wand.pending)
         return false;
-    touch_active = false;
+    inactive_touch_hand = 1;
     if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !hands[0].stick_is_trackpad || hands[0].stick_active || hands[0].stick.x ||
+        hands[0].bumper || !hands[1].stick_active ||
         vr_controls_wand_shortcut(&wand, &hands[0], 50) != VR_WAND_NO_SHORTCUT || wand.pending)
         return false;
-    touch_active = true;
+    inactive_touch_hand = 0;
     if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         vr_controls_wand_shortcut(&wand, &hands[0], 60) != VR_WAND_NO_SHORTCUT)
         return false;
     pad_pressed = false;
-    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
-    return vr_controls_wand_shortcut(&wand, &hands[0], 100) == VR_WAND_NO_SHORTCUT;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].stick_active || !hands[1].stick_active ||
+        vr_controls_wand_shortcut(&wand, &hands[0], 100) != VR_WAND_NO_SHORTCUT)
+        return false;
+    touched = false;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !hands[0].stick_active || hands[0].stick.x) return false;
+    touched = true;
+    return read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) && hands[0].stick.x == .8f;
 }
 
 static bool controller_action_dropout(VrControls *controls)

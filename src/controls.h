@@ -38,6 +38,7 @@ typedef struct {
     XrAction actions[VR_ACTION_COUNT];
     XrPath hands[2];
     XrPath profiles[2];
+    XrPath vive_profile;
     XrSpace grip[2], aim[2];
     VrPadButton pad_button[2];
     bool pad_held[2], pad_gripped[2];

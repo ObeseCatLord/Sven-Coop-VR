@@ -156,7 +156,9 @@ held thumbstick or lift your thumb from a trackpad before its movement and
 turning resume. If a WMR trackpad loses its position while clicked, the
 thumbstick keeps working and the pad needs a fresh click. A Vive wand also
 cancels a pending pad shortcut if its position becomes unavailable during
-the click. The other hand can continue tracking and accepting input.
+the click. If the runtime loses the wand’s touch input while still reporting a
+pad position, that hand’s pad movement pauses. Lift your thumb or center it once
+touch input returns. The other hand can continue tracking and accepting input.
 [OpenXR interaction profiles](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html#well-known-paths)
 · [Valve’s Steam Frame binding paths](https://partner.steamgames.com/doc/steamhardware/steamframe/input)
 

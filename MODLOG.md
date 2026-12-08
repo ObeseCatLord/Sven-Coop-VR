@@ -1291,3 +1291,8 @@
 
 - The zoom inset belongs to the weapon active when Sven reports a fresh narrowed FOV. A weapon change can reach the client before the old zoom has reset. Repeated reports of the old FOV leave the inset closed and keep stereo culling wide until the reset. Aim stabilization and lens magnification start fresh on the next zoom.
 - The isolated Linux adapter fixture covers the 40° FOV arriving after a weapon switch, reopening at the same 40° after a return to default FOV, and centered fallback using Sven's usual aim during controller tracking loss. The simulated Monado scope submission checks stereo, inset capture and HUD composition separately.
+
+## Keep the Vive wand stationary when touch input disappears
+
+- The previous reader could treat the retained Vive pad position as a thumbstick if only the touch action became inactive. The active Vive interaction profile now identifies the pad during that interruption. Movement, turning and pending pad clicks pause for that hand, then resume after a real lift or centered sample. WMR's separate thumbstick remains available during its trackpad dropout.
+- The binding fixture reproduced the stale-axis behavior and verified that the other hand stayed active. The suggested bindings were checked against the OpenXR registry and the Steam Frame paths published by Valve. The audit covered 383 unique bindings across 19 profiles. [OpenXR registry](https://github.com/KhronosGroup/OpenXR-Docs/blob/main/specification/registry/xr.xml) · [Steam Frame input](https://partner.steamgames.com/doc/steamhardware/steamframe/input)
