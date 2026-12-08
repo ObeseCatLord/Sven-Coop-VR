@@ -76,6 +76,11 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING AND NOT WIN32)
+  add_executable(xr_view_size_test tests/xr_view_size.c)
+  target_include_directories(xr_view_size_test PRIVATE src)
+  target_link_libraries(xr_view_size_test PRIVATE svenvr_openxr)
+  add_test(NAME xr_view_size COMMAND xr_view_size_test)
+
   add_executable(bsp_world_test tests/bsp_world.c src/bsp_world.c src/bsp_wad.c src/bsp_visibility.c src/world_sky.c)
   target_include_directories(bsp_world_test PRIVATE src)
   target_link_libraries(bsp_world_test PRIVATE m)

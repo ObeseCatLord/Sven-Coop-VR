@@ -19,6 +19,7 @@
 #include <openxr/openxr_platform.h>
 #include "eye_mask.h"
 #include "scope_view.h"
+#include "xr_view_size.h"
 #ifdef SVENVR_HAVE_WORLD
 #include "vulkan_scene.h"
 #endif
@@ -340,11 +341,11 @@ void vr_session_release_foveation(VrSession *vr)
 }
 
 static void make_foveated_views(VrSession *vr, XrSystemId system, int64_t format,
-    const XrViewConfigurationView config[2], bool eye_tracked)
+    bool eye_tracked)
 {
     const VkExtent2D extents[2] = {
-        {config[0].recommendedImageRectWidth, config[0].recommendedImageRectHeight},
-        {config[1].recommendedImageRectWidth, config[1].recommendedImageRectHeight},
+        {vr->eyes[0].width, vr->eyes[0].height},
+        {vr->eyes[1].width, vr->eyes[1].height},
     };
     XrResult status = vr_vulkan_foveated_pair_open(vr->foveated_eyes, &vr->foveation,
         vr->instance, system, vr->session, format, extents, vr->vulkan.subsampled, eye_tracked);
@@ -449,10 +450,16 @@ static bool initialize_session(VrSession *vr, const char *graphics, unsigned con
         goto fail;
     }
     vr->eye_format = format;
+    XrSystemProperties limits = {.type = XR_TYPE_SYSTEM_PROPERTIES};
+    if (!ok(vr, xrGetSystemProperties(vr->instance, system, &limits), "xrGetSystemProperties")) goto fail;
+    XrExtent2Di extents[2];
+    if (!vr_xr_eye_sizes(config, &limits.graphicsProperties, getenv(VR_EYE_SCALE_ENV), extents)) {
+        vr_log("SvenVR: OpenXR runtime reported invalid eye dimensions\n");
+        goto fail;
+    }
     for (unsigned eye = 0; eye < 2; ++eye) {
-        vr->eyes[eye].width = (int)config[eye].recommendedImageRectWidth;
-        vr->eyes[eye].height = (int)config[eye].recommendedImageRectHeight;
-        if (vr->eyes[eye].width <= 0 || vr->eyes[eye].height <= 0) goto fail;
+        vr->eyes[eye].width = extents[eye].width;
+        vr->eyes[eye].height = extents[eye].height;
     }
 #ifdef SVENVR_HAVE_WORLD
     const char *world = getenv("SVENVR_VULKAN_WORLD");
@@ -465,9 +472,7 @@ static bool initialize_session(VrSession *vr, const char *graphics, unsigned con
     vr->max_layers = 1;
     const char *stereo = getenv("SVENVR_STEREO");
     if (stereo && !strcmp(stereo, "1")) {
-        XrSystemProperties limits = {.type = XR_TYPE_SYSTEM_PROPERTIES};
-        if (XR_SUCCEEDED(xrGetSystemProperties(vr->instance, system, &limits)))
-            vr->max_layers = limits.graphicsProperties.maxLayerCount;
+        vr->max_layers = limits.graphicsProperties.maxLayerCount;
         if (vr->max_layers >= 2) {
             if (!make_image(vr, &vr->scope, 512, 512, format)) destroy_image(&vr->scope);
 #ifdef SVENVR_HAVE_WORLD
@@ -478,12 +483,12 @@ static bool initialize_session(VrSession *vr, const char *graphics, unsigned con
     }
 #ifdef SVENVR_HAVE_WORLD
     if (extra && vr->vulkan.density.fragmentDensityMap)
-        make_foveated_views(vr, system, format, config, foveation.eye_tracked);
+        make_foveated_views(vr, system, format, foveation.eye_tracked);
 #endif
     glGenFramebuffers(1, &vr->blit_fbo);
     if (!vr->blit_fbo) goto fail;
-    vr_log("SvenVR: OpenXR session initialized (%dx%d per eye)\n",
-            vr->eyes[0].width, vr->eyes[0].height);
+    vr_log("SvenVR: OpenXR session initialized (left %dx%d, right %dx%d)\n",
+        vr->eyes[0].width, vr->eyes[0].height, vr->eyes[1].width, vr->eyes[1].height);
     return true;
 fail:
     vr_session_destroy(vr);

@@ -439,3 +439,8 @@
 - Confirmed the tracer head at module offset `0x79aae2c` on Linux and `0x685deb0` on Windows by locating the stock allocation routines. The tracer list shares the `0x38` particle pool. Its color index is at `0x0c`, opacity byte at `0x0e`, velocity at `0x14`, length multiplier at `0x20`, and lifetime at `0x24`.
 - Adapted Lambda1VR’s length, width, color, and additive blend rules. Sven continues to advance the stock simulation. A bounded snapshot rejects expired or invalid samples and uses the existing particle draw path for one instanced additive batch per eye and scope. The shader approximates the soft texture edge analytically.
 - Linux and both Windows build configurations compiled. All 19 isolated tests passed, including tracer data, short-lived streaks, stale and invalid entries, cycles, and batch capacity. A synthetic tracer batch ran through both eye projections and the aim-following scope under simulated Monado and Lavapipe. Live weapon fire and physical headsets still need verification.
+
+## OpenXR eye resolution
+
+- Adapted Lambda1VR-PC’s eye scale range for Sven’s OpenGL, D3D11 and Vulkan paths. Both eyes share a scale capped by the runtime’s per-view and swapchain limits. Foveated swapchains and the ordinary fallback use those same extents, and the preflight runs the same calculation.
+- Linux and both Windows build configurations compiled. All 20 isolated tests passed. Simulated Monado with Lavapipe used 320×240 per eye by default and 240×180 at a 0.75 scale. The scaled preflight submitted both eyes and a scope, and the native map probe submitted both eyes and its aim-following scope. Physical Steam Frame foveation still needs testing.

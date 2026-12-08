@@ -2,6 +2,7 @@
 #include "controls.h"
 #include "vulkan_device.h"
 #include "vulkan_foveation.h"
+#include "xr_view_size.h"
 #ifdef SVENVR_HAVE_WORLD
 #include "vulkan_depth.h"
 #include "vulkan_upload.h"
@@ -396,9 +397,19 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
         goto done;
     }
 
+    XrSystemProperties limits = {.type = XR_TYPE_SYSTEM_PROPERTIES};
+    result = xrGetSystemProperties(instance, system, &limits);
+    if (XR_FAILED(result)) goto done;
+    XrExtent2Di eye_sizes[2];
+    if (!vr_xr_eye_sizes(views, &limits.graphicsProperties, getenv(VR_EYE_SCALE_ENV), eye_sizes)) {
+        result = XR_ERROR_RUNTIME_FAILURE;
+        goto done;
+    }
+    printf("Eye targets: left %dx%d, right %dx%d\n",
+        eye_sizes[0].width, eye_sizes[0].height, eye_sizes[1].width, eye_sizes[1].height);
     VkExtent2D extents[2];
     for (unsigned i = 0; i < 2; ++i) {
-        extents[i] = (VkExtent2D){views[i].recommendedImageRectWidth, views[i].recommendedImageRectHeight};
+        extents[i] = (VkExtent2D){eye_sizes[i].width, eye_sizes[i].height};
         if (require_frame) continue;
         stage = i ? "right Vulkan eye swapchain" : "left Vulkan eye swapchain";
         result = check_swapchain(session, format, extents[i], &swapchains[i]);
