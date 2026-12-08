@@ -111,11 +111,11 @@ if $ladder; then
 elif [[ -n $monado_wave ]]; then
     mapfile -t commands < "$monado_wave"
     pose_pattern='^\.svenvrpose 4( -?[0-9]{1,3}){16}$'
-    if (( ${#commands[@]} != 6 )); then
-        printf 'The Monado wave must contain six pose commands.\n' >&2
+    if (( ${#commands[@]} != 7 )) || [[ ${commands[6]} != '.svenvrpose stop' ]]; then
+        printf 'The Monado wave must contain six pose commands followed by a stop.\n' >&2
         exit 1
     fi
-    for line in "${commands[@]}"; do
+    for line in "${commands[@]:0:6}"; do
         if [[ ! $line =~ $pose_pattern ]]; then
             printf 'Invalid Monado pose command.\n' >&2
             exit 1
@@ -128,7 +128,7 @@ elif [[ -n $monado_wave ]]; then
         cat "$SVENVR_TEST_ROOT/tests/server_monado_wave.as"
     } >> "$plugin"
     sed -i '/g_svenVrSprite = g_Game.PrecacheModel/a\    g_Scheduler.SetTimeout("SvenVRMonadoStart", 1.0f);' "$plugin"
-    sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRMonadoText(recipient, payload);
+    sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRMonadoText(recipient, payload, reliable);
     }' "$plugin"
 elif $crowd; then
     capacity=32

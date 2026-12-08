@@ -1,25 +1,12 @@
 #define _POSIX_C_SOURCE 200809L
 #include "pose_net.h"
+#include "pose_net_fixture.h"
 #include "grenade_command.h"
 #include "ladder_command.h"
 #include <arpa/inet.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-
-typedef struct {
-    int type;
-    unsigned char ip[4], unused[16];
-    uint32_t steam_id_low, steam_id_high;
-    unsigned char padding[2];
-    unsigned short port;
-} TestAddress;
-
-typedef struct {
-    int connected;
-    TestAddress local, remote;
-    unsigned char remaining[64];
-} TestStatus;
 
 static TestStatus current;
 static unsigned sends, probes, head_probes, wrist_probes, suspends, throw_probes, ladder_probes;
@@ -69,16 +56,8 @@ static int send_command(const char *command)
 
 int main(int argc, char **argv)
 {
-    struct {
-        void (*init)(void);
-        void (*status)(TestStatus *);
-    } net = {.status = status};
-    struct {
-        void *prefix[86];
-        void *net;
-        void *middle[10];
-        int (*send)(const char *);
-    } engine = {.net = &net, .send = send_command};
+    const TestNetApi net = {.status = status};
+    const TestPoseEngine engine = {.net = &net, .send = send_command};
     const int hands[2][3] = {{15, 6, 14}, {19, -8, 35}};
     const int twist[2] = {-90, 42}, head[2] = {32, -40};
     current.connected = 1;

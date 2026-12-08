@@ -12,6 +12,7 @@
 #include "locomotion.h"
 #include "vulkan_scope_pixels.h"
 #include "pose_net.h"
+#include "pose_net_fixture.h"
 #endif
 
 static XrResult reject_vulkan;
@@ -482,15 +483,59 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, V
 }
 
 #ifdef SVENVR_HAVE_WORLD
-static bool write_remote_pose(FILE *file, const VrSession *vr, const XrVector3f *center, int expected_mask)
+static FILE *pose_wave_output;
+static uint32_t pose_wave_time;
+static unsigned pose_wave_attempts, pose_wave_samples;
+static bool pose_wave_probed;
+
+static void monado_connection_status(TestStatus *out)
+{
+    *out = (TestStatus){.connected = 1, .remote.type = 1};
+}
+
+static int capture_pose_command(const char *command)
+{
+    ++pose_wave_attempts;
+    if (!strcmp(command, ".svenvrpose 0 4")) pose_wave_probed = true;
+    if (!pose_wave_output ||
+        (strncmp(command, ".svenvrpose 4 ", 14) && strcmp(command, ".svenvrpose stop"))) return 1;
+    if (fprintf(pose_wave_output, "%s\n", command) < 0) return 0;
+    ++pose_wave_samples;
+    return 1;
+}
+
+static void send_remote_pose(VrTrackedPose *sample)
+{
+    pose_wave_time += 150;
+    vr_pose_net_send(pose_wave_time, sample->mask, sample->yaw, sample->hands,
+        sample->twist, sample->head_tilt, sample->wrist);
+}
+
+static bool start_pose_wave(VrTrackedPose *sample)
+{
+    static const TestNetApi net = {.status = monado_connection_status};
+    static const TestPoseEngine engine = {.net = &net, .send = capture_pose_command};
+    if (unsetenv("SVENVR_POSE_SERVER")) return false;
+    vr_pose_net_bind(&engine);
+    send_remote_pose(sample);
+    if (pose_wave_attempts || !vr_pose_net_select_current()) return false;
+    send_remote_pose(sample);
+    if (!pose_wave_probed) return false;
+    vr_pose_net_accept_capability(pose_wave_time, 4);
+    return vr_pose_net_status(pose_wave_time).capability == 4;
+}
+
+static bool write_remote_pose(FILE *file, const VrSession *vr, const XrVector3f *center,
+    int expected_mask, bool first)
 {
     VrTrackedPose sample;
-    char command[112];
-    return vr_pose_track_sample(vr->hands, vr->views[0].pose.orientation, center, false, 0, 26, &sample) &&
-        sample.mask == expected_mask &&
-        vr_pose_format_command(command, sizeof(command), 4, sample.mask, sample.yaw,
-            sample.hands, sample.twist, sample.head_tilt, sample.wrist) &&
-        fprintf(file, "%s\n", command) > 0;
+    if (!vr_pose_track_sample(vr->hands, vr->views[0].pose.orientation, center, false, 0, 26, &sample) ||
+        sample.mask != expected_mask || (first && !start_pose_wave(&sample))) return false;
+    unsigned prior = pose_wave_samples;
+    pose_wave_output = file;
+    send_remote_pose(&sample);
+    pose_wave_output = NULL;
+    return pose_wave_samples == prior + 1 && vr_pose_net_status(pose_wave_time).recent_pose;
 }
 
 static bool record_remote_pose(const VrSession *vr, const char *path, unsigned stage)
@@ -498,11 +543,20 @@ static bool record_remote_pose(const VrSession *vr, const char *path, unsigned s
     if (!vr->position_tracked) return false;
     XrVector3f left = vr->views[0].pose.position, right = vr->views[1].pose.position;
     XrVector3f head = {(left.x+right.x)*.5f, (left.y+right.y)*.5f, (left.z+right.z)*.5f};
-    FILE *file = fopen(path, stage == RemoteAwaitPress ? "w" : "a");
+    bool first = stage == RemoteAwaitPress;
+    FILE *file = fopen(path, first ? "w" : "a");
     if (!file) return false;
-    bool written = write_remote_pose(file, vr, &head, stage == RemoteAwaitRecovery ? 1 : 3);
+    bool written = write_remote_pose(file, vr, &head, stage == RemoteAwaitRecovery ? 1 : 3, first);
     /* After actual controller recovery, replay the tracked head without a positional reference. */
-    if (written && stage == RemoteAwaitRelease) written = write_remote_pose(file, vr, NULL, 0);
+    if (written && stage == RemoteAwaitRelease) written = write_remote_pose(file, vr, NULL, 0, false);
+    if (written && stage == RemoteInputComplete) {
+        unsigned prior = pose_wave_samples;
+        pose_wave_output = file;
+        vr_pose_net_suspend(pose_wave_time + 150);
+        pose_wave_output = NULL;
+        written = pose_wave_samples == prior + 1 && !vr_pose_net_status(pose_wave_time + 150).recent_pose;
+        if (written) puts("OpenXR remote input: captured wave and stop through the opted-in SvenVR pose sender");
+    }
     return fclose(file) == 0 && written;
 }
 #endif

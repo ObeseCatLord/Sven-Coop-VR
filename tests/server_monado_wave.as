@@ -45,7 +45,7 @@ void SvenVRMonadoNext()
     }
     if (g_monadoSample == g_monadoCommands.length())
     {
-        g_Game.AlertMessage(at_logged, "SvenVR Monado relay PASS: forwarded the wave, right-hand dropout and recovery, and position loss\n");
+        g_Game.AlertMessage(at_logged, "SvenVR Monado relay PASS: forwarded the wave, tracking loss and recovery, and reliable stop reset\n");
         return;
     }
     if (g_monadoSample == 0)
@@ -60,9 +60,11 @@ void SvenVRMonadoNext()
     }
 }
 
-void SvenVRMonadoText(CBasePlayer@ recipient, const string& in payload)
+void SvenVRMonadoText(CBasePlayer@ recipient, const string& in payload, bool reliable)
 {
-    if (recipient !is g_monadoViewer.GetEntity() || payload.Find("SVIB ") != 0)
+    const bool stopping = g_monadoDelivered + 1 == g_monadoCommands.length();
+    if (recipient !is g_monadoViewer.GetEntity() ||
+        (stopping ? !reliable || payload.Find("SVIZ ") != 0 : reliable || payload.Find("SVIB ") != 0))
         return;
     ++g_monadoDelivered;
     g_Game.AlertMessage(at_logged, "SvenVR Monado TextMsg: %1\n", payload);

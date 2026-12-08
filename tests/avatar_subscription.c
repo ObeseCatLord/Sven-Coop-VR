@@ -1534,6 +1534,18 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     }
 
     if (monado) {
+        int nonce, slot, generation, sequence;
+        if (!read_stock_payload(file, reset) ||
+            sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &generation, &sequence) != 4 ||
+            nonce != 11800 || slot != remote.index || generation != sender_generation ||
+            sequence != MonadoSamples + 1 ||
+            !deliver_datagram(relay, &observer_address, observer, reset) ||
+            !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
+        simulate_render(studio);
+        if (memcmp(drawn, stock, sizeof(stock)) || memcmp(attached_drawn, attached_stock, sizeof(attached_stock)))
+            goto done;
+        for (unsigned m = 0; m < model_count; ++m)
+            if (!observe_model(studio, &models[m], WaveReset)) goto done;
         ok = fgetc(file) == EOF && !ferror(file);
         goto done;
     }
@@ -1754,7 +1766,8 @@ done:
         if (ok) printf("Monado tracking through the stock Sven relay and UDP replay drove the Gordon model and held Egon. "
             "The %s wrist rose and returned, the %s held still during tracking, and both arms preserved their joint lengths. "
             "The right arm and attachment faded during controller loss and blended back on recovery. "
-            "Headset position loss restored both stock arms and the held model.\n",
+            "Headset position loss restored both stock arms and the held model. "
+            "The reliable stop reset the pose and rejected a late copy of the last sample.\n",
             left_wave ? "left" : "right", left_wave ? "right" : "left");
         else fputs("The Monado wave failed the stock Sven relay or observer IK check.\n", stderr);
     } else if (!ok) fputs("Stock-server payload failed the wave, reset, slot reuse, visibility, map transition, tracking or teleport check\n", stderr);
