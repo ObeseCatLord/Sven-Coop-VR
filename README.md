@@ -28,6 +28,8 @@ With Steam and an OpenXR runtime running, launch from a separate local copy of y
 
 The launcher checks the hashes of the game client and renderer before loading the adapter. Point the dominant controller at the panel and use its trigger to click or drag. The off-hand thumbstick scrolls where you point. Press both thumbsticks together, or use Steam Frame’s left View or right Menu button, to open or close Sven’s menu. Selecting **Resume game** returns to stereo gameplay. The controller mappings still need testing on physical hardware.
 
+Scripted map cameras play on a floating screen using their original framing. Stereo and tracked weapon controls resume when the map returns the view to a player. The menu shortcut works during the camera sequence.
+
 To open the VR keyboard, squeeze the off-hand grip and click its stick. In menus, first point and click the text field. In gameplay, the shortcut opens Sven’s chat. Point at a key and pull the dominant trigger. Use **Done** to close the keyboard or **Enter** to submit. The in-game keyboard includes letters, numbers, punctuation and Shift.
 
 Set `SVENVR_KEYBOARD=wayvr` to use a running WayVR installation on Linux. The adapter opens the overlay with `wayvrctl window-set-visible kbd 1` and checks `wayvrctl window-list --visible` for the keyboard. The grip-and-stick shortcut closes it, and dismissing it in WayVR also clears Sven VR’s keyboard mode. The built-in keyboard opens if WayVR fails to show its overlay. WayVR sends keystrokes to the desktop or app you last interacted with in its overlay. [WayVR keyboard](https://github.com/wayvr-org/wayvr/blob/main/README.md#the-keyboard)

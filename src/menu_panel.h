@@ -21,6 +21,7 @@ typedef struct {
 VrPanelHit vr_panel_hit(VrPanelLayout panel, const float origin[3], const float ray[3]);
 VrPanelEvents vr_panel_input(VrPanelInput *input, bool active, VrPanelHit hit,
     float trigger, float scroll_axis, uint32_t now);
+bool vr_scripted_camera(int max_clients, int view_entity, bool spectator);
 
 typedef struct {
     uint32_t pressed_at;

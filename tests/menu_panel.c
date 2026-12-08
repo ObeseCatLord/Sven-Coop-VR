@@ -98,5 +98,8 @@ int main(void)
         return 8;
     if (!scoreboard_hold()) return 9;
     if (!keyboard()) return 10;
+    if (vr_scripted_camera(0, 2, false) || vr_scripted_camera(4, 0, false) ||
+        vr_scripted_camera(4, 4, false) || vr_scripted_camera(4, 5, true) ||
+        !vr_scripted_camera(4, 5, false) || !vr_scripted_camera(1, 2, false)) return 11;
     return 0;
 }

@@ -50,6 +50,11 @@ VrPanelEvents vr_panel_input(VrPanelInput *input, bool active, VrPanelHit hit,
     return events;
 }
 
+bool vr_scripted_camera(int max_clients, int view_entity, bool spectator)
+{
+    return !spectator && max_clients > 0 && view_entity > max_clients;
+}
+
 VrScoreboardEvent vr_scoreboard_input(VrScoreboard *state, bool available, bool pressed, uint32_t now)
 {
     /* Leave time for the two-stick menu chord to resolve. */
