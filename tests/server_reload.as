@@ -254,10 +254,42 @@ void SvenVRLabTeleport()
 
 void SvenVRLabCheckTeleport()
 {
-    if (g_teleportResets == 1 && g_nextMapPoses == 5)
-        g_Game.AlertMessage(at_logged, "SvenVR map transition lab PASS: hand tracking and teleport recovery reached the viewer\n");
-    else
+    CBasePlayer@ sender = cast<CBasePlayer@>(g_reloadSender.GetEntity());
+    if (sender is null || g_teleportResets != 1 || g_nextMapPoses != 5)
+    {
         g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: expected fresh wrist pose after teleport\n");
+        return;
+    }
+    const int slot = sender.entindex();
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose stop extra");
+    if (g_teleportResets != 1 || g_svenVrSequence[slot] != 7)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: malformed stop cleared the pose\n");
+        return;
+    }
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose stop");
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose stop");
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 26 0 30 30 0 -20 35 -25 50");
+    if (g_teleportResets != 2 || g_svenVrSamples[slot].serial != 0 || g_svenVrSequence[slot] != 8)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: stop repeated or bypassed pose timing\n");
+        return;
+    }
+    g_Scheduler.SetTimeout("SvenVRLabResumePose", 0.15f);
+}
+
+void SvenVRLabResumePose()
+{
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 26 0 30 30 0 -20 35 -25 50");
+    g_Scheduler.SetTimeout("SvenVRLabCheckResumePose", 0.25f);
+}
+
+void SvenVRLabCheckResumePose()
+{
+    if (g_teleportResets == 2 && g_nextMapPoses == 6)
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab PASS: tracking recovered after teleport and pose suspension\n");
+    else
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: expected fresh wrist pose after suspension\n");
 }
 
 void SvenVRLabCaptureReload(CBasePlayer@ recipient, const string& in payload, bool reliable)

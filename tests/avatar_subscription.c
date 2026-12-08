@@ -1282,6 +1282,22 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     for (unsigned arm = 0; arm < 6; arm += 3)
         if (fabsf(length_between(arm, arm+1) - 12) >= .01f ||
             fabsf(length_between(arm+1, arm+2) - 10) >= .01f) goto done;
+    /* A client that opens a panel or loses focus can stop publishing poses.
+       Restore the stock rig and verify that the same player can resume. */
+    if (!read_stock_payload(file, reset) ||
+        sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &sender_generation, &sequence) != 4 ||
+        nonce != 12000 || slot != remote.index || sender_generation != generation || sequence != 8 ||
+        !deliver_datagram(relay, &observer_address, observer, reset) ||
+        !deliver_datagram(relay, &observer_address, observer, replacement)) goto done;
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock)) || memcmp(attached_drawn, attached_stock, sizeof(attached_stock)) ||
+        !read_stock_payload(file, replacement) || !stock_wave_sample(replacement, 12000, remote.index, generation, 9) ||
+        !deliver_datagram(relay, &observer_address, observer, replacement)) goto done;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 26) >= .01f || !attachment_restored) goto done;
+    for (unsigned arm = 0; arm < 6; arm += 3)
+        if (fabsf(length_between(arm, arm+1) - 12) >= .01f ||
+            fabsf(length_between(arm+1, arm+2) - 10) >= .01f) goto done;
     ok = fgetc(file) == EOF && !ferror(file);
 done:
     render_attachment = false;
@@ -1292,6 +1308,7 @@ done:
         puts("A level change rejected the old stream and restored fixed-length IK on the same connection.");
         puts("The stock relay preserved one-hand loss, head-only tracking, and both hands recovering with fixed arm lengths.");
         puts("The teleport reset rejected a delayed pose and the next fresh sample restored fixed-length IK.");
+        puts("Explicit pose suspension reset the model and held weapon, then resumed on the same connection.");
         if (model_count)
             printf("Stock server wrist messages moved %u installed player and weapon pairs, preserved every joint length, and reset on death.\n",
                 model_count);

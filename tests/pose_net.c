@@ -18,7 +18,7 @@ typedef struct {
 } TestStatus;
 
 static TestStatus current;
-static unsigned sends, probes, head_probes, wrist_probes;
+static unsigned sends, probes, head_probes, wrist_probes, suspends;
 static char last_command[112];
 
 static void status(TestStatus *out)
@@ -38,6 +38,10 @@ static int send_command(const char *command)
     }
     if (!strcmp(command, ".svenvrpose 0 4")) {
         ++wrist_probes;
+        return 1;
+    }
+    if (!strcmp(command, ".svenvrpose stop")) {
+        ++suspends;
         return 1;
     }
     ++sends;
@@ -164,6 +168,25 @@ int main(int argc, char **argv)
     vr_pose_net_send(2510, 3, 35, hands, twist, head, wrist);
     if (probes != old_probes+2 || head_probes != old_head+2 || wrist_probes != old_wrist+3 ||
         strcmp(last_command, ".svenvrpose 1 3 35 15 6 14 19 -8 35")) return 28;
+
+    vr_pose_net_suspend(2515);
+    if (suspends) return 31;
+    vr_pose_net_accept_capability(2520, 4);
+    vr_pose_net_send(2600, 3, 35, hands, twist, head, wrist);
+    vr_pose_net_suspend(2601);
+    vr_pose_net_suspend(2602);
+    prior = sends;
+    vr_pose_net_send(2685, 3, 35, hands, twist, head, wrist);
+    if (suspends != 1 || sends != prior) return 32;
+    vr_pose_net_send(2686, 3, 35, hands, twist, head, wrist);
+    if (sends != prior+1) return 33;
+    vr_pose_net_suspend(3336);
+    if (suspends != 1) return 34;
+    vr_pose_net_send(3337, 3, 35, hands, twist, head, wrist);
+    current.remote.port = htons(27016);
+    vr_pose_net_suspend(3338);
+    if (suspends != 1) return 35;
+    current.remote.port = htons(27015);
 
     const char *const invalid_endpoints[] = {"localhost", ":27015", "localhost:0",
         "localhost:65536", "localhost:+27015", "localhost:27015x", "[::1]:27015"};

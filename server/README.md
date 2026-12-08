@@ -11,7 +11,7 @@ SVENVR_STEREO=1 SVENVR_POSE_SERVER=127.0.0.1:27037 \
   ./scripts/launch-linux.sh "/path/to/Sven Co-op copy" +connect 127.0.0.1:27037
 ```
 
-In the observer’s game console, enter `cmd .svenvrwatch 1` and close the menu. Any Sven 5.26 client can opt in. Use `cmd .svenvrwatch 0` to stop viewing. The observer opts in again after a map change. The sender transmits only when connected to the configured endpoint and has valid tracked hands. A lost sample expires visually in a tenth of a second.
+In the observer’s game console, enter `cmd .svenvrwatch 1` and close the menu. Any Sven 5.26 client can opt in. Use `cmd .svenvrwatch 0` to stop viewing. The observer opts in again after a map change. The sender transmits poses only while connected to the configured endpoint.
 
 The server keeps only each sender’s latest sample. Every 50 ms it rotates
 through nearby senders for each viewer and allows up to 896 bytes of pose or
@@ -30,6 +30,8 @@ For map transitions, the observer also checks the level reported by the game cli
 Update both the plugin and the observing client to use player-relative hand poses. The observer anchors the hands to the player’s current rendered position, so they follow the body between network updates. When receiving the legacy world-space format, the current observer accepts Sven’s extended map coordinates. If a legacy wrist is far from the rendered player after a teleport, that limb uses stock animation until a nearby pose is available. Existing senders work with either relay format. [Sven’s extended map limits](https://wiki.svencoop.com/Change_log/5.0#Game_engine)
 
 Updated stereo senders include physical leaning and crouching in their hand offsets. In-range positions at the edge of the server’s pose radius are rounded inward when ordinary rounding would put them outside the radius. If one controller loses tracking while the other keeps sending, the observer blends that arm back to the stock animation over 110 ms. If no pose packets arrive, the pose expires after 350 ms. A wrist that resumes tracking blends back in over 85 ms. A second tracking loss during that blend starts from the wrist’s current blend weight, with the original arm lengths preserved.
+
+When a sender opens a menu or loses OpenXR focus, the updated client and plugin clear the sender’s visible pose. The next tracked sample resumes the same stream. Older plugins or a lost stop command use the normal expiry.
 
 Update the sender, server plugin, and observer to see full wrist rotation from both grip poses. Pitch, yaw and roll turn the hand and its attached bones around the solved wrist. The forearm and upper arm retain their lengths. Older versions continue to use their supported pose format, including the earlier wrist-twist format. While the current format is confirmed, the sender refreshes only that capability. An updated plugin replies reliably over the game connection. If replies expire, the client resumes probing the earlier formats so it can recover after the server changes plugin versions.
 

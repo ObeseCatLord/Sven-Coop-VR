@@ -733,3 +733,9 @@
 
 - Added arrow keys, Home, End, Delete, and Tab to the floating keyboard. Hold the trigger over an arrow key, Delete, or Backspace to repeat it. Leaving the key or losing tracking stops repetition and requires a fresh press. Key labels scale to fit their buttons. The editing controls emit standard SDL key events and leave the keyboard open. [SDL keyboard events](https://wiki.libsdl.org/SDL2/SDL_KeyboardEvent)
 - All 23 isolated tests passed. A separate SDL fixture checked the press and release events for each new control. Software Monado submitted the anchored keyboard panel on Lavapipe and the staging pixels showed the highlighted editing key. Linux, both Windows configurations, and the Steam Linux payload built. Live Sven chat and menu editing still need headset verification.
+
+## Networked IK when a player pauses VR input
+
+- Opening a menu, scoreboard, or keyboard, entering a scripted camera, or losing OpenXR focus sends one stop command to the configured pose server. The plugin clears the sender’s queued pose, preserves the submission rate limit, and sends the reliable reset to model viewers. Tracking then resumes on the same stream. Old plugins and lost stop commands use the normal viewer timeout.
+- Stock Linux and Windows dedicated servers accepted the stop through the command parser, rejected a malformed stop and an early resubmission, and sent one reset for duplicate stops. Both packet captures restored the stock player and held weapon poses on the UDP observer, then resumed fixed-length IK. The Linux replay checked 101 stock player rigs and 35 arm-attached models. [Sven server command API](https://sven-coop.github.io/CEngineFuncs)
+- All 23 isolated tests passed. Linux, both Windows configurations, and the Steam Linux payload built. No test accessed the host GPU.

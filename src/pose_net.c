@@ -49,18 +49,20 @@ static EnginePoseApi api;
 static struct in_addr *hosts, active_host;
 static size_t host_count;
 static uint16_t port;
-static uint32_t last_send;
+static uint32_t last_send, last_pose;
 static uint32_t connection;
 static bool connected;
 static bool confirmed[3];
 static uint32_t confirmed_at[3];
 static uint32_t last_probe;
-static bool probed, sent;
+static bool probed, sent, pose_sent;
+enum { PoseCapabilityMs = 2500, PoseVisibleMs = 650 };
 
 void vr_pose_net_reset(void)
 {
     connected = false;
     sent = false;
+    pose_sent = false;
     memset(confirmed, 0, sizeof(confirmed));
     probed = false;
 }
@@ -162,6 +164,18 @@ void vr_pose_net_accept_capability(uint32_t now_ms, unsigned version)
     }
 }
 
+void vr_pose_net_suspend(uint32_t now_ms)
+{
+    if (!pose_sent || !vr_pose_net_connection()) return;
+    pose_sent = false;
+    /* Let older peers and lost stop commands fall back to normal pose expiry. */
+    /* Include the relay's 300 ms queue in addition to the viewer's 350 ms. */
+    if (!confirmed[2] || now_ms - confirmed_at[2] >= PoseCapabilityMs ||
+        now_ms - last_pose >= PoseVisibleMs) return;
+    api.send_unreliable(".svenvrpose stop");
+    last_send = now_ms;
+}
+
 bool vr_pose_hand_offset(const float point[3], int hand[3])
 {
     if (!isfinite(point[0]) || !isfinite(point[1]) || !isfinite(point[2]) ||
@@ -191,9 +205,9 @@ void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3],
     last_send = now_ms;
     sent = true;
     unsigned version = 1;
-    if (confirmed[0] && now_ms - confirmed_at[0] < 2500u) version = 2;
-    if (confirmed[1] && now_ms - confirmed_at[1] < 2500u) version = 3;
-    if (wrist && confirmed[2] && now_ms - confirmed_at[2] < 2500u) version = 4;
+    if (confirmed[0] && now_ms - confirmed_at[0] < PoseCapabilityMs) version = 2;
+    if (confirmed[1] && now_ms - confirmed_at[1] < PoseCapabilityMs) version = 3;
+    if (wrist && confirmed[2] && now_ms - confirmed_at[2] < PoseCapabilityMs) version = 4;
 
     if (!probed || now_ms - last_probe >= 1000u) {
         /* A current relay needs one probe. Keep the older probes for discovery and downgrade. */
@@ -229,4 +243,6 @@ void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3],
         if (extra < 0 || (size_t)extra >= available) return;
     }
     api.send_unreliable(command);
+    pose_sent = true;
+    last_pose = now_ms;
 }

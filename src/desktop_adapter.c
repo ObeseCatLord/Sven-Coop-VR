@@ -626,6 +626,7 @@ static void refdef(RefParams *params)
     }
     bool stock_menu = !scoreboard.visible && !vr.keyboard.visible &&
         relative_play && !relative && SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE;
+    if (stock_menu) vr_pose_net_suspend(SDL_GetTicks());
     vr_cinema_update(&cinema, enable_stereo && vr.session && !vr.stopping && !menu_screen &&
         !stock_menu && !scoreboard.visible && !vr.keyboard.visible && !params->intermission &&
         !params->spectator && params->max_clients > 0 && params->view_entity > 0,
@@ -1392,6 +1393,7 @@ static float float_setting(const char *key, float fallback, float minimum, float
 
 static void stop_openxr_input(SDL_Window *win)
 {
+    vr_pose_net_suspend(SDL_GetTicks());
     vr.focused = false;
     wand_action = vr_controls_wand_shortcut(&wand_shortcut, NULL, 0);
     update_scoreboard(false);
@@ -1514,6 +1516,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         vr_controls_update_haptics(&vr.controls, vr.session, vr.hands,
             vr.focused && !vr.stopping, haptic_play, haptic_time);
         menu_events(win, panel);
+        if (!vr.focused || scripted_camera || menu_screen || menu_down || scoreboard.visible || vr.keyboard.visible)
+            vr_pose_net_suspend(haptic_time);
         if (!stereo || !vr.focused || menu_down)
             reset_controller_gestures();
         if (haptic_play && vr.focused && !vr.stopping &&
@@ -1653,6 +1657,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         vr_session_destroy(&vr);
     } else {
         bool frame = vr_begin_frame(&vr);
+        if (!vr.focused) vr_pose_net_suspend(SDL_GetTicks());
         if (!frame)
             vr_controls_update_haptics(&vr.controls, vr.session, (VrHand[2]){0},
                 vr.focused && !vr.stopping, false, SDL_GetTicks());

@@ -447,6 +447,18 @@ void SvenVRReceivePose(CBasePlayer@ sender, const CCommand@ args)
             SvenVRSendCapability(sender, slot, atoi(args[2]));
         return;
     }
+    if (argc == 2 && args[1] == "stop")
+    {
+        SvenVRPoseSample@ sample = g_svenVrSamples[slot];
+        if (sample.serial != 0 && sample.sender.GetEntity() is sender &&
+            g_Engine.time - sample.received <= g_svenVrVisibleLifetime)
+        {
+            SvenVRClearPose(slot);
+            // A stop must never bypass the per-sender update limit.
+            g_svenVrNextPose[slot] = g_Engine.time + 0.075f;
+        }
+        return;
+    }
     bool wrists = argc == 18 && args[1] == "4";
     bool fullHead = wrists || (argc == 14 && args[1] == "3");
     bool extended = fullHead || (argc == 12 && args[1] == "2");
