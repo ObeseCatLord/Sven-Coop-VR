@@ -1460,7 +1460,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     /* Cover resets the observer immediately and fences off a delayed visible pose. */
     if (!read_stock_payload(file, reset) ||
         sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &sender_generation, &sequence) != 4 ||
-        nonce != 11900 || slot != remote.index || sender_generation != generation || sequence != 4 ||
+        nonce != 11900 || slot != remote.index || sender_generation != generation || sequence != 3 ||
         !deliver_datagram(relay, &observer_address, observer, reset) ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     simulate_render(studio);
@@ -1469,7 +1469,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
 
     /* A new pose after uncovering the window restores both arms. */
     if (!read_stock_payload(file, last_pose) ||
-        !stock_wave_sample(last_pose, 11900, remote.index, generation, 5) ||
+        !stock_wave_sample(last_pose, 11900, remote.index, generation, 4) ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     ticks += 85;
     simulate_render(studio);
@@ -1481,7 +1481,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     /* The viewer leaves range. Losing that reset must not let an old pose cross maps. */
     if (!read_stock_payload(file, reset) ||
         sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &sender_generation, &sequence) != 4 ||
-        nonce != 11900 || slot != remote.index || sender_generation != generation || sequence != 6)
+        nonce != 11900 || slot != remote.index || sender_generation != generation || sequence != 4)
         goto done;
 
     /* The game connection stays up. A delayed active pose must never cross into the next level. */

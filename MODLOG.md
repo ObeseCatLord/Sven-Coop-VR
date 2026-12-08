@@ -1202,3 +1202,9 @@
 
 - The observer keeps the interpolated legacy roll angle continuous while a hand blends back in after tracking loss. Full wrist rotations supply their own roll, so they apply it only once.
 - A replay crossed from +175° to −175° while the arm was recovering. The legacy wrist jumped between frames 4 ms apart before the fix. The same regression now passes for both legacy twists and full wrist orientations. It checks both arm segment lengths as well as wrist rotation.
+
+## Reset a visible co-op pose when the sender stops updating
+
+- The relay periodically rechecks already-delivered poses that may still be on screen. Walking out of range or closing an opaque obstacle now clears the affected viewer's IK even when the sender sends no new sample. A visibility recheck never refreshes an old pose.
+- The stock-server fixture closes a real map window between samples, then walks the viewer out of range after the send queue has expired. It checks for one reset on each transition and rejects replay of the discarded pose. The crowd fixture checks that repeated visibility checks never duplicate a pose for any sender-viewer pair.
+- The stock Linux and Windows servers passed the visibility regression. UDP replay rejected the discarded pose and restored fixed-length IK after a newer update. In the 32-player Linux test, all 992 pairs received 20 ordered poses, with a peak of 848 bytes per viewer per tick and a longest gap of 175 ms.

@@ -11,6 +11,7 @@ array<bool> g_svenVrAccepted;
 int g_svenVrSprite = 0;
 const float g_svenVrRelayInterval = 0.05f;
 const float g_svenVrQueuedLifetime = 0.30f;
+const float g_svenVrVisibilityInterval = 0.125f;
 const float g_svenVrVisibleLifetime = 0.65f; // queued lifetime plus the viewer's 350 ms timeout
 const uint g_svenVrViewerBudget = 896;
 const uint g_svenVrBeamBudget = 32; // allowance per beam, including its message header
@@ -36,7 +37,7 @@ class SvenVRPoseSample
 
 array<SvenVRPoseSample> g_svenVrSamples;
 array<uint> g_svenVrDelivered;
-array<float> g_svenVrRetryVisibilityAt;
+array<float> g_svenVrVisibilityAt;
 array<uint8> g_svenVrLifecycle;
 array<uint> g_svenVrNextSender;
 uint g_svenVrSerial = 0;
@@ -88,7 +89,7 @@ void SvenVRInitializeRelay()
     const uint slots = g_svenVrViewers.length();
     g_svenVrSamples = array<SvenVRPoseSample>(slots);
     g_svenVrDelivered = array<uint>(slots * slots, 0);
-    g_svenVrRetryVisibilityAt = array<float>(slots * slots, 0);
+    g_svenVrVisibilityAt = array<float>(slots * slots, 0);
     g_svenVrLifecycle = array<uint8>(slots * slots, 0);
     g_svenVrNextSender = array<uint>(slots, 1);
     g_svenVrSerial = 0;
@@ -103,7 +104,7 @@ void SvenVRResetViewer(uint viewer, bool clearRelayed = true)
     for (uint slot = 1; slot < slots; ++slot)
     {
         g_svenVrDelivered[viewer * slots + slot] = 0;
-        g_svenVrRetryVisibilityAt[viewer * slots + slot] = 0;
+        g_svenVrVisibilityAt[viewer * slots + slot] = 0;
         if (clearRelayed) g_svenVrLifecycle[viewer * slots + slot] = 0;
     }
     g_svenVrNextSender[viewer] = 1;
@@ -385,7 +386,8 @@ int SvenVRBudgetAfter(uint remaining, uint cost)
 
 void SvenVRRelay()
 {
-    if (g_svenVrLastSample < 0 || g_Engine.time - g_svenVrLastSample > g_svenVrVisibleLifetime)
+    const float now = g_Engine.time;
+    if (g_svenVrLastSample < 0 || now - g_svenVrLastSample > g_svenVrVisibleLifetime)
         return;
     const uint slots = g_svenVrViewers.length();
     for (uint slot = 1; slot < slots; ++slot)
@@ -393,8 +395,6 @@ void SvenVRRelay()
         CBasePlayer@ sender = cast<CBasePlayer@>(g_svenVrSamples[slot].sender.GetEntity());
         if (sender !is null && sender.IsAlive()) SvenVRCheckPosition(sender, slot);
     }
-    if (g_Engine.time - g_svenVrLastSample > g_svenVrQueuedLifetime)
-        return;
     for (uint i = 1; i < slots; ++i)
     {
         CBasePlayer@ viewer = cast<CBasePlayer@>(g_svenVrViewers[i].GetEntity());
@@ -408,13 +408,21 @@ void SvenVRRelay()
                 continue;
             SvenVRPoseSample@ sample = g_svenVrSamples[slot];
             uint delivered = i * slots + slot;
-            if (sample.serial == 0 || g_Engine.time - sample.received > g_svenVrQueuedLifetime)
+            float age = now - sample.received;
+            if (sample.serial == 0 || age > g_svenVrVisibleLifetime)
                 continue;
-            float retryAt = g_svenVrRetryVisibilityAt[delivered];
-            if (sample.serial == g_svenVrDelivered[delivered] && (retryAt == 0 || g_Engine.time < retryAt))
+            bool queued = age <= g_svenVrQueuedLifetime;
+            bool alreadyChecked = sample.serial == g_svenVrDelivered[delivered];
+            int mode = g_svenVrMode[i];
+            // A delivered pose can still be on screen after the sender stops updating.
+            bool recheck = (alreadyChecked || !queued) && mode >= 7 &&
+                (g_svenVrLifecycle[delivered] & g_svenVrResetPending) != 0;
+            if (!queued && !recheck)
+                continue;
+            float checkAt = g_svenVrVisibilityAt[delivered];
+            if ((alreadyChecked || recheck) && (checkAt == 0 || now < checkAt))
                 continue;
             CBasePlayer@ sender = cast<CBasePlayer@>(sample.sender.GetEntity());
-            int mode = g_svenVrMode[i];
             if (sender is null || !sender.IsAlive() || (sample.mask == 0 && mode < 5))
                 continue;
 
@@ -437,8 +445,15 @@ void SvenVRRelay()
                 if (reset || inRange)
                 {
                     g_svenVrDelivered[delivered] = sample.serial;
-                    g_svenVrRetryVisibilityAt[delivered] = reset ? 0.0f : g_Engine.time + 0.075f;
+                    g_svenVrVisibilityAt[delivered] = reset ? 0.0f : now + 0.075f;
                 }
+                continue;
+            }
+
+            if (recheck)
+            {
+                // A visibility check must never refresh the age of an old pose.
+                g_svenVrVisibilityAt[delivered] = now + g_svenVrVisibilityInterval;
                 continue;
             }
 
@@ -481,7 +496,7 @@ void SvenVRRelay()
             }
             else continue;
             g_svenVrDelivered[delivered] = sample.serial;
-            g_svenVrRetryVisibilityAt[delivered] = 0;
+            g_svenVrVisibilityAt[delivered] = mode >= 7 ? now + g_svenVrVisibilityInterval : 0.0f;
             if (!g_svenVrReported[slot])
             {
                 g_EngineFuncs.ClientPrintf(viewer, print_console, "SvenVR received remote hand pose\n");

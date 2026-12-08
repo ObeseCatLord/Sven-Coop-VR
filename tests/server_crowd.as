@@ -4,6 +4,7 @@ const uint g_crowdRounds = 20;
 array<EHandle> g_crowdBots(g_crowdSlots);
 array<uint> g_crowdBytes(g_crowdSlots, 0);
 array<uint> g_crowdDeliveries(g_crowdSlots * g_crowdSlots, 0);
+array<int> g_crowdSequence(g_crowdSlots * g_crowdSlots, 0);
 array<uint> g_crowdHeights(g_crowdSlots * g_crowdSlots, 0);
 array<float> g_crowdLast(g_crowdSlots * g_crowdSlots, 0);
 uint g_crowdRound = 0, g_crowdSender = 0, g_crowdPeakBytes = 0;
@@ -100,6 +101,13 @@ void SvenVRCrowdCapture(CBasePlayer@ viewer, const string& in payload, bool reli
         return;
     }
     const uint pair = audience * g_crowdSlots + uint(source);
+    int sequence = g_svenVrSequence[source];
+    if (sequence <= g_crowdSequence[pair])
+    {
+        SvenVRCrowdFail("visibility rechecked an old pose and sent it again");
+        return;
+    }
+    g_crowdSequence[pair] = sequence;
     if (g_crowdDeliveries[pair] > 0)
     {
         const float gap = g_Engine.time - g_crowdLast[pair];
