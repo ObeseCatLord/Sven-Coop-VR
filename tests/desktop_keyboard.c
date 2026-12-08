@@ -27,6 +27,7 @@ static bool walk_fixture, walk_aim = true, walk_grip = true;
 static unsigned walk_fixture_hand;
 static bool headset_turned;
 static bool scope_fixture, lost_poses, scope_captured;
+static bool stock_lens_enabled, stock_lens_sample;
 static VrScopePlacement submitted_lens;
 static float support_squeeze, dominant_depth = -.4f;
 static Uint32 scope_time;
@@ -38,6 +39,14 @@ static XrPath menu_haptic_hand;
 
 Uint32 SDLCALL SDL_GetTicks(void) { return scope_time; }
 int vr_avatar_active_weapon(void) { return scope_fixture ? 23 : 0; }
+void vr_avatar_begin_scope_sample(bool enabled) { stock_lens_enabled = enabled; }
+bool vr_avatar_scope_sample(float center[3], float *diameter)
+{
+    if (!stock_lens_enabled || !stock_lens_sample) return false;
+    memcpy(center, (const float[3]){20, -2, 3}, 3 * sizeof(*center));
+    *diameter = 4;
+    return true;
+}
 
 Uint32 SDLCALL SDL_GetWindowID(SDL_Window *window)
 {
@@ -524,12 +533,13 @@ static void *fixture_viewmodel(void)
     return &model;
 }
 
-static int test_scope_mount(void)
+static int test_scope_mount(bool stock)
 {
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
-        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_SCOPE_MOUNT", "4 2 3 4", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_SCOPE_MOUNT", stock ? "stock" : "4 2 3 4", 1) ||
         setenv("SVENVR_HANDEDNESS", "right", 1) || setenv("SVENVR_TRACKED_VIEWMODEL", "1", 1)) return 1;
     scope_fixture = stereo_dropout = true;
+    stock_lens_sample = stock;
     SDL_Window *window = (SDL_Window *)&first_window;
     int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)chat_initialize);
     void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
@@ -547,6 +557,7 @@ static int test_scope_mount(void)
         fabsf(submitted_lens.pose.position.x - .05f) > .0001f ||
         fabsf(submitted_lens.pose.position.y - .075f) > .0001f ||
         fabsf(submitted_lens.pose.position.z + .5f) > .0001f) return 5;
+    if (stock && !stock_lens_enabled) return 9;
 
     lost_poses = true;
     if (!draw_stereo(refdef)) return 6;
@@ -554,7 +565,7 @@ static int test_scope_mount(void)
     scope_captured = false;
     if (!draw_stereo(refdef)) return 7;
     vr_desktop_swap(window, swap);
-    if (!submitted_stereo || !scope_captured || submitted_lens.width) return 8;
+    if (!submitted_stereo || !scope_captured || submitted_lens.width || stock_lens_enabled) return 8;
     puts("The tracked weapon placed the scope at its eyepiece and tracking loss restored the centered inset.");
     return 0;
 }
@@ -631,7 +642,8 @@ static int test_external_text_retry(void)
 
 int main(int argc, char **argv)
 {
-    if (argc == 2 && !strcmp(argv[1], "--scope-mount")) return test_scope_mount();
+    if (argc == 2 && !strcmp(argv[1], "--scope-mount")) return test_scope_mount(false);
+    if (argc == 2 && !strcmp(argv[1], "--scope-stock-mount")) return test_scope_mount(true);
     if (argc == 2 && !strcmp(argv[1], "--walk-heading")) return test_walk_heading(false);
     if (argc == 2 && !strcmp(argv[1], "--alt2-walk-heading")) return test_walk_heading(true);
     if (argc == 2 && !strcmp(argv[1], "--menu-drag")) return test_menu_drag();

@@ -36,27 +36,36 @@ VrScopePlacement vr_scope_follow(XrVector3f head, XrVector3f grip, const float s
 VrScopePlacement vr_scope_mount(XrVector3f head, const float viewer[3], const float gun_origin[3],
     const float gun_angles[3], float body_yaw, const float mount[4], bool left_handed)
 {
-    const float radians = .0174532925199433f, metres_per_unit = .025f;
-    if (!(mount[3] >= .4f && mount[3] <= 20)) return (VrScopePlacement){0};
-    float pitch = -gun_angles[0]*radians, yaw = gun_angles[1]*radians, roll = gun_angles[2]*radians;
-    float right[3], up[3], forward[3], delta[3];
-    vr_world_view_axes(pitch, yaw, roll, right, up, forward);
+    const float radians = .0174532925199433f;
+    const float shot[3] = {-gun_angles[0], gun_angles[1], gun_angles[2]};
+    float right[3], up[3], forward[3], center[3];
+    vr_world_view_axes(shot[0]*radians, shot[1]*radians, shot[2]*radians, right, up, forward);
     float side = left_handed ? -mount[1] : mount[1];
     for (unsigned i = 0; i < 3; ++i)
-        delta[i] = (gun_origin[i] - viewer[i] + mount[0]*forward[i] + side*right[i] +
-            mount[2]*up[i])*metres_per_unit;
+        center[i] = gun_origin[i] + mount[0]*forward[i] + side*right[i] + mount[2]*up[i];
+    return vr_scope_mount_world(head, viewer, center, shot, body_yaw, mount[3]);
+}
+
+VrScopePlacement vr_scope_mount_world(XrVector3f head, const float viewer[3], const float center[3],
+    const float shot_angles[3], float body_yaw, float diameter)
+{
+    const float radians = .0174532925199433f, metres_per_unit = .025f;
+    if (!(diameter >= .4f && diameter <= 20) || !isfinite(shot_angles[0]) || !isfinite(shot_angles[1]))
+        return (VrScopePlacement){0};
+    float delta[3];
+    for (unsigned i = 0; i < 3; ++i) delta[i] = (center[i] - viewer[i])*metres_per_unit;
     /* Inverse of the tracking-to-world transform, relative to the rendered eye center. */
     float cosine = cosf(body_yaw), sine = sinf(body_yaw);
     XrVector3f offset = {delta[0]*sine - delta[1]*cosine, delta[2],
         -delta[0]*cosine - delta[1]*sine};
     float distance = hypotf(hypotf(offset.x, offset.y), offset.z);
-    float width = mount[3]*metres_per_unit;
+    float width = diameter*metres_per_unit;
     if (!(distance > .02f && width < 2*distance) || !isfinite(distance))
         return (VrScopePlacement){0};
     return (VrScopePlacement){
         .pose = {
             .position = {head.x + offset.x, head.y + offset.y, head.z + offset.z},
-            .orientation = lens_rotation(pitch, yaw - body_yaw),
+            .orientation = lens_rotation(shot_angles[0]*radians, shot_angles[1]*radians - body_yaw),
         },
         .width = width,
     };

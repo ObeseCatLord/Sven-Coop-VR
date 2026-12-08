@@ -90,6 +90,7 @@ static const void *event_punch_angles;
 static bool weapon_recoil, physical_melee, physical_grenade;
 static bool scope_follow_aim;
 static float scope_mount[4];
+static bool scope_mount_stock;
 static float camera_punch[3];
 static CreateMove real_move;
 static void (*real_player_move)(void *, int);
@@ -631,6 +632,7 @@ static double prepare_scope(const VrViewmodelPose *model)
 {
     const VrHand *hand = &vr.hands[dominant_hand];
     vr.scope_placement = (VrScopePlacement){0};
+    vr_avatar_begin_scope_sample(false);
     if (!vr.focused || !vr.scope.swapchain) return 0;
     double tangent = vr_scope_weapon_tangent(&scope_zoom, vr_avatar_active_weapon(), nominal_fov);
     if (tangent <= 0 || !vr_scope_origin(scope_origin, base.sim_origin, base.view_height)) return 0;
@@ -644,6 +646,7 @@ static double prepare_scope(const VrViewmodelPose *model)
         scope_angles[1] = base.client_angles[1];
     }
     scope_angles[2] = 0;
+    if (scope_mount_stock && model && tracked_aim) vr_avatar_begin_scope_sample(true);
     XrVector3f head = head_position();
     if (model && scope_mount[3] > 0) {
         float viewer[3];
@@ -660,6 +663,21 @@ static double prepare_scope(const VrViewmodelPose *model)
         vr.scope_placement = vr_scope_follow(head, grip, scope_angles, body);
     }
     return vr_scope_lens_tangent(&scope_stick, vr_avatar_active_weapon(), tangent);
+}
+
+static bool apply_stock_scope_mount(void)
+{
+    float center[3], diameter;
+    if (!scope_mount_stock || !vr_avatar_scope_sample(center, &diameter)) return false;
+    float viewer[3];
+    for (unsigned i = 0; i < 3; ++i)
+        viewer[i] = (eye_origins[0][i] + eye_origins[1][i]) * .5f;
+    XrVector3f head = head_position();
+    VrScopePlacement placement = vr_scope_mount_world(head, viewer, center, scope_angles, body_yaw(), diameter);
+    if (!(placement.width > 0)) return false;
+    vr.scope_placement = placement;
+    scope_tangent = vr_scope_mount_tangent(placement, head, scope_tangent);
+    return true;
 }
 
 static void prepare_aim_sight(void)
@@ -695,6 +713,7 @@ static void start_scope_pass(RefParams *params, bool render_scope)
     *params = base;
     eye = ScopePass;
     projection_pending = render_scope;
+    if (render_scope) apply_stock_scope_mount();
     vr_avatar_hide_viewmodel(render_scope && get_viewmodel ? get_viewmodel() : NULL);
     vr_avatar_set_viewmodel(NULL, NULL, false);
     if (render_scope) {
@@ -1804,6 +1823,10 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             /* Some stock frames do not invoke HUD_Redraw. */
             capture_scope_for_native_eyes(width, height);
             const EngineMovevars *movevars = (const void *)(uintptr_t)base.movevars_address;
+            if (native_scope && apply_stock_scope_mount())
+                vr_world_scope_projection(native_scope_matrix, scope_origin,
+                    scope_angles[0] * pi/180, scope_angles[1] * pi/180, (float)scope_tangent,
+                    vr_world_far_clip(movevars ? movevars->zmax : 0));
             if (movevars) {
                 char sky[sizeof(movevars->sky_name)+1] = {0};
                 memcpy(sky, movevars->sky_name, sizeof(movevars->sky_name));
@@ -2002,7 +2025,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const char *scope_follow = getenv("SVENVR_SCOPE_FOLLOW_AIM");
         scope_follow_aim = !scope_follow || strcmp(scope_follow, "0");
         const char *scope_mount_setting = getenv("SVENVR_SCOPE_MOUNT");
-        if (scope_mount_setting && *scope_mount_setting) {
+        scope_mount_stock = scope_mount_setting && !strcmp(scope_mount_setting, "stock");
+        if (scope_mount_setting && *scope_mount_setting && !scope_mount_stock) {
             char extra;
             if (sscanf(scope_mount_setting, "%f %f %f %f %c", &scope_mount[0], &scope_mount[1],
                 &scope_mount[2], &scope_mount[3], &extra) != 4 ||

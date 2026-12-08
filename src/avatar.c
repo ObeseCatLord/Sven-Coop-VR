@@ -1065,8 +1065,85 @@ static void capture_studio_points(void)
 }
 #endif
 
+static struct {
+    float center[3], diameter;
+    bool enabled;
+} scope_sample;
+
+void vr_avatar_begin_scope_sample(bool enabled)
+{
+    scope_sample.enabled = enabled;
+    scope_sample.diameter = 0;
+}
+
+bool vr_avatar_scope_sample(float center[3], float *diameter)
+{
+    if (!scope_sample.diameter) return false;
+    memcpy(center, scope_sample.center, sizeof(scope_sample.center));
+    *diameter = scope_sample.diameter;
+    return true;
+}
+
+static bool valid_studio_bones(const StudioHeader *header);
+
+static void record_scope_sample(void)
+{
+    if (!scope_sample.enabled || scope_sample.diameter || !tracked_weapon ||
+        (const void *)studio_engine.current_entity() != tracked_weapon ||
+        !valid_studio_bones(active_header) || !studio_engine.bone_transform) return;
+    /* Eyepiece centers measured in the optical mesh's bone space. */
+    static const struct {
+        const char *model, *bone;
+        int length, bone_count, index;
+        float center[3], diameter;
+    } lenses[] = {
+        {"v_crossbow.mdl", "crossbow parent", 642340, 57, 11, {-.01f, .75f, 2.975f}, .88f},
+        {"v_m40a1.mdl", "Stock", 2173812, 45, 3, {9.99f, 5.68f, -5.765f}, 2.2f},
+        {"v_m40a1.mdl", "Stock", 2013972, 45, 3, {9.99f, 5.68f, -5.765f}, 2.2f},
+    };
+    const StudioBone *bones = (const void *)((const unsigned char *)active_header + active_header->bone_offset);
+    const VrBoneMatrix *world = studio_engine.bone_transform();
+    if (!world) return;
+    for (unsigned i = 0; i < sizeof(lenses)/sizeof(*lenses); ++i) {
+        int index = lenses[i].index;
+        if (active_header->length != lenses[i].length || active_header->bones != lenses[i].bone_count ||
+            strncmp(active_header->name, lenses[i].model, sizeof(active_header->name)) ||
+            strncmp(bones[index].name, lenses[i].bone, sizeof(bones[index].name))) continue;
+        float center[3];
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            const float *row = world[index].row[axis];
+            center[axis] = row[3] + row[0]*lenses[i].center[0] +
+                row[1]*lenses[i].center[1] + row[2]*lenses[i].center[2];
+        }
+        if (!(isfinite(center[0]) && isfinite(center[1]) && isfinite(center[2]))) return;
+
+        /* Native captures and the stock Studio draw mirror around the weapon's lateral axis. */
+        const float (*root)[4] = world[0].row;
+        float determinant = root[0][0]*(root[1][1]*root[2][2] - root[1][2]*root[2][1]) -
+            root[0][1]*(root[1][0]*root[2][2] - root[1][2]*root[2][0]) +
+            root[0][2]*(root[1][0]*root[2][1] - root[1][1]*root[2][0]);
+        if (mirror_weapon && determinant > 0) {
+            const VrBoneMatrix *entity = studio_engine.rotation_matrix ? studio_engine.rotation_matrix() : NULL;
+            if (!entity) return;
+            float normal[3], distance = 0, squared = 0;
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                normal[axis] = entity->row[axis][1];
+                squared += normal[axis]*normal[axis];
+                distance += normal[axis]*(center[axis] - entity->row[axis][3]);
+            }
+            if (!(squared > .000001f) || !isfinite(squared) || !isfinite(distance)) return;
+            for (unsigned axis = 0; axis < 3; ++axis)
+                center[axis] -= 2*normal[axis]*distance/squared;
+        }
+        memcpy(scope_sample.center, center, sizeof(center));
+        scope_sample.diameter = lenses[i].diameter;
+        return;
+    }
+}
+
 static void render_studio_points(void)
 {
+    record_scope_sample();
 #ifdef SVENVR_HAVE_WORLD
     capture_studio_points();
 #endif

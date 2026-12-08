@@ -563,6 +563,41 @@ static int load_studio(int version, void **studio_interface, const void *engine)
     return 1;
 }
 
+static bool check_scope_model(const StudioInterface *studio, const char *path, const char *bone,
+    const float local[3], float width)
+{
+    StudioReference model;
+    if (!studio_reference_load(&model, path, (const float[3]){0})) return false;
+    int index = studio_reference_bone(&model, bone);
+    if (index < 0) { free(model.data); return false; }
+    bool passed = true;
+    drawing_weapon = true;
+    reference_draw = &model;
+    for (unsigned sample = 0; sample < 3; ++sample) {
+        bool mirrored = sample == 2;
+        if (sample == 1) model.bones[index].row[2][3] += 2.f; /* A later animated pose. */
+        memcpy(reference_world, model.bones, model.count * sizeof(*reference_world));
+        memcpy(reference_light, reference_world, model.count * sizeof(*reference_light));
+        vr_avatar_begin_scope_sample(true);
+        vr_avatar_set_viewmodel(weapon, &(const VrViewmodelPose){0}, mirrored);
+        float center[3], diameter;
+        if (studio->draw_model(1) != 1 || !vr_avatar_scope_sample(center, &diameter) ||
+            fabsf(diameter - width) > .0001f) { passed = false; break; }
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            const float *row = model.bones[index].row[axis];
+            float expected = row[3] + row[0]*local[0] + row[1]*local[1] + row[2]*local[2];
+            if (mirrored && axis == 1) expected = -expected;
+            if (fabsf(center[axis] - expected) > .0001f) passed = false;
+        }
+    }
+    vr_avatar_begin_scope_sample(false);
+    vr_avatar_set_viewmodel(NULL, NULL, false);
+    reference_draw = NULL;
+    drawing_weapon = false;
+    free(model.data);
+    return passed;
+}
+
 static float length_between(unsigned a, unsigned b)
 {
     return hypotf(hypotf(drawn[a].row[0][3] - drawn[b].row[0][3],
@@ -1943,8 +1978,9 @@ int main(int argc, char **argv)
     bool stock_relay = argc >= 3 && (argc - 3) % 2 == 0 && !strcmp(argv[1], "--stock-relay");
     bool stock_monado = argc == 5 && !strcmp(argv[1], "--stock-monado");
     bool stock_crowd = argc == 3 && !strcmp(argv[1], "--stock-crowd");
+    bool scope_models = argc == 4 && !strcmp(argv[1], "--scope-models");
     if (argc != 1 && !loopback && !listen && !steam && !manual && !retry &&
-        !stock_relay && !stock_monado && !stock_crowd) return 1;
+        !stock_relay && !stock_monado && !stock_crowd && !scope_models) return 1;
     struct {
         void (*init)(void);
         void (*status)(NetStatus *);
@@ -2042,6 +2078,13 @@ int main(int argc, char **argv)
     vr_avatar_capture_studio(NULL, NULL);
     if (stock_top != 85 || stock_bottom != 170) return 55;
     const StudioInterface *studio = studio_interface;
+    if (scope_models) {
+        if (!check_scope_model(studio, argv[2], "crossbow parent", (const float[3]){-.01f, .75f, 2.975f}, .88f) ||
+            !check_scope_model(studio, argv[3], "Stock", (const float[3]){9.99f, 5.68f, -5.765f}, 2.2f))
+            return 103;
+        puts("The installed crossbow and M40A1 eyepieces followed animated bones and left-hand mirroring.");
+        return 0;
+    }
     if (loopback || listen || steam || manual) {
         WavePeer peer = listen ? WaveListen : steam ? WaveSteam : manual ? WaveManual : WaveIPv4;
         return loopback_wave(studio, &api, peer) ? 0 : 40;

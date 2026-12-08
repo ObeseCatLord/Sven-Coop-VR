@@ -24,6 +24,8 @@ VrScopePlacement vr_scope_follow(XrVector3f head, XrVector3f grip, const float s
 /* Mount is forward, right, up, and lens diameter in GoldSrc units. */
 VrScopePlacement vr_scope_mount(XrVector3f head, const float viewer[3], const float gun_origin[3],
     const float gun_angles[3], float body_yaw, const float mount[4], bool left_handed);
+VrScopePlacement vr_scope_mount_world(XrVector3f head, const float viewer[3], const float center[3],
+    const float shot_angles[3], float body_yaw, float diameter);
 double vr_scope_mount_tangent(VrScopePlacement placement, XrVector3f head, double tangent);
 
 float vr_scope_default_fov(float default_fov);

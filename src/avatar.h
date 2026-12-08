@@ -30,5 +30,7 @@ void vr_avatar_capture_studio(VrStudioFrame *frame, const void *viewmodel);
 void vr_avatar_bind_viewmodel(const void *engine, int version, bool tracked_stereo);
 void vr_avatar_hide_viewmodel(void *entity);
 void vr_avatar_set_viewmodel(void *entity, const VrViewmodelPose *pose, bool left_handed);
+void vr_avatar_begin_scope_sample(bool enabled);
+bool vr_avatar_scope_sample(float center[3], float *diameter);
 
 #endif
