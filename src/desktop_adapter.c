@@ -213,6 +213,7 @@ static VrWeaponInput weapon_input;
 static VrMeleeSwing melee_swing;
 static VrGrenadeThrow grenade_throw;
 static VrOneHandInput one_hand_input;
+static uint32_t one_hand_offhand_armed;
 static VrOneHandStick one_hand_stick;
 static VrWandShortcut wand_shortcut;
 static VrWandAction wand_action;
@@ -331,6 +332,7 @@ static void reset_controller_gestures(void)
     melee_swing = (VrMeleeSwing){0};
     grenade_throw = (VrGrenadeThrow){0};
     vr_controls_one_hand(&one_hand_input, NULL, false, 0);
+    one_hand_offhand_armed = 0;
     one_hand_stick = (VrOneHandStick){0};
     inventory_stick = (VrInventoryStick){0};
     inventory_selection = (VrInventorySelection){0};
@@ -2032,10 +2034,16 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             active && vr.hands[dominant_hand].aim_valid && !keyboard_held && !vr.keyboard.visible && !scoreboard.visible,
             !one_hand && vr.hands[1-dominant_hand].stick_click, scope_default_stable);
         update_scoreboard(active && !keyboard_held && !vr.keyboard.visible);
-        const VrHand *support = &vr.hands[1-dominant_hand];
+        unsigned offhand = 1 - dominant_hand;
+        const VrHand *support = &vr.hands[offhand];
+        bool shortcuts = active && !scoreboard.visible && !keyboard_held && !vr.keyboard.visible;
+        if (one_hand) {
+            uint32_t pressed = vr_controls_one_hand_offhand(&one_hand_offhand_armed, shortcuts ? support : NULL);
+            if (pressed & (1u << VR_STICK_CLICK)) cycle_aim_sight();
+            if (pressed & (1u << VR_SECONDARY)) request_flashlight(offhand);
+        }
         if (vr_sight_shortcut(&sight_shortcut,
-                active && !one_hand && !zoomed && !scoreboard.visible && !keyboard_held &&
-                !vr.keyboard.visible && (support->grip_valid || support->aim_valid) &&
+                shortcuts && !one_hand && !zoomed && (support->grip_valid || support->aim_valid) &&
                 vr_hand_button_ready(support, VR_STICK_CLICK),
                 support->stick_click, SDL_GetTicks()))
             cycle_aim_sight();

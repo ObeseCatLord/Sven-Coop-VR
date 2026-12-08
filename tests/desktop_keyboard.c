@@ -14,6 +14,7 @@ static Uint32 text_window;
 static bool stereo_dropout, fail_right, submitted_stereo, submitted_panel;
 static unsigned panel_captures;
 static float trigger;
+static bool offhand_secondary;
 
 Uint32 SDLCALL SDL_GetWindowID(SDL_Window *window)
 {
@@ -61,6 +62,8 @@ bool vr_begin_frame(VrSession *vr)
             vr->hands[i].aim.orientation.w = vr->hands[i].grip.orientation.w = 1;
             vr->hands[i].trigger = trigger;
         }
+        vr->hands[0].buttons_ready |= 1u << VR_SECONDARY;
+        vr->hands[0].secondary = offhand_secondary;
     }
     return true;
 }
@@ -138,7 +141,7 @@ typedef struct {
 typedef struct {
     unsigned char movement[30];
     uint16_t buttons;
-    unsigned char remaining[20];
+    unsigned char impulse, remaining[19];
 } TestMove;
 
 _Static_assert(sizeof(TestRefdef) == 0xe8, "Sven test refdef ABI");
@@ -163,7 +166,8 @@ static bool draw_stereo(void (*refdef)(void *))
 static int test_stereo_dropout(void)
 {
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
-        setenv("SVENVR_NATIVE_WORLD", "0", 1))
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_CONTROLS", "one-hand", 1) ||
+        setenv("SVENVR_HANDEDNESS", "right", 1) || setenv("SVENVR_FLASHLIGHT_REQUIRES_HEAD", "0", 1))
         return 1;
     stereo_dropout = true;
     SDL_Window *window = (SDL_Window *)&first_window;
@@ -197,6 +201,23 @@ static int test_stereo_dropout(void)
     vr_desktop_swap(window, swap);
     if (submitted_stereo || !submitted_panel || panel_captures != 1) return 8;
     puts("A late eye left the trigger active, then stereo recovered and the real menu still got a panel.");
+
+    trigger = 0;
+    if (!draw_stereo(refdef)) return 9;
+    vr_desktop_swap(window, swap); /* Rearm after the menu frame. */
+    offhand_secondary = true;
+    if (!draw_stereo(refdef)) return 10;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (command.impulse != 100) return 11;
+
+    if (!draw_stereo(refdef)) return 12;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (command.impulse) return 13;
+    puts("The optional off-hand face button emitted one stock flashlight impulse in one-controller mode.");
     return 0;
 }
 

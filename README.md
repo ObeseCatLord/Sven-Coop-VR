@@ -200,6 +200,10 @@ for finer low-speed control. The thumbstick also scrolls when a menu is open.
 | Grip, second face button and stick click, or grip and left pad click on a Vive wand | Hold for scoreboard |
 | Bumper, or grip and bumper | Toggle flashlight, or hold for push-to-talk, on controllers with a bumper and a separate movement stick |
 
+If a second controller is connected, click its stick to cycle the aim sight
+or press its second face button to toggle the flashlight. The shortcuts only
+respond to fresh presses during gameplay.
+
 With one Vive wand, hold grip and tap the right side of the pad to toggle the menu. Hold that click for 550 ms to toggle the keyboard. Grip plus left pad shows the scoreboard. Without grip, left pad is push-to-talk and right pad toggles the flashlight.
 
 The two-hand mode remains the default. In one-controller mode, releasing the

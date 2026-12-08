@@ -1006,6 +1006,20 @@ VrHand vr_controls_one_hand_light(VrHand hand)
     return hand;
 }
 
+uint32_t vr_controls_one_hand_offhand(uint32_t *armed, const VrHand *hand)
+{
+    if (!hand || !(hand->aim_valid || hand->grip_valid)) {
+        *armed = 0;
+        return 0;
+    }
+    const uint32_t stick = 1u << VR_STICK_CLICK, secondary = 1u << VR_SECONDARY;
+    uint32_t ready = hand->buttons_ready & (stick | secondary);
+    uint32_t held = ((hand->stick_click ? stick : 0) | (hand->secondary ? secondary : 0)) & ready;
+    uint32_t pressed = held & *armed;
+    *armed = ready & ~held;
+    return pressed;
+}
+
 int vr_controls_backpack_weapon(const char *name)
 {
     if (name && !strcmp(name, "off")) return 0;

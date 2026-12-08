@@ -893,6 +893,42 @@ static bool wand_shortcuts(void)
     return light.secondary && light.squeeze == 0;
 }
 
+static bool one_hand_offhand(void)
+{
+    const uint32_t stick = 1u << VR_STICK_CLICK, secondary = 1u << VR_SECONDARY;
+    VrHand hand = {.aim_valid = true, .buttons_ready = stick | secondary,
+        .stick_click = true, .secondary = true};
+    uint32_t armed = 0;
+    if (vr_controls_one_hand_offhand(&armed, &hand)) return false;
+
+    hand.stick_click = hand.secondary = false;
+    if (vr_controls_one_hand_offhand(&armed, &hand)) return false;
+    hand.stick_click = hand.secondary = true;
+    if (vr_controls_one_hand_offhand(&armed, &hand) != (stick | secondary) ||
+        vr_controls_one_hand_offhand(&armed, &hand)) return false;
+
+    hand.buttons_ready = stick;
+    hand.stick_click = false;
+    if (vr_controls_one_hand_offhand(&armed, &hand)) return false;
+    hand.buttons_ready |= secondary;
+    hand.stick_click = true;
+    if (vr_controls_one_hand_offhand(&armed, &hand) != stick) return false;
+
+    hand.stick_click = hand.secondary = false;
+    if (vr_controls_one_hand_offhand(&armed, &hand)) return false;
+    hand.aim_valid = false;
+    if (vr_controls_one_hand_offhand(&armed, &hand) || armed) return false;
+    hand.grip_valid = true;
+    hand.stick_click = hand.secondary = true;
+    if (vr_controls_one_hand_offhand(&armed, &hand) ||
+        vr_controls_one_hand_offhand(&armed, NULL)) return false;
+    if (vr_controls_one_hand_offhand(&armed, &hand)) return false;
+    hand.stick_click = hand.secondary = false;
+    if (vr_controls_one_hand_offhand(&armed, &hand)) return false;
+    hand.secondary = true;
+    return vr_controls_one_hand_offhand(&armed, &hand) == secondary;
+}
+
 static bool alternate_layouts(void)
 {
     for (unsigned weapon = 0; weapon < 2; ++weapon) {
@@ -1451,7 +1487,7 @@ int main(void)
     if (!reach_use_gestures()) return 18;
     if (!one_hand_controls()) return 19;
     if (!one_hand_crouch_release()) return 71;
-    if (!one_hand_support()) return 49;
+    if (!one_hand_support() || !one_hand_offhand()) return 49;
     if (!alternate_layouts()) return 29;
     if (!wand_shortcuts()) return 30;
 

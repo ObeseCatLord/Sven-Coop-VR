@@ -140,6 +140,7 @@ typedef struct { uint32_t started; bool held, pending; } VrWandShortcut;
 typedef enum { VR_WAND_NO_SHORTCUT, VR_WAND_MENU, VR_WAND_KEYBOARD } VrWandAction;
 VrWandAction vr_controls_wand_shortcut(VrWandShortcut *state, const VrHand *hand, uint32_t now);
 VrHand vr_controls_one_hand_light(VrHand hand);
+uint32_t vr_controls_one_hand_offhand(uint32_t *armed, const VrHand *hand);
 
 typedef struct {
     uint32_t selected_at;

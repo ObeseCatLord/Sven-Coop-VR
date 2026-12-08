@@ -1336,3 +1336,8 @@
 
 - When the viewer receives its first full wrist orientation and a hand-loss sample in the same tick, it now freezes the orientation weight at zero. The arm fades from the last displayed pose. Previously the unpublished wrist orientation could continue blending in while the arm faded out.
 - The regression sends both packets in one tick and compares the mid-fade wrist matrix against a legacy pose that lost the same hand. It reproduces the unwanted rotation before the fix, then checks both arm segment lengths and the return to stock animation.
+
+## Restore the optional off-hand shortcuts in one-controller mode
+
+- A second tracked controller can cycle the aim sight with its stick click or toggle the flashlight with its second face button. The shortcuts follow Lambda1VR-PC and require a fresh press after entering gameplay or regaining tracking. The flashlight uses Sven's existing impulse and honors the optional head gesture. [Lambda1VR-PC one-controller input](https://github.com/ObeseCatLord/xash3d-fwgs/blob/5ffb9ccd9228d5f10c44dae0f808c3793abc67f5/engine/client/vr/vr_client.c#L569-L644)
+- The input regression verifies one event per press, independent handling when one action drops out, and held-button suppression after tracking loss or a menu. The desktop fixture sends the off-hand press through the adapter and confirms exactly one stock flashlight impulse while the button is held.
