@@ -2,6 +2,7 @@
 #include "scope_view.h"
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
 
 static enum {
     REGULAR, FOVEATED, PANEL, ANCHORED_PANEL, SCOPED, FOVEATED_SCOPED, WITH_HUD,
@@ -9,6 +10,76 @@ static enum {
 } expected;
 static unsigned ended_empty;
 static unsigned swapchains_created, swapchains_counted, swapchains_destroyed;
+static bool focus_cycle;
+static XrResult wait_result = XR_SUCCESS;
+static float trigger;
+
+XRAPI_ATTR XrResult XRAPI_CALL xrPollEvent(XrInstance instance, XrEventDataBuffer *event)
+{
+    (void)instance;
+    static bool regain;
+    if (!focus_cycle) return XR_EVENT_UNAVAILABLE;
+    XrEventDataSessionStateChanged change = {.type = XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED,
+        .session = (XrSession)(uintptr_t)1,
+        .state = regain ? XR_SESSION_STATE_FOCUSED : XR_SESSION_STATE_VISIBLE};
+    memcpy(event, &change, sizeof(change));
+    if (regain) focus_cycle = false;
+    regain = !regain;
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrWaitFrame(XrSession session, const XrFrameWaitInfo *wait, XrFrameState *state)
+{
+    (void)session;
+    (void)wait;
+    state->shouldRender = XR_TRUE;
+    return wait_result;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrBeginFrame(XrSession session, const XrFrameBeginInfo *begin)
+{
+    (void)session;
+    (void)begin;
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrLocateViews(XrSession session, const XrViewLocateInfo *locate,
+    XrViewState *state, uint32_t capacity, uint32_t *count, XrView *views)
+{
+    (void)session;
+    (void)locate;
+    (void)capacity;
+    (void)views;
+    state->viewStateFlags = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT |
+        XR_VIEW_STATE_POSITION_TRACKED_BIT;
+    *count = 2;
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrSyncActions(XrSession session, const XrActionsSyncInfo *info)
+{
+    (void)session;
+    (void)info;
+    return XR_SUCCESS;
+}
+
+#define INACTIVE_ACTION_STATE(kind) \
+    XRAPI_ATTR XrResult XRAPI_CALL xrGetActionState##kind(XrSession session, \
+        const XrActionStateGetInfo *info, XrActionState##kind *state) \
+    { (void)session; (void)info; state->isActive = XR_FALSE; return XR_SUCCESS; }
+INACTIVE_ACTION_STATE(Pose)
+INACTIVE_ACTION_STATE(Boolean)
+INACTIVE_ACTION_STATE(Vector2f)
+#undef INACTIVE_ACTION_STATE
+
+XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateFloat(XrSession session,
+    const XrActionStateGetInfo *info, XrActionStateFloat *state)
+{
+    (void)session;
+    state->isActive = info->action == (XrAction)(uintptr_t)1;
+    state->currentState = trigger;
+    return XR_SUCCESS;
+}
 
 static XrSwapchain swapchain(unsigned index)
 {
@@ -123,6 +194,34 @@ XRAPI_ATTR XrResult XRAPI_CALL xrEndFrame(XrSession session, const XrFrameEndInf
     return XR_SUCCESS;
 }
 
+static bool interrupted_input(void)
+{
+    VrSession vr = {.session = (XrSession)(uintptr_t)1, .running = true, .focused = true};
+    vr.controls.actions[VR_TRIGGER] = (XrAction)(uintptr_t)1;
+    vr.panel.swapchain = swapchain(5);
+    expected = PANEL;
+    for (unsigned i = 0; i < 2; ++i) {
+        trigger = 1;
+        if (!vr_begin_frame(&vr) || !vr.render || !vr.position_tracked || vr.hands[1].trigger != 1 ||
+            !vr_end_frame(&vr, false, true)) return false;
+        if (i == 0) {
+            focus_cycle = true;
+        } else {
+            /* Fail before OpenXR begins a frame, with a previously held trigger. */
+            wait_result = XR_ERROR_RUNTIME_FAILURE;
+            if (vr_begin_frame(&vr) || vr.begun || vr.render || vr.position_tracked || vr.hands[1].trigger > 0)
+                return false;
+            wait_result = XR_SUCCESS;
+        }
+        if (!vr_begin_frame(&vr) || !vr.focused || !vr.render || !isnan(vr.hands[1].trigger) ||
+            !vr_end_frame(&vr, false, true)) return false;
+        trigger = 0;
+        if (!vr_begin_frame(&vr) || vr.hands[1].trigger != 0 || !vr_end_frame(&vr, false, true)) return false;
+    }
+    trigger = 1;
+    return vr_begin_frame(&vr) && vr.hands[1].trigger == 1 && vr_end_frame(&vr, false, true);
+}
+
 int main(void)
 {
     VrSession vr = {.begun = true, .render = true, .foveated_frame = true};
@@ -232,5 +331,6 @@ int main(void)
         lost.eyes[0].swapchain || lost.eyes[1].swapchain ||
         swapchains_created != 1 || swapchains_counted != 1 || swapchains_destroyed != 1)
         return 21;
+    if (!interrupted_input()) return 22;
     return 0;
 }

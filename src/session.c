@@ -642,7 +642,10 @@ void vr_session_destroy(VrSession *vr)
 
 bool vr_begin_frame(VrSession *vr)
 {
-    if (!vr->session || vr->stopping) return false;
+    vr->render = false;
+    vr->position_tracked = false;
+    memset(vr->hands, 0, sizeof(vr->hands));
+    if (!vr->session || vr->stopping) goto no_frame;
     XrEventDataBuffer event = {.type = XR_TYPE_EVENT_DATA_BUFFER};
     XrResult result;
     while ((result = xrPollEvent(vr->instance, &event)) == XR_SUCCESS) {
@@ -672,6 +675,7 @@ bool vr_begin_frame(VrSession *vr)
             XrEventDataSessionStateChanged *state = (void *)&event;
             if (state->session == vr->session) {
                 vr->focused = state->state == XR_SESSION_STATE_FOCUSED;
+                if (!vr->focused) vr_controls_clear_input(&vr->controls);
                 if (state->state == XR_SESSION_STATE_READY && !vr->running) {
                     XrSessionBeginInfo begin = {.type = XR_TYPE_SESSION_BEGIN_INFO,
                         .primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO};
@@ -688,24 +692,21 @@ bool vr_begin_frame(VrSession *vr)
         event = (XrEventDataBuffer){.type = XR_TYPE_EVENT_DATA_BUFFER};
     }
     if (result != XR_EVENT_UNAVAILABLE) ok(vr, result, "xrPollEvent");
-    if (!vr->running || vr->stopping) return false;
+    if (!vr->running || vr->stopping) goto no_frame;
     XrFrameWaitInfo wait = {.type = XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState state = {.type = XR_TYPE_FRAME_STATE};
     XrFrameBeginInfo begin = {.type = XR_TYPE_FRAME_BEGIN_INFO};
-    if (!ok(vr, xrWaitFrame(vr->session, &wait, &state), "xrWaitFrame")) return false;
+    if (!ok(vr, xrWaitFrame(vr->session, &wait, &state), "xrWaitFrame")) goto no_frame;
     result = xrBeginFrame(vr->session, &begin);
     /* Pending session loss is a successful begin and still needs an empty end. */
-    if (!ok(vr, result, "xrBeginFrame") && result != XR_SESSION_LOSS_PENDING) return false;
+    if (!ok(vr, result, "xrBeginFrame") && result != XR_SESSION_LOSS_PENDING) goto no_frame;
     vr->begun = true;
     vr->time = state.predictedDisplayTime;
     if (vr->panel_origin_change && vr->time >= vr->panel_origin_change) {
         vr->panel_anchor.active = false;
         vr->panel_origin_change = 0;
     }
-    vr->render = false;
-    vr->position_tracked = false;
     if (!state.shouldRender || result == XR_FRAME_DISCARDED || vr->stopping) {
-        memset(vr->hands, 0, sizeof(vr->hands));
         vr_controls_clear_input(&vr->controls);
         return true;
     }
@@ -719,11 +720,12 @@ bool vr_begin_frame(VrSession *vr)
                     "xrLocateViews") && count == 2 && (view_state.viewStateFlags & valid) == valid;
     vr->position_tracked = vr->render && (view_state.viewStateFlags & XR_VIEW_STATE_POSITION_TRACKED_BIT);
     if (vr->focused && vr->render) vr_controls_read(&vr->controls, vr->session, vr->local, vr->time, vr->hands);
-    else {
-        memset(vr->hands, 0, sizeof(vr->hands));
-        vr_controls_clear_input(&vr->controls);
-    }
+    else vr_controls_clear_input(&vr->controls);
     return true;
+
+no_frame:
+    vr_controls_clear_input(&vr->controls);
+    return false;
 }
 
 #if defined(_WIN32) || defined(SVENVR_HAVE_VULKAN)

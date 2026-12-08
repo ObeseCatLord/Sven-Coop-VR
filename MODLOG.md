@@ -1139,3 +1139,8 @@
 
 - The stock Linux and Windows relay fixtures passed against 101 player rigs, 35 arm-attached models and both head-attached headcrab models. The head-only sample moves the attached mesh and preserves both stock arm poses. The replay checks rigid transforms and joint lengths, then verifies stock animation returns on death.
 - The Steam Linux build removes intermediates and any SDK image it downloaded for that run. A preinstalled image is reused, and `SVENVR_KEEP_STEAM_SDK=1` explicitly retains a fresh download for repeat builds.
+
+## Reset controller input on interrupted OpenXR frames
+
+- An unsuccessful frame wait or begin discards the previous controller poses and rearms held input. A focus loss rearms input even if focus returns in the same batch of OpenXR events. A held trigger must be released before it can fire or click again.
+- The mocked OpenXR test checks both interruptions and the next genuine press. The isolated Monado fixture also passed with simulated Index hands and software Vulkan, including headset-relative pointers and input recovery after tracking loss.
