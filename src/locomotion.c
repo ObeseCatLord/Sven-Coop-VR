@@ -59,6 +59,31 @@ VrMoveAxes vr_move_fine_control(VrMoveAxes stick)
     return (VrMoveAxes){stick.forward * magnitude, stick.side * magnitude};
 }
 
+VrMoveAxes vr_move_one_hand(VrOneHandStick *state, VrMoveAxes stick)
+{
+    if (!isfinite(stick.forward) || !isfinite(stick.side)) {
+        *state = (VrOneHandStick){0};
+        return (VrMoveAxes){0};
+    }
+    /* Lambda1VR-PC's one-controller mode averages four command samples
+       before applying the radial dead zone and 2.2-power response. */
+    const unsigned count = sizeof(state->samples) / sizeof(state->samples[0]);
+    for (unsigned i = count - 1; i > 0; --i)
+        state->samples[i] = state->samples[i - 1];
+    state->samples[0] = stick;
+    VrMoveAxes average = {0};
+    for (unsigned i = 0; i < count; ++i) {
+        average.forward += state->samples[i].forward;
+        average.side += state->samples[i].side;
+    }
+    average.forward /= count;
+    average.side /= count;
+    float distance = hypotf(average.forward, average.side);
+    if (distance <= .20f) return (VrMoveAxes){0};
+    float gain = powf((fminf(distance, 1) - .20f) / .80f, 2.2f) / fmaxf(distance, 1);
+    return (VrMoveAxes){average.forward * gain, average.side * gain};
+}
+
 uint16_t vr_move_buttons(uint16_t stock, VrMoveAxes stick)
 {
     const float threshold = .30f;
@@ -123,6 +148,17 @@ void vr_turn_pivot(float x, float z, float radians, float *center_x, float *cent
     float cosine = cosf(radians), sine = sinf(radians);
     *center_x = x - (cosine*dx - sine*dz);
     *center_z = z - (sine*dx + cosine*dz);
+}
+
+void vr_lean_limit(float x, float z, float radius, float *center_x, float *center_z)
+{
+    float dx = x - *center_x, dz = z - *center_z;
+    float distance = hypotf(dx, dz);
+    if (!isfinite(distance) || !(radius >= 0) || distance <= radius) return;
+    /* Lambda1VR-PC's lean leash shifts the shared center by only the excess. */
+    float excess = (distance - radius) / distance;
+    *center_x += dx * excess;
+    *center_z += dz * excess;
 }
 
 void vr_tracking_offset(float out[3], float x, float y, float z, float body_yaw)

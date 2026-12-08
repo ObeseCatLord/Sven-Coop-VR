@@ -11,6 +11,7 @@ typedef enum {
 } VrMoveDirection;
 
 typedef struct { float forward, side; } VrMoveAxes;
+typedef struct { VrMoveAxes samples[4]; } VrOneHandStick;
 /* The GoldSrc usercmd_t button positions. */
 enum {
     SVENVR_IN_JUMP = 1u << 1, SVENVR_IN_DUCK = 1u << 2,
@@ -36,6 +37,8 @@ VrMoveAxes vr_room_scale_velocity(VrMoveAxes metres, float frame_seconds, float 
 VrMoveAxes vr_move_to_command(VrMoveAxes axes, float reference_yaw, float command_yaw);
 VrMoveAxes vr_move_stick(float forward, float side);
 VrMoveAxes vr_move_fine_control(VrMoveAxes stick);
+/* Pass an unavailable axis to discard the one-controller movement history. */
+VrMoveAxes vr_move_one_hand(VrOneHandStick *state, VrMoveAxes stick);
 uint16_t vr_move_buttons(uint16_t stock, VrMoveAxes stick);
 float vr_swim_upmove(float stock, int water_level, bool vr_duck, uint16_t buttons);
 /* Pass a non-finite axis while the turn stick is unavailable. Snap turning then
@@ -43,6 +46,8 @@ float vr_swim_upmove(float stock, int water_level, bool vr_duck, uint16_t button
 float vr_turn_delta(float axis, float dt, float degrees, bool smooth, bool *snap_held);
 float vr_comfort_step(float level, float strength, bool moving, float frame_seconds);
 void vr_turn_pivot(float x, float z, float radians, float *center_x, float *center_z);
+/* Move the horizontal tracking origin only by the amount past the lean radius. */
+void vr_lean_limit(float x, float z, float radius, float *center_x, float *center_z);
 void vr_tracking_offset(float out[3], float x, float y, float z, float body_yaw);
 typedef float (*VrViewTrace)(float start[3], float end[3]);
 bool vr_clip_stereo_view(const float stock_origin[3], float eyes[2][3], VrViewTrace trace);

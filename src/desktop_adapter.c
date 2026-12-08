@@ -182,6 +182,7 @@ static VrAimBrace aim_brace;
 static VrWeaponInput weapon_input;
 static VrMeleeSwing melee_swing;
 static VrOneHandInput one_hand_input;
+static VrOneHandStick one_hand_stick;
 static VrWandShortcut wand_shortcut;
 static VrWandAction wand_action;
 static bool one_hand;
@@ -204,6 +205,8 @@ static VrMoveDirection move_direction;
 static VrRoomScale room_motion;
 static bool room_scale;
 static float positional_factor;
+static float lean_radius;
+static bool lean_paused;
 static int eye = -1;
 static float center_yaw, network_yaw, turn_yaw, turn_degrees;
 static float eye_origins[2][3];
@@ -211,6 +214,8 @@ static float standing_view_height;
 static float crouch_compensation, eye_height_adjust;
 static XrVector3f center_position;
 static const float pi = 3.14159265358979323846f;
+static bool controller_menu_pressed(void);
+static bool keyboard_pressed(void);
 
 static void drawable(int *width, int *height)
 {
@@ -272,6 +277,7 @@ static void reset_controller_gestures(void)
     vr_controls_weapon(&weapon_input, NULL, false, 0);
     melee_swing = (VrMeleeSwing){0};
     vr_controls_one_hand(&one_hand_input, NULL, false, 0);
+    one_hand_stick = (VrOneHandStick){0};
     inventory_ready = false;
     room_motion.valid = false;
     snap_held = true;
@@ -623,6 +629,17 @@ static void refdef(RefParams *params)
         scripted_camera, SDL_GetTicks(), cinema_fade);
     vr.world_dark = cinema.world_dark;
     world_input = world_input && !menu_screen && !stock_menu && !cinema.panel_light;
+    if (lean_radius > 0 && !room_scale) {
+        if (!vr.focused || !world_input || scoreboard.visible || vr.keyboard.visible ||
+            menu_down || controller_menu_pressed() || keyboard_pressed()) {
+            lean_paused = true;
+        } else if (eye == -1 && vr.render && centered && vr.position_tracked) {
+            XrVector3f head = head_position();
+            vr_lean_limit(head.x, head.z, lean_paused ? 0 : lean_radius,
+                &center_position.x, &center_position.z);
+            lean_paused = false;
+        }
+    }
     if (eye == -1) {
         float clean_yaw = params->client_angles[1];
         network_yaw = isfinite(clean_yaw) ? clean_yaw : params->angles[1];
@@ -1012,6 +1029,9 @@ static void move(float frametime, UserCmd *cmd, int active)
         (VrMoveAxes){NAN, NAN};
     bool walk_allowed = vr_scope_stick(&scope_stick, weapon_id, scope_zoomed(),
         aim_valid && !selection_active && !inventory && !(one_hand && weapon.shifted), walk_axes);
+    VrMoveAxes solo_walk = {0};
+    if (one_hand)
+        solo_walk = vr_move_one_hand(&one_hand_stick, walk_allowed ? walk_axes : (VrMoveAxes){NAN, NAN});
     if (walk_allowed && walk_tracked) {
         float reference_yaw = stock_yaw;
         if (centered) {
@@ -1023,7 +1043,7 @@ static void move(float frametime, UserCmd *cmd, int active)
                 reference_yaw = body + pose_yaw(walk_hand->aim.orientation);
         }
         VrMoveAxes stick = vr_move_stick(walk_axes.forward, walk_axes.side);
-        VrMoveAxes analog = one_hand ? stick : vr_move_fine_control(stick);
+        VrMoveAxes analog = one_hand ? solo_walk : vr_move_fine_control(stick);
         VrMoveAxes walk = vr_move_to_command(analog, reference_yaw, command_yaw);
         float speed = one_hand ? solo.speed : 240;
         if ((control_layout == VR_LAYOUT_ALT || control_layout == VR_LAYOUT_ALT2) && support->trigger > .55f) {
@@ -1559,6 +1579,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const char *physical_walk = getenv("SVENVR_ROOM_SCALE");
         room_scale = physical_walk && !strcmp(physical_walk, "1");
         positional_factor = float_setting("SVENVR_POSITIONAL_FACTOR", 1, .25f, 2);
+        lean_radius = float_setting("SVENVR_LEAN_RADIUS", 0, 0, 2);
         turn_degrees = float_setting("SVENVR_TURN_ANGLE", smooth_turn ? 15 : 30, 0, 180);
         move_direction = direction && !strcmp(direction, "head") ? VR_MOVE_HEAD :
             (direction && !strcmp(direction, "hand") ? VR_MOVE_HAND :

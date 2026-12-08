@@ -48,6 +48,8 @@ Set `SVENVR_TURN_ANGLE` from 0 to 180 to choose the snap angle in degrees. In sm
 
 In experimental stereo mode, physical headset movement is clipped against Sven’s solid geometry. Both eyes use the same correction, preserving their separation. Horizontal wall clearance follows Lambda1VR, and ceilings and floors limit height separately from leaning. Physical leaning moves the camera while the player’s collision hull continues to use ordinary Sven movement. Set `SVENVR_HEAD_COLLISION=0` to disable camera clipping.
 
+Set `SVENVR_LEAN_RADIUS=0.75` to apply Lambda1VR-PC’s three-quarter-metre lean limit. Outside that radius, the head and hands share a shifted tracking origin. Returning from a menu recenters horizontal position while preserving heading. This option defaults to off and applies while room-scale walking is disabled.
+
 Set `SVENVR_EYE_SCALE` between `0.5` and `2.0` to scale the OpenXR eye targets on Linux or Windows. The default `1.0` uses the runtime’s recommendation. The same scale applies to both eyes, within the runtime’s limits, and carries over if foveated rendering falls back to ordinary stereo. The menu, HUD and scope keep their separate target sizes. OpenGL capture still depends on the source window resolution for scene detail. Steam Frame’s preflight reports the chosen eye dimensions.
 
 Set `SVENVR_HUD=wrist` in native Vulkan mode to mount Sven’s lower-left HUD region on the off hand and the lower-right region on the weapon hand. Sven’s standard layout uses these corners for health, suit and ammo. The HUD panels follow the tracked grips and move to the weapon hand while bracing or using one controller. Upper and lower-center HUD elements keep their original head-relative placement. If tracking or the available OpenXR layer count prevents that layout, the whole HUD stays head-relative. Menus and the scope keep their own panels.
@@ -149,7 +151,8 @@ grip-modified secondary fire. The off-hand trigger slows movement.
 Set `SVENVR_CONTROLS=one-hand` on Linux or Windows. Use `SVENVR_HANDEDNESS=left`
 for the left controller. The thumbstick moves relative to your head by default,
 and you turn physically. `SVENVR_MOVE_DIRECTION` can still select head, hand or
-body-relative movement. The thumbstick also scrolls when a menu is open.
+body-relative movement. Movement uses Lambda1VR-PC’s four-sample stick filter
+for finer low-speed control. The thumbstick also scrolls when a menu is open.
 
 | Weapon-hand input | Action |
 | --- | --- |

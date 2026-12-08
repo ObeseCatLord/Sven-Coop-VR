@@ -706,3 +706,9 @@
 
 - The server tracks the stock position of each sender while their last pose may still be visible. A discontinuous jump invalidates the queued sample and sends a reliable sequence reset. A movement allowance based on the time between checks keeps normal movement in the current stream. Short relocations within that allowance still use the usual bounded pose expiry. [Sven teleport behavior](https://wiki.svencoop.com/Trigger_teleport)
 - The fixture verifies both a fresh command arriving after a jump and a queued pose invalidated by the relay before delivery. It checks a small move and a 512-unit stock reposition. The observer replays the reset with a delayed pre-reset pose and then applies a fresh sample through Studio with fixed arm lengths.
+
+## Lambda1VR-PC one-controller movement and lean limit
+
+- Reused the four-sample radial stick filter in the one-controller layout. The analog response tracks Lambda1VR-PC while staying within Sven’s movement speed at full diagonal deflection. Scope input, grip-shifted commands, and tracking loss clear the movement history. Sven’s ladder and map buttons still follow the raw stick thresholds. [Lambda1VR-PC’s stick filter](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/engine/client/vr/vr_client.c#L1501)
+- Ported the optional horizontal lean limit and position-only recentering when gameplay resumes. The stereo camera and weapon use the same tracking origin. Set `SVENVR_LEAN_RADIUS=0.75` to use Lambda1VR-PC’s default radius. [Lambda1VR-PC’s lean limit](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/engine/client/vr/vr_client.c#L388)
+- All 23 isolated CPU and mock tests passed, including the locomotion and avatar loopback tests. Linux, both Windows configurations, and the Steam Linux payload built. Both movement behaviors still need live headset verification.

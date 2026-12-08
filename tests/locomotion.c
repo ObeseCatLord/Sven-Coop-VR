@@ -145,8 +145,46 @@ static bool room_scale(void)
         !vr_room_scale_velocity((VrMoveAxes){.01f,0}, NAN, 1, 0, 0).forward;
 }
 
+static bool one_hand_movement(void)
+{
+    VrOneHandStick state = {0};
+    VrMoveAxes first = vr_move_one_hand(&state, (VrMoveAxes){1, 0});
+    if (!close_to(first.forward, .25f * powf(.0625f, 2.2f)) || first.side)
+        return false;
+    for (unsigned i = 0; i < 3; ++i)
+        vr_move_one_hand(&state, (VrMoveAxes){1, 0});
+    VrMoveAxes full = vr_move_one_hand(&state, (VrMoveAxes){1, 0});
+    VrMoveAxes release = vr_move_one_hand(&state, (VrMoveAxes){0, 0});
+    if (!close_to(full.forward, 1) || !close_to(release.forward, .75f * powf(.6875f, 2.2f)))
+        return false;
+    VrMoveAxes lost = vr_move_one_hand(&state, (VrMoveAxes){NAN, 0});
+    VrMoveAxes recovered = vr_move_one_hand(&state, (VrMoveAxes){0, -1});
+    if (lost.forward || lost.side || recovered.forward || !close_to(recovered.side, -first.forward))
+        return false;
+    VrMoveAxes diagonal;
+    for (unsigned i = 0; i < 4; ++i)
+        diagonal = vr_move_one_hand(&state, (VrMoveAxes){1, 1});
+    return close_to(hypotf(diagonal.forward, diagonal.side), 1) &&
+        close_to(diagonal.forward, diagonal.side);
+}
+
+static bool lean_limit(void)
+{
+    float x = 0, z = 0;
+    vr_lean_limit(.2f, -.2f, .75f, &x, &z);
+    if (x || z) return false;
+    vr_lean_limit(.6f, -.8f, .75f, &x, &z);
+    if (!close_to(x, .15f) || !close_to(z, -.2f)) return false;
+    vr_lean_limit(NAN, 0, 0, &x, &z);
+    if (!close_to(x, .15f) || !close_to(z, -.2f)) return false;
+    vr_lean_limit(.6f, -.8f, 0, &x, &z);
+    return close_to(x, .6f) && close_to(z, -.8f);
+}
+
 int main(void)
 {
+    if (!one_hand_movement()) return 21;
+    if (!lean_limit()) return 22;
     if (!room_scale()) return 19;
     const float quarter = 1.57079632679f;
     VrMoveAxes forward = vr_move_to_command((VrMoveAxes){1, 0}, 0, quarter);
