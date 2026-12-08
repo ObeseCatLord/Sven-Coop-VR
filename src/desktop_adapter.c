@@ -1244,8 +1244,7 @@ static void move(float frametime, UserCmd *cmd, int active)
         cmd->impulse = SVEN_FLASHLIGHT_IMPULSE;
         flashlight_pending = false;
     }
-    bool walk_tracked = walk_hand->stick_active &&
-        (roles.walk == dominant_hand ? walk_hand->aim_valid : walk_hand->grip_valid);
+    bool walk_tracked = walk_hand->stick_active && (walk_hand->aim_valid || walk_hand->grip_valid);
     VrMoveAxes walk_axes = walk_tracked ? (VrMoveAxes){walk_hand->stick.y, walk_hand->stick.x} :
         (VrMoveAxes){NAN, NAN};
     bool walk_allowed = vr_scope_stick(&scope_stick, weapon_id, scope_zoomed(),
@@ -1259,10 +1258,12 @@ static void move(float frametime, UserCmd *cmd, int active)
         if (centered) {
             float body = body_yaw();
             reference_yaw = stock_yaw + turn_yaw;
-            if (move_direction == VR_MOVE_HEAD)
-                reference_yaw = body + pose_yaw(vr.views[0].pose.orientation);
-            if (move_direction == VR_MOVE_HAND && walk_hand->aim_valid)
-                reference_yaw = body + pose_yaw(walk_hand->aim.orientation);
+            if (move_direction != VR_MOVE_BODY) {
+                /* Lambda1VR uses the headset heading if the movement hand loses aim. */
+                XrQuaternionf heading = move_direction == VR_MOVE_HAND && walk_hand->aim_valid ?
+                    walk_hand->aim.orientation : vr.views[0].pose.orientation;
+                reference_yaw = body + pose_yaw(heading);
+            }
         }
         VrMoveAxes stick = vr_move_stick(walk_axes.forward, walk_axes.side);
         VrMoveAxes analog = one_hand ? solo_walk : vr_move_fine_control(stick);

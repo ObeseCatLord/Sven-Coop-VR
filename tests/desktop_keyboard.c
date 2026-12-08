@@ -23,6 +23,9 @@ static unsigned panel_captures;
 static float trigger;
 static bool offhand_secondary, origin_changed;
 static float headset_x, first_eye_y;
+static bool walk_fixture, walk_aim = true, walk_grip = true;
+static unsigned walk_fixture_hand;
+static bool headset_turned;
 static bool scope_fixture, lost_poses, scope_captured;
 static float support_squeeze, dominant_depth = -.4f;
 static Uint32 scope_time;
@@ -148,6 +151,17 @@ bool vr_begin_frame(VrSession *vr)
             vr->hands[hand].trigger = menu_trigger[hand];
         }
     }
+    if (walk_fixture) {
+        if (headset_turned)
+            for (unsigned eye = 0; eye < 2; ++eye)
+                vr->views[eye].pose.orientation = (XrQuaternionf){.y = .70710678f, .w = .70710678f};
+        VrHand *walk = &vr->hands[walk_fixture_hand];
+        vr->hands[0].trigger = 0;
+        walk->aim_valid = walk_aim;
+        walk->grip_valid = walk_grip;
+        walk->stick_active = true;
+        walk->stick = (XrVector2f){.y = 1};
+    }
     return true;
 }
 
@@ -235,7 +249,9 @@ typedef struct {
 } TestRefdef;
 
 typedef struct {
-    unsigned char movement[30];
+    unsigned char timing[4];
+    float angles[3], forward, side, up;
+    unsigned char light, pad;
     uint16_t buttons;
     unsigned char impulse, remaining[19];
 } TestMove;
@@ -338,6 +354,57 @@ static int test_stereo_dropout(void)
 }
 
 static int stock_client_data(void *data, float time) { (void)data; (void)time; return 1; }
+
+static int test_walk_heading(bool alt2)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_HANDEDNESS", "right", 1) ||
+        setenv("SVENVR_MOVE_DIRECTION", "hand", 1) ||
+        setenv("SVENVR_CONTROLS", alt2 ? "alt2" : "default", 1)) return 1;
+    walk_fixture = stereo_dropout = true;
+    walk_fixture_hand = alt2 ? 1 : 0;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!refdef || !move) return 2;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 3;
+    vr_desktop_swap(window, swap);
+    if (!submitted_stereo) return 3;
+
+    headset_turned = true;
+    if (!draw_stereo(refdef)) return 4;
+    vr_desktop_swap(window, swap);
+    TestMove command = {0};
+    move(.01f, &command, 1);
+    if (fabsf(command.forward - 240) > .01f || fabsf(command.side) > .01f) return 4;
+
+    walk_aim = false;
+    trigger = alt2 ? 1 : 0;
+    if (!draw_stereo(refdef)) return 5;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (fabsf(command.forward) > .01f || fabsf(command.side + 240) > .01f ||
+        (command.buttons & 1u)) return 6;
+
+    walk_grip = false;
+    if (!draw_stereo(refdef)) return 7;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (command.forward || command.side) return 8;
+
+    walk_aim = true;
+    if (!draw_stereo(refdef)) return 9;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (fabsf(command.forward - 240) > .01f || fabsf(command.side) > .01f ||
+        (command.buttons & 1u)) return 10;
+    puts("Hand-relative walking followed the head during aim loss and stopped when the movement hand lost both poses.");
+    return 0;
+}
 
 static int test_menu_drag(void)
 {
@@ -521,6 +588,8 @@ static int test_external_text_retry(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--walk-heading")) return test_walk_heading(false);
+    if (argc == 2 && !strcmp(argv[1], "--alt2-walk-heading")) return test_walk_heading(true);
     if (argc == 2 && !strcmp(argv[1], "--menu-drag")) return test_menu_drag();
     if (argc == 2 && !strcmp(argv[1], "--stereo-dropout")) return test_stereo_dropout();
     if (argc == 2 && !strcmp(argv[1], "--scope-release")) return test_scope_release();
