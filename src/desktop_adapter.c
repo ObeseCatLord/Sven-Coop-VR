@@ -89,6 +89,7 @@ static CalcRefdef real_refdef;
 static const void *event_punch_angles;
 static bool weapon_recoil, physical_melee, physical_grenade;
 static bool scope_follow_aim;
+static float scope_mount[4];
 static float camera_punch[3];
 static CreateMove real_move;
 static void (*real_player_move)(void *, int);
@@ -607,24 +608,26 @@ static bool sample_weapon_aim(float body, float angles[3])
     return weapon_aim_angles(hand->aim.orientation, braced ? &direction : NULL, body, angles);
 }
 
-static void track_viewmodel(void)
+static bool track_viewmodel(VrViewmodelPose *pose)
 {
     const VrHand *hand = &vr.hands[dominant_hand];
     if (!enable_tracked_viewmodel || !get_viewmodel || !vr.focused || !vr.position_tracked ||
-        !hand->grip_valid || !hand->aim_valid) return;
+        !hand->grip_valid || !hand->aim_valid) return false;
+    void *model = get_viewmodel();
+    if (!model) return false;
 
     float body = body_yaw(), angles[3];
-    if (!sample_weapon_aim(body, angles)) return;
-    VrViewmodelPose pose;
+    if (!sample_weapon_aim(body, angles)) return false;
     bool left_handed = dominant_hand == 0;
-    tracking_origin(pose.origin, hand->grip.position, body);
-    vr_controls_mount_viewmodel(pose.origin, pose.angles, angles, viewmodel_offset, left_handed);
+    tracking_origin(pose->origin, hand->grip.position, body);
+    vr_controls_mount_viewmodel(pose->origin, pose->angles, angles, viewmodel_offset, left_handed);
     for (unsigned i = 0; i < 3; ++i)
-        if (!isfinite(pose.origin[i]) || fabsf(pose.origin[i] - base.origin[i]) > 100) return;
-    vr_avatar_set_viewmodel(get_viewmodel(), &pose, left_handed);
+        if (!isfinite(pose->origin[i]) || fabsf(pose->origin[i] - base.origin[i]) > 100) return false;
+    vr_avatar_set_viewmodel(model, pose, left_handed);
+    return true;
 }
 
-static double prepare_scope(void)
+static double prepare_scope(const VrViewmodelPose *model)
 {
     const VrHand *hand = &vr.hands[dominant_hand];
     vr.scope_placement = (VrScopePlacement){0};
@@ -641,10 +644,20 @@ static double prepare_scope(void)
         scope_angles[1] = base.client_angles[1];
     }
     scope_angles[2] = 0;
-    if (tracked_aim && scope_follow_aim && vr.position_tracked && hand->grip_valid) {
+    XrVector3f head = head_position();
+    if (model && scope_mount[3] > 0) {
+        float viewer[3];
+        for (unsigned i = 0; i < 3; ++i)
+            viewer[i] = (eye_origins[0][i] + eye_origins[1][i]) * .5f;
+        vr.scope_placement = vr_scope_mount(head, viewer, model->origin, model->angles,
+            body, scope_mount, dominant_hand == 0);
+        if (vr.scope_placement.width > 0)
+            tangent = vr_scope_mount_tangent(vr.scope_placement, head, tangent);
+    }
+    if (!vr.scope_placement.width && tracked_aim && scope_follow_aim && vr.position_tracked && hand->grip_valid) {
         XrVector3f grip = hand->grip.position;
         grip.y -= vr.eye_height_adjust;
-        vr.scope_placement = vr_scope_follow(head_position(), grip, scope_angles, body);
+        vr.scope_placement = vr_scope_follow(head, grip, scope_angles, body);
     }
     return vr_scope_lens_tangent(&scope_stick, vr_avatar_active_weapon(), tangent);
 }
@@ -800,8 +813,9 @@ static void refdef(RefParams *params)
         vr_comfort_step(vr.comfort_level, comfort_strength, comfort_moving, params->frametime) : 0;
     prepare_eye_origins();
     eye_camera(params, 0);
-    track_viewmodel();
-    scope_tangent = prepare_scope();
+    VrViewmodelPose model;
+    bool tracked_model = track_viewmodel(&model);
+    scope_tangent = prepare_scope(tracked_model ? &model : NULL);
     prepare_aim_sight();
 #ifdef SVENVR_HAVE_WORLD
     const EngineMovevars *movevars = (const void *)(uintptr_t)base.movevars_address;
@@ -1987,6 +2001,17 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         scope_default_stable = !scope_stable || strcmp(scope_stable, "0");
         const char *scope_follow = getenv("SVENVR_SCOPE_FOLLOW_AIM");
         scope_follow_aim = !scope_follow || strcmp(scope_follow, "0");
+        const char *scope_mount_setting = getenv("SVENVR_SCOPE_MOUNT");
+        if (scope_mount_setting && *scope_mount_setting) {
+            char extra;
+            if (sscanf(scope_mount_setting, "%f %f %f %f %c", &scope_mount[0], &scope_mount[1],
+                &scope_mount[2], &scope_mount[3], &extra) != 4 ||
+                !(fabsf(scope_mount[0]) <= 100 && fabsf(scope_mount[1]) <= 100 &&
+                    fabsf(scope_mount[2]) <= 100 && scope_mount[3] >= .4f && scope_mount[3] <= 20)) {
+                scope_mount[3] = 0;
+                vr_log("SvenVR: SVENVR_SCOPE_MOUNT requires forward, right, up and a lens diameter in game units\n");
+            }
+        }
         const char *proximity_zoom = getenv("SVENVR_SCOPE_PROXIMITY");
         scope_proximity_enabled = !proximity_zoom || strcmp(proximity_zoom, "0");
         const char *quick_jump = getenv("SVENVR_QUICK_CROUCH_JUMP");

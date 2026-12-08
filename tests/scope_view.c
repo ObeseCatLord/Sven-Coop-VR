@@ -28,6 +28,24 @@ static bool follows_aim(void)
         vr_scope_follow(head, (XrVector3f){1, 1.6f, 1.6f}, degrees, NAN).width == 0;
 }
 
+static bool mounts_scope(void)
+{
+    const XrVector3f head = {1, 1.6f, 2};
+    const float viewer[3] = {10, 20, 30}, gun[3] = {18, 36, 26}, angles[3] = {0, 90, 0};
+    const float mount[4] = {4, 2, 3, 4}, turn = 1.57079632679f;
+    VrScopePlacement lens = vr_scope_mount(head, viewer, gun, angles, turn, mount, false);
+    VrScopePlacement mirror = vr_scope_mount(head, viewer, gun, angles, turn, mount, true);
+    if (fabsf(lens.width - .1f) > .0001f || fabsf(lens.pose.position.x - 1.25f) > .0001f ||
+        fabsf(mirror.pose.position.x - 1.15f) > .0001f || fabsf(lens.pose.position.y - 1.575f) > .0001f ||
+        fabsf(lens.pose.position.z - 1.5f) > .0001f || fabsf(lens.pose.orientation.w - 1) > .0001f)
+        return false;
+    double distance = sqrt(.25*.25 + .025*.025 + .5*.5);
+    double expected = .2 * .1 * VR_SCOPE_DISTANCE_M / (distance * VR_SCOPE_WIDTH_M);
+    return fabs(vr_scope_mount_tangent(lens, head, .2) - expected) < .0001 &&
+        vr_scope_mount(head, viewer, viewer, angles, turn, (float[4]){0, 0, 0, 5}, false).width == 0 &&
+        vr_scope_mount(head, viewer, gun, angles, NAN, mount, false).width == 0;
+}
+
 static bool stabilizes_scope(void)
 {
     const int64_t start = INT64_C(1000000000), frame = INT64_C(13888889);
@@ -336,6 +354,7 @@ int main(void)
         vr_scope_origin(origin, player, bad_height))
         return 4;
     if (!stabilizes_scope()) return 5;
+    if (!mounts_scope()) return 12;
     if (!proximity_scope() || !proximity_scope_release()) return 6;
     if (!proximity_scope_deferred()) return 11;
     if (!proximity_release_without_pose()) return 12;

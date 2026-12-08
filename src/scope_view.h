@@ -21,6 +21,10 @@ typedef struct {
 /* Place the inset along the filtered shot direction, at the tracked grip's distance. */
 VrScopePlacement vr_scope_follow(XrVector3f head, XrVector3f grip, const float shot_angles[3],
     float body_yaw);
+/* Mount is forward, right, up, and lens diameter in GoldSrc units. */
+VrScopePlacement vr_scope_mount(XrVector3f head, const float viewer[3], const float gun_origin[3],
+    const float gun_angles[3], float body_yaw, const float mount[4], bool left_handed);
+double vr_scope_mount_tangent(VrScopePlacement placement, XrVector3f head, double tangent);
 
 float vr_scope_default_fov(float default_fov);
 /* Returns zero for an unzoomed or unavailable Sven HUD FOV. */

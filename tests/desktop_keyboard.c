@@ -27,6 +27,7 @@ static bool walk_fixture, walk_aim = true, walk_grip = true;
 static unsigned walk_fixture_hand;
 static bool headset_turned;
 static bool scope_fixture, lost_poses, scope_captured;
+static VrScopePlacement submitted_lens;
 static float support_squeeze, dominant_depth = -.4f;
 static Uint32 scope_time;
 static bool menu_drag_fixture;
@@ -198,6 +199,7 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
 {
     submitted_stereo = stereo;
     submitted_panel = panel;
+    submitted_lens = vr->scope_ready ? vr->scope_placement : (VrScopePlacement){0};
     vr->begun = vr->stereo_wait_deferred = false;
     return stereo || panel;
 }
@@ -516,6 +518,47 @@ static int test_scope_release(void)
 
 static int chat_initialize(const void *engine, int version) { return engine && version == 7; }
 
+static void *fixture_viewmodel(void)
+{
+    static char model;
+    return &model;
+}
+
+static int test_scope_mount(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_SCOPE_MOUNT", "4 2 3 4", 1) ||
+        setenv("SVENVR_HANDEDNESS", "right", 1) || setenv("SVENVR_TRACKED_VIEWMODEL", "1", 1)) return 1;
+    scope_fixture = stereo_dropout = true;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)chat_initialize);
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    int (*update)(void *, float) = vr_desktop_client_export("HUD_UpdateClientData", (void *)stock_client_data);
+    void *symbols[160] = {[52] = fixture_viewmodel};
+    if (!initialize || !refdef || !update || !initialize(symbols, 7)) return 2;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 3;
+    vr_desktop_swap(window, swap);
+
+    float client_data[8] = {[7] = 40};
+    if (!update(client_data, .01f) || client_data[7] != 90 || !draw_stereo(refdef)) return 4;
+    vr_desktop_swap(window, swap);
+    if (!submitted_stereo || !scope_captured || fabsf(submitted_lens.width - .1f) > .0001f ||
+        fabsf(submitted_lens.pose.position.x - .05f) > .0001f ||
+        fabsf(submitted_lens.pose.position.y - .075f) > .0001f ||
+        fabsf(submitted_lens.pose.position.z + .5f) > .0001f) return 5;
+
+    lost_poses = true;
+    if (!draw_stereo(refdef)) return 6;
+    vr_desktop_swap(window, swap);
+    scope_captured = false;
+    if (!draw_stereo(refdef)) return 7;
+    vr_desktop_swap(window, swap);
+    if (!submitted_stereo || !scope_captured || submitted_lens.width) return 8;
+    puts("The tracked weapon placed the scope at its eyepiece and tracking loss restored the centered inset.");
+    return 0;
+}
+
 static int chat_command(const char *command)
 {
     if (strcmp(command, "messagemode")) return 0;
@@ -588,6 +631,7 @@ static int test_external_text_retry(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--scope-mount")) return test_scope_mount();
     if (argc == 2 && !strcmp(argv[1], "--walk-heading")) return test_walk_heading(false);
     if (argc == 2 && !strcmp(argv[1], "--alt2-walk-heading")) return test_walk_heading(true);
     if (argc == 2 && !strcmp(argv[1], "--menu-drag")) return test_menu_drag();

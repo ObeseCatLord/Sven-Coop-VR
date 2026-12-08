@@ -3,6 +3,13 @@
 #include <string.h>
 #include <math.h>
 
+static XrQuaternionf lens_rotation(float pitch, float yaw)
+{
+    const float cp = cosf(pitch*.5f), sp = sinf(pitch*.5f);
+    const float cy = cosf(yaw*.5f), sy = sinf(yaw*.5f);
+    return (XrQuaternionf){-sp*cy, cp*sy, sp*sy, cp*cy};
+}
+
 VrScopePlacement vr_scope_follow(XrVector3f head, XrVector3f grip, const float shot_angles[3],
     float body_yaw)
 {
@@ -15,17 +22,52 @@ VrScopePlacement vr_scope_follow(XrVector3f head, XrVector3f grip, const float s
 
     /* Reuse Lambda1VR's aim-line placement. Keep angular size fixed as the grip moves. */
     distance = fmaxf(.28f, fminf(distance, 1.f));
-    const float cp = cosf(pitch*.5f), sp = sinf(pitch*.5f);
-    const float cy = cosf(yaw*.5f), sy = sinf(yaw*.5f);
     float horizontal = distance*cosf(pitch);
     return (VrScopePlacement){
         .pose = {
             .position = {head.x - horizontal*sinf(yaw), head.y - distance*sinf(pitch),
                 head.z - horizontal*cosf(yaw)},
-            .orientation = {-sp*cy, cp*sy, sp*sy, cp*cy},
+            .orientation = lens_rotation(pitch, yaw),
         },
         .width = distance*VR_SCOPE_WIDTH_M/VR_SCOPE_DISTANCE_M,
     };
+}
+
+VrScopePlacement vr_scope_mount(XrVector3f head, const float viewer[3], const float gun_origin[3],
+    const float gun_angles[3], float body_yaw, const float mount[4], bool left_handed)
+{
+    const float radians = .0174532925199433f, metres_per_unit = .025f;
+    if (!(mount[3] >= .4f && mount[3] <= 20)) return (VrScopePlacement){0};
+    float pitch = -gun_angles[0]*radians, yaw = gun_angles[1]*radians, roll = gun_angles[2]*radians;
+    float right[3], up[3], forward[3], delta[3];
+    vr_world_view_axes(pitch, yaw, roll, right, up, forward);
+    float side = left_handed ? -mount[1] : mount[1];
+    for (unsigned i = 0; i < 3; ++i)
+        delta[i] = (gun_origin[i] - viewer[i] + mount[0]*forward[i] + side*right[i] +
+            mount[2]*up[i])*metres_per_unit;
+    /* Inverse of the tracking-to-world transform, relative to the rendered eye center. */
+    float cosine = cosf(body_yaw), sine = sinf(body_yaw);
+    XrVector3f offset = {delta[0]*sine - delta[1]*cosine, delta[2],
+        -delta[0]*cosine - delta[1]*sine};
+    float distance = hypotf(hypotf(offset.x, offset.y), offset.z);
+    float width = mount[3]*metres_per_unit;
+    if (!(distance > .02f && width < 2*distance) || !isfinite(distance))
+        return (VrScopePlacement){0};
+    return (VrScopePlacement){
+        .pose = {
+            .position = {head.x + offset.x, head.y + offset.y, head.z + offset.z},
+            .orientation = lens_rotation(pitch, yaw - body_yaw),
+        },
+        .width = width,
+    };
+}
+
+double vr_scope_mount_tangent(VrScopePlacement placement, XrVector3f head, double tangent)
+{
+    if (!(placement.width > 0)) return tangent;
+    XrVector3f lens = placement.pose.position;
+    double distance = hypot(hypot(lens.x-head.x, lens.y-head.y), lens.z-head.z);
+    return tangent * (placement.width * VR_SCOPE_DISTANCE_M) / (distance * VR_SCOPE_WIDTH_M);
 }
 
 float vr_scope_default_fov(float default_fov)

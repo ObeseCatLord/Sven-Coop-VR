@@ -703,11 +703,25 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
         if (sprites.tracer_count != 3) return false;
     }
     bool follow_scope = scoped && getenv("SVENVR_PROBE_SCOPE_FOLLOW");
-    if (follow_scope) {
+    bool mount_scope = scoped && getenv("SVENVR_PROBE_SCOPE_MOUNT");
+    if (follow_scope || mount_scope) {
         const XrVector3f left = vr->views[0].pose.position, right = vr->views[1].pose.position;
         const XrVector3f head = {(left.x + right.x)*.5f, (left.y + right.y)*.5f, (left.z + right.z)*.5f};
-        const XrVector3f grip = {head.x + .15f, head.y - .1f - adjustment, head.z - .38f};
-        vr->scope_placement = vr_scope_follow(head, grip, (float[3]){pitch_degrees, yaw_degrees}, yaw);
+        if (mount_scope) {
+            float viewer[3], gun[3], forward[3];
+            world_axis(forward, (XrVector3f){0, 0, -1}, yaw, pitch);
+            for (unsigned i = 0; i < 3; ++i) {
+                viewer[i] = (origins[0][i] + origins[1][i]) * .5f;
+                gun[i] = viewer[i] + 16*forward[i];
+            }
+            vr->scope_placement = vr_scope_mount(head, viewer, gun, (float[3]){-pitch_degrees, yaw_degrees, 0},
+                yaw, (float[4]){4, 2, 3, 4}, false);
+            double tangent = vr_scope_mount_tangent(vr->scope_placement, head, .025);
+            if (!vr_world_scope_projection(zoom_matrix, scope_origin, pitch, yaw, tangent, far_plane)) return false;
+        } else {
+            const XrVector3f grip = {head.x + .15f, head.y - .1f - adjustment, head.z - .38f};
+            vr->scope_placement = vr_scope_follow(head, grip, (float[3]){pitch_degrees, yaw_degrees}, yaw);
+        }
         if (vr->scope_placement.width <= 0) return false;
     }
     if (getenv("SVENVR_PROBE_CINEMA")) vr->world_dark = .5f;
@@ -782,7 +796,10 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
     vr->aim_beam.valid = false;
     vr->comfort_level = 0;
     if (height && complete && drawn) printf("Submitted stereo with a %.3f m eye height adjustment\n", adjustment);
-    if (follow_scope && complete && drawn) puts("Submitted the aim-following scope quad in tracking space");
+    if (complete && drawn) {
+        if (mount_scope) puts("Submitted the weapon-mounted scope quad alongside native stereo");
+        else if (follow_scope) puts("Submitted the aim-following scope quad in tracking space");
+    }
     if (beam && complete && drawn) puts("Submitted native stereo with a synthetic aim beam");
     if (mask && complete && drawn) puts("Submitted native stereo with the comfort mask");
     if (drawn && complete && (refresh || test_light_styles || test_wave || test_dlight || next_sky || (brushes.count && brushes.instances[0].wave_height))) {
