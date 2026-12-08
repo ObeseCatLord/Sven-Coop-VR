@@ -30,6 +30,40 @@ static bool top_down_pixels(const VrImage *image)
 
 #ifdef SVENVR_HAVE_WORLD
 bool probe_bsp_draw(VrSession *vr, const char *path);
+
+static int hud_width, hud_height;
+static unsigned redraw_calls;
+
+static int redraw_sample(float time, int intermission)
+{
+    if (time != 3 || intermission) return 0;
+    ++redraw_calls;
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(hud_width/4, hud_height/4, hud_width/2, hud_height/2);
+    glClearColor(1, .5f, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+    return 1;
+}
+
+static bool capture_hud_sample(VrSession *vr, int width, int height)
+{
+    hud_width = width;
+    hud_height = height;
+    unsigned before = redraw_calls;
+    GLint prior_draw, prior_read, next_draw, next_read;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prior_draw);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prior_read);
+    int result = vr_capture_hud(vr, width, height, redraw_sample, 3, 0);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &next_draw);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &next_read);
+    if (!result || redraw_calls != before+1 || !vr->hud_ready ||
+        prior_draw != next_draw || prior_read != next_read) return false;
+    const unsigned char *pixels = vr->hud.vk_upload.pixels;
+    const unsigned char *center = pixels + ((size_t)(vr->hud.height/2)*vr->hud.width + vr->hud.width/2)*4;
+    return pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0 &&
+        center[vr->hud.staging_read_format == GL_BGRA ? 2 : 0] == 255 && center[3] == 255;
+}
 #endif
 
 int main(int argc, char **argv)
@@ -53,6 +87,9 @@ int main(int argc, char **argv)
     const char *renderer = (const char *)glGetString(GL_RENDERER);
     if (!renderer || !strstr(renderer, "llvmpipe")) return 4;
     if (setenv("SVENVR_GRAPHICS", "vulkan", 1) != 0 || setenv("SVENVR_STEREO", "1", 1) != 0) return 5;
+#ifdef SVENVR_HAVE_WORLD
+    if (setenv("SVENVR_VULKAN_WORLD", "1", 1) != 0) return 5;
+#endif
 
     int status = 6;
     VrSession vr = {0};
@@ -75,6 +112,7 @@ int main(int argc, char **argv)
         }
 #ifdef SVENVR_HAVE_WORLD
         if (argc == 2) {
+            if (vr.max_layers >= 3 && !capture_hud_sample(&vr, width, height)) goto done;
             status = probe_bsp_draw(&vr, argv[1]) ? 0 : 7;
             goto done;
         }
@@ -83,6 +121,10 @@ int main(int argc, char **argv)
         if (stereo_frames < 2) {
             bool eyes = vr_capture(&vr, &vr.eyes[0], width, height) &&
                 vr_capture(&vr, &vr.eyes[1], width, height);
+#ifdef SVENVR_HAVE_WORLD
+            if ((stereo_frames == 0 || vr.max_layers >= 3) && !capture_hud_sample(&vr, width, height))
+                goto done;
+#endif
             if (stereo_frames == 1) {
                 glClearColor(0, 1, 0, 1);
                 glClear(GL_COLOR_BUFFER_BIT);
@@ -110,6 +152,9 @@ int main(int argc, char **argv)
     if (stereo_frames == 2 && panel_frames == 2 && glGetError() == GL_NO_ERROR) {
         printf("Submitted %u Vulkan stereo frames, one scope inset, and %u panels from OpenGL on %s\n",
             stereo_frames, panel_frames, properties.deviceName);
+#ifdef SVENVR_HAVE_WORLD
+        printf("Captured and submitted transparent gameplay HUD pixels in %u stereo frames\n", redraw_calls);
+#endif
         status = 0;
     }
 

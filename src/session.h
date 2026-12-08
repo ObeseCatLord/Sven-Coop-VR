@@ -36,6 +36,7 @@ typedef struct {
     VrHand hands[2];
     VrImage eyes[2], panel, scope;
     bool scope_ready;
+    uint32_t max_layers;
     unsigned blit_fbo;
 #ifdef SVENVR_HAVE_VULKAN
     VrVulkanDevice vulkan;
@@ -45,6 +46,10 @@ typedef struct {
     VrVulkanEye foveated_eyes[2];
     bool foveated_frame;
     struct VrVulkanScene *native_scene;
+    VrImage hud;
+    unsigned hud_fbo, hud_texture;
+    int hud_width, hud_height;
+    bool hud_ready;
 #endif
 #ifdef _WIN32
     struct ID3D11Device *d3d_device;
@@ -60,5 +65,9 @@ bool vr_session_create(VrSession *vr);
 void vr_session_destroy(VrSession *vr);
 bool vr_begin_frame(VrSession *vr);
 bool vr_capture(VrSession *vr, VrImage *image, int width, int height);
+#ifdef SVENVR_HAVE_WORLD
+int vr_capture_hud(VrSession *vr, int width, int height, int (*redraw)(float, int),
+    float time, int intermission);
+#endif
 bool vr_end_frame(VrSession *vr, bool stereo, bool panel);
 #endif

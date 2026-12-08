@@ -53,7 +53,7 @@ static bool load_gl(void)
     glBlitFramebuffer = (PFNGLBLITFRAMEBUFFERPROC)wgl_proc("glBlitFramebuffer");
     glBindBuffer = (PFNGLBINDBUFFERPROC)wgl_proc("glBindBuffer");
     return glGenFramebuffers && glDeleteFramebuffers && glBindFramebuffer &&
-        glFramebufferTexture2D && glCheckFramebufferStatus && glBlitFramebuffer;
+        glFramebufferTexture2D && glCheckFramebufferStatus && glBlitFramebuffer && glBindBuffer;
 }
 
 static bool make_d3d_device(VrSession *vr, const XrGraphicsRequirementsD3D11KHR *requirements)
@@ -413,13 +413,21 @@ static bool initialize_session(VrSession *vr, const char *graphics, bool frame_p
         if (!make_image(vr, &vr->eyes[eye], (int)config[eye].recommendedImageRectWidth,
                         (int)config[eye].recommendedImageRectHeight, format)) goto fail;
     if (!make_image(vr, &vr->panel, 1280, 720, format)) goto fail;
+    vr->max_layers = 1;
     const char *stereo = getenv("SVENVR_STEREO");
     if (stereo && !strcmp(stereo, "1")) {
         XrSystemProperties limits = {.type = XR_TYPE_SYSTEM_PROPERTIES};
-        if (XR_SUCCEEDED(xrGetSystemProperties(vr->instance, system, &limits)) &&
-            limits.graphicsProperties.maxLayerCount >= 2 &&
-            !make_image(vr, &vr->scope, 512, 512, format))
-            destroy_image(&vr->scope);
+        if (XR_SUCCEEDED(xrGetSystemProperties(vr->instance, system, &limits)))
+            vr->max_layers = limits.graphicsProperties.maxLayerCount;
+        if (vr->max_layers >= 2) {
+            if (!make_image(vr, &vr->scope, 512, 512, format)) destroy_image(&vr->scope);
+#ifdef SVENVR_HAVE_WORLD
+            const char *world = getenv("SVENVR_VULKAN_WORLD");
+            if (vr->vulkan.binding.device && world && !strcmp(world, "1") &&
+                !make_image(vr, &vr->hud, 960, 540, format))
+                destroy_image(&vr->hud);
+#endif
+        }
     }
 #ifdef SVENVR_HAVE_WORLD
     if (extra && vr->vulkan.density.fragmentDensityMap)
@@ -508,6 +516,11 @@ void vr_session_destroy(VrSession *vr)
     for (unsigned eye = 0; eye < 2; ++eye) destroy_image(&vr->eyes[eye]);
     destroy_image(&vr->panel);
     destroy_image(&vr->scope);
+#ifdef SVENVR_HAVE_WORLD
+    if (vr->hud_fbo) glDeleteFramebuffers(1, &vr->hud_fbo);
+    if (vr->hud_texture) glDeleteTextures(1, &vr->hud_texture);
+    destroy_image(&vr->hud);
+#endif
     for (unsigned hand = 0; hand < 2; ++hand) {
         if (vr->controls.aim[hand]) xrDestroySpace(vr->controls.aim[hand]);
         if (vr->controls.grip[hand]) xrDestroySpace(vr->controls.grip[hand]);
@@ -667,9 +680,23 @@ static void draw_marker(const VrImage *image, VrPanelHit hit, bool flipped, bool
     glDisable(GL_SCISSOR_TEST);
 }
 
-bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
+#ifdef SVENVR_HAVE_WORLD
+static bool normalize_hud_alpha(unsigned char *pixels, size_t count)
 {
-    if (!vr->begun || !vr->render || width <= 0 || height <= 0) return false;
+    bool visible = false;
+    for (size_t i = 0; i < count; ++i, pixels += 4) {
+        /* Sven also uses additive sprites, which can write RGB with little or no alpha. */
+        for (unsigned channel = 0; channel < 3; ++channel)
+            if (pixels[channel] > pixels[3]) pixels[3] = pixels[channel];
+        visible = visible || pixels[3];
+    }
+    return visible;
+}
+#endif
+
+static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, int width, int height)
+{
+    if (!vr->begun || !vr->render || !image->swapchain || width <= 0 || height <= 0) return false;
     XrSwapchainImageAcquireInfo acquire = {.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
     XrSwapchainImageWaitInfo wait = {.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, .timeout = XR_INFINITE_DURATION};
     XrSwapchainImageReleaseInfo release = {.type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
@@ -685,7 +712,7 @@ bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw);
     GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
     glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vr->blit_fbo);
     GLuint texture = 0;
     bool flip = image->staging_texture != 0;
@@ -716,11 +743,18 @@ bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
             VkResult result = vr_vulkan_upload_begin(&image->vk_upload);
             if (result == VK_SUCCESS) {
                 read_staging_pixels(vr, image, image->vk_upload.pixels);
-                result = vr_vulkan_upload_submit(&image->vk_upload, image->vk_images[index].image);
+#ifdef SVENVR_HAVE_WORLD
+                if (image == &vr->hud)
+                    complete = normalize_hud_alpha(image->vk_upload.pixels, (size_t)image->width*image->height);
+#endif
+                if (complete) result = vr_vulkan_upload_submit(&image->vk_upload, image->vk_images[index].image);
             }
             if (result != VK_SUCCESS) {
                 vr_log("SvenVR: Vulkan frame upload failed (%d)\n", (int)result);
                 complete = false;
+#ifdef SVENVR_HAVE_WORLD
+                if (image != &vr->hud || result == VK_ERROR_DEVICE_LOST)
+#endif
                 vr->stopping = true;
             }
         }
@@ -733,6 +767,75 @@ bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
         complete;
     return copied;
 }
+
+bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
+{
+    return capture_framebuffer(vr, image, 0, width, height);
+}
+
+#ifdef SVENVR_HAVE_WORLD
+static bool bind_hud_framebuffer(VrSession *vr, int width, int height)
+{
+    if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return false;
+    if (!vr->hud_fbo) glGenFramebuffers(1, &vr->hud_fbo);
+    if (!vr->hud_texture) glGenTextures(1, &vr->hud_texture);
+    if (!vr->hud_fbo || !vr->hud_texture) return false;
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vr->hud_fbo);
+    if (width == vr->hud_width && height == vr->hud_height) return true;
+    GLint texture_limit;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &texture_limit);
+    if (width > texture_limit || height > texture_limit) return false;
+    vr->hud_width = vr->hud_height = 0;
+    GLint texture, unpack;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpack);
+    glBindTexture(GL_TEXTURE_2D, vr->hud_texture);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    GLint actual_width, actual_height;
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &actual_width);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &actual_height);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, vr->hud_texture, 0);
+    if (actual_width != width || actual_height != height ||
+        glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
+    vr->hud_width = width;
+    vr->hud_height = height;
+    return true;
+}
+
+int vr_capture_hud(VrSession *vr, int width, int height, int (*redraw)(float, int),
+    float time, int intermission)
+{
+    if (!vr->hud.swapchain || !vr->begun || !vr->render || vr->stopping || intermission ||
+        (vr->max_layers < 3 && vr->scope_ready))
+        return redraw(time, intermission);
+    GLint draw, read;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+    if (!bind_hud_framebuffer(vr, width, height)) {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+        return redraw(time, intermission);
+    }
+    GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST), mask[4];
+    GLfloat color[4];
+    glGetBooleanv(GL_COLOR_WRITEMASK, mask);
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, color);
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glClearColor(color[0], color[1], color[2], color[3]);
+    glColorMask(mask[0], mask[1], mask[2], mask[3]);
+    if (scissor) glEnable(GL_SCISSOR_TEST);
+    int result = redraw(time, intermission);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+    vr->hud_ready = result && capture_framebuffer(vr, &vr->hud, vr->hud_fbo, width, height);
+    return result;
+}
+#endif
 
 bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
 {
@@ -767,13 +870,26 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
             .position = {0, 0, -VR_SCOPE_DISTANCE_M}}, .size = {VR_SCOPE_WIDTH_M, VR_SCOPE_WIDTH_M}};
     scope.subImage.swapchain = vr->scope.swapchain;
     scope.subImage.imageRect.extent = (XrExtent2Di){vr->scope.width, vr->scope.height};
-    const XrCompositionLayerBaseHeader *layers[] = {
-        stereo ? (const void *)&view : (const void *)&screen, (const void *)&scope,
-    };
+    const XrCompositionLayerBaseHeader *layers[3] = {stereo ? (const void *)&view : (const void *)&screen};
     bool show_scope = stereo && vr->scope_ready && vr->scope.swapchain;
+    unsigned layer_count = 1;
+#ifdef SVENVR_HAVE_WORLD
+    XrCompositionLayerQuad hud = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = vr->head,
+        .layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT,
+        .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = {.orientation.w = 1,
+            .position = {0, -.20f, -1.65f}}, .size = {1.25f,0}};
+    if (stereo && vr->hud_ready && vr->hud.swapchain && vr->hud_width > 0 &&
+        vr->hud_height > 0 && vr->max_layers >= 2u + show_scope) {
+        hud.size.height = hud.size.width * (float)vr->hud_height / (float)vr->hud_width;
+        hud.subImage.swapchain = vr->hud.swapchain;
+        hud.subImage.imageRect.extent = (XrExtent2Di){vr->hud.width, vr->hud.height};
+        layers[layer_count++] = (const void *)&hud;
+    }
+#endif
+    if (show_scope) layers[layer_count++] = (const void *)&scope;
     XrFrameEndInfo end = {.type = XR_TYPE_FRAME_END_INFO, .displayTime = vr->time,
         .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE,
-        .layerCount = (stereo || panel) && !vr->stopping ? 1u + show_scope : 0u};
+        .layerCount = (stereo || panel) && !vr->stopping ? layer_count : 0u};
     end.layers = end.layerCount ? layers : NULL;
     XrResult result = xrEndFrame(vr->session, &end);
     ok(vr, result, "xrEndFrame");
@@ -782,6 +898,7 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     vr->scope_ready = false;
 #ifdef SVENVR_HAVE_WORLD
     vr->foveated_frame = false;
+    vr->hud_ready = false;
 #endif
     return result == XR_SUCCESS && end.layerCount != 0;
 }

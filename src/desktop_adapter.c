@@ -71,6 +71,7 @@ static TraceLine trace_line;
 #ifdef SVENVR_HAVE_WORLD
 static const char *(*get_level_name)(void);
 static int (*real_add_entity)(int, void *, const char *);
+static int (*real_hud_redraw)(float, int);
 static VrBrushFrame brushes;
 static VrStudioFrame studio_frame;
 static bool enable_native_world, native_frame, native_scope;
@@ -589,6 +590,15 @@ static int add_entity(int type, void *entity, const char *name)
         vr_brush_capture(&brushes, type, entity, name);
     return accepted;
 }
+
+static int hud_redraw(float time, int intermission)
+{
+    if (!native_frame || (native_scope && vr.max_layers < 3))
+        return real_hud_redraw(time, intermission);
+    int width, height;
+    drawable(&width, &height);
+    return vr_capture_hud(&vr, width, height, real_hud_redraw, time, intermission);
+}
 #endif
 
 static int update_client_data(void *data, float time)
@@ -612,6 +622,10 @@ void *vr_desktop_client_export(const char *name, void *address)
 {
     if (!address) return NULL;
 #ifdef SVENVR_HAVE_WORLD
+    if (!strcmp(name, "HUD_Redraw")) {
+        real_hud_redraw = (int (*)(float, int))address;
+        return (void *)hud_redraw;
+    }
     if (!strcmp(name, "HUD_AddEntity")) {
         real_add_entity = (int (*)(int, void *, const char *))address;
         return (void *)add_entity;

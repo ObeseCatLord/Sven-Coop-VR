@@ -192,3 +192,8 @@
 
 - The scope now uses a separate Vulkan color and depth target and the existing OpenXR quad. Its projection uses the same collision-corrected eye midpoint, controller aim, and zoom as the OpenGL fallback. The Vulkan scope shares the world and character meshes, suppresses the first-person weapon, and draws the crosshair in the scope image. The eye projections continue to use the foveated swapchains when available.
 - The isolated tests cover scope projection, viewmodel tagging, and OpenXR composition with a scope above foveated eye swapchains. Monado and Lavapipe accepted both ordinary Vulkan eye projections and a native scope layer over the installed `svencoop1` map. The software runtime has no foveation support. Live weapon zoom and Steam Frame hardware remain to be verified.
+
+## Gameplay HUD in native Vulkan
+
+- The stock `HUD_Redraw` export is present in both installed Sven 5.26 clients. During native Vulkan gameplay, the adapter directs the callback into a transparent OpenGL target once per frame and submits the result as a head-relative OpenXR quad. The alpha conversion preserves bright additive sprites. Framebuffer bindings are restored after capture. The ordinary OpenGL path still draws the HUD through the game, and menus continue to use their floating panel.
+- The profile gives the scope priority on runtimes limited to two layers and composes the HUD, scope, and stereo view on runtimes supporting at least three. The isolated software probe checked transparent pixels, callback count, framebuffer restoration, and submission. The 18 isolated tests passed, and Linux and both Windows variants built. The probe used synthetic HUD content. Live Sven HUD layout and its performance on Steam Frame still need verification.

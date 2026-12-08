@@ -19,7 +19,7 @@ void *dlsym(void *handle, const char *name)
                      strcmp(name, "Initialize") && strcmp(name, "HUD_GetStudioModelInterface") &&
                      strcmp(name, "HUD_UpdateClientData") &&
 #ifdef SVENVR_HAVE_WORLD
-                     strcmp(name, "HUD_AddEntity") &&
+                     strcmp(name, "HUD_AddEntity") && strcmp(name, "HUD_Redraw") &&
 #endif
                      strcmp(name, "HUD_Reset")))
         return address;
