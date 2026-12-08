@@ -350,6 +350,13 @@ The Vulkan module creates the device and graphics binding through `XR_KHR_vulkan
 
 Use `build-linux/svenvr_xr_info` inside the same 32-bit Linux compatibility environment as Sven to check that its loader can reach the headset runtime. It prints the process architecture and bitness, runtime and headset names, composition-layer limit, and Vulkan foveation and controller capabilities. By default the tool creates an OpenXR instance without a graphics session. Add `--check-vulkan` to test ordinary Vulkan swapchain allocation, or `--submit-vulkan-frame` to submit ordinary stereo, the scope, an alpha-blended HUD, and a separate menu frame. The strict Steam Frame probe exercises the same layers with foveation enabled. With a two-layer limit, it tests the scope and HUD on separate stereo frames so the scope keeps the same priority as it does in-game.
 
+For the software preflight regression, pass the 32-bit Monado manifest and any required library directories. The fixture injects runtime loss after frame begin and during view location. Each attempt must end the open frame without layers and exit without acquiring any images.
+
+```sh
+SVENVR_LAVAPIPE_ICD=/path/to/lvp_icd.json ./scripts/run-isolated-test.sh -- \
+  bash "$PWD/tests/run-preflight-frame-loss.sh" /path/to/monado32/openxr_monado-dev.json /path/to/32-bit-libraries
+```
+
 For a native comparison on Steam Frame, build the ARM64 probe in a compatible Linux SDK with CMake, Ninja, X11 headers, Vulkan development libraries, and `glslangValidator`. An optional third argument selects an ARM64 CMake cross toolchain.
 
 ```sh

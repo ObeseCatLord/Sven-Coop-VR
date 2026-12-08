@@ -371,21 +371,35 @@ static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace 
         XrFrameWaitInfo wait = {.type = XR_TYPE_FRAME_WAIT_INFO};
         XrFrameState frame = {.type = XR_TYPE_FRAME_STATE};
         XrFrameBeginInfo begin = {.type = XR_TYPE_FRAME_BEGIN_INFO};
-        if (xrWaitFrame(session, &wait, &frame) != XR_SUCCESS) return false;
+        status = xrWaitFrame(session, &wait, &frame);
+        if (status != XR_SUCCESS) {
+            fprintf(stderr, "Probe xrWaitFrame stopped (OpenXR %d)\n", (int)status);
+            return false;
+        }
         status = xrBeginFrame(session, &begin);
-        if (status != XR_SUCCESS && status != XR_FRAME_DISCARDED) return false;
-
         XrFrameEndInfo end = {.type = XR_TYPE_FRAME_END_INFO, .displayTime = frame.predictedDisplayTime,
             .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE};
+        if (status != XR_SUCCESS && status != XR_FRAME_DISCARDED) {
+            if (status == XR_SESSION_LOSS_PENDING) xrEndFrame(session, &end);
+            fprintf(stderr, "Probe xrBeginFrame stopped (OpenXR %d)\n", (int)status);
+            return false;
+        }
         XrViewLocateInfo locate = {.type = XR_TYPE_VIEW_LOCATE_INFO, .space = local,
             .displayTime = frame.predictedDisplayTime, .viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO};
         XrViewState view_state = {.type = XR_TYPE_VIEW_STATE};
         XrView views[2] = {{.type = XR_TYPE_VIEW}, {.type = XR_TYPE_VIEW}};
         uint32_t count = 0;
         const XrViewStateFlags valid = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
-        bool drawable = status == XR_SUCCESS && frame.shouldRender &&
-            xrLocateViews(session, &locate, &view_state, 2, &count, views) == XR_SUCCESS &&
-            count == 2 && (view_state.viewStateFlags & valid) == valid;
+        bool drawable = status == XR_SUCCESS && frame.shouldRender;
+        if (drawable) {
+            status = xrLocateViews(session, &locate, &view_state, 2, &count, views);
+            if (vr_xr_session_lost(status)) {
+                xrEndFrame(session, &end);
+                fprintf(stderr, "Probe xrLocateViews stopped (OpenXR %d)\n", (int)status);
+                return false;
+            }
+            drawable = status == XR_SUCCESS && count == 2 && (view_state.viewStateFlags & valid) == valid;
+        }
         if (!drawable) {
             if (xrEndFrame(session, &end) != XR_SUCCESS) return false;
             continue;

@@ -1223,3 +1223,8 @@
 
 - When OpenXR still reports a renderable orientation but no longer tracks the headset's position, send head rotation without hand offsets. The viewer blends the arms and held weapon back to stock animation. Once positional tracking returns, the hands use the original calibrated reference again.
 - Simulated Monado captured a low–high–low controller wave with 20° of head pitch at the high point. The fixture inserted a head-only sample between the high and final low points. The stock Linux Sven server forwarded it, and UDP playback verified head pitch, stock arm and held-weapon transforms during the dropout, and fixed joint lengths through the wave and recovery. All 28 isolated CTests passed.
+
+## End the Steam Frame preflight cleanly on OpenXR session loss
+
+- The preflight ends an empty frame if the runtime reports pending loss from `xrBeginFrame` or loses the session during `xrLocateViews`. It reports the failing call and exits before drawing. [OpenXR frame submission](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrBeginFrame.html)
+- With simulated Monado and Lavapipe, the previous Linux package left the begun frame open or began another frame after loss. The updated probe ended exactly one empty frame in both injected cases and acquired no swapchain images. The normal preflight still submitted stereo, scope, alpha HUD, and the floating menu. All 28 isolated tests passed.
