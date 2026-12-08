@@ -17,6 +17,13 @@
 static XrResult reject_vulkan;
 static bool inject_sync_loss, sync_loss_seen;
 static unsigned loss_ends, loss_acquires;
+#ifdef SVENVR_HAVE_WORLD
+static VkFence defer_hud_fence;
+static XrSwapchain monitored_hud, expected_scope;
+static unsigned hud_waits, hud_acquires;
+static uint64_t hud_timeout;
+static bool check_hud_layers, expect_hud;
+#endif
 
 XrResult XRAPI_CALL __real_xrSyncActions(XrSession, const XrActionsSyncInfo *);
 XrResult XRAPI_CALL __wrap_xrSyncActions(XrSession session, const XrActionsSyncInfo *info)
@@ -33,6 +40,21 @@ XrResult XRAPI_CALL __wrap_xrEndFrame(XrSession session, const XrFrameEndInfo *i
         if (info->layerCount || info->layers) return XR_ERROR_VALIDATION_FAILURE;
         ++loss_ends;
     }
+#ifdef SVENVR_HAVE_WORLD
+    if (check_hud_layers) {
+        bool hud = false, scope = false;
+        if (!info->layerCount || info->layers[0]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION)
+            return XR_ERROR_VALIDATION_FAILURE;
+        for (unsigned i = 1; i < info->layerCount; ++i) {
+            if (info->layers[i]->type != XR_TYPE_COMPOSITION_LAYER_QUAD)
+                return XR_ERROR_VALIDATION_FAILURE;
+            const XrCompositionLayerQuad *quad = (const void *)info->layers[i];
+            hud |= quad->subImage.swapchain == monitored_hud;
+            scope |= quad->subImage.swapchain == expected_scope;
+        }
+        if (!scope || hud != expect_hud) return XR_ERROR_VALIDATION_FAILURE;
+    }
+#endif
     return __real_xrEndFrame(session, info);
 }
 
@@ -141,6 +163,11 @@ VkResult VKAPI_CALL __wrap_vkWaitForFences(VkDevice device, uint32_t count,
     const VkFence *fences, VkBool32 all, uint64_t timeout)
 {
 #ifdef SVENVR_HAVE_WORLD
+    if (defer_hud_fence && count == 1 && *fences == defer_hud_fence) {
+        ++hud_waits;
+        hud_timeout = timeout;
+        return VK_TIMEOUT;
+    }
     if (probe_defer_eye_fence && count == 1 && *fences == probe_defer_eye_fence) {
         ++probe_eye_deferrals;
         return VK_TIMEOUT;
@@ -163,6 +190,7 @@ XrResult XRAPI_CALL __wrap_xrAcquireSwapchainImage(XrSwapchain swapchain,
         return XR_ERROR_SESSION_LOST;
     }
 #ifdef SVENVR_HAVE_WORLD
+    if (swapchain == monitored_hud) ++hud_acquires;
     if (swapchain == probe_monitored_eyes[0] || swapchain == probe_monitored_eyes[1])
         ++probe_eye_acquires;
 #endif
@@ -537,6 +565,46 @@ static bool scope_upload_deferral(VrSession *vr, GLuint source, int width, int h
     return true;
 }
 
+#ifdef SVENVR_HAVE_WORLD
+static bool hud_upload_deferral(VrSession *vr, GLuint source, int width, int height)
+{
+    if (vr->max_layers < 3 || !vr->hud.vk_upload.pending || !begin_drawable_frame(vr)) return false;
+    bool stereo = vr_capture(vr, &vr->eyes[0], source, width, height) &&
+        vr_capture(vr, &vr->eyes[1], source, width, height);
+    monitored_hud = vr->hud.swapchain;
+    expected_scope = vr->scope.swapchain;
+    defer_hud_fence = vr->hud.vk_upload.fence;
+    int redraw = vr_capture_hud(vr, width, height, redraw_sample, 3, 0);
+    defer_hud_fence = VK_NULL_HANDLE;
+    if (!redraw || vr->hud_ready || !stereo || vr->stopping || !vr->hud.vk_upload.pending ||
+        hud_waits != 1 || hud_timeout || hud_acquires) {
+        fputs("A busy HUD upload blocked, acquired an image, or interrupted stereo.\n", stderr);
+        return false;
+    }
+    vr->scope_ready = vr_capture(vr, &vr->scope, source, width, height);
+    check_hud_layers = true;
+    bool submitted = vr_end_frame(vr, true, false);
+    check_hud_layers = false;
+    if (!submitted ||
+        vkWaitForFences(vr->hud.vk_upload.device, 1, &vr->hud.vk_upload.fence,
+            VK_TRUE, VrVulkanUploadWaitNs) != VK_SUCCESS ||
+        vkWaitForFences(vr->scope.vk_upload.device, 1, &vr->scope.vk_upload.fence,
+            VK_TRUE, VrVulkanUploadWaitNs) != VK_SUCCESS ||
+        !begin_drawable_frame(vr)) return false;
+
+    stereo = vr_capture(vr, &vr->eyes[0], source, width, height) &&
+        vr_capture(vr, &vr->eyes[1], source, width, height);
+    vr->scope_ready = stereo && vr_capture(vr, &vr->scope, source, width, height);
+    if (!vr->scope_ready || !capture_hud_sample(vr, width, height) || hud_acquires != 1) return false;
+    expect_hud = check_hud_layers = true;
+    submitted = vr_end_frame(vr, true, false);
+    check_hud_layers = expect_hud = false;
+    monitored_hud = expected_scope = XR_NULL_HANDLE;
+    if (submitted) puts("A busy HUD upload skipped only the HUD and recovered alongside stereo and scope");
+    return submitted;
+}
+#endif
+
 static bool scope_upload_recovery(VrSession *vr, GLuint source, int width, int height)
 {
     if (vr_vulkan_upload_begin(&vr->scope.vk_upload, VrVulkanUploadWaitNs) != VK_SUCCESS ||
@@ -904,10 +972,14 @@ int main(int argc, char **argv)
     if (stereo_frames == 2 && panel_frames == 2 && glGetError() == GL_NO_ERROR) {
         if (getenv("SVENVR_PROBE_SCOPE_FENCE_DEFERRAL") &&
             !scope_upload_deferral(&vr, source, width, height)) goto done;
+#ifdef SVENVR_HAVE_WORLD
+        if (getenv("SVENVR_PROBE_HUD_FENCE_DEFERRAL") &&
+            !hud_upload_deferral(&vr, source, width, height)) goto done;
+#endif
         printf("Submitted %u Vulkan stereo frames, one scope inset, and %u panels from OpenGL on %s\n",
             stereo_frames, panel_frames, properties.deviceName);
 #ifdef SVENVR_HAVE_WORLD
-        printf("Captured and submitted transparent gameplay HUD pixels in %u stereo frames\n", redraw_calls);
+        printf("Checked transparent gameplay HUD across %u redraws\n", redraw_calls);
 #endif
         puts("Verified the aim dot appears only in the selected eye and clears on the next frame");
         status = 0;

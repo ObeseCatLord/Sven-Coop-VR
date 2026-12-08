@@ -1396,3 +1396,8 @@
 
 - The client records a live pose only after Sven's unreliable command callback accepts it. Rejected pose attempts remain rate-limited and use a separate timestamp from the tracking-stop retry. The console status now reports when the client last queued a pose.
 - The regression drops the first stop packet and rejects a new pose when tracking briefly returns. The observer receives the stop retry over UDP and restores the stock arm animation. This passed on Linux and with the Windows observer in isolated Wine. All 32 isolated tests passed.
+
+## Keep stereo running when the Vulkan HUD upload is busy
+
+- The Vulkan capture path now checks whether the HUD's previous upload is finished without waiting. A busy HUD skips its layer without acquiring another image. The buffer stays pending for the next frame. A lost device still ends the session. [Vulkan fence waits](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForFences.html)
+- The simulated Monado regression reproduced the previous 250 ms wait budget by inspecting the fence call. It then confirmed a zero-timeout check, no HUD image acquisition on the delayed frame, stereo and scope submission throughout, and HUD recovery on the next frame. The native Vulkan smoke test on Sven's installed `svencoop1` also retained the 2× scope inset. All 32 isolated tests passed and both Windows variants built.

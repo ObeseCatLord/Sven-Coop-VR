@@ -1095,10 +1095,13 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
     if (!vr->begun || !vr->render || vr->stopping || !image->swapchain || width <= 0 || height <= 0) return false;
 #ifdef SVENVR_HAVE_VULKAN
     if (vr->vulkan.binding.device) {
-        bool scope = image == &vr->scope;
-        VkResult result = vr_vulkan_upload_begin(&image->vk_upload, scope ? 0 : VrVulkanUploadWaitNs);
-        /* The lens is optional. Leave its pending upload intact and do not acquire an image. */
-        if (scope && result == VK_TIMEOUT) return false;
+        bool overlay = image == &vr->scope;
+#ifdef SVENVR_HAVE_WORLD
+        overlay |= image == &vr->hud;
+#endif
+        VkResult result = vr_vulkan_upload_begin(&image->vk_upload, overlay ? 0 : VrVulkanUploadWaitNs);
+        /* Keep an optional overlay's pending upload intact without delaying stereo. */
+        if (overlay && result == VK_TIMEOUT) return false;
         if (result != VK_SUCCESS) {
             capture_upload_failed(vr, image, result);
             return false;

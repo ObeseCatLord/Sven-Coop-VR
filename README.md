@@ -411,6 +411,8 @@ Set `SVENVR_PROBE_INPUT_SESSION_LOSS=1` on `vulkan_gl_probe` to confirm that con
 
 Set `SVENVR_PROBE_SCOPE_FENCE_DEFERRAL=1` to simulate a busy scope upload or `SVENVR_PROBE_SCOPE_UPLOAD_RECOVERY=1` to inject an out-of-memory result during an OpenGL lens upload to Vulkan. Both checks verify that stereo continues while the lens skips a frame, then recovers.
 
+Set `SVENVR_PROBE_HUD_FENCE_DEFERRAL=1` to verify that a busy Vulkan HUD upload skips the HUD for a frame while stereo and the scope continue. The next frame checks that the HUD returns alongside the scope.
+
 Set `SVENVR_PROBE_SCOPE_MAGNIFICATION=1` with `SVENVR_PROBE_NATIVE_SCOPE=1` to measure magnification from rendered pixels in the lens and both stereo eyes. Pass the installed `svencoop1.bsp` and set `SVENVR_PROBE_CAMERA="-2504 776 -247 180"` to reproduce the test.
 
 With a BSP map passed to the probe, set `SVENVR_PROBE_EYE_FENCE_DEFERRAL=1` to simulate unfinished work for the right eye or `SVENVR_PROBE_EYE_SETUP_RECOVERY=1` to simulate a command buffer setup failure. The probe checks that neither eye acquires a new swapchain image. The session submits the floating panel and then resumes native stereo and the scope.
