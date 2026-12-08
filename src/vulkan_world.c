@@ -158,6 +158,7 @@ void vr_vulkan_world_sprite(const VrVulkanWorld *world, VkCommandBuffer commands
     if (beam) {
         blend_and_shade |= (uint32_t)(255*beam->brightness[0] + .5f) << 8;
         blend_and_shade |= (uint32_t)(255*beam->brightness[1] + .5f) << 16;
+        if (beam->shade_across) blend_and_shade |= 1u << 24;
     }
     const struct { float tint[3]; uint32_t blend; } color = {{tint[0], tint[1], tint[2]}, blend_and_shade};
     vkCmdPushConstants(commands, world->layout, WorldPushStages, 16*sizeof(float), 4*sizeof(float), tile);

@@ -347,7 +347,8 @@ void vr_sprite_capture_beams(VrSpriteFrame *frame, const VrEngineBeam *pool, uin
         VrEngineBeam node;
         memcpy(&node, pool + index, sizeof(node));
         active = node.next;
-        if (node.type != BeamPoints || node.model <= 0 || node.model >= 8192 ||
+        if ((node.type != VrBeamPoint && node.type != VrBeamTorus && node.type != VrBeamDisk &&
+            node.type != VrBeamCylinder && node.type != VrBeamRing) || node.model <= 0 || node.model >= 8192 ||
             !(node.flags & forever || node.die > time) ||
             !(node.width > 0 && node.width <= 512 && node.brightness > 0) ||
             !isfinite(node.frame) || !isfinite(node.frame_rate) ||
@@ -357,6 +358,7 @@ void vr_sprite_capture_beams(VrSpriteFrame *frame, const VrEngineBeam *pool, uin
             .opacity = fminf(1, node.brightness), .blend = node.flags & VrBeamSolid ? VrBrushOpaque : VrBrushAdditive,
             .beam = {.active = true, .transient = true, .flags = node.flags & 0xf0,
                 .frame_rate = node.frame_rate, .frequency = node.frequency, .scroll = node.speed,
+                .shape = node.type, .segments = node.segments,
                 .noise = fmaxf(0, fminf(10, node.amplitude))}};
         const int32_t links[] = {node.start, node.end};
         bool linked = true;
@@ -440,6 +442,11 @@ unsigned vr_beam_span_count(const VrSpriteInstance *sprite)
     if (!sprite->beam.active || sprite->opacity <= 0) return 0;
     float direction[3], length = beam_direction(sprite, direction);
     if (!isfinite(length) || length < .1f || length > 65536.f) return 0;
+    if (sprite->beam.shape != VrBeamPoint) {
+        float samples = sprite->beam.segments;
+        if (sprite->beam.shape == VrBeamRing) samples *= 3.14159265f;
+        return (unsigned)fminf(64, fmaxf(8, samples - 1));
+    }
     if (sprite->beam.noise > 0)
         return (unsigned)fminf(24, fmaxf(2, ceilf(length / fmaxf(8, sprite->scale))));
     unsigned shade = sprite->beam.flags & (VrBeamShadeIn | VrBeamShadeOut);
@@ -475,11 +482,108 @@ static void beam_point(float point[3], const VrSpriteInstance *sprite, const flo
             side_offset*side[i] + up_offset*up[i];
 }
 
+typedef struct {
+    float center[3], axes[2][3];
+    float upper_radius, lower_radius;
+} BeamCircle;
+
+static bool beam_circle(BeamCircle *circle, const VrSpriteInstance *sprite)
+{
+    const VrWorldBeam *beam = &sprite->beam;
+    const float *source = sprite->origin, *target = beam->target;
+    *circle = (BeamCircle){.center = {source[0], source[1], source[2]}, .axes = {{1,0,0}, {0,1,0}}};
+    float radius = beam->frequency * (target[2] - source[2]);
+    if (beam->shape == VrBeamRing) {
+        for (unsigned i = 0; i < 3; ++i) {
+            circle->axes[0][i] = .5f*(target[i]-source[i]);
+            circle->center[i] += circle->axes[0][i];
+        }
+        radius = normalize(circle->axes[0]);
+        cross(circle->axes[1], circle->axes[0], (float[3]){0,0,1});
+        if (!(normalize(circle->axes[1]) > .001f))
+            memcpy(circle->axes[1], (float[3]){0,1,0}, sizeof(circle->axes[1]));
+    } else if (beam->shape == VrBeamDisk) {
+        radius = fmodf(beam->frequency, sprite->scale*.1f)*(target[2] - source[2]);
+    }
+    circle->upper_radius = radius;
+    circle->lower_radius = beam->shape == VrBeamCylinder ? radius + beam->frequency*sprite->scale : radius;
+    return isfinite(radius) && isfinite(circle->lower_radius) &&
+        fmaxf(fabsf(radius), fabsf(circle->lower_radius)) <= 65536 &&
+        fmaxf(fabsf(radius), fabsf(circle->lower_radius)) > .01f;
+}
+
+static void circle_edge(float first[3], float second[3], const BeamCircle *circle,
+    const VrSpriteInstance *sprite, const float eye[3], float angle)
+{
+    const VrWorldBeam *beam = &sprite->beam;
+    float sine = sinf(angle), cosine = cosf(angle), radial[3], tangent[3];
+    for (unsigned i = 0; i < 3; ++i) {
+        radial[i] = sine*circle->axes[0][i] + cosine*circle->axes[1][i];
+        tangent[i] = cosine*circle->axes[0][i] - sine*circle->axes[1][i];
+        first[i] = circle->center[i] + radial[i]*circle->lower_radius;
+        second[i] = circle->center[i] + radial[i]*circle->upper_radius;
+    }
+    if (beam->shape == VrBeamCylinder) {
+        first[2] -= sprite->scale;
+        second[2] += sprite->scale;
+        return;
+    }
+    if (beam->shape == VrBeamDisk) {
+        memcpy(second, circle->center, sizeof(circle->center));
+        return;
+    }
+
+    /* Identical positions in both eyes. The ribbon width turns toward each eye. */
+    float phase = fmodf(beam->frequency, 6.28318531f);
+    float noise = beam->noise*fminf(.015f*fabsf(circle->upper_radius), 64);
+    float wobble = noise*sinf(5*angle + phase);
+    float rise = noise*sinf(7*angle - phase);
+    float ray[3], side[3];
+    for (unsigned i = 0; i < 3; ++i) first[i] += wobble*radial[i];
+    first[2] += rise;
+    for (unsigned i = 0; i < 3; ++i) ray[i] = eye[i] - first[i];
+    cross(side, tangent, ray);
+    if (!(normalize(side) > .001f)) memcpy(side, radial, sizeof(side));
+    /* Keep the winding consistent when the expansion runs with a negative radius. */
+    float width = copysignf(sprite->scale, circle->upper_radius);
+    for (unsigned i = 0; i < 3; ++i) {
+        second[i] = first[i] + width*side[i];
+        first[i] -= width*side[i];
+    }
+}
+
+static bool circular_span(VrBeamSpan *span, const VrSpriteInstance *sprite, const float eye[3],
+    float length, unsigned index, unsigned count)
+{
+    BeamCircle circle;
+    if (!beam_circle(&circle, sprite)) return false;
+    float first = (float)index/count;
+    float last = index+1 == count ? 0 : (float)(index+1)/count;
+    float near_left[3], near_right[3], far_left[3], far_right[3];
+    circle_edge(near_left, near_right, &circle, sprite, eye, first*6.28318531f);
+    circle_edge(far_left, far_right, &circle, sprite, eye, last*6.28318531f);
+    for (unsigned i = 0; i < 3; ++i) {
+        span->origin[i] = near_left[i];
+        span->axes[0][i] = near_right[i] - near_left[i];
+        span->axes[1][i] = far_left[i] - near_left[i];
+        span->axes[2][i] = (far_right[i] - far_left[i]) - span->axes[0][i];
+    }
+    float repeat = sprite->beam.shape == VrBeamRing ?
+        fmaxf(.5f, .0314159265f*length)/8 : fmaxf(.5f, .01f*length);
+    span->phase = fmod((double)sprite->beam.frequency*sprite->beam.scroll + first*repeat, 1);
+    span->repeat = repeat/count;
+    span->shade_across = sprite->beam.shape == VrBeamCylinder;
+    span->brightness[0] = 1;
+    span->brightness[1] = span->shade_across ? 0 : 1;
+    return true;
+}
+
 bool vr_beam_span(VrBeamSpan *span, const VrSpriteInstance *sprite, const float eye[3],
     float time, unsigned index, unsigned count)
 {
     if (index >= count) return false;
     float direction[3], length = beam_direction(sprite, direction);
+    if (sprite->beam.shape != VrBeamPoint) return circular_span(span, sprite, eye, length, index, count);
     float ray[3], side[3], noise_side[3], noise_up[3];
     for (unsigned i = 0; i < 3; ++i) ray[i] = eye[i] - sprite->origin[i];
     cross(noise_side, direction, (float[3]){0, 0, 1});
@@ -506,6 +610,7 @@ bool vr_beam_span(VrBeamSpan *span, const VrSpriteInstance *sprite, const float 
     const double frequency = sprite->beam.transient ? sprite->beam.frequency : time*speed;
     span->phase = fmod(frequency*speed + first*length*.01, 1);
     span->repeat = length*.01f/count;
+    span->shade_across = false;
     span->brightness[0] = beam_brightness(sprite->beam.flags, first);
     span->brightness[1] = beam_brightness(sprite->beam.flags, last);
     return true;

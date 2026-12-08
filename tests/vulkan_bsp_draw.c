@@ -116,7 +116,8 @@ static void world_axis(float out[3], XrVector3f vector, float yaw, float pitch)
 
 static const char *transient_beam_model(int index)
 {
-    return index == 1 ? getenv("SVENVR_PROBE_TEMP_BEAM") : NULL;
+    if (index == 1) return getenv("SVENVR_PROBE_TEMP_BEAM");
+    return index == 2 ? getenv("SVENVR_PROBE_CIRCLE_BEAM") : NULL;
 }
 
 bool probe_bsp_draw(VrSession *vr, const char *path)
@@ -322,6 +323,28 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         unsigned before = sprites.count;
         vr_sprite_capture_beams(&sprites, pool, pool_address, pool_address, 2, transient_beam_model);
         if (sprites.count != before+1) return false;
+    }
+    if (transient_beam_model(2)) {
+        const uintptr_t pool_address = 0x70000000;
+        const VrBeamShape shapes[] = {VrBeamTorus, VrBeamDisk, VrBeamCylinder, VrBeamRing};
+        VrEngineBeam pool[VrEngineBeamCount] = {0};
+        float forward[3], right[3];
+        world_axis(forward, (XrVector3f){0,0,-1}, yaw, pitch);
+        world_axis(right, (XrVector3f){1,0,0}, yaw, pitch);
+        unsigned count = sizeof(shapes)/sizeof(*shapes);
+        for (unsigned i = 0; i < count; ++i) {
+            pool[i] = (VrEngineBeam){.next = i+1 < count ? pool_address + (i+1)*sizeof(*pool) : 0,
+                .type = shapes[i], .model = 2, .die = 4, .width = 4, .segments = 16,
+                .brightness = .85f, .color = {.4f,1,.5f}, .frequency = .3f, .speed = .5f};
+            for (unsigned j = 0; j < 3; ++j) {
+                pool[i].source[j] = position[j] + 64*forward[j] + (5.f*i - 8.f)*right[j];
+                pool[i].target[j] = pool[i].source[j] + 8*right[j];
+            }
+            if (shapes[i] != VrBeamRing) pool[i].target[2] += 12;
+        }
+        unsigned before = sprites.count;
+        vr_sprite_capture_beams(&sprites, pool, pool_address, pool_address, 2, transient_beam_model);
+        if (sprites.count != before+count) return false;
     }
     bool follow_scope = scoped && getenv("SVENVR_PROBE_SCOPE_FOLLOW");
     if (follow_scope) {

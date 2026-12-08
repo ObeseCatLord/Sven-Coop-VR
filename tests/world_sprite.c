@@ -171,6 +171,49 @@ static bool transient_beams(void)
     return frame.count == 1;
 }
 
+static bool circular_beams(void)
+{
+    const float eye[3] = {64, 20, 50};
+    VrSpriteInstance sprite = {.scale = 10, .opacity = 1,
+        .beam = {.active = true, .transient = true, .shape = VrBeamCylinder, .frequency = .5f,
+            .scroll = .5f, .segments = 17, .target = {0,0,30}}};
+    VrBeamSpan first, last;
+    unsigned count = vr_beam_span_count(&sprite);
+    if (count != 16 ||
+        !vr_beam_span(&first, &sprite, eye, 0, 0, count) ||
+        !vr_beam_span(&last, &sprite, eye, 0, count-1, count) ||
+        first.origin[1] != 20 || first.origin[2] != -10 ||
+        first.axes[0][1] != -5 || first.axes[0][2] != 20 ||
+        !first.shade_across || first.brightness[0] != 1 || first.brightness[1] != 0 ||
+        first.axes[2][0] == 0 || first.phase != .25f || first.repeat != .5f/16)
+        return false;
+    for (unsigned i = 0; i < 3; ++i)
+        if (fabsf(last.origin[i] + last.axes[1][i] - first.origin[i]) > .0001f ||
+            fabsf(last.axes[0][i] + last.axes[2][i] - first.axes[0][i]) > .0001f)
+            return false;
+
+    sprite.beam.shape = VrBeamDisk;
+    if (!vr_beam_span(&first, &sprite, eye, 0, 0, count) || first.shade_across ||
+        first.origin[1] != 15 || first.axes[0][1] != -15 || first.origin[2] != 0 ||
+        first.axes[0][2] != 0 || first.axes[1][0] != -first.axes[2][0]) return false;
+
+    sprite.beam.shape = VrBeamTorus;
+    if (!vr_beam_span(&first, &sprite, eye, 0, 0, count) || first.shade_across ||
+        fabsf(first.origin[1] + .5f*first.axes[0][1] - 15) > .0001f) return false;
+    sprite.beam.shape = VrBeamRing;
+    sprite.beam.target[0] = 20;
+    sprite.beam.target[2] = 0;
+    count = vr_beam_span_count(&sprite);
+    if (count <= 16 || !vr_beam_span(&first, &sprite, eye, 0, 0, count) ||
+        fabsf(first.origin[0] + .5f*first.axes[0][0] - 10) > .0001f ||
+        fabsf(first.origin[1] + .5f*first.axes[0][1] + 10) > .0001f) return false;
+
+    sprite.beam.shape = VrBeamTorus;
+    sprite.beam.frequency = 1e10f;
+    sprite.beam.target[2] = 30;
+    return !vr_beam_span(&first, &sprite, eye, 0, 0, count);
+}
+
 int main(void)
 {
     unsigned char bytes[900] = {0};
@@ -215,6 +258,7 @@ int main(void)
     if (!beam_matches(asset)) return 5;
     if (!client_sprites(asset)) return 6;
     if (!transient_beams()) return 7;
+    if (!circular_beams()) return 8;
     vr_sprite_cache_destroy(cache);
     return 0;
 }

@@ -222,8 +222,9 @@ void main()
         if (sprite.a < (blend == 0u ? 0.5 : 0.004)) discard;
         vec3 color = pow(sprite.rgb * material.flashlight_origin, vec3(2.2));
         if (beam) {
-            vec2 shade = vec2((material.flashlight_beam >> 8u) & 255u, material.flashlight_beam >> 16u) / 255.0;
-            color *= mix(shade.x, shade.y, material_uv.y);
+            vec2 shade = vec2((material.flashlight_beam >> 8u) & 255u, (material.flashlight_beam >> 16u) & 255u) / 255.0;
+            bool shade_across = (material.flashlight_beam & (1u << 24u)) != 0u;
+            color *= mix(shade.x, shade.y, shade_across ? material_uv.x : material_uv.y);
         }
         if (material.fog.w > 0) {
             float visibility = exp(-material.fog.w / max(gl_FragCoord.w, 0.000001));

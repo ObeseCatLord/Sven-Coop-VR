@@ -30,7 +30,7 @@ struct VrVulkanScene {
     VrSpriteCache *sprite_cache;
     VrVulkanAtlas sprite_atlas;
     unsigned sprite_revision;
-    bool reported_sprites, reported_beams, reported_temp_sprites, reported_temp_beams;
+    bool reported_sprites, reported_beams, reported_temp_sprites, reported_temp_beams, reported_circle_beams;
     VrWorldMesh *models;
     float (*model_centers)[3];
     VrBspLiquidVolume *liquid_volumes;
@@ -85,8 +85,9 @@ static void make_aim_beam(VrWorldVertex *out)
 static void make_sprite_quad(VrWorldVertex *out)
 {
     const float corners[6][2] = {{0,0},{0,1},{1,1},{0,0},{1,1},{1,0}};
+    /* Z selects the fourth-corner correction for beam panels with tapered sides. */
     for (unsigned i = 0; i < SpriteQuadVertices; ++i)
-        out[i] = (VrWorldVertex){.position = {corners[i][0], corners[i][1], 0},
+        out[i] = (VrWorldVertex){.position = {corners[i][0], corners[i][1], corners[i][0]*corners[i][1]},
             .uv = {corners[i][0], corners[i][1]}};
 }
 
@@ -285,7 +286,8 @@ static void draw_sprites(struct VrVulkanScene *scene, unsigned eye, VkCommandBuf
         float depth = matrix[15];
         for (unsigned axis = 0; axis < 3; ++axis) {
             float center = sprite->origin[axis];
-            if (sprite->beam.active) center = .5f*(center + sprite->beam.target[axis]);
+            if (sprite->beam.active && (sprite->beam.shape == VrBeamPoint || sprite->beam.shape == VrBeamRing))
+                center = .5f*(center + sprite->beam.target[axis]);
             depth += matrix[4*axis+3]*center;
         }
         VrSpriteDraw info;
@@ -306,6 +308,7 @@ static void draw_sprites(struct VrVulkanScene *scene, unsigned eye, VkCommandBuf
             vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices,
                 scene->sprite_atlas.descriptor, bound);
         }
+        bool drew_sprite = false;
         for (unsigned j = 0; j < order[i].spans; ++j) {
             float projection[16];
             VrBeamSpan beam, *span = NULL;
@@ -319,8 +322,14 @@ static void draw_sprites(struct VrVulkanScene *scene, unsigned eye, VkCommandBuf
             vr_vulkan_world_matrix(renderer, cmd, projection);
             vr_vulkan_world_sprite(renderer, cmd, info->tile, sprite->opacity, sprite->tint, bound, span);
             vkCmdDraw(cmd, SpriteQuadVertices, 1, scene->sprite_first, 0);
+            drew_sprite = true;
         }
-        if (sprite->beam.transient && !scene->reported_temp_beams) {
+        if (!drew_sprite) continue;
+        if (sprite->beam.shape != VrBeamPoint && !scene->reported_circle_beams) {
+            scene->reported_circle_beams = true;
+            vr_log("SvenVR: drew native circular beam effects with depth testing\n");
+        }
+        if (sprite->beam.transient && sprite->beam.shape == VrBeamPoint && !scene->reported_temp_beams) {
             scene->reported_temp_beams = true;
             vr_log("SvenVR: drew native temporary point beams with depth testing\n");
         }

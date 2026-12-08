@@ -13,8 +13,12 @@ typedef struct VrSpriteAsset VrSpriteAsset;
 
 enum { VrBeamSine = 0x10, VrBeamSolid = 0x20, VrBeamShadeIn = 0x40, VrBeamShadeOut = 0x80 };
 
+typedef enum { VrBeamPoint = 0, VrBeamTorus = 19, VrBeamDisk = 20, VrBeamCylinder = 21, VrBeamRing = 24 } VrBeamShape;
+
 typedef struct {
     float target[3], frame_rate, scroll, noise, frequency;
+    VrBeamShape shape;
+    int segments;
     unsigned links[2], flags;
     bool active, transient;
 } VrWorldBeam;
@@ -43,6 +47,7 @@ typedef struct {
 typedef struct {
     float origin[3], axes[3][3];
     float phase, repeat, brightness[2];
+    bool shade_across;
 } VrBeamSpan;
 
 /* Sven 5.26 stores the beam pool with 32-bit links on both desktop builds. */
