@@ -174,7 +174,7 @@ static bool tried, enable_stereo, enable_trace, enable_openxr, restart_requested
 static bool capture_left, projection_pending, seen_menu, seen_stereo, seen_refdef;
 static bool warned_stereo;
 static bool centered, snap_held, world_input, menu_down, trigger_consumed;
-static bool scripted_camera, cinema_refdef;
+static bool scripted_camera, saw_refdef;
 static VrCinema cinema;
 static float cinema_fade = .2f;
 static bool menu_screen, relative_play, menu_released_mouse;
@@ -700,7 +700,7 @@ static void refdef(RefParams *params)
     if (weapon_recoil && event_punch_angles)
         memcpy(event_punch, event_punch_angles, sizeof(event_punch));
     real_refdef(params);
-    cinema_refdef = true;
+    saw_refdef = true;
     /* Use the same entity boundary as Sven's own scripted-camera branch. */
     scripted_camera = vr_scripted_camera(params->max_clients, params->view_entity, params->spectator != 0);
     world_input = !scripted_camera && !params->paused && !params->intermission &&
@@ -927,7 +927,7 @@ static void reset_hud(void)
     scope_stick = (VrScopeStick){0};
     world_input = false;
     scripted_camera = false;
-    cinema_refdef = false;
+    saw_refdef = false;
     cinema = (VrCinema){0};
     vr.world_dark = 0;
     vr.cinema_cached = false;
@@ -1681,15 +1681,16 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     window = win;
     release_keyboard_key();
     poll_keyboard(win);
-    vr_avatar_poll(world_input);
+    /* Spectators and scripted cameras can draw teammates without gameplay input. */
+    vr_avatar_poll(saw_refdef);
     VrGameplayFeedback feedback = vr_avatar_take_feedback();
-    if (!cinema_refdef) {
+    if (!saw_refdef) {
         scripted_camera = false;
         cinema = (VrCinema){0};
         vr.world_dark = 0;
         vr.cinema_cached = false;
     }
-    cinema_refdef = false;
+    saw_refdef = false;
     if (!vr.begun && menu_click.window_id) {
         menu_input = (VrPanelInput){0};
         trigger_consumed = true;

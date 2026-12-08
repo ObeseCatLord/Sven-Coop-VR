@@ -3,6 +3,7 @@
 #include "pose_net.h"
 #include <SDL_timer.h>
 #include <arpa/inet.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,9 +27,26 @@ static void (*report)(void);
 static char printed[384];
 static Status current;
 static unsigned sends, stock_disconnects;
+static unsigned viewer_subscriptions;
+static Uint32 ticks = 1000;
+static const char *level = "";
 
+typedef struct {
+    unsigned char before_spectator[0x4c];
+    int spectator;
+    unsigned char before_max_clients[0xac - 0x50];
+    int max_clients, view_entity;
+    unsigned char remaining[0xe8 - 0xb4];
+} TestRefdef;
+_Static_assert(offsetof(TestRefdef, view_entity) == 0xb0, "Sven test camera ABI");
+_Static_assert(sizeof(TestRefdef) == 0xe8, "Sven test refdef ABI");
+
+Uint32 SDLCALL SDL_GetTicks(void) { return ticks; }
 static int stock_initialize(const void *engine, int version) { return engine && version == 7; }
 static void stock_disconnect(void) { ++stock_disconnects; }
+static void stock_refdef(void *params) { (void)params; }
+static void stock_swap(SDL_Window *window) { (void)window; }
+static const char *level_name(void) { return level; }
 static void get_status(Status *out) { *out = current; }
 static void print(const char *message) { snprintf(printed, sizeof(printed), "%s", message); }
 
@@ -42,6 +60,7 @@ static int add(const char *name, void (*callback)(void))
 static int send_command(const char *command)
 {
     ++sends;
+    if (command && !strncmp(command, ".svenvrwatch 11 ", 16)) ++viewer_subscriptions;
     return command != NULL;
 }
 
@@ -53,7 +72,7 @@ int main(void)
         void (*status)(Status *);
     } net = {.status = get_status};
     const void *symbols[134] = {[17] = (void *)add, [19] = (void *)send_command, [30] = (void *)print,
-        [86] = &net, [97] = (void *)send_command};
+        [74] = (void *)level_name, [86] = &net, [97] = (void *)send_command};
     int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)stock_initialize);
     void (*disconnect)(void) = vr_desktop_client_export("HUD_OnClientDisconnect", (void *)stock_disconnect);
     if (!initialize || !disconnect || !initialize(symbols, 7) || !share || !report) return 2;
@@ -102,5 +121,30 @@ int main(void)
     report();
     if (!strstr(printed, "Physical grenade server support waiting for server")) return 14;
     puts("Console actions and disconnect control pose traffic on the current endpoint.");
+
+    if (setenv("SVENVR_OPENXR", "0", 1)) return 15;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    if (!refdef) return 15;
+    share();
+    level = "maps/svencoop1.bsp";
+    ticks += 300;
+    vr_desktop_swap(NULL, stock_swap);
+    if (viewer_subscriptions) return 16;
+    TestRefdef camera = {.spectator = 1, .max_clients = 4, .view_entity = 2};
+    refdef(&camera);
+    ticks += 300;
+    vr_desktop_swap(NULL, stock_swap);
+    if (viewer_subscriptions != 1) return 17;
+    level = "";
+    refdef(&camera);
+    ticks += 5000;
+    vr_desktop_swap(NULL, stock_swap);
+    if (viewer_subscriptions != 1) return 18;
+    level = "maps/svencoop2.bsp";
+    refdef(&camera);
+    ticks += 300;
+    vr_desktop_swap(NULL, stock_swap);
+    if (viewer_subscriptions != 2) return 19;
+    puts("The observer subscribes from spectator mode and resumes in the next loaded map.");
     return 0;
 }
