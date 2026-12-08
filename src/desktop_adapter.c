@@ -101,6 +101,7 @@ static const char *(*get_level_name)(void);
 static int (*real_add_entity)(int, void *, const char *);
 static int (*real_hud_redraw)(float, int);
 static VrBrushFrame brushes;
+static VrSpriteFrame sprites;
 static VrStudioFrame studio_frame;
 static bool enable_native_world, native_frame, native_scope, head_flashlight;
 static float native_matrices[2][16];
@@ -680,6 +681,7 @@ static void reset_hud(void)
     menu_screen = relative_play = menu_released_mouse = false;
 #ifdef SVENVR_HAVE_WORLD
     brushes.count = 0;
+    sprites.count = 0;
     studio_frame.count = 0;
     vr_studio_clear_materials(&studio_frame);
 #endif
@@ -965,8 +967,10 @@ void vr_desktop_projection(double *left, double *right, double *bottom, double *
 static int add_entity(int type, void *entity, const char *name)
 {
     int accepted = real_add_entity(type, entity, name);
-    if (accepted && enable_native_world && vr.vulkan.binding.device && vr.render)
-        vr_brush_capture(&brushes, type, entity, name);
+    if (accepted && enable_native_world && vr.vulkan.binding.device && vr.render) {
+        if (!vr_brush_capture(&brushes, type, entity, name))
+            vr_sprite_capture(&sprites, type, entity, name);
+    }
     return accepted;
 }
 
@@ -1211,7 +1215,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             if (engine_light_time) memcpy(&time, engine_light_time, sizeof(time));
             VrDynamicLights dynamic;
             vr_world_dynamic_lights(&dynamic, engine_dynamic_lights, VrEngineLightCount, time, base.origin);
-            stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &studio_frame,
+            stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &sprites, &studio_frame,
                 native_scope ? native_scope_matrix : NULL, scope_origin, base.time, movevars ? movevars->wave_height : 0,
                 engine_light_styles, &light, &dynamic);
             expected_second_view = false;
@@ -1256,6 +1260,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     vr_avatar_capture_studio(NULL, NULL);
     native_frame = native_scope = false;
     brushes.count = 0;
+    sprites.count = 0;
 #endif
     vr_avatar_set_viewmodel(NULL, NULL, false);
     vr_avatar_hide_viewmodel(NULL);

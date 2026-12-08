@@ -28,6 +28,7 @@ layout(push_constant) uniform Material {
 layout(location = 0) out vec4 pixel;
 const uint Additive = 1u;
 const uint SolidColor = 2u;
+const uint SpriteMode = 3u;
 const uint RemapColors = 1u << 16u;
 const uint RemapTexture = 1u << 17u;
 
@@ -201,6 +202,19 @@ vec3 surface_color()
 
 void main()
 {
+    if (material.mode_color.x == SpriteMode) {
+        vec2 texel = material_tile.xy + clamp(material_uv, vec2(0.5), material_tile.zw - 0.5);
+        vec4 sprite = texture(atlas, texel / vec2(textureSize(atlas, 0)));
+        uint blend = material.flashlight_beam;
+        if (sprite.a < (blend == 0u ? 0.5 : 0.004)) discard;
+        vec3 color = pow(sprite.rgb * material.flashlight_origin, vec3(2.2));
+        if (material.fog.w > 0) {
+            float visibility = exp(-material.fog.w / max(gl_FragCoord.w, 0.000001));
+            color = blend == 2u ? color * visibility : mix(material.fog.xyz, color, visibility);
+        }
+        pixel = vec4(color, sprite.a * material.parameters.y);
+        return;
+    }
     vec3 color = surface_color();
     if (material.fog.w > 0) {
         float visibility = exp(-material.fog.w / max(gl_FragCoord.w, 0.000001));

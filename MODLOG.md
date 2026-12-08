@@ -362,3 +362,9 @@
 - Adapted Lambda1VR’s eight-direction horizontal wall margin and corner fallback to Sven’s stock collision trace. Both eye paths must reach the corrected point. Near a side wall, the headset can still move parallel to it. The eye separation stays fixed.
 - The height trace runs separately, so clipping a lean against a wall retains the requested crouch. A ceiling or floor can still stop vertical motion. The correction is confined to the stereo cameras.
 - Linux and Windows builds and all 18 isolated tests passed. The collision regressions cover an open area, an oblique wall, parallel motion along a wall, an inside corner, a ceiling, and an invalid tracking sample. Live headset collision behavior still needs verification.
+
+## Native Vulkan world sprites
+
+- The stock entity callback now supplies sprite names, render poses, frame numbers, colors, opacity, and scale to the native renderer. The local IDSP loader decodes the installed v2 sprites, including timed groups and angled frames. The asset lookup tries the lowercase filename used on disk when a map spells it with capitals.
+- Reused Lambda1VR’s per-eye billboard orientation. The Vulkan pass uses a cached atlas and the existing depth-tested opaque, alpha and additive pipelines. It draws the sprites in both eyes and the scope. Temporary particles, beams, and effects emitted outside the stock entity callback remain open.
+- Linux and Windows builds and all 19 isolated tests passed. A scan decoded the first frame of all 470 installed sprites with an independent cache per asset. Software Monado submitted native stereo and a scope on `svencoop1` with its installed smoke and teleporter assets. Live gameplay effects and Steam Frame performance still need verification.

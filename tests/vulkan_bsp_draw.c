@@ -250,7 +250,22 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
     }
     bool mask = getenv("SVENVR_PROBE_COMFORT_MASK") != NULL;
     vr->comfort_level = mask ? .6f : 0;
-    bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,
+    VrSpriteFrame sprites = {0};
+    const char *sprite = getenv("SVENVR_PROBE_SPRITE");
+    if (sprite) {
+        VrSpriteInstance *instance = &sprites.instances[0];
+        if (strlen(sprite) >= sizeof(instance->path)) return false;
+        strcpy(instance->path, sprite);
+        float forward[3];
+        world_axis(forward, (XrVector3f){0, 0, -1}, yaw, pitch);
+        for (unsigned i = 0; i < 3; ++i)
+            instance->origin[i] = position[i] + 48*forward[i];
+        instance->tint[0] = instance->tint[1] = instance->tint[2] = 1;
+        instance->opacity = 1;
+        instance->scale = .75f;
+        sprites.count = 1;
+    }
+    bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
         scoped ? zoom_matrix : NULL, position, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
     if (scoped && !vr->scope_ready) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
@@ -271,7 +286,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
             light_styles[32] = 275;
             vr_world_dynamic_lights(&lights, &engine_light, 1, 2.5, position);
             if (test_dlight && lights.count[0] != 0) ready = false;
-            drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,
+            drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
                 scoped ? zoom_matrix : NULL, position, 2.5f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
             if (scoped && !vr->scope_ready) drawn = false;
             complete = vr_end_frame(vr, drawn, false);
