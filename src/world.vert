@@ -16,6 +16,14 @@ layout(location = 5) flat out float layer_stride;
 layout(location = 6) flat out uvec4 layer_styles;
 layout(location = 7) out vec3 surface_position;
 layout(location = 8) flat out uvec2 texture_animation;
+layout(location = 9) out vec3 world_position;
+layout(std430, set = 0, binding = 1) readonly buffer Lighting {
+    vec4 scales[64];
+    vec4 point_origin_radius[16];
+    vec4 point_color_minimum[16];
+    uvec4 point_count;
+    mat3x4 brush_rows[1024];
+} lights;
 const uint SolidColor = 2u;
 layout(push_constant) uniform Camera {
     mat4 view_projection;
@@ -68,6 +76,9 @@ void main()
     layer_styles = light_styles;
     sky_direction = position - camera.eye_origin.xyz;
     surface_position = vertex;
+    world_position = vertex;
+    if (gl_InstanceIndex > 0 && lights.point_count.x != 0u)
+        world_position = vec4(vertex, 1.0) * lights.brush_rows[gl_InstanceIndex-1];
     int tick = int(camera.eye_origin.w);
     uint alternate = tick < 0 ? 0x80000000u : 0u;
     bool studio = tile.z < 0.0 && tile.w < 0.0;

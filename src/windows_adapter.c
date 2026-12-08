@@ -75,6 +75,9 @@ static bool attach_renderer(void)
     const uint8_t store[] = {0x89, 0x0e, 0x83, 0xc7, 0x44, 0x83, 0xc6, 0x04};
     if (!memcmp(base + 0x52a9c, store, sizeof(store)))
         vr_desktop_set_light_styles((const int32_t *)(base + 0x22941f0));
+    const uint8_t scan_lights[] = {0x39, 0x5e, 0x20, 0x74, 0x5c, 0x47, 0x83, 0xc6, 0x28};
+    if (!memcmp(base + 0x256c2, scan_lights, sizeof(scan_lights)))
+        vr_desktop_set_dynamic_lights(base + 0xa1e390, base + 0x64ba68);
 #endif
     vr_log("SvenVR: attached Windows renderer callbacks\n");
     return true;

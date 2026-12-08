@@ -47,6 +47,29 @@ static bool flashlight(void)
         vr_world_flashlight_pack(&light) == 0;
 }
 
+static bool dynamic_lights(void)
+{
+    VrEngineLight input[VrDynamicLightCount+3] = {0};
+    for (unsigned i = 0; i < sizeof(input)/sizeof(*input); ++i) {
+        input[i].origin[0] = 100 + 10*i;
+        input[i].radius = 128;
+        input[i].color[0] = 255;
+        input[i].expires = 2;
+    }
+    input[0].expires = .9f;
+    input[1].origin[0] = NAN;
+    input[2].minimum = 128;
+    input[3].dark = 1;
+    VrDynamicLights frame;
+    const float origin[3] = {0};
+    vr_world_dynamic_lights(&frame, input, sizeof(input)/sizeof(*input), 1, origin);
+    if (frame.count[0] != VrDynamicLightCount || frame.origin_radius[0][0] != 130 ||
+        frame.color_minimum[0][0] != -1 || frame.color_minimum[1][0] != 1 ||
+        frame.origin_radius[VrDynamicLightCount-1][0] != 280) return false;
+    vr_world_dynamic_lights(&frame, input, sizeof(input)/sizeof(*input), 2.01, origin);
+    return frame.count[0] == 0 && frame.origin_radius[0][3] == 0;
+}
+
 int main(void)
 {
     const float origin[3] = {10, -20, 30}, right[3] = {1, 0, 0};
@@ -81,5 +104,6 @@ int main(void)
         vr_world_scope_projection(matrix, origin, 0, 0, 0))
         return 5;
     if (!flashlight()) return 6;
+    if (!dynamic_lights()) return 7;
     return 0;
 }

@@ -32,6 +32,11 @@ int main(void)
 
     vr_brush_local_vector(local, (const float[3]){0,1,0}, &frame.instances[0]);
     if (!close_to(local[0], 1) || !close_to(local[1], 0) || !close_to(local[2], 0)) return 14;
+    float rows[3][4];
+    vr_brush_world_rows(rows, &frame.instances[0]);
+    if (!close_to(rows[0][0], 0) || !close_to(rows[0][1], -1) || rows[0][3] != 12 ||
+        !close_to(rows[1][0], 1) || !close_to(rows[1][1], 0) || rows[1][3] != -64 ||
+        rows[2][2] != 1 || rows[2][3] != 28) return 15;
     float result[16];
     const float eye[16] = {2,0,0,0, 0,3,0,0, 0,0,4,0, -3,4,5,1};
     vr_brush_projection(result, eye, &frame.instances[0]);

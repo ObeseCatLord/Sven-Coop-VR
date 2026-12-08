@@ -224,6 +224,12 @@
 - Static disassembly of the supported Sven 5.26 renderer builds identified the 256-entry fixed-point table on Linux and Windows. The engine converts a pattern letter with a factor of 22 and uses 256 for unset patterns. The Linux adapter checks the ELF build ID and readable segment. The Windows adapter uses its existing PE build check and checks the light-style loop’s store instructions before reading the table.
 - A fresh isolated Linux build passed all 18 tests. The BSP fixture checked a second light layer, the padding between layers, and truncated light data. The simulated Monado and Lavapipe run changed a synthetic style value across two stereo-plus-scope frames on `svencoop1` while also replacing the Studio atlas. Both Windows configurations compiled. Live server-triggered changes and final lighting appearance still need verification.
 
+## Dynamic lights in native Vulkan
+
+- Static disassembly located the 256-entry world light array in the supported Sven 5.26 builds. Linux uses `hw.so` offsets `0x15cd500` for the array and `0x181a4f4` for the renderer clock. Windows uses `hw.dll` RVAs `0xa1e390` and `0x64ba68`. Both use 40-byte records with radius at byte 12, RGB at byte 16 and expiry at byte 20. The Windows allocator scan checks the key at byte 32 and advances by 40 bytes. The Linux equivalent also marks the light for world rendering. The adapter keeps these reads behind renderer build checks.
+- The renderer takes one frame snapshot of up to 16 active lights. Both eyes and the scope share it. Brush transforms place animated brushes in the same coordinate system as static geometry and Studio models. The GPU buffer is updated after outstanding reads finish.
+- The isolated tests exercised expired lights, invalid data, bounded selection and rotated brush coordinates. Lavapipe accepted stereo and scope submissions on `svencoop1` before and after a test light expired. Both Windows adapter variants compiled. Live light events, visual comparison against stock Sven and Steam Frame performance still need verification.
+
 ## Controller weapon cycling
 
 - The dominant stick queues Sven’s local inventory commands, with up selecting the previous weapon and down selecting the next. A neutral latch prevents repeats and requires the player to center the stick after focus or input loss. Horizontal turning and the floating menu keep their existing bindings. [Lambda1VR weapon chooser](https://github.com/Team-Beef-Studios/Lambda1VR/blob/613de3e624ac57548167a26845d7a117c11d9a38/Projects/Android/jni/src/Lambda1VR/VrInputDefault.c#L492)

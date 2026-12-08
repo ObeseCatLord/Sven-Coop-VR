@@ -108,6 +108,17 @@ static void brush_axes(float axes[3][3], const VrBrushInstance *instance)
     memcpy(axes, columns, sizeof(columns));
 }
 
+void vr_brush_world_rows(float out[3][4], const VrBrushInstance *instance)
+{
+    float columns[3][3];
+    brush_axes(columns, instance);
+    for (unsigned row = 0; row < 3; ++row) {
+        for (unsigned column = 0; column < 3; ++column)
+            out[row][column] = columns[column][row];
+        out[row][3] = instance->origin[row];
+    }
+}
+
 void vr_brush_local_vector(float out[3], const float vector[3], const VrBrushInstance *instance)
 {
     float axes[3][3];

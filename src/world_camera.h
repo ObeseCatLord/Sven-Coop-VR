@@ -9,6 +9,23 @@ bool vr_world_view_projection(float out[16], const float origin[3], const float 
     float bottom, float top, float near_plane, float far_plane);
 bool vr_world_scope_projection(float out[16], const float origin[3], float pitch, float yaw, float tangent);
 
+enum { VrEngineLightCount = 256, VrDynamicLightCount = 16 };
+typedef struct {
+    float origin[3], radius;
+    uint8_t color[3], padding;
+    float expires, decay, minimum;
+    int32_t key, dark;
+} VrEngineLight;
+
+typedef struct {
+    float origin_radius[VrDynamicLightCount][4];
+    float color_minimum[VrDynamicLightCount][4];
+    uint32_t count[4]; /* std430 uvec4 */
+} VrDynamicLights;
+
+void vr_world_dynamic_lights(VrDynamicLights *out, const VrEngineLight *engine,
+    unsigned count, double time, const float camera[3]);
+
 typedef struct {
     float origin[3], direction[3], range;
 } VrFlashlight;

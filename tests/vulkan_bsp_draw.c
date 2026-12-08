@@ -214,24 +214,44 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         vr_studio_frame_destroy(&studio);
         return false;
     }
+    VrEngineLight engine_light = {.expires = 2.25f};
+    VrDynamicLights lights;
+    const char *test_dlight = getenv("SVENVR_PROBE_DYNAMIC_LIGHT");
+    if (test_dlight) {
+        unsigned r, g, b;
+        if (sscanf(test_dlight, "%f %f %f %f %u %u %u",
+                &engine_light.origin[0], &engine_light.origin[1], &engine_light.origin[2],
+                &engine_light.radius, &r, &g, &b) != 7 || r > 255 || g > 255 || b > 255) {
+            vr_studio_frame_destroy(&studio);
+            return false;
+        }
+        engine_light.color[0] = (uint8_t)r;
+        engine_light.color[1] = (uint8_t)g;
+        engine_light.color[2] = (uint8_t)b;
+    }
+    vr_world_dynamic_lights(&lights, &engine_light, 1, 2, position);
+    if (test_dlight && !lights.count[0]) ready = false;
     bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,
-        scoped ? zoom_matrix : NULL, position, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight);
+        scoped ? zoom_matrix : NULL, position, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
     if (scoped && !vr->scope_ready) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
-    if (drawn && complete && (refresh || test_light_styles || test_wave || (brushes.count && brushes.instances[0].wave_height))) {
+    if (drawn && complete && (refresh || test_light_styles || test_wave || test_dlight || (brushes.count && brushes.instances[0].wave_height))) {
         if (vr_begin_frame(vr)) {
             if (refresh) {
                 studio.count = 0;
                 ready = load_studio_pose(&studio, refresh, position, yaw, colors) && has_textured_pose(&studio);
             }
             light_styles[32] = 275;
+            vr_world_dynamic_lights(&lights, &engine_light, 1, 2.5, position);
+            if (test_dlight && lights.count[0] != 0) ready = false;
             drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,
-                scoped ? zoom_matrix : NULL, position, 2.5f, world_wave, test_light_styles ? light_styles : NULL, &flashlight);
+                scoped ? zoom_matrix : NULL, position, 2.5f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
             if (scoped && !vr->scope_ready) drawn = false;
             complete = vr_end_frame(vr, drawn, false);
         } else complete = false;
     }
     vr_studio_frame_destroy(&studio);
+    if (drawn && complete && test_dlight) puts("Submitted frames before and after dynamic light expiry");
     if (drawn && complete) puts(scoped ?
         "Submitted a native Vulkan BSP scene with both eye projections and a separate scope layer" :
         "Submitted a depth-tested native Vulkan BSP scene with both eye projections");

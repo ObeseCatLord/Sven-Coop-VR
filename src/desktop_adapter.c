@@ -89,6 +89,8 @@ static bool enable_native_world, native_frame, native_scope, head_flashlight;
 static float native_matrices[2][16];
 static float native_scope_matrix[16];
 static const int32_t *engine_light_styles;
+static const VrEngineLight *engine_dynamic_lights;
+static const void *engine_light_time;
 
 static float world_wave_height(const RefParams *params)
 {
@@ -101,6 +103,12 @@ static float world_wave_height(const RefParams *params)
 void vr_desktop_set_light_styles(const int32_t *light_styles)
 {
     engine_light_styles = light_styles;
+}
+
+void vr_desktop_set_dynamic_lights(const void *lights, const void *time)
+{
+    engine_dynamic_lights = lights;
+    engine_light_time = time;
 }
 #endif
 static VrSession vr;
@@ -1068,8 +1076,13 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         if (native_frame) {
             VrFlashlight light = {0};
             prepare_native_light(&light);
+            double time = base.time;
+            if (engine_light_time) memcpy(&time, engine_light_time, sizeof(time));
+            VrDynamicLights dynamic;
+            vr_world_dynamic_lights(&dynamic, engine_dynamic_lights, VrEngineLightCount, time, base.origin);
             stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &studio_frame,
-                native_scope ? native_scope_matrix : NULL, scope_origin, base.time, world_wave_height(&base), engine_light_styles, &light);
+                native_scope ? native_scope_matrix : NULL, scope_origin, base.time, world_wave_height(&base),
+                engine_light_styles, &light, &dynamic);
             expected_second_view = false;
         }
 #endif

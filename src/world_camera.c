@@ -1,5 +1,7 @@
 #include "world_camera.h"
 #include <math.h>
+#include <stddef.h>
+#include <string.h>
 
 bool vr_world_view_projection(float out[16], const float origin[3], const float right[3],
     const float up[3], const float forward[3], float left, float right_edge,
@@ -92,4 +94,42 @@ uint32_t vr_world_flashlight_pack(const VrFlashlight *light)
     uint32_t v = (uint32_t)lroundf((y + 1)*511.5f);
     uint32_t range = (uint32_t)ceilf(light->range);
     return (range << 20) | (v << 10) | u;
+}
+
+
+_Static_assert(sizeof(VrEngineLight) == 40 && offsetof(VrEngineLight, expires) == 20,
+    "Sven renderer dynamic light ABI");
+
+void vr_world_dynamic_lights(VrDynamicLights *out, const VrEngineLight *engine,
+    unsigned count, double time, const float camera[3])
+{
+    *out = (VrDynamicLights){0};
+    if (!engine || !isfinite(time)) return;
+    float scores[VrDynamicLightCount] = {0};
+    for (unsigned i = 0; i < count; ++i) {
+        const VrEngineLight *light = &engine[i];
+        if (!isfinite(light->expires) || light->expires < time ||
+            !isfinite(light->minimum) || !isfinite(light->radius) || light->radius <= 0 ||
+            light->minimum >= light->radius) continue;
+        float distance = hypotf(hypotf(light->origin[0]-camera[0], light->origin[1]-camera[1]),
+            light->origin[2]-camera[2]);
+        if (!isfinite(distance)) continue;
+        float peak = fmaxf(light->color[0], fmaxf(light->color[1], light->color[2]));
+        float score = light->radius / (distance + 64) * peak;
+        unsigned slot = 0;
+        while (slot < out->count[0] && scores[slot] >= score) ++slot;
+        if (slot == VrDynamicLightCount || !(score > 0)) continue;
+        if (out->count[0] < VrDynamicLightCount) ++out->count[0];
+        unsigned move = out->count[0]-slot-1;
+        memmove(scores+slot+1, scores+slot, move * sizeof(*scores));
+        memmove(out->origin_radius+slot+1, out->origin_radius+slot, move * sizeof(*out->origin_radius));
+        memmove(out->color_minimum+slot+1, out->color_minimum+slot, move * sizeof(*out->color_minimum));
+        scores[slot] = score;
+        float intensity = light->dark ? -1/255.0f : 1/255.0f;
+        memcpy(out->origin_radius[slot], light->origin, sizeof(light->origin));
+        out->origin_radius[slot][3] = light->radius;
+        for (unsigned channel = 0; channel < 3; ++channel)
+            out->color_minimum[slot][channel] = intensity * light->color[channel];
+        out->color_minimum[slot][3] = fmaxf(0, light->minimum);
+    }
 }

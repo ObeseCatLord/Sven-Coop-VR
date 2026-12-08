@@ -8,8 +8,14 @@ layout(location = 5) flat in float layer_stride;
 layout(location = 6) flat in uvec4 layer_styles;
 layout(location = 7) in vec3 surface_position;
 layout(location = 8) flat in uvec2 texture_animation;
+layout(location = 9) in vec3 world_position;
 layout(set = 0, binding = 0) uniform sampler2D atlas;
-layout(std140, set = 0, binding = 1) uniform LightStyles { vec4 scales[64]; } lights;
+layout(std430, set = 0, binding = 1) readonly buffer Lighting {
+    vec4 scales[64];
+    vec4 point_origin_radius[16];
+    vec4 point_color_minimum[16];
+    uvec4 point_count;
+} lights;
 layout(push_constant) uniform Material {
     layout(offset = 80) vec2 parameters;
     uvec2 mode_color;
@@ -128,6 +134,21 @@ vec4 studio_surface(vec2 uv, vec2 texel)
                    remap_texel(next, top, bottom, use_colors), f.x), f.y);
 }
 
+vec3 dynamic_lighting()
+{
+    vec3 result = vec3(0.0);
+    for (uint i = 0u; i < min(lights.point_count.x, 16u); ++i) {
+        vec4 light = lights.point_origin_radius[i];
+        vec4 color = lights.point_color_minimum[i];
+        vec3 offset = light.xyz - world_position;
+        float extent = max(0.0, light.w - color.w);
+        float distance2 = dot(offset, offset);
+        if (distance2 < extent * extent)
+            result += color.rgb * min(1.0, (light.w - sqrt(distance2)) / 256.0);
+    }
+    return result;
+}
+
 vec3 surface_color()
 {
     if (material.mode_color.x == SolidColor)
@@ -141,7 +162,8 @@ vec3 surface_color()
         if (surface.a < 0.5)
             discard;
         vec3 color = pow(surface.rgb, vec3(2.2));
-        return material.mode_color.x == Additive ? color : color * vertex_color;
+        return material.mode_color.x == Additive ? color :
+            color * clamp(vertex_color + dynamic_lighting(), vec3(0.0), vec3(1.0));
     }
     if (material_tile.w < 0) {
         vec2 warped = material_uv + 8.0 * sin(material_uv.yx * 0.125 + material.parameters.x);
@@ -163,7 +185,7 @@ vec3 surface_color()
             baked += texture(atlas, uv * texel).rgb * lights.scales[style / 4u][style % 4u];
         }
     }
-    vec3 illumination = vertex_color * (0.12 + 0.88 * min(baked, vec3(1.0)));
+    vec3 illumination = vertex_color * (0.12 + 0.88 * clamp(baked + dynamic_lighting(), vec3(0.0), vec3(1.0)));
     illumination = mix(illumination, vec3(1.0), flashlight_attenuation());
     return pow(surface.rgb, vec3(2.2)) * illumination;
 }

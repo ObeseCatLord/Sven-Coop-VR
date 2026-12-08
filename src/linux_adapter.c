@@ -12,7 +12,7 @@ typedef void (*SwapWindow)(SDL_Window *);
 typedef void *(*Dlsym)(void *, const char *);
 
 #ifdef SVENVR_HAVE_WORLD
-static int find_light_styles(struct dl_phdr_info *module, size_t size, void *unused)
+static int find_renderer_lighting(struct dl_phdr_info *module, size_t size, void *unused)
 {
     (void)size;
     (void)unused;
@@ -26,18 +26,25 @@ static int find_light_styles(struct dl_phdr_info *module, size_t size, void *unu
         0x04, 0x55, 0x1e, 0x33, 0x8e, 0x7a, 0x40, 0x2f, 0xd1, 0x4c,
         0x51, 0x71, 0xf8, 0x53, 0x18, 0x5a, 0x66, 0xe0, 0x3d, 0x99,
     };
-    bool known_build = false, readable = false;
+    enum { DynamicLights = 0x15cd500, DynamicLightBytes = 256*40, LightTime = 0x181a4f4 };
+    bool known_build = false, readable = false, dynamic_readable = false, time_readable = false;
     for (unsigned i = 0; i < module->dlpi_phnum; ++i) {
         const ElfW(Phdr) *segment = &module->dlpi_phdr[i];
         if (segment->p_type == PT_NOTE && segment->p_memsz == sizeof(build_note) &&
             !memcmp((const void *)(module->dlpi_addr+segment->p_vaddr), build_note, sizeof(build_note)))
             known_build = true;
-        if (segment->p_type == PT_LOAD && (segment->p_flags & PF_R) && LightValues >= segment->p_vaddr &&
-            (uint64_t)LightValues + LightValuesSize <= (uint64_t)segment->p_vaddr + segment->p_memsz)
-            readable = true;
+        if (segment->p_type == PT_LOAD && (segment->p_flags & PF_R)) {
+            uint64_t end = (uint64_t)segment->p_vaddr + segment->p_memsz;
+            readable |= LightValues >= segment->p_vaddr && (uint64_t)LightValues + LightValuesSize <= end;
+            dynamic_readable |= DynamicLights >= segment->p_vaddr && DynamicLights + DynamicLightBytes <= end;
+            time_readable |= LightTime >= segment->p_vaddr && LightTime + sizeof(double) <= end;
+        }
     }
     if (known_build && readable)
         vr_desktop_set_light_styles((const int32_t *)(module->dlpi_addr + LightValues));
+    if (known_build && dynamic_readable && time_readable)
+        vr_desktop_set_dynamic_lights((const void *)(module->dlpi_addr + DynamicLights),
+            (const void *)(module->dlpi_addr + LightTime));
     return 1;
 }
 #endif
@@ -60,7 +67,7 @@ void *dlsym(void *handle, const char *name)
     if (!dladdr(address, &info) || !strstr(info.dli_fname, "/svencoop/cl_dlls/client.so"))
         return address;
 #ifdef SVENVR_HAVE_WORLD
-    if (!strcmp(name, "Initialize")) dl_iterate_phdr(find_light_styles, NULL);
+    if (!strcmp(name, "Initialize")) dl_iterate_phdr(find_renderer_lighting, NULL);
 #endif
     return vr_desktop_client_export(name, address);
 }

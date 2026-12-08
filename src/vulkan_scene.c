@@ -15,7 +15,7 @@ struct VrVulkanScene {
     char path[256];
     VkBuffer vertices;
     VkDeviceMemory memory;
-    VkBuffer light_styles;
+    VkBuffer lighting;
     VkDeviceMemory light_memory;
     void *light_mapped;
     VkBuffer studio_vertices;
@@ -105,7 +105,7 @@ static bool update_studio_atlas(VrSession *vr, struct VrVulkanScene *scene, cons
         return true;
     VrVulkanAtlas *atlas = &scene->studio_atlas;
     VkResult status = atlas->device ? vr_vulkan_atlas_refresh(atlas, rgba, rows) :
-        vr_vulkan_atlas_create(atlas, &vr->vulkan, VrStudioAtlasSize, VrStudioAtlasSize, rgba, scene->light_styles);
+        vr_vulkan_atlas_create(atlas, &vr->vulkan, VrStudioAtlasSize, VrStudioAtlasSize, rgba, scene->lighting);
     if (status != VK_SUCCESS) {
         if (!scene->warned_studio_atlas)
             vr_log("SvenVR: Studio texture upload failed (%d)\n", (int)status);
@@ -149,7 +149,7 @@ static void update_studio(VrSession *vr, struct VrVulkanScene *scene, const VrSt
 
 static bool draw_brush(struct VrVulkanScene *scene, const VrVulkanWorld *renderer, VkCommandBuffer cmd,
     const float matrix[16], const float origin[3], const VrBrushInstance *instance, const VrFlashlight *light,
-    float time, int animation_tick)
+    float time, int animation_tick, unsigned instance_index)
 {
     if (!instance->model || instance->model >= scene->model_count) return false;
     const VrWorldMesh *mesh = &scene->models[instance->model];
@@ -167,7 +167,7 @@ static bool draw_brush(struct VrVulkanScene *scene, const VrVulkanWorld *rendere
         vr_brush_local_vector(local.direction, light->direction, instance);
         vr_vulkan_world_light(renderer, cmd, &local);
     }
-    vkCmdDraw(cmd, mesh->count, 1, mesh->first, 0);
+    vkCmdDraw(cmd, mesh->count, 1, mesh->first, instance_index+1);
     return true;
 }
 
@@ -229,7 +229,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
     if (brushes) {
         for (unsigned i = 0; i < brushes->count; ++i) {
             const VrBrushInstance *instance = &brushes->instances[i];
-            if (instance->blend == VrBrushOpaque) drawn += draw_brush(scene, renderer, cmd, matrix, origin, instance, light, phase, animation_tick);
+            if (instance->blend == VrBrushOpaque) drawn += draw_brush(scene, renderer, cmd, matrix, origin, instance, light, phase, animation_tick, i);
         }
     }
     draw_studio(scene, eye, cmd, matrix, origin, studio, phase, false);
@@ -245,7 +245,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
                     scene->atlas.descriptor, bound);
             }
             bool additive = bound == VrBrushAdditive;
-            if (!draw_brush(scene, renderer, cmd, matrix, origin, instance, light, phase, animation_tick)) continue;
+            if (!draw_brush(scene, renderer, cmd, matrix, origin, instance, light, phase, animation_tick, order[i])) continue;
             ++drawn;
             bool *reported = additive ? &scene->reported_additive : instance->solid_color ?
                 &scene->reported_solid_color : &scene->reported_translucent;
@@ -319,10 +319,10 @@ static void free_resources(VkDevice device, struct VrVulkanScene *scene)
     vr_vulkan_atlas_destroy(&scene->atlas);
     vr_vulkan_atlas_destroy(&scene->studio_atlas);
     if (scene->light_mapped) vkUnmapMemory(device, scene->light_memory);
-    if (scene->light_styles) vkDestroyBuffer(device, scene->light_styles, NULL);
+    if (scene->lighting) vkDestroyBuffer(device, scene->lighting, NULL);
     if (scene->light_memory) vkFreeMemory(device, scene->light_memory, NULL);
     scene->light_mapped = NULL;
-    scene->light_styles = VK_NULL_HANDLE;
+    scene->lighting = VK_NULL_HANDLE;
     scene->light_memory = VK_NULL_HANDLE;
     if (scene->studio_mapped) vkUnmapMemory(device, scene->studio_memory);
     if (scene->studio_vertices) vkDestroyBuffer(device, scene->studio_vertices, NULL);
@@ -434,13 +434,14 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
     scene->reticle_first = mesh.count;
     make_reticle((VrWorldVertex *)mapped+mesh.count);
     vkUnmapMemory(device, scene->memory);
-    if (!make_mapped_buffer(&vr->vulkan, VrLightStyleCount*sizeof(float), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-        &scene->light_styles, &scene->light_memory, &scene->light_mapped))
+    if (!make_mapped_buffer(&vr->vulkan, sizeof(VrWorldLighting), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        &scene->lighting, &scene->light_memory, &scene->light_mapped))
         goto fail;
-    float *scales = scene->light_mapped;
-    for (unsigned i = 0; i < VrLightStyleCount; ++i) scales[i] = 1;
+    VrWorldLighting *mapped_lighting = scene->light_mapped;
+    *mapped_lighting = (VrWorldLighting){0};
+    for (unsigned i = 0; i < VrLightStyleCount; ++i) mapped_lighting->styles[i] = 1;
     VkResult atlas = vr_vulkan_atlas_create(&scene->atlas, &vr->vulkan, mesh.atlas_width, mesh.atlas_height,
-        mesh.atlas, scene->light_styles);
+        mesh.atlas, scene->lighting);
     if (atlas != VK_SUCCESS) {
         vr_log("SvenVR: world atlas upload failed (%d)\n", (int)atlas);
         goto fail;
@@ -494,30 +495,35 @@ static VrBspFog scene_fog(const struct VrVulkanScene *scene, const VrBrushFrame 
     return vr_bsp_world_fog(scene->visibility, center);
 }
 
-static bool update_light_styles(VrSession *vr, struct VrVulkanScene *scene, const int32_t *styles)
+static bool update_lighting(VrSession *vr, struct VrVulkanScene *scene, const int32_t *styles,
+    const VrDynamicLights *dynamic, const VrBrushFrame *brushes)
 {
-    float scales[VrLightStyleCount];
+    VrWorldLighting lighting = {0};
     for (unsigned i = 0; i < VrLightStyleCount; ++i)
-        scales[i] = styles ? fminf(fmaxf(styles[i], 0), 550)/256 : 1;
-    if (!memcmp(scene->light_mapped, scales, sizeof(scales))) return true;
+        lighting.styles[i] = styles ? fminf(fmaxf(styles[i], 0), 550)/256 : 1;
+    if (dynamic) lighting.dynamic = *dynamic;
+    if (lighting.dynamic.count[0] && brushes)
+        for (unsigned i = 0; i < brushes->count; ++i)
+            vr_brush_world_rows(lighting.brush_rows[i], &brushes->instances[i]);
+    if (!memcmp(scene->light_mapped, &lighting, sizeof(lighting))) return true;
     /* All three views share this uniform, so finish any outstanding reads before changing it. */
     for (unsigned i = 0; i < 2; ++i)
         if (vr_vulkan_upload_begin(&vr->eyes[i].vk_upload) != VK_SUCCESS) return false;
     if (vr->scope.vk_upload.pending && vr_vulkan_upload_begin(&vr->scope.vk_upload) != VK_SUCCESS)
         return false;
-    memcpy(scene->light_mapped, scales, sizeof(scales));
+    memcpy(scene->light_mapped, &lighting, sizeof(lighting));
     return true;
 }
 
 bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     const float origins[2][3], const VrBrushFrame *brushes, const VrStudioFrame *studio,
     const float scope_matrix[16], const float scope_origin[3], float game_time, float wave_height,
-    const int32_t *light_styles, const VrFlashlight *light)
+    const int32_t *light_styles, const VrFlashlight *light, const VrDynamicLights *dynamic)
 {
     struct VrVulkanScene *scene = vr->native_scene;
     if (!scene || !scene->models || !vr->begun || !vr->render) return false;
     vr_vulkan_atlas_retire_upload(&scene->atlas);
-    if (!update_light_styles(vr, scene, light_styles)) return false;
+    if (!update_lighting(vr, scene, light_styles, dynamic, brushes)) return false;
     update_studio(vr, scene, studio);
     if (scene->foveated && vr->foveation.eye_tracked) {
         /* The runtime may rewrite the density images when the profile changes. */

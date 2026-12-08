@@ -4,6 +4,8 @@
 #include "vr_world_frag.h"
 #include <string.h>
 
+_Static_assert(offsetof(VrWorldLighting, brush_rows) == 1552, "Lighting storage buffer layout");
+
 enum { WorldPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT };
 
 VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *targets,

@@ -2,8 +2,15 @@
 #define SVENVR_VULKAN_WORLD_H
 
 #include "vulkan_foveation.h"
+#include "bsp_world.h"
 #include "world_brush.h"
 #include "world_camera.h"
+
+typedef struct {
+    float styles[VrLightStyleCount];
+    VrDynamicLights dynamic;
+    float brush_rows[VrWorldMaxBrushInstances][3][4];
+} VrWorldLighting;
 
 typedef struct {
     VkDevice device;
