@@ -233,11 +233,13 @@ Valve documents a native OpenXR interaction profile and Touch emulation for the 
 
 Valve documents FEX for x86 executables and Proton with FEX for Windows games. An on-device run must prove that the 32-bit game can use the headset runtime. Valve recommends Linux ARM64 or Android 10 for custom engine builds. The stock game supplies x86 binaries. [Standalone compatibility](https://partner.steamgames.com/doc/steamhardware/steamframe/compatibility) · [Custom engines](https://partner.steamgames.com/doc/steamhardware/steamframe/engines/custom)
 
-For the Linux i386 game, build against the Steam Linux Runtime SDK used by the target. A build from a newer desktop distro can need a newer glibc than the compatibility environment provides. Stage the mod files from the build directory, then copy the resulting `svenvr` folder into the Steam-installed Linux Sven Co-op 5.26 directory on the headset. The staged folder contains the adapter, probe and launcher. If the target lacks the matching i386 OpenXR loader, add `libopenxr_loader.so.1` from your matching SDK build to that folder. [Valve’s Steam Runtime SDK guidance](https://github.com/ValveSoftware/steam-runtime#building-in-the-runtime)
+To build the Linux i386 payload against Valve’s Sniper SDK, install Docker and use a local checkout of the OpenXR SDK. The build has been verified with OpenXR SDK 1.1.57. It includes the 32-bit OpenXR loader and requires the native Vulkan renderer. Set `SVENVR_OPENVR_SDK` to a local OpenVR SDK checkout to also build SteamVR keyboard support. [Valve’s Steam Runtime SDK guidance](https://github.com/ValveSoftware/steam-runtime#building-in-the-runtime)
 
 ```sh
-cmake --install build-linux --component linux-steam --prefix "/path/to/staging"
+./scripts/build-steam-linux.sh "/path/to/OpenXR-SDK" "$PWD/build-steam-linux"
 ```
+
+Copy the `svenvr` directory printed by the build into the Steam-installed Linux Sven Co-op 5.26 directory on the headset. A build made outside the SDK may require a newer glibc than the target provides. If you already build in a compatible i386 SDK, you can stage the adapter with `cmake --install build-linux --component linux-steam --prefix "/path/to/staging"`. For that manual build, add the matching i386 `libopenxr_loader.so.1` if the target lacks one.
 
 Set the Linux Sven Co-op title’s Steam launch options to the following. Sven’s launcher runs the adapter inside the same Steam session, with stereo and native Vulkan enabled by default. Clearing the launch options restores the ordinary Steam launch. [Valve’s Steam launch options](https://partner.steamgames.com/doc/steamhardware/steamframe/loadgames)
 

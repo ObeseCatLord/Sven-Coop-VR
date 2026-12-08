@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# != 2 || ! -f $1/CMakeLists.txt || ! -f $1/include/openxr/openxr.h ]]; then
+    printf 'Usage: %s /path/to/OpenXR-SDK /path/to/build-output\n' "$0" >&2
+    exit 2
+fi
+project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+openxr=$(realpath -e -- "$1")
+mkdir -p -- "$2"
+out=$(mktemp -d -- "$(realpath -e -- "$2")/sniper.XXXXXXXX")
+
+sdk_image=${SVENVR_STEAM_SDK_IMAGE:-registry.gitlab.steamos.cloud/steamrt/sniper/sdk@sha256:bb30053d3cd19d35c76ae69b2790dbaa1430448006f8240cb6d7e723f2d1940e}
+mounts=(
+    --mount "type=bind,src=$project,dst=/svenvr,readonly"
+    --mount "type=bind,src=$openxr,dst=/openxr,readonly"
+    --mount "type=bind,src=$out,dst=/out"
+)
+if [[ -n ${SVENVR_OPENVR_SDK:-} ]]; then
+    openvr=$(realpath -e -- "$SVENVR_OPENVR_SDK")
+    if [[ ! -r $openvr/headers/openvr_capi.h || ! -r $openvr/LICENSE ]]; then
+        printf 'SVENVR_OPENVR_SDK must point to an OpenVR SDK checkout.\n' >&2
+        exit 2
+    fi
+    mounts+=(--mount "type=bind,src=$openvr,dst=/openvr,readonly")
+fi
+
+docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+    --user "$(id -u):$(id -g)" --env HOME=/tmp \
+    --env PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig \
+    "${mounts[@]}" "$sdk_image" bash -ceu '
+    openvr=()
+    if [[ -f /openvr/headers/openvr_capi.h ]]; then
+        openvr=(-DSVENVR_OPENVR_HEADERS=/openvr/headers)
+    fi
+    cmake -S /openxr -B /out/openxr -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-m32 -DCMAKE_CXX_FLAGS=-m32 \
+        -DCMAKE_INSTALL_PREFIX=/out/loader -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_TESTING=OFF
+    cmake --build /out/openxr --parallel 4
+    cmake --install /out/openxr
+    cmake -S /svenvr -B /out/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-m32 \
+        -DOpenXR_DIR=/out/loader/lib/cmake/openxr -DBUILD_TESTING=OFF -DSVENVR_REQUIRE_VULKAN_WORLD=ON \
+        "${openvr[@]}"
+    cmake --build /out/build --parallel 4
+    cmake --install /out/build --component linux-steam --prefix /out/payload
+
+    payload=/out/payload/svenvr
+    install -m 644 /out/loader/lib/libopenxr_loader.so.1 "$payload/"
+    install -m 644 /openxr/LICENSE "$payload/OpenXR-SDK-LICENSE"
+    install -m 644 /openxr/src/external/jsoncpp/LICENSE "$payload/JsonCpp-LICENSE"
+    if (( ${#openvr[@]} )); then
+        install -m 644 /openvr/LICENSE "$payload/OpenVR-LICENSE"
+    fi
+
+    for file in "$payload/libsvenvr.so" "$payload/svenvr_xr_info" "$payload/libopenxr_loader.so.1"; do
+        readelf -h "$file" | grep -Eq "Machine:.*Intel 80386"
+        dependencies=$(LD_LIBRARY_PATH="$payload" ldd "$file")
+        if [[ $dependencies == *"not found"* ]]; then
+            printf "%s\n" "$dependencies" >&2
+            exit 1
+        fi
+        printf "%s requires up to " "${file##*/}"
+        readelf --version-info "$file" | grep -oE "GLIBC_[0-9.]+" | sort -Vu | tail -1
+    done
+'
+printf 'Steam payload: %s/payload/svenvr\n' "$out"
