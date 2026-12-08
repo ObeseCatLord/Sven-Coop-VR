@@ -86,7 +86,7 @@ While the inset is open, push the movement stick up or down to adjust the lens b
 
 Push the dominant stick up for the previous weapon or down for the next weapon. Return the stick to center before cycling again. Sven’s normal weapon selection settings apply. With fast switch disabled, use the trigger to confirm the highlighted weapon.
 
-Reach behind your head with the dominant controller and squeeze the grip to draw your crowbar if you have one. A short pulse marks the reach zone. Release the grip to return to your previous weapon.
+Reach behind your head with the dominant controller and squeeze the grip to draw your crowbar if you have one. A short pulse marks the reach zone. Release the grip to return to your previous weapon. Set `SVENVR_BACKPACK_WEAPON=weapon_pipewrench` to draw Sven’s pipe wrench instead, or `SVENVR_BACKPACK_WEAPON=off` to disable the gesture. The Alt2 layout uses a narrower reach zone to leave more room for dominant-hand flashlight controls.
 
 Tap the dominant grip and release within 200 ms to reload. Hold it for 200 ms before pulling the trigger to use secondary fire. Each trigger pull keeps its fire mode until released. The dominant bumper and second face button also give direct reload and secondary fire where available.
 

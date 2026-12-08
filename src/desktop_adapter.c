@@ -195,6 +195,7 @@ static WeaponConfirm weapon_confirm;
 static uint32_t weapon_confirm_at;
 static bool inventory_ready;
 static VrBackpack backpack;
+static int backpack_weapon = SVENVR_WEAPON_CROWBAR;
 static uint32_t weapon_bits;
 static VrSupportButton support_button;
 static bool flashlight_pending;
@@ -897,11 +898,9 @@ static void move(float frametime, UserCmd *cmd, int active)
     real_move(frametime, cmd, active);
     if (weapon_confirm != ConfirmIdle) cmd->buttons &= ~1u;
     int weapon_id = vr_avatar_active_weapon();
-    bool crowbar_owned = (weapon_bits & (UINT32_C(1) << SVENVR_WEAPON_CROWBAR)) != 0;
-    bool crowbar_active = weapon_id == SVENVR_WEAPON_CROWBAR;
     if (!gameplay) {
         vr_scope_stick(&scope_stick, weapon_id, scope_zoomed(), false, (VrMoveAxes){NAN, NAN});
-        vr_controls_backpack(&backpack, NULL, false, crowbar_owned, false, crowbar_active, now);
+        vr_controls_backpack(&backpack, NULL, false, weapon_bits, weapon_id, backpack_weapon, now);
         head_crouched = false;
         aim_brace = (VrAimBrace){.grip_down = true};
         reset_controller_gestures();
@@ -931,10 +930,10 @@ static void move(float frametime, UserCmd *cmd, int active)
         room_motion.valid = false;
     }
     XrVector3f forward = vr_tracking_rotate(vr.views[0].pose.orientation, (XrVector3f){0, 0, -1});
-    bool over_shoulder = vr.position_tracked && dominant->grip_valid &&
-        vr_controls_backpack_zone(head, forward, dominant->grip.position);
-    VrBackpackAction grab = vr_controls_backpack(&backpack, dominant, over_shoulder,
-        crowbar_owned, client_command && weapon_id > 0, crowbar_active, now);
+    bool over_shoulder = backpack_weapon && vr.position_tracked && dominant->grip_valid &&
+        vr_controls_backpack_zone(head, forward, dominant->grip.position, control_layout != VR_LAYOUT_ALT2);
+    VrBackpackAction grab = vr_controls_backpack(&backpack, client_command ? dominant : NULL,
+        over_shoulder, weapon_bits, weapon_id, backpack_weapon, now);
     if (grab.command) client_command(grab.command);
     if (grab.pulse) vr_controls_pulse(&vr.controls, vr.session, dominant_hand, SDL_GetTicks());
     VrHand weapon_hand = *dominant;
@@ -1618,6 +1617,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const char *haptics = getenv("SVENVR_GAMEPLAY_HAPTICS");
         gameplay_haptics = !haptics || strcmp(haptics, "0");
         const char *melee = getenv("SVENVR_PHYSICAL_MELEE");
+        backpack_weapon = vr_controls_backpack_weapon(getenv("SVENVR_BACKPACK_WEAPON"));
         physical_melee = !melee || strcmp(melee, "0");
         const char *scope_stable = getenv("SVENVR_SCOPE_STABILIZE");
         scope_default_stable = !scope_stable || strcmp(scope_stable, "0");

@@ -816,42 +816,53 @@ VrHand vr_controls_one_hand_light(VrHand hand)
     return hand;
 }
 
-bool vr_controls_backpack_zone(XrVector3f head, XrVector3f forward, XrVector3f hand)
+int vr_controls_backpack_weapon(const char *name)
+{
+    if (name && !strcmp(name, "off")) return 0;
+    if (name && !strcmp(name, "weapon_pipewrench")) return SVENVR_WEAPON_PIPEWRENCH;
+    return SVENVR_WEAPON_CROWBAR;
+}
+
+bool vr_controls_backpack_zone(XrVector3f head, XrVector3f forward, XrVector3f hand, bool wide)
 {
     float x = hand.x - head.x, y = hand.y - head.y, z = hand.z - head.z;
     float distance = x*x + y*y + z*z;
     float horizontal = hypotf(x, z), heading = hypotf(forward.x, forward.z);
     return distance <= .40f*.40f && horizontal > .001f && heading > .001f &&
-        x*forward.x + z*forward.z < -.5f * horizontal * heading;
+        x*forward.x + z*forward.z < (wide ? -.3f : -.5f) * horizontal * heading;
 }
 
 VrBackpackAction vr_controls_backpack(VrBackpack *state, const VrHand *hand, bool in_zone,
-    bool owned, bool active, bool crowbar, uint32_t now)
+    uint32_t weapons, int active_weapon, int backpack_weapon, uint32_t now)
 {
     VrBackpackAction action = {0};
+    if (backpack_weapon != SVENVR_WEAPON_CROWBAR && backpack_weapon != SVENVR_WEAPON_PIPEWRENCH)
+        return action;
+    bool owned = (weapons & (UINT32_C(1) << backpack_weapon)) != 0;
+    bool selected = active_weapon == backpack_weapon;
     bool tracking = hand && hand->grip_valid && isfinite(hand->squeeze);
     bool released = !tracking || hand->squeeze <= .55f;
     if (state->held) {
         action.consume_grip = true;
-        state->equipped |= crowbar;
+        state->equipped |= selected;
         if (released) {
             state->held = false;
-            state->restore = state->equipped ? crowbar : owned;
+            state->restore = state->equipped ? selected : owned;
         }
     }
-    if (!tracking || !active) {
+    if (!tracking || active_weapon <= 0) {
         state->armed = state->hovered = false;
         return action;
     }
     if (state->restore) {
         if (!owned || (!state->equipped && now-state->selected_at >= 750u)) state->restore = false;
-        else if (crowbar) {
+        else if (selected) {
             state->restore = false;
             action.command = "lastinv";
         }
         if (action.command) return action;
     }
-    bool ready = !state->held && !state->restore && in_zone && owned && !crowbar;
+    bool ready = !state->held && !state->restore && in_zone && owned && !selected;
     action.pulse = ready && !state->hovered;
     state->hovered = ready;
     if (released) state->armed = true;
@@ -861,7 +872,7 @@ VrBackpackAction vr_controls_backpack(VrBackpack *state, const VrHand *hand, boo
             state->selected_at = now;
             state->held = action.consume_grip = true;
             state->equipped = false;
-            action.command = "weapon_crowbar";
+            action.command = backpack_weapon == SVENVR_WEAPON_PIPEWRENCH ? "weapon_pipewrench" : "weapon_crowbar";
             action.pulse = true;
         }
     }
