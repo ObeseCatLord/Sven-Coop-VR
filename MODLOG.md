@@ -1169,3 +1169,8 @@
 
 - Gameplay records whether the native renderer used fixed or eye-tracked foveation for the frame. It reports the mode, density-image layout, HUD, and scope only after OpenXR accepts a stereo submission. A rejected projection, a menu frame, or an ordinary Vulkan frame adds no foveated submission report.
 - The mocked compositor regression checks rejection, fixed and eye-tracked acceptance, and distinct overlay combinations. A software-only native scene on `svencoop1` exercised ordinary stereo and the scope separately from the foveated test.
+
+## Recover ordinary eye targets on the current map
+
+- A failed ordinary framebuffer allocation during a switch from foveated mode left the decoded map cached with no usable eye targets. Native rendering now retries the missing pair on the same map at one-second intervals. Rebuilding waits for both eye fences and does not record draws against incomplete targets.
+- The isolated `svencoop1` probe deferred the rebuild with a forced busy right-eye fence, injected framebuffer allocation failures, and submitted the panel without acquiring either eye. It then rebuilt the eyes and restored native stereo and the scope on the same decoded map with 4× MSAA.

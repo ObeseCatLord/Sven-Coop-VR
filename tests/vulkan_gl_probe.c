@@ -13,11 +13,26 @@ static unsigned vulkan_attempts, other_attempts;
 static VkFence defer_scope_fence;
 static XrSwapchain monitored_scope;
 static unsigned scope_deferrals, scope_acquires;
+bool probe_reject_framebuffer;
+unsigned probe_rejected_framebuffers;
 #ifdef SVENVR_HAVE_WORLD
 VkFence probe_defer_eye_fence;
 XrSwapchain probe_monitored_eyes[2];
 unsigned probe_eye_deferrals, probe_eye_acquires;
 #endif
+VkResult VKAPI_CALL __real_vkCreateFramebuffer(VkDevice, const VkFramebufferCreateInfo *,
+    const VkAllocationCallbacks *, VkFramebuffer *);
+
+VkResult VKAPI_CALL __wrap_vkCreateFramebuffer(VkDevice device, const VkFramebufferCreateInfo *info,
+    const VkAllocationCallbacks *allocator, VkFramebuffer *framebuffer)
+{
+    if (probe_reject_framebuffer) {
+        ++probe_rejected_framebuffers;
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+    return __real_vkCreateFramebuffer(device, info, allocator, framebuffer);
+}
+
 XrResult XRAPI_CALL __real_xrCreateSession(XrInstance, const XrSessionCreateInfo *, XrSession *);
 
 XrResult XRAPI_CALL __wrap_xrCreateSession(XrInstance instance,

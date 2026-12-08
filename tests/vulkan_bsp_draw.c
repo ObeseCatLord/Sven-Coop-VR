@@ -79,6 +79,48 @@ extern unsigned probe_view_begin_failures;
 extern VkFence probe_defer_eye_fence;
 extern XrSwapchain probe_monitored_eyes[2];
 extern unsigned probe_eye_deferrals, probe_eye_acquires;
+extern bool probe_reject_framebuffer;
+extern unsigned probe_rejected_framebuffers;
+
+static bool check_eye_target_recovery(VrSession *vr, const char *path, const float matrices[2][16],
+    const float origins[2][3], const float zoom[16], const float scope_origin[3], int width, int height)
+{
+    struct VrVulkanScene *scene = vr->native_scene;
+    if (!vr->eyes[1].vk_upload.pending) return false;
+    probe_reject_framebuffer = true;
+    probe_defer_eye_fence = vr->eyes[1].vk_upload.fence;
+    bool rebuilt = vr_vulkan_scene_rebuild_ordinary_eyes(vr);
+    probe_defer_eye_fence = VK_NULL_HANDLE;
+    if (rebuilt || vr->stopping || probe_rejected_framebuffers || !probe_eye_deferrals) return false;
+
+    for (unsigned i = 0; i < 2; ++i)
+        if (vr_vulkan_upload_begin(&vr->eyes[i].vk_upload, VrVulkanUploadWaitNs) != VK_SUCCESS) return false;
+    if (vr_vulkan_scene_rebuild_ordinary_eyes(vr) || !probe_rejected_framebuffers || vr->stopping) return false;
+    unsigned failures = probe_rejected_framebuffers;
+    if (vr_vulkan_scene_prepare(vr, path, 1000) || probe_rejected_framebuffers == failures) return false;
+    failures = probe_rejected_framebuffers;
+    probe_reject_framebuffer = false;
+    if (vr_vulkan_scene_prepare(vr, path, 1999) || probe_rejected_framebuffers != failures || !vr_begin_frame(vr))
+        return false;
+    probe_monitored_eyes[0] = vr->eyes[0].swapchain;
+    probe_monitored_eyes[1] = vr->eyes[1].swapchain;
+    unsigned acquired = probe_eye_acquires;
+    bool stereo = vr_vulkan_scene_draw(vr, matrices, origins, NULL, NULL, NULL,
+        zoom, scope_origin, 2.0f, 0, NULL, NULL, NULL);
+    bool panel = vr_capture(vr, &vr->panel, 0, width, height);
+    if (!panel || !vr_end_frame(vr, false, panel) || stereo || probe_eye_acquires != acquired || vr->stopping)
+        return false;
+    if (!vr_vulkan_scene_prepare(vr, path, 2000) || vr->native_scene != scene || !vr_begin_frame(vr)) return false;
+    stereo = vr_vulkan_scene_draw(vr, matrices, origins, NULL, NULL, NULL,
+        zoom, scope_origin, 2.0f, 0, NULL, NULL, NULL);
+    bool scope_ready = vr->scope_ready;
+    bool submitted = vr_end_frame(vr, stereo, false);
+    probe_monitored_eyes[0] = probe_monitored_eyes[1] = XR_NULL_HANDLE;
+    if (!submitted || !stereo || (zoom && !scope_ready) || probe_eye_acquires != acquired + 2 || vr->stopping)
+        return false;
+    puts("Deferred in-flight eyes, submitted the panel during allocation failure, and recovered stereo on the same map");
+    return true;
+}
 
 static bool check_native_scope_draw_fallback(VrSession *vr, const float matrices[2][16],
     const float origins[2][3], const float zoom[16], const float scope_origin[3], int width, int height)
@@ -663,6 +705,9 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
             zoom_matrix, scope_origin, width, drawable_height);
     if (drawn && complete && getenv("SVENVR_PROBE_MAP_RETRY"))
         complete = check_map_retry(vr, path, matrices, origins, width, drawable_height);
+    if (drawn && complete && getenv("SVENVR_PROBE_EYE_TARGET_RETRY"))
+        complete = check_eye_target_recovery(vr, path, matrices, origins, scoped ? zoom_matrix : NULL,
+            scope_origin, width, drawable_height);
     vr_studio_frame_destroy(&studio);
     if (drawn && complete && next_sky) puts("Submitted frames across a native sky change");
     if (drawn && complete && test_dlight) puts("Submitted frames before and after dynamic light expiry");

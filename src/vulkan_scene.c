@@ -49,6 +49,8 @@ struct VrVulkanScene {
     bool reported_fog, reported_flashlight;
     VrBspVisibility *visibility;
     bool foveated;
+    bool eye_retry_started;
+    uint32_t last_eye_retry;
     bool reported_brushes, reported_visibility, reported_scope_visibility, reported_studio;
     VrVulkanAtlas atlas, studio_atlas, sky_atlas;
     char map_sky[VrSkyNameSize], attempted_sky[VrSkyNameSize], active_sky[VrSkyNameSize];
@@ -709,10 +711,16 @@ static VkResult prepare_eye(VrSession *vr, struct VrVulkanScene *scene, unsigned
     return vr_vulkan_world_create(&scene->renderer[i], &scene->targets[i], scene->atlas.layout);
 }
 
+static bool eye_targets_ready(const struct VrVulkanScene *scene)
+{
+    return scene->renderer[0].pipelines[VrBrushOpaque] && scene->renderer[1].pipelines[VrBrushOpaque];
+}
+
 bool vr_vulkan_scope_prepare(VrSession *vr)
 {
     struct VrVulkanScene *scene = vr->native_scene;
-    if (!scene || !scene->models || !vr->scope.swapchain || scene->scope_capture_only) return false;
+    if (!scene || !scene->models || !eye_targets_ready(scene) || !vr->scope.swapchain || scene->scope_capture_only)
+        return false;
     if (!scene->tried_scope) {
         scene->tried_scope = true;
         VkResult result = VK_ERROR_FORMAT_NOT_SUPPORTED;
@@ -752,6 +760,22 @@ static VkResult prepare_targets(VrSession *vr, struct VrVulkanScene *scene, bool
     return result;
 }
 
+bool vr_vulkan_scene_rebuild_ordinary_eyes(VrSession *vr)
+{
+    struct VrVulkanScene *scene = vr->native_scene;
+    if (!scene || !scene->models || vr->stopping || !wait_world_views(vr, false, 0)) return false;
+    free_target(scene, 0);
+    free_target(scene, 1);
+    vr_session_release_foveation(vr);
+    scene->foveated = false;
+    scene->eye_retry_started = false;
+    VkResult result = prepare_targets(vr, scene, false);
+    if (result == VK_ERROR_DEVICE_LOST) vr->stopping = true;
+    if (result != VK_SUCCESS)
+        vr_log("SvenVR: ordinary Vulkan stereo targets unavailable (%d)\n", (int)result);
+    return result == VK_SUCCESS;
+}
+
 bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now)
 {
     VkDevice device = vr->vulkan.binding.device;
@@ -760,8 +784,17 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now)
     struct VrVulkanScene *scene = vr->native_scene;
     struct stat file = {0};
     if (scene && !strcmp(scene->path, path)) {
-        if (scene->models)
-            return scene->renderer[0].pipelines[VrBrushOpaque] && scene->renderer[1].pipelines[VrBrushOpaque];
+        if (scene->models) {
+            if (eye_targets_ready(scene)) return true;
+            if (scene->eye_retry_started && now - scene->last_eye_retry < 1000) return false;
+            scene->eye_retry_started = true;
+            scene->last_eye_retry = now;
+            VkResult result = prepare_targets(vr, scene, false);
+            if (result == VK_ERROR_DEVICE_LOST) vr->stopping = true;
+            if (result != VK_SUCCESS) return false;
+            vr_log("SvenVR: recovered native Vulkan eye targets on the current map\n");
+            return true;
+        }
         if (!scene->map_read_failed || now - scene->failed_map_checked_at < 1000) return false;
         scene->failed_map_checked_at = now;
         /* A failed load can be a partial or replaced download. Avoid decoding it again
@@ -1031,7 +1064,8 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     const int32_t *light_styles, const VrFlashlight *light, const VrDynamicLights *dynamic)
 {
     struct VrVulkanScene *scene = vr->native_scene;
-    if (!scene || !scene->models || !vr->begun || !vr->render || vr->stopping) return false;
+    if (!scene || !scene->models || !eye_targets_ready(scene) || !vr->begun || !vr->render || vr->stopping)
+        return false;
     /* Defer the stereo pair before acquiring either eye or changing its density
        map while the previous frame is still using it. */
     if (!wait_world_views(vr, false, 0)) return false;
@@ -1062,16 +1096,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
         }
         if (XR_FAILED(status)) {
             vr_log("SvenVR: foveation update failed (%d), switching to ordinary Vulkan stereo\n", (int)status);
-            free_target(scene, 0);
-            free_target(scene, 1);
-            vr_session_release_foveation(vr);
-            scene->foveated = false;
-            VkResult fallback = prepare_targets(vr, scene, false);
-            if (fallback != VK_SUCCESS) {
-                vr_log("SvenVR: ordinary Vulkan stereo targets unavailable (%d)\n", (int)fallback);
-                if (fallback == VK_ERROR_DEVICE_LOST) vr->stopping = true;
-                return false;
-            }
+            if (!vr_vulkan_scene_rebuild_ordinary_eyes(vr)) return false;
         }
     }
     uint32_t span_count;
