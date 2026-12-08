@@ -631,3 +631,8 @@
 
 - Each native eye and the scope now use one depth image across their swapchain framebuffers. Their submission fences serialize reuse, and each render pass clears the image. Depth images use transient usage when supported and prefer lazily allocated memory when the device exposes it. [Khronos tile-based rendering guidance](https://docs.vulkan.org/guide/latest/tile_based_rendering_best_practices.html)
 - All 23 isolated tests passed, including framebuffer checks that attach the same depth view to each swapchain image for both single-sample and multisampled rendering. The software OpenXR probe drew consecutive stereo and scope frames on `svencoop1` at 1× and 4×. Linux, both Windows configurations, and the Steam Sniper payload built. The installed Linux entry script correctly reported that simulated Monado lacks the Steam Frame profile and foveation extensions, and its ordinary Vulkan mode submitted stereo and the scope. On-device memory and frame-time measurements remain open.
+
+## Networked IK through glass
+
+- The server’s player-model pose relay uses Sven’s glass-aware visibility trace. Stock Linux and Windows servers relayed a wrist pose through a `svencoop1` window and withheld it when the same brush was made opaque. [Sven’s trace API](https://sven-coop.github.io/CUtility)
+- The observer replay used the exact packet captured through that window and verified wrist movement and fixed arm lengths. All 23 isolated tests passed. The stock-server fixtures ran on private loopback without graphics devices.

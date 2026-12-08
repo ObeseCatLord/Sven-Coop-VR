@@ -3,6 +3,8 @@ EHandle g_reloadViewer, g_reloadSender;
 uint g_reloadNotices = 0, g_reloadPoses = 0;
 int g_retiredSlot = 0, g_retiredGeneration = 0;
 uint g_retireNotices = 0;
+uint g_glassPoses = 0;
+bool g_testingVisibility = false;
 
 CConCommand g_reloadPoseCommand("svenvrlabpose", "Exercise the pose command parser after reload", @SvenVRLabReloadPose);
 
@@ -96,9 +98,54 @@ void SvenVRLabReplaceSender()
 void SvenVRLabCheckReplacement()
 {
     if (g_reloadPoses == 2 && g_svenVrSequence[g_retiredSlot] == 1)
+    {
         g_Game.AlertMessage(at_logged, "SvenVR slot reuse lab PASS: same slot, fresh sender and first full wrist pose\n");
+        SvenVRLabCheckVisibility();
+    }
     else
         g_Game.AlertMessage(at_logged, "SvenVR slot reuse lab FAIL: replacement pose was not relayed\n");
+}
+
+void SvenVRLabCheckVisibility()
+{
+    CBasePlayer@ sender = cast<CBasePlayer@>(g_reloadSender.GetEntity());
+    CBasePlayer@ viewer = cast<CBasePlayer@>(g_reloadViewer.GetEntity());
+    // The stock svencoop1 window spans X=-224 to -206 at these Y and Z coordinates.
+    CBaseEntity@ window = g_EntityFuncs.FindEntityByString(null, "model", "*29");
+    if (sender is null || viewer is null || window is null)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: missing player or stock window\n");
+        return;
+    }
+    g_EntityFuncs.SetOrigin(viewer, Vector(-266, -112, -256 - viewer.pev.view_ofs.z));
+    g_EntityFuncs.SetOrigin(sender, Vector(-174, -112, -252 - sender.pev.view_ofs.z));
+    TraceResult ordinary;
+    g_Utility.TraceLine(viewer.EyePosition(), sender.EyePosition() - Vector(0,0,4),
+        ignore_monsters, dont_ignore_glass, viewer.edict(), ordinary);
+    if (ordinary.flFraction == 1 || g_EntityFuncs.Instance(ordinary.pHit) !is window)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: ordinary trace did not hit the stock window\n");
+        return;
+    }
+
+    g_testingVisibility = true;
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 26 0 30 30 0 -20 35 -25 50");
+    SvenVRRelay();
+    if (g_glassPoses != 1)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: visible teammate behind glass did not receive wrist pose\n");
+        return;
+    }
+
+    int renderMode = window.pev.rendermode;
+    window.pev.rendermode = kRenderNormal;
+    SvenVRResetViewer(viewer.entindex());
+    SvenVRRelay();
+    window.pev.rendermode = renderMode;
+    if (g_glassPoses == 1)
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab PASS: glass allowed wrist IK and an opaque blocker suppressed it\n");
+    else
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: wrist pose relayed through opaque geometry\n");
 }
 
 void SvenVRLabCaptureReload(CBasePlayer@ recipient, const string& in payload, bool reliable)
@@ -111,7 +158,10 @@ void SvenVRLabCaptureReload(CBasePlayer@ recipient, const string& in payload, bo
     else if (reliable && payload == "SVIR 11900 " + g_retiredSlot + " " + g_retiredGeneration)
         ++g_retireNotices;
     else if (payload.Find("SVIK5 11900 ") == 0)
-        ++g_reloadPoses;
+    {
+        if (g_testingVisibility) ++g_glassPoses;
+        else ++g_reloadPoses;
+    }
     else return;
     g_Game.AlertMessage(at_logged, "SvenVR test TextMsg: %1\n", payload);
 }

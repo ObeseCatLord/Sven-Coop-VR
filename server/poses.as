@@ -336,7 +336,8 @@ void SvenVRRelay()
             }
             Vector neck = origin + Vector(0, 0, sender.pev.view_ofs.z - 4.0f);
             TraceResult trace;
-            g_Utility.TraceLine(viewer.EyePosition(), neck, ignore_monsters, viewer.edict(), trace);
+            IGNORE_GLASS glass = g_svenVrNonce[i] != 0 ? ignore_glass : dont_ignore_glass;
+            g_Utility.TraceLine(viewer.EyePosition(), neck, ignore_monsters, glass, viewer.edict(), trace);
             if (trace.flFraction < 1.0f || trace.fStartSolid != 0)
             {
                 g_svenVrDelivered[delivered] = sample.serial;

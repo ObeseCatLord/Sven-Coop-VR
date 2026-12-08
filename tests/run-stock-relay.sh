@@ -116,13 +116,14 @@ if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" "$log" &&
 }' "$plugin.next"
     mv -- "$plugin.next" "$plugin"
     for ((attempt = 1; attempt <= 80; ++attempt)); do
-        if rg -q 'SvenVR live reload lab FAIL|SvenVR slot reuse lab (PASS|FAIL)|Failed to compile|Failed to load plugin' "$log"; then
+        if rg -q 'SvenVR (live reload|slot reuse) lab FAIL|SvenVR visibility lab (PASS|FAIL)|Failed to compile|Failed to load plugin' "$log"; then
             break
         fi
         kill -0 "$server" 2>/dev/null || break
         sleep .2
     done
     if rg 'SvenVR live reload lab PASS' "$log" && rg 'SvenVR slot reuse lab PASS' "$log" &&
+       rg 'SvenVR visibility lab PASS' "$log" &&
        kill -0 "$server" 2>/dev/null; then
         sed -n -e 's/\r$//' -e 's/^.* SvenVR test TextMsg: //p' "$log" > ../server-pose-messages.txt
         models=(

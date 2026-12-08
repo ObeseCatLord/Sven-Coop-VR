@@ -37,6 +37,8 @@ With the updated plugin and observer, a disconnect clears that player's pose imm
 
 The beam overlay remains available through `cmd .svenvrwatch 1` for clients without the mod. The player-model mode preserves the stock lower body and gameplay state. Held Studio models can follow matching upper-arm, forearm, wrist, and head bones. This carries meshes such as the Egon’s forearm-mounted gun along with the hand gesture while preserving the held rig’s own joint lengths. Models without matching joints use stock animation. Held-model behavior still needs in-game verification across the weapon roster.
 
+The player-model relay treats solid glass as transparent for its line-of-sight check, so a nearby teammate stays animated through a window. Opaque geometry still blocks pose delivery. [Sven’s trace API](https://sven-coop.github.io/CUtility) · [Glass trace options](https://sven-coop.github.io/IGNORE_GLASS)
+
 ## Verification
 
 A smoke test on a stock Sven 5.26 LAN dedicated server forwarded a synthetic wave to a second game client. The observer logged application of the pose to the remote player’s Studio mesh.
