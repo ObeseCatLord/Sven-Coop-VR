@@ -1,6 +1,7 @@
 #include "vulkan_foveation.h"
 
 static unsigned created, destroyed, updated, invalid_eye;
+static unsigned loss_on_create, loss_on_update;
 static bool expect_subsampled, drop_map;
 
 XRAPI_ATTR XrResult XRAPI_CALL xrCreateSwapchain(XrSession session,
@@ -16,7 +17,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrCreateSwapchain(XrSession session,
     if (meta && !(meta->additionalCreateFlags & VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT))
         return XR_ERROR_VALIDATION_FAILURE;
     *out = (XrSwapchain)(uintptr_t)++created;
-    return XR_SUCCESS;
+    return created == loss_on_create ? XR_SESSION_LOSS_PENDING : XR_SUCCESS;
 }
 
 XRAPI_ATTR XrResult XRAPI_CALL xrEnumerateSwapchainImages(XrSwapchain handle,
@@ -51,7 +52,7 @@ static XrResult XRAPI_CALL apply(XrSwapchain handle, const XrSwapchainStateBaseH
     if (!handle || (uintptr_t)handle > created || state->type != XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB)
         return XR_ERROR_VALIDATION_FAILURE;
     updated |= 1u << (uintptr_t)handle;
-    return XR_SUCCESS;
+    return (uintptr_t)handle == loss_on_update ? XR_SESSION_LOSS_PENDING : XR_SUCCESS;
 }
 
 int main(void)
@@ -92,5 +93,20 @@ int main(void)
         return 7;
     vr_vulkan_eye_destroy(&stereo[0]);
     vr_vulkan_eye_destroy(&stereo[1]);
+
+    loss_on_create = created + 1;
+    destroyed = updated = 0;
+    if (vr_vulkan_eye_pair_create(stereo, &profile, XR_NULL_HANDLE, VK_FORMAT_R8G8B8A8_SRGB,
+        extents, false) != XR_SESSION_LOSS_PENDING || created != loss_on_create ||
+        destroyed != (1u << loss_on_create) || updated || stereo[0].handle || stereo[1].handle)
+        return 8;
+
+    loss_on_update = created + 2;
+    destroyed = updated = 0;
+    if (vr_vulkan_eye_pair_create(stereo, &profile, XR_NULL_HANDLE, VK_FORMAT_R8G8B8A8_SRGB,
+        extents, false) != XR_SESSION_LOSS_PENDING || created != loss_on_update ||
+        destroyed != (3u << (loss_on_update - 1)) || destroyed != updated ||
+        stereo[0].handle || stereo[1].handle)
+        return 9;
     return 0;
 }

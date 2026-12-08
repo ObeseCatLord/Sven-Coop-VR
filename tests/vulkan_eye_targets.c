@@ -155,6 +155,7 @@ int main(void)
     VrVulkanEyeTargets targets = {0};
     VrVulkanEyeTargetInfo info = {
         .density_features = {.fragmentDensityMap = VK_TRUE},
+        .max_density_texel = {16, 16},
         .density_format = VK_FORMAT_R8G8_UNORM,
         .density_layout = VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT,
     };
@@ -163,6 +164,17 @@ int main(void)
     CHECK(!passes && !views && !framebuffers);
 
     info.density_features.fragmentDensityMapNonSubsampledImages = VK_TRUE;
+    info.max_density_texel.width = 0;
+    CHECK(vr_vulkan_eye_targets_create(&targets, device, &eye, &info) == VK_ERROR_FEATURE_NOT_PRESENT);
+    info.max_density_texel.width = 16;
+    /* Reject one undersized map before touching Vulkan, even at a partial texel. */
+    ++eye.extent.height;
+    CHECK(vr_vulkan_eye_targets_create(&targets, device, &eye, &info) == VK_ERROR_INITIALIZATION_FAILED);
+    --eye.extent.height;
+    --images[1].density_extent.width;
+    CHECK(vr_vulkan_eye_targets_create(&targets, device, &eye, &info) == VK_ERROR_INITIALIZATION_FAILED);
+    ++images[1].density_extent.width;
+    CHECK(!passes && !views && !framebuffers);
     CHECK(vr_vulkan_eye_targets_create(&targets, device, &eye, &info) == VK_SUCCESS);
     CHECK(vr_vulkan_eye_begin(&targets, 1, HANDLE(VkCommandBuffer, 1), (VkClearColorValue){0}));
     vr_vulkan_eye_mask(HANDLE(VkCommandBuffer, 1), targets.extent, 0);

@@ -154,7 +154,8 @@ VkResult vr_vulkan_render_targets_create(VrVulkanEyeTargets *targets, VrVulkanAt
     if (result == VK_SUCCESS) {
         const VrVulkanEyeTargetInfo info = {
             .density_features = device->density,
-            .density_format = density ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_UNDEFINED,
+            .max_density_texel = device->max_density_texel,
+            .density_format = density ? VR_VULKAN_DENSITY_FORMAT : VK_FORMAT_UNDEFINED,
             .density_layout = VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT,
             .samples = samples, .multisampled_color = owned->color.view,
             .depth_format = owned->depth.format, .depth_views = owned->depth.views,

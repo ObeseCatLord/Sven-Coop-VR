@@ -102,9 +102,18 @@ VkResult vr_vulkan_eye_targets_create(VrVulkanEyeTargets *targets, VkDevice devi
     if ((eye->subsampled && !foveated) || (foveated && (!info->density_features.fragmentDensityMap ||
         (!eye->subsampled && !info->density_features.fragmentDensityMapNonSubsampledImages))))
         return VK_ERROR_FEATURE_NOT_PRESENT;
+    VkExtent2D min_density_extent = {0};
+    if (foveated) {
+        if (!info->max_density_texel.width || !info->max_density_texel.height)
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        /* The density map must cover the entire framebuffer, including partial texels. */
+        min_density_extent.width = 1 + (eye->extent.width - 1) / info->max_density_texel.width;
+        min_density_extent.height = 1 + (eye->extent.height - 1) / info->max_density_texel.height;
+    }
     for (uint32_t i = 0; i < eye->count; ++i)
         if (!eye->images[i].color || (foveated && (!eye->images[i].density ||
-            !eye->images[i].density_extent.width || !eye->images[i].density_extent.height)) ||
+            eye->images[i].density_extent.width < min_density_extent.width ||
+            eye->images[i].density_extent.height < min_density_extent.height)) ||
             (info->depth_views && !info->depth_views[msaa ? 0 : i]))
             return VK_ERROR_INITIALIZATION_FAILED;
 

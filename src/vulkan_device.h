@@ -7,10 +7,13 @@
 #include <openxr/openxr_platform.h>
 #include <stdbool.h>
 
+#define VR_VULKAN_DENSITY_FORMAT VK_FORMAT_R8G8_UNORM
+
 typedef struct {
     XrGraphicsBindingVulkan2KHR binding;
     VkQueue queue;
     VkPhysicalDeviceFragmentDensityMapFeaturesEXT density;
+    VkExtent2D max_density_texel;
     bool subsampled;
 } VrVulkanDevice;
 

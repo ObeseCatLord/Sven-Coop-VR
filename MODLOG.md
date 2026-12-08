@@ -520,3 +520,9 @@
 - An explicitly configured VR server now enables model viewing automatically for stereo clients. `SVENVR_AVATAR=0` starts with viewing off. A monitor-only client can still enable viewing in the console or set `SVENVR_AVATAR=1`.
 - The stock dedicated-server fixture now runs the Windows server under Wine as well as the native Linux server. Both passed the current and legacy wave delivery, death reset, subscription recovery and live plugin reload. The Linux observer fixture replayed the Windows server messages and verified fixed player and held-model joint lengths.
 - Both Windows build variants, the Linux build and all 20 isolated tests passed. The stock Linux client stopped at Steam initialization in the isolated runner. Live headset-to-headset verification still needs a signed-in Steam session.
+
+## Vulkan density-map validation
+
+- Query the device’s density-map format support and maximum fragment density texel size. Validate every runtime density image against both framebuffer dimensions before handing any of them to Vulkan. Gameplay falls back to ordinary stereo if the foveated targets are unusable. The Steam Frame preflight reports failure for that configuration. [Khronos framebuffer requirements](https://docs.vulkan.org/refpages/latest/refpages/source/VkFramebufferCreateInfo.html)
+- If OpenXR reports a pending session loss during foveated eye setup, discard the in-progress swapchains and propagate the session loss. Tests cover a loss on initial swapchain creation and on the second eye’s profile update.
+- Linux and both Windows builds and all 20 isolated tests passed. Software Monado and Lavapipe submitted ordinary stereo and the scope at 4× MSAA and rejected the strict Frame preflight because the runtime lacks the required extensions and profile. The native map probe also submitted both eyes and the scope at 4×. Hardware density-map rendering remains unverified.

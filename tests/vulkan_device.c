@@ -7,6 +7,7 @@ static const VkPhysicalDevice physical = (VkPhysicalDevice)(uintptr_t)3;
 static const VkDevice logical = (VkDevice)(uintptr_t)4;
 static const VkQueue graphics = (VkQueue)(uintptr_t)5;
 static bool have_extension, have_non_subsampled, fail_device, expect_density;
+static bool have_density_format = true;
 static unsigned instance_destroyed, device_destroyed;
 
 static XrResult XRAPI_CALL requirements(XrInstance instance, XrSystemId system,
@@ -103,6 +104,29 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFeatures2(VkPhysicalDevice device,
     density->fragmentDensityMapNonSubsampledImages = have_non_subsampled;
 }
 
+VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFormatProperties(VkPhysicalDevice device,
+    VkFormat format, VkFormatProperties *out)
+{
+    *out = (VkFormatProperties){0};
+    if (device == physical && format == VR_VULKAN_DENSITY_FORMAT && have_density_format)
+        out->optimalTilingFeatures = VK_FORMAT_FEATURE_FRAGMENT_DENSITY_MAP_BIT_EXT;
+}
+
+static void VKAPI_CALL properties2(VkPhysicalDevice device, VkPhysicalDeviceProperties2 *out)
+{
+    VkPhysicalDeviceFragmentDensityMapPropertiesEXT *density = out->pNext;
+    if (device == physical && out->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 &&
+        density && density->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_DENSITY_MAP_PROPERTIES_EXT)
+        density->maxFragmentDensityTexelSize = (VkExtent2D){16, 8};
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char *name)
+{
+    if (instance == vk && !strcmp(name, "vkGetPhysicalDeviceProperties2"))
+        return (PFN_vkVoidFunction)properties2;
+    return NULL;
+}
+
 VKAPI_ATTR void VKAPI_CALL vkGetDeviceQueue(VkDevice device, uint32_t family, uint32_t index,
     VkQueue *out)
 {
@@ -139,7 +163,8 @@ int main(void)
 
     expect_density = true;
     if (XR_FAILED(vr_vulkan_device_create(&device, xr, 1, true, true, NULL)) ||
-        !device.density.fragmentDensityMap || !device.subsampled) return 4;
+        !device.density.fragmentDensityMap || !device.subsampled ||
+        device.max_density_texel.width != 16 || device.max_density_texel.height != 8) return 4;
     vr_vulkan_device_destroy(&device);
 
     have_non_subsampled = true;
@@ -153,5 +178,11 @@ int main(void)
         device.binding.instance || device.binding.device || instance_destroyed != 5 ||
         device_destroyed != 4)
         return 6;
+
+    expect_density = fail_device = have_density_format = false;
+    if (XR_FAILED(vr_vulkan_device_create(&device, xr, 1, true, true, NULL)) ||
+        device.density.fragmentDensityMap || device.subsampled || device.max_density_texel.width)
+        return 7;
+    vr_vulkan_device_destroy(&device);
     return 0;
 }

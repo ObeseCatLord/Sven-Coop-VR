@@ -38,6 +38,7 @@ typedef struct {
 typedef struct {
     /* The actual features enabled at device creation. */
     VkPhysicalDeviceFragmentDensityMapFeaturesEXT density_features;
+    VkExtent2D max_density_texel;
     VkFormat density_format; /* VK_FORMAT_UNDEFINED for an ordinary color pass. */
     /* The runtime's acquired density image layout. The pass preserves it. */
     VkImageLayout density_layout;

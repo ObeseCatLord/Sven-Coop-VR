@@ -42,6 +42,27 @@ static VkResult density_features(VkPhysicalDevice physical,
     return VK_SUCCESS;
 }
 
+static VkExtent2D density_texel_limit(VkInstance instance, VkPhysicalDevice physical)
+{
+    VkFormatProperties format;
+    vkGetPhysicalDeviceFormatProperties(physical, VR_VULKAN_DENSITY_FORMAT, &format);
+    if (!((format.optimalTilingFeatures | format.linearTilingFeatures) &
+        VK_FORMAT_FEATURE_FRAGMENT_DENSITY_MAP_BIT_EXT))
+        return (VkExtent2D){0};
+
+    PFN_vkGetPhysicalDeviceProperties2 query =
+        (PFN_vkGetPhysicalDeviceProperties2)vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties2");
+    if (!query) return (VkExtent2D){0};
+    VkPhysicalDeviceFragmentDensityMapPropertiesEXT density = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_DENSITY_MAP_PROPERTIES_EXT,
+    };
+    VkPhysicalDeviceProperties2 properties = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &density,
+    };
+    query(physical, &properties);
+    return density.maxFragmentDensityTexelSize;
+}
+
 XrResult vr_vulkan_device_create(VrVulkanDevice *device, XrInstance instance, XrSystemId system,
     bool request_density, bool allow_subsampled, VkResult *vulkan_result)
 {
@@ -100,7 +121,9 @@ XrResult vr_vulkan_device_create(VrVulkanDevice *device, XrInstance instance, Xr
         vk_result = density_features(physical, &opened.density);
         if (vk_result != VK_SUCCESS) goto cleanup;
     }
-    bool use_density = opened.density.fragmentDensityMap &&
+    if (opened.density.fragmentDensityMap)
+        opened.max_density_texel = density_texel_limit(handle, physical);
+    bool use_density = opened.max_density_texel.width && opened.max_density_texel.height &&
         (opened.density.fragmentDensityMapNonSubsampledImages || allow_subsampled);
     opened.subsampled = use_density && !opened.density.fragmentDensityMapNonSubsampledImages;
     if (!use_density)

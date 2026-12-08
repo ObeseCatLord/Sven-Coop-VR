@@ -24,12 +24,16 @@ XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
     XrResult result = xrCreateSwapchain(session, &info, &handle);
     if (XR_FAILED(result)) return result;
     eye->handle = handle;
+    if (result != XR_SUCCESS) {
+        vr_vulkan_eye_destroy(eye);
+        return result;
+    }
 
     XrSwapchainImageVulkanKHR *colors = NULL;
     XrSwapchainImageFoveationVulkanFB *maps = NULL;
     uint32_t count = 0;
     result = xrEnumerateSwapchainImages(eye->handle, 0, &count, NULL);
-    if (XR_FAILED(result)) goto done;
+    if (result != XR_SUCCESS) goto done;
     if (!count) { result = XR_ERROR_RUNTIME_FAILURE; goto done; }
     colors = calloc(count, sizeof(*colors));
     maps = calloc(count, sizeof(*maps));
@@ -44,7 +48,7 @@ XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
     uint32_t written = 0;
     result = xrEnumerateSwapchainImages(eye->handle, count, &written,
         (XrSwapchainImageBaseHeader *)colors);
-    if (XR_FAILED(result)) goto done;
+    if (result != XR_SUCCESS) goto done;
     if (written != count) { result = XR_ERROR_RUNTIME_FAILURE; goto done; }
     for (uint32_t i = 0; i < count; ++i) {
         if (!colors[i].image || !maps[i].image || !maps[i].width || !maps[i].height) {
@@ -55,7 +59,7 @@ XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
             {maps[i].width, maps[i].height}};
     }
     result = vr_foveation_apply(profile, eye->handle);
-    if (XR_SUCCEEDED(result)) {
+    if (result == XR_SUCCESS) {
         eye->count = count;
         eye->color_format = (VkFormat)format;
         eye->extent = (VkExtent2D){width, height};
@@ -65,7 +69,7 @@ XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
 done:
     free(colors);
     free(maps);
-    if (XR_FAILED(result)) vr_vulkan_eye_destroy(eye);
+    if (result != XR_SUCCESS) vr_vulkan_eye_destroy(eye);
     return result;
 }
 
@@ -76,10 +80,10 @@ XrResult vr_vulkan_eye_pair_create(VrVulkanEye eyes[2], const VrFoveation *profi
         return XR_ERROR_CALL_ORDER_INVALID;
     XrResult result = vr_vulkan_eye_create(&eyes[0], profile, session, format,
         extents[0].width, extents[0].height, subsampled);
-    if (XR_FAILED(result)) return result;
+    if (result != XR_SUCCESS) return result;
     result = vr_vulkan_eye_create(&eyes[1], profile, session, format,
         extents[1].width, extents[1].height, subsampled);
-    if (XR_FAILED(result)) vr_vulkan_eye_destroy(&eyes[0]);
+    if (result != XR_SUCCESS) vr_vulkan_eye_destroy(&eyes[0]);
     return result;
 }
 
