@@ -172,7 +172,7 @@ To run CTest through the sandbox, copy its test manifest into the writable scrat
 
 The CTest suite includes a UDP loopback wave with packet loss and reordering. It checks that the observer's Studio mesh receives the pose, both arm segments retain their lengths, and stock animation returns after poses time out.
 
-Use the dedicated-server test to exercise the AngelScript scheduler and relay in the stock Linux Sven 5.26 server. It queues a three-pose wave for a synthetic sender and records the server’s messages to a bot viewer. The test replays those messages over UDP loopback through the client’s Studio IK path and verifies the wave, fixed arm lengths, and death reset. It also checks the relay’s bandwidth and update interval with 31 senders. Build the Linux tests first. Supply an optional second path if your server needs extra 32-bit libraries. The test writes its server log and temporary game tree under `.lab`.
+Use the dedicated-server test to exercise the AngelScript scheduler and relay in the stock Linux Sven 5.26 server. It queues a three-pose wave for a synthetic sender and records the server’s messages to a bot viewer. The test replays those messages over UDP loopback through the client’s Studio IK path and verifies the wave, fixed arm lengths, held-model motion, and death reset. It also checks the relay’s bandwidth and update interval with 31 senders. Build the Linux tests first. Supply an optional second path if your server needs extra 32-bit libraries. The test writes its server log and temporary game tree under `.lab`.
 
 ```sh
 ./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-relay.sh" "/path/to/Sven Co-op"

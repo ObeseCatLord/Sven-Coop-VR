@@ -211,35 +211,87 @@ static void transform_attachment(VrBoneMatrix *bone, const VrBoneMatrix *delta)
     *bone = result;
 }
 
-bool vr_attachment_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
-    int hand, const VrBoneMatrix *before, const VrBoneMatrix *after)
+static bool attachment_delta(VrBoneMatrix *delta, const VrAttachmentJoint *joint)
 {
-    if (count < 1 || count > VR_STUDIO_BONES || hand < 0 || hand >= count ||
-        !isfinite(length(position(before))) || !isfinite(length(position(after)))) return false;
-    int branches[VR_STUDIO_BONES];
-    if (!classify_branches(branches, parents, count, &hand, 1)) return false;
-
+    const VrBoneMatrix *before = &joint->before, *after = &joint->after;
     VrVec3 a[3], b[3];
-    if (!rigid_basis(before, a) || !rigid_basis(after, b)) return false;
+    if (!rigid_basis(before, a) || !rigid_basis(after, b) ||
+        !isfinite(length(position(before))) || !isfinite(length(position(after)))) return false;
     const VrVec3 dest_rows[] = {
         {b[0].x, b[1].x, b[2].x}, {b[0].y, b[1].y, b[2].y}, {b[0].z, b[1].z, b[2].z},
     };
     const VrVec3 source_rows[] = {
         {a[0].x, a[1].x, a[2].x}, {a[0].y, a[1].y, a[2].y}, {a[0].z, a[1].z, a[2].z},
     };
-    VrBoneMatrix delta;
     for (unsigned row = 0; row < 3; ++row) {
         VrVec3 rotation = {dot(dest_rows[row], source_rows[0]), dot(dest_rows[row], source_rows[1]),
             dot(dest_rows[row], source_rows[2])};
-        delta.row[row][0] = rotation.x;
-        delta.row[row][1] = rotation.y;
-        delta.row[row][2] = rotation.z;
-        delta.row[row][3] = after->row[row][3] - dot(rotation, position(before));
+        delta->row[row][0] = rotation.x;
+        delta->row[row][1] = rotation.y;
+        delta->row[row][2] = rotation.z;
+        delta->row[row][3] = after->row[row][3] - dot(rotation, position(before));
     }
+    return true;
+}
+
+bool vr_attachment_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
+    const VrAttachmentJoint joints[], unsigned joint_count)
+{
+    if (count < 1 || count > VR_STUDIO_BONES || joint_count > VR_ATTACHMENT_JOINTS) return false;
+    int branch[VR_STUDIO_BONES], order[VR_STUDIO_BONES], stack[VR_STUDIO_BONES];
     for (int i = 0; i < count; ++i) {
-        if (branches[i] != 0) continue;
-        transform_attachment(&bones[i], &delta);
-        if (lights && lights != bones) transform_attachment(&lights[i], &delta);
+        if (parents[i] < -1 || parents[i] >= count) return false;
+        branch[i] = -1;
+    }
+    int ordered = 0;
+    bool visited[VR_STUDIO_BONES] = {0};
+    for (int i = 0; i < count; ++i) {
+        int depth = 0, bone = i;
+        while (bone >= 0 && !visited[bone]) {
+            if (depth == count) return false;
+            stack[depth++] = bone;
+            bone = parents[bone];
+        }
+        while (depth) {
+            bone = stack[--depth];
+            visited[bone] = true;
+            order[ordered++] = bone;
+        }
+    }
+
+    VrBoneMatrix deltas[VR_ATTACHMENT_JOINTS];
+    bool changed = false;
+    for (unsigned i = 0; i < joint_count; ++i) {
+        int bone = joints[i].bone;
+        if (bone >= 0 && bone < count && attachment_delta(&deltas[i], &joints[i])) {
+            branch[bone] = i;
+            changed = true;
+        }
+    }
+    if (!changed) return false;
+    for (int i = 0; i < count; ++i) {
+        int bone = order[i], parent = parents[bone];
+        int inherited = parent >= 0 ? branch[parent] : -1;
+        int own = branch[bone];
+        if (own == -1) {
+            branch[bone] = inherited;
+        } else if (parent >= 0) {
+            /* The parent carries this pivot. Rotating about it leaves the link length exact. */
+            VrVec3 source = position(&bones[bone]), pivot = source;
+            if (inherited != -1) {
+                VrBoneMatrix moved = bones[bone];
+                transform_attachment(&moved, &deltas[inherited]);
+                pivot = position(&moved);
+            }
+            const float xyz[] = {pivot.x, pivot.y, pivot.z};
+            for (int row = 0; row < 3; ++row) {
+                float *matrix = deltas[own].row[row];
+                matrix[3] = xyz[row] - dot((VrVec3){matrix[0], matrix[1], matrix[2]}, source);
+            }
+        }
+        if (branch[bone] == -1) continue;
+        transform_attachment(&bones[bone], &deltas[branch[bone]]);
+        if (lights && lights != bones) transform_attachment(&lights[bone], &deltas[branch[bone]]);
     }
     return true;
 }

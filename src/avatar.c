@@ -115,16 +115,15 @@ typedef struct {
     RemoteHand hands[2];
 } RemotePose;
 
-typedef struct {
-    bool solved;
-    VrBoneMatrix before, after;
-} WristMotion;
+enum { ArmJoints = 3, HeadJoint = 2*ArmJoints };
+_Static_assert(HeadJoint + 1 == VR_ATTACHMENT_JOINTS, "Avatar attachment joints");
 
 typedef struct {
     int slot, weapon_index;
     const void *weapon_model;
     const StudioHeader *weapon_header;
-    WristMotion wrist[2];
+    VrAttachmentJoint joints[VR_ATTACHMENT_JOINTS];
+    unsigned solved_joints;
 } PlayerDraw;
 
 static EngineTable game_engine;
@@ -587,30 +586,51 @@ static void render_studio_points(void)
     studio_engine.draw_points();
 }
 
-static const char *const hand_names[] = {"Bip01 L Hand", "Bip01 R Hand"};
+static void studio_joints(int parents[], int joints[], const StudioBone *bones, int count)
+{
+    static const char *const names[VR_ATTACHMENT_JOINTS][2] = {
+        {"Bip01 L Arm1", "Bip01 L UpperArm"}, {"Bip01 L Arm2", "Bip01 L Forearm"}, {"Bip01 L Hand"},
+        {"Bip01 R Arm1", "Bip01 R UpperArm"}, {"Bip01 R Arm2", "Bip01 R Forearm"}, {"Bip01 R Hand"},
+        {"Bip01 Head"},
+    };
+    for (unsigned j = 0; j < VR_ATTACHMENT_JOINTS; ++j) joints[j] = -1;
+    for (int i = 0; i < count; ++i) {
+        parents[i] = bones[i].parent;
+        for (unsigned j = 0; j < VR_ATTACHMENT_JOINTS; ++j)
+            if (!strncmp(bones[i].name, names[j][0], sizeof(bones[i].name)) ||
+                (names[j][1] && !strncmp(bones[i].name, names[j][1], sizeof(bones[i].name))))
+                joints[j] = i;
+    }
+}
+
+static void remember_joint(PlayerDraw *player, unsigned joint, int bone,
+    const VrBoneMatrix before[], const VrBoneMatrix after[])
+{
+    player->joints[joint] = (VrAttachmentJoint){.bone = bone, .before = before[bone], .after = after[bone]};
+    player->solved_joints |= 1u << joint;
+}
 
 static void draw_held_weapon(const StudioHeader *header, const StudioBone *bones,
     VrBoneMatrix *world, VrBoneMatrix *light, const PlayerDraw *player)
 {
-    if (!player->wrist[0].solved && !player->wrist[1].solved) {
+    if (!player->solved_joints) {
         render_studio_points();
         return;
     }
-    int parents[VR_STUDIO_BONES], hands[] = {-1, -1};
-    for (int i = 0; i < header->bones; ++i) {
-        parents[i] = bones[i].parent;
-        for (unsigned hand = 0; hand < 2; ++hand)
-            if (!strncmp(bones[i].name, hand_names[hand], 32)) hands[hand] = i;
+    int parents[VR_STUDIO_BONES], indices[VR_ATTACHMENT_JOINTS];
+    studio_joints(parents, indices, bones, header->bones);
+    VrAttachmentJoint joints[VR_ATTACHMENT_JOINTS];
+    unsigned count = 0;
+    for (unsigned j = 0; j < VR_ATTACHMENT_JOINTS; ++j) {
+        if (indices[j] < 0 || !(player->solved_joints & (1u << j))) continue;
+        joints[count] = player->joints[j];
+        joints[count++].bone = indices[j];
     }
     VrBoneMatrix original[VR_STUDIO_BONES], original_light[VR_STUDIO_BONES];
     size_t size = (size_t)header->bones * sizeof(*world);
     memcpy(original, world, size);
     memcpy(original_light, light, size);
-    for (unsigned h = 0; h < 2; ++h) {
-        const WristMotion *motion = &player->wrist[h];
-        if (motion->solved)
-            vr_attachment_apply(world, light, parents, header->bones, hands[h], &motion->before, &motion->after);
-    }
+    vr_attachment_apply(world, light, parents, header->bones, joints, count);
     render_studio_points();
     memcpy(world, original, size);
     memcpy(light, original_light, size);
@@ -644,19 +664,8 @@ static void draw_points(void)
         draw_held_weapon(header, bones, world, light, player);
         return;
     }
-    VrArmChain arms[2] = {{-1,-1,-1}, {-1,-1,-1}};
-    int head = -1;
-    int parents[VR_STUDIO_BONES];
-    for (int i = 0; i < header->bones; ++i) {
-        parents[i] = bones[i].parent;
-        if (!strncmp(bones[i].name, "Bip01 Head", 32)) head = i;
-        if (!strncmp(bones[i].name, "Bip01 L Arm1", 32)) arms[0].upper = i;
-        if (!strncmp(bones[i].name, "Bip01 L Arm2", 32)) arms[0].lower = i;
-        if (!strncmp(bones[i].name, hand_names[0], 32)) arms[0].hand = i;
-        if (!strncmp(bones[i].name, "Bip01 R Arm1", 32)) arms[1].upper = i;
-        if (!strncmp(bones[i].name, "Bip01 R Arm2", 32)) arms[1].lower = i;
-        if (!strncmp(bones[i].name, hand_names[1], 32)) arms[1].hand = i;
-    }
+    int parents[VR_STUDIO_BONES], indices[VR_ATTACHMENT_JOINTS];
+    studio_joints(parents, indices, bones, header->bones);
 
     VrBoneMatrix original[VR_STUDIO_BONES], original_light[VR_STUDIO_BONES];
     size_t size = (size_t)header->bones * sizeof(*world);
@@ -686,12 +695,15 @@ static void draw_points(void)
         }
         VrVec3 pole = {side*sinf(angle), -side*cosf(angle), -.8f};
         float twist = hand_twist(hand, now) * .01745329252f;
-        if (vr_arm_apply(world, light, parents, header->bones, arms[i], target, pole, blend, twist)) {
-            player->wrist[i] = (WristMotion){.solved = true,
-                .before = original[arms[i].hand], .after = world[arms[i].hand]};
+        unsigned start = i * ArmJoints;
+        VrArmChain arm = {indices[start], indices[start+1], indices[start+2]};
+        if (vr_arm_apply(world, light, parents, header->bones, arm, target, pole, blend, twist)) {
+            for (unsigned j = start; j < start + ArmJoints; ++j)
+                remember_joint(player, j, indices[j], original, world);
             solved = true;
         }
     }
+    int head = indices[HeadJoint];
     if (head >= 0) {
         float body_yaw;
         memcpy(&body_yaw, (const unsigned char *)entity + offsetof(ViewEntity, render.angles[1]),
@@ -703,8 +715,11 @@ static void draw_points(void)
         VrHeadTilt tilt = pose_tilt(pose, fraction);
         tilt.pitch *= radians;
         tilt.roll *= radians;
-        solved |= vr_head_apply(world, light, parents, header->bones, head, body_yaw * radians,
-                                angle, &tilt, head_blend, tilt_weight);
+        if (vr_head_apply(world, light, parents, header->bones, head, body_yaw * radians,
+                          angle, &tilt, head_blend, tilt_weight)) {
+            remember_joint(player, HeadJoint, head, original, world);
+            solved = true;
+        }
     }
     if (solved && !traced_mesh) {
         vr_log("SvenVR: applied network pose to Studio mesh for player %d\n", player->slot);

@@ -597,6 +597,9 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
 
     /* A separate held-model pass sees the solved wrist and its rigid child. */
     attached_model = model;
+    strcpy(attached_model.bones[0].name, "Bip01 R UpperArm");
+    strcpy(attached_model.bones[1].name, "Bip01 R Forearm");
+    strcpy(attached_model.bones[3].name, "weapon_fixture");
     attached_model.bones[3].parent = 2;
     attached_model.vertex_bones[0] = attached_model.vertex_bones[1] = attached_model.vertex_bones[2] = 3;
     memcpy(attached_stock, stock, sizeof(attached_stock));
@@ -611,6 +614,10 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
     if (!attachment_restored || captured.count != 6 ||
         fabsf(attached_drawn[2].row[2][3] - 26) > .01f ||
         fabsf(length_between(0, 1) - 12) > .01f || fabsf(length_between(1, 2) - 10) > .01f) goto done;
+    for (unsigned bone = 0; bone < 3; ++bone)
+        for (unsigned row = 0; row < 3; ++row)
+            for (unsigned col = 0; col < 4; ++col)
+                if (fabsf(attached_drawn[bone].row[row][col] - drawn[bone].row[row][col]) > .01f) goto done;
     float separation[3];
     for (unsigned axis = 0; axis < 3; ++axis) {
         separation[axis] = attached_drawn[3].row[axis][3] - attached_drawn[2].row[axis][3];
@@ -698,6 +705,12 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     char last_pose[128], reset[128];
     bool ok = false;
     if (relay < 0 || observer < 0) goto done;
+    /* Fixture for a held rig such as the Egon, with no named wrist attachment. */
+    attached_model = model;
+    strcpy(attached_model.bones[1].name, "Bip01 R Forearm");
+    strcpy(attached_model.bones[2].name, "weapon_fixture");
+    memcpy(attached_stock, stock, sizeof(attached_stock));
+    render_attachment = true;
     const float right_heights[] = {20, 26, 20};
     for (unsigned i = 0; i < sizeof(right_heights)/sizeof(*right_heights); ++i) {
         int nonce, slot, generation, sequence;
@@ -714,16 +727,25 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         vr_avatar_capture_studio(&captured, NULL);
         simulate_render(studio);
         vr_avatar_capture_studio(NULL, NULL);
-        if (captured.count != 3 || fabsf(captured.vertices[0].position[2] - right_heights[i]) > .01f ||
+        if (!attachment_restored || captured.count != 6 || fabsf(captured.vertices[0].position[2] - right_heights[i]) > .01f ||
             fabsf(drawn[2].row[2][3] - right_heights[i]) > .01f ||
             fabsf(drawn[5].row[2][3] - 24) > .01f || fabsf(drawn[6].row[2][2] - .5f) > .001f)
             goto done;
         for (unsigned arm = 0; arm < 6; arm += 3)
             if (fabsf(length_between(arm, arm+1) - 12) > .01f ||
                 fabsf(length_between(arm+1, arm+2) - 10) > .01f) goto done;
+        float held_span[3];
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            held_span[axis] = attached_drawn[2].row[axis][3] - attached_drawn[1].row[axis][3];
+            if (fabsf(attached_drawn[1].row[axis][3] - drawn[1].row[axis][3]) > .01f ||
+                fabsf(attached_drawn[2].row[axis][3] - drawn[2].row[axis][3]) > .01f ||
+                fabsf(captured.vertices[3].position[axis] - attached_drawn[2].row[axis][3]) > .01f) goto done;
+        }
+        if (fabsf(hypotf(hypotf(held_span[0], held_span[1]), held_span[2]) - 10) > .01f) goto done;
         ticks += 115;
     }
 
+    render_attachment = false;
     if (!read_stock_payload(file, reset) || strncmp(reset + 1, "SVIZ ", 5) ||
         !deliver_datagram(relay, &observer_address, observer, reset)) goto done;
     simulate_render(studio);
@@ -733,7 +755,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     ok = !memcmp(drawn, stock, sizeof(stock)) && fgetc(file) == EOF && !ferror(file);
 done:
     if (!ok) fputs("Stock-server payload failed the client wave or death reset check\n", stderr);
-    else puts("Stock Sven relay payloads drove a fixed-length Studio wave over UDP; its death message restored stock animation");
+    else puts("Stock Sven relay payloads drove a fixed-length Studio wave and held-model motion over UDP. Death restored stock animation.");
     vr_studio_frame_destroy(&captured);
     if (observer >= 0) close(observer);
     if (relay >= 0) close(relay);

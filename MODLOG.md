@@ -391,3 +391,9 @@
 
 - Adapted Lambda1VR’s circular scope mask and rim. The capture path sets the lens interior opaque even when Sven’s original framebuffer leaves its alpha clear. The native Vulkan path draws the rim and transparent corners after the zoomed scene and reticle. Both paths submit the scope with the OpenXR source alpha flag.
 - Linux and Windows builds and all 19 isolated tests passed. The OpenGL capture probe read back the interior, rim, reticle and corners. Simulated OpenXR accepted separate Vulkan scope and stereo layers on the CPU renderer. Headset compositing still needs verification.
+
+## Networked held-model joints
+
+- Checked the bone tables of all 101 installed stock player models. Both wrist-to-shoulder chains use the supported direct hierarchy in every model. The held-model scan found forearm geometry in `p_egon.mdl` and alternative upper-arm and forearm names in models such as the crossbow and pipe wrench.
+- The held-model pass carries the solved shoulder, elbow, wrist and head rotations through matching Studio bones. Each parent’s rotation moves its child’s pivot at the held rig’s original distance. A matching forearm can carry a model even when the model has no named wrist. The renderer restores the stock matrices after drawing.
+- The stock dedicated-server relay drove a fixed-length wave and held-forearm mesh motion over UDP loopback before a death reset. All 19 isolated tests passed, including a shorter attachment rig and a cyclic hierarchy that must leave the original pose intact. Linux and Windows builds passed. Live headset and full weapon-roster rendering tests remain pending.

@@ -99,6 +99,39 @@ static int head_heading(void)
     return 0;
 }
 
+static int articulated_attachment(void)
+{
+    /* A held rig can be shorter than its owner, with any valid bone ordering. */
+    const int parents[] = {2, 3, -1, 0, 2, 4};
+    const VrBoneMatrix stock[] = {at(1,0,0), at(9,0,0), at(0,0,0), at(6,0,0), at(0,0,8), at(2,0,8)};
+    const VrAttachmentJoint joints[] = {
+        {0, {{{1,0,0,1}, {0,1,0,0}, {0,0,1,0}}}, {{{0,-1,0,1}, {1,0,0,0}, {0,0,1,0}}}},
+        {3, {{{1,0,0,13}, {0,1,0,0}, {0,0,1,0}}}, {{{0,1,0,1}, {-1,0,0,12}, {0,0,1,0}}}},
+        {1, {{{1,0,0,23}, {0,1,0,0}, {0,0,1,0}}}, {{{1,0,0,1}, {0,1,0,2}, {0,0,1,0}}}},
+        {4, {{{1,0,0,0}, {0,1,0,0}, {0,0,1,16}}}, {{{0,-1,0,0}, {1,0,0,0}, {0,0,1,16}}}},
+    };
+    VrBoneMatrix bones[6], lights[6];
+    memcpy(bones, stock, sizeof(bones));
+    memcpy(lights, stock, sizeof(lights));
+    if (!vr_attachment_apply(bones, lights, parents, 6, joints, 4) || memcmp(bones, lights, sizeof(bones)) ||
+        memcmp(&bones[2], &stock[2], sizeof(*bones)) || bones[3].row[0][3] != 1 ||
+        bones[3].row[1][3] != 5 || bones[3].row[2][3] != 0 ||
+        bones[1].row[0][3] != 1 || bones[1].row[1][3] != 2 ||
+        bones[5].row[0][3] != 0 || bones[5].row[1][3] != 2 || bones[5].row[2][3] != 8)
+        return 17;
+    for (unsigned i = 0; i < 6; ++i) {
+        int parent = parents[i];
+        if (parent >= 0 && fabsf(distance(&bones[i], &bones[parent]) -
+            distance(&stock[i], &stock[parent])) > .001f) return 18;
+    }
+
+    const int broken[] = {3,3,-1,0,2,4};
+    memcpy(bones, stock, sizeof(bones));
+    if (vr_attachment_apply(bones, NULL, broken, 6, joints, 4) || memcmp(bones, stock, sizeof(bones)))
+        return 19;
+    return 0;
+}
+
 int main(void)
 {
     const int parents[] = {-1, 0, 1, 2, 3, 0};
@@ -144,5 +177,6 @@ int main(void)
         fabsf(distance(&bones[3], &bones[4])-2) > .001f)
         return 12;
     int result = preserves_skeleton();
-    return result ? result : head_heading();
+    if (!result) result = head_heading();
+    return result ? result : articulated_attachment();
 }

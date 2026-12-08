@@ -10,9 +10,11 @@ typedef struct { int upper, lower, hand; } VrArmChain;
 
 bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
     VrArmChain arm, VrVec3 target, VrVec3 outward, float blend, float wrist_twist);
-/* Carry a model's hand branch through the player's rigid wrist motion. */
+/* Apply each matched joint's world rotation while preserving the held rig's own offsets. */
+enum { VR_ATTACHMENT_JOINTS = 7 };
+typedef struct { int bone; VrBoneMatrix before, after; } VrAttachmentJoint;
 bool vr_attachment_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
-    int hand, const VrBoneMatrix *before, const VrBoneMatrix *after);
+    const VrAttachmentJoint joints[], unsigned joint_count);
 typedef struct { float pitch, roll; } VrHeadTilt;
 
 /* Angles are radians. Zero tilt weight preserves the stock pitch and roll. */

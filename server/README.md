@@ -33,7 +33,7 @@ Update the sender, plugin, and observer to see head pitch and roll as well as ya
 
 With the updated plugin and observer, a disconnect clears that player's pose immediately. The observer rejects delayed packets from the old connection, even when a new player takes the same slot. Death and respawn also clear the queued pose. An updated observer restores the stock animation and rejects late poses from the previous life. The next valid pose can resume IK on the same connection. Older observers retain the usual pose timeout. [Sven player disconnect hook](https://wiki.svencoop.com/Hooks)
 
-The beam overlay remains available through `cmd .svenvrwatch 1` for clients without the mod. The player-model mode preserves the stock lower body and gameplay state. Held Studio models with a matching hand bone follow that wrist’s rigid motion, preserving model offsets and lengths. Models without a matching attachment chain use their stock animation. Held-model behavior still needs in-game verification across the weapon roster.
+The beam overlay remains available through `cmd .svenvrwatch 1` for clients without the mod. The player-model mode preserves the stock lower body and gameplay state. Held Studio models can follow matching upper-arm, forearm, wrist, and head bones. This carries meshes such as the Egon’s forearm-mounted gun along with the hand gesture while preserving the held rig’s own joint lengths. Models without matching joints use stock animation. Held-model behavior still needs in-game verification across the weapon roster.
 
 ## Verification
 
