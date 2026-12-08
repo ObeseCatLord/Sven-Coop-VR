@@ -213,18 +213,14 @@ static unsigned pack_animations(Atlas *atlas, Lump textures, const Tile *materia
     return packed;
 }
 
-static Tile pack_sky(Atlas *atlas, const char *path, Lump entities)
+static Tile pack_sky(Atlas *atlas, const char *path, const char *name)
 {
     VrSkyImage images[VrSkyFaceCount] = {0};
-    if (!vr_sky_read(images, path, entities.data, entities.count)) return (Tile){0};
-    const unsigned width = images[0].width, height = images[0].height;
+    if (!vr_sky_read_named(images, path, name)) return (Tile){0};
+    unsigned width = images[0].width, height = images[0].height;
     Tile block = reserve_tile(atlas, 3*(width+2), 2*(height+2));
-    if (block.w) {
-        for (unsigned i = 0; i < VrSkyFaceCount; ++i) {
-            Tile face = {block.x+1+(i%3)*(width+2), block.y+1+(i/3)*(height+2), width, height};
-            paint_tile(atlas, face, images[i].rgb, NULL, false);
-        }
-    }
+    if (block.w)
+        vr_sky_pack(images, atlas->pixels + ((size_t)block.y*AtlasSize+block.x)*4, AtlasSize);
     vr_sky_free(images);
     return block.w ? (Tile){block.x+1, block.y+1, width, height} : (Tile){0};
 }
@@ -534,21 +530,26 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
         }
         model_meshes[model] = (VrWorldMesh){start_vertex, mesh.count-start_vertex};
     }
-    Tile sky = sky_faces ? pack_sky(&atlas, path, entities) : (Tile){0};
+    char sky_name[VrSkyNameSize] = {0};
+    Tile sky = {0};
+    if (sky_faces && vr_sky_map_name(sky_name, entities.data, entities.count))
+        sky = pack_sky(&atlas, path, sky_name);
+    else sky_name[0] = 0;
     if (sky_faces)
         for (uint32_t i = 0; i < model_meshes[0].count; ++i)
             if (mesh.vertices[i].tile[2] < 0) {
                 mesh.vertices[i].tile[0] = (float)sky.x;
                 mesh.vertices[i].tile[1] = (float)sky.y;
-                mesh.vertices[i].tile[2] = -(float)sky.w;
+                mesh.vertices[i].tile[2] = sky.w ? -(float)sky.w : -1;
                 mesh.vertices[i].tile[3] = (float)sky.h;
             }
     *world = (VrBspWorld){.vertices = mesh.vertices, .models = model_meshes, .model_count = (unsigned)models.count,
         .count = mesh.count, .visibility = visibility, .atlas = atlas.pixels, .model_centers = centers,
-        .liquid_volumes = volumes,
+        .liquid_volumes = volumes, .has_sky_portals = sky_faces != 0,
         .atlas_width = AtlasSize, .atlas_height = atlas.y + atlas.row_height,
         .materials = material_count, .lightmaps = lightmap_count, .sky_faces = sky.w ? sky_faces : 0,
         .liquid_faces = liquid_faces, .liquid_triangles = liquid_triangles, .animations = animation_count};
+    memcpy(world->sky_name, sky_name, sizeof(world->sky_name));
     free(materials);
     free(fog);
     free(animations);

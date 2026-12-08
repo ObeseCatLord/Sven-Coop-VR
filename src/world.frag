@@ -15,7 +15,9 @@ layout(std430, set = 0, binding = 1) readonly buffer Lighting {
     vec4 point_origin_radius[16];
     vec4 point_color_minimum[16];
     uvec4 point_count;
+    uvec4 sky_size;
 } lights;
+layout(set = 0, binding = 2) uniform sampler2D changed_sky;
 layout(push_constant) uniform Material {
     layout(offset = 80) vec2 parameters;
     uvec2 mode_color;
@@ -47,8 +49,15 @@ vec3 sky_color(vec2 texel)
         st = vec2(-ray.y, face == 4 ? -ray.x : ray.x);
     }
     vec2 uv = vec2(0.5) + 0.5 * vec2(st.x, -st.y) / max(major, 0.0001);
+    vec2 slot = vec2(face % 3, face / 3);
+    if (lights.sky_size.x != 0u) {
+        vec2 size = vec2(lights.sky_size.xy);
+        vec2 pixel = vec2(1.0) + slot * (size + 2.0) + uv * size;
+        return pow(texture(changed_sky, pixel / vec2(textureSize(changed_sky, 0))).rgb, vec3(2.2));
+    }
+    if (material_tile.w == 0.0) return vec3(0.0);
     vec2 size = vec2(-material_tile.z, material_tile.w);
-    vec2 origin = material_tile.xy + vec2(face % 3, face / 3) * (size + 2.0);
+    vec2 origin = material_tile.xy + slot * (size + 2.0);
     return pow(texture(atlas, (origin + uv * size) * texel).rgb, vec3(2.2));
 }
 
@@ -156,7 +165,7 @@ vec3 surface_color()
     if (material_tile.z == 0) return vertex_color;
     vec2 texel = 1.0 / vec2(textureSize(atlas, 0));
     if (material_tile.z < 0) {
-        if (material_tile.w > 0) return sky_color(texel);
+        if (material_tile.w >= 0) return sky_color(texel);
         vec2 uv = material_tile.xy + clamp(material_uv, vec2(0.5), -material_tile.zw - 0.5);
         vec4 surface = studio_surface(uv, texel);
         if (surface.a < 0.5)

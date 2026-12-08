@@ -89,7 +89,7 @@ static bool check_sky(unsigned char *bsp, size_t size)
     free(image.rgb);
     if (!valid) return false;
 
-    static const char *const suffix[] = {"rt", "lf", "bk", "ft", "up", "dn"};
+    static const char *const suffix[] = {"rt", "lf", "BK", "ft", "up", "dn"};
     char directory[] = "svenvr-sky.XXXXXX";
     if (!mkdtemp(directory)) return false;
     char gfx[96], env[96], map[96], paths[VrSkyFaceCount][96] = {0};
@@ -133,7 +133,8 @@ static bool check_sky(unsigned char *bsp, size_t size)
     for (unsigned i = 0; i < VrSkyFaceCount; ++i)
         if (paths[i][0]) remove(paths[i]);
     if (valid) valid = vr_bsp_world_decode_map(&world, bsp, size, map) &&
-        !world.sky_faces && world.vertices[0].tile[2] == 0;
+        !world.sky_faces && world.has_sky_portals &&
+        world.vertices[0].tile[2] == -1 && world.vertices[0].tile[3] == 0;
     vr_bsp_world_destroy(&world);
     remove(env);
     remove(gfx);

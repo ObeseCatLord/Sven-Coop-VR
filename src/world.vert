@@ -22,6 +22,7 @@ layout(std430, set = 0, binding = 1) readonly buffer Lighting {
     vec4 point_origin_radius[16];
     vec4 point_color_minimum[16];
     uvec4 point_count;
+    uvec4 sky_size;
     mat3x4 brush_rows[1024];
 } lights;
 const uint SolidColor = 2u;

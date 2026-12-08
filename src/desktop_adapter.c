@@ -92,13 +92,12 @@ static const int32_t *engine_light_styles;
 static const VrEngineLight *engine_dynamic_lights;
 static const void *engine_light_time;
 
-static float world_wave_height(const RefParams *params)
-{
-    /* GoldSrc movevars_t puts the wave amplitude after the first 15 floats. */
-    const struct { float physics[15]; float wave_height; } *movevars =
-        (const void *)(uintptr_t)params->movevars_address;
-    return movevars ? movevars->wave_height : 0;
-}
+typedef struct {
+    float physics[15], wave_height;
+    int32_t footsteps;
+    char sky_name[32];
+} EngineMovevars;
+_Static_assert(offsetof(EngineMovevars, sky_name) == 68, "GoldSrc sky name ABI");
 
 void vr_desktop_set_light_styles(const int32_t *light_styles)
 {
@@ -1074,6 +1073,12 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         bool expected_second_view = eye == 0;
 #ifdef SVENVR_HAVE_WORLD
         if (native_frame) {
+            const EngineMovevars *movevars = (const void *)(uintptr_t)base.movevars_address;
+            if (movevars) {
+                char sky[sizeof(movevars->sky_name)+1] = {0};
+                memcpy(sky, movevars->sky_name, sizeof(movevars->sky_name));
+                vr_vulkan_scene_set_sky(&vr, sky);
+            }
             VrFlashlight light = {0};
             prepare_native_light(&light);
             double time = base.time;
@@ -1081,7 +1086,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             VrDynamicLights dynamic;
             vr_world_dynamic_lights(&dynamic, engine_dynamic_lights, VrEngineLightCount, time, base.origin);
             stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &studio_frame,
-                native_scope ? native_scope_matrix : NULL, scope_origin, base.time, world_wave_height(&base),
+                native_scope ? native_scope_matrix : NULL, scope_origin, base.time, movevars ? movevars->wave_height : 0,
                 engine_light_styles, &light, &dynamic);
             expected_second_view = false;
         }

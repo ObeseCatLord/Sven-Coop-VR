@@ -9,6 +9,7 @@
 typedef struct {
     float styles[VrLightStyleCount];
     VrDynamicLights dynamic;
+    uint32_t sky_size[4];
     float brush_rows[VrWorldMaxBrushInstances][3][4];
 } VrWorldLighting;
 

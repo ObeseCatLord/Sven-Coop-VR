@@ -37,6 +37,17 @@ static VkResult make_image(VrVulkanAtlas *atlas, VkPhysicalDevice physical, VkEx
     return vkCreateImageView(device, &view, NULL, &atlas->view);
 }
 
+void vr_vulkan_atlas_set_sky(VrVulkanAtlas *world, const VrVulkanAtlas *sky)
+{
+    const VrVulkanAtlas *source = sky ? sky : world;
+    VkDescriptorImageInfo image = {.sampler = source->sampler, .imageView = source->view,
+        .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkWriteDescriptorSet write = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet = world->descriptor, .dstBinding = 2, .descriptorCount = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &image};
+    vkUpdateDescriptorSets(world->device, 1, &write, 0, NULL);
+}
+
 static VkResult make_descriptor(VrVulkanAtlas *atlas, VkBuffer lighting)
 {
     VkDevice device = atlas->device;
@@ -52,13 +63,15 @@ static VkResult make_descriptor(VrVulkanAtlas *atlas, VkBuffer lighting)
          .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
         {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
          .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT},
+        {.binding = 2, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+         .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
     };
     VkDescriptorSetLayoutCreateInfo layout = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = 2, .pBindings = bindings};
+        .bindingCount = 3, .pBindings = bindings};
     result = vkCreateDescriptorSetLayout(device, &layout, NULL, &atlas->layout);
     if (result != VK_SUCCESS) return result;
     const VkDescriptorPoolSize sizes[] = {
-        {.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1},
+        {.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 2},
         {.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1},
     };
     VkDescriptorPoolCreateInfo pool = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -81,6 +94,7 @@ static VkResult make_descriptor(VrVulkanAtlas *atlas, VkBuffer lighting)
          .pBufferInfo = &buffer},
     };
     vkUpdateDescriptorSets(device, 2, writes, 0, NULL);
+    vr_vulkan_atlas_set_sky(atlas, NULL);
     return VK_SUCCESS;
 }
 

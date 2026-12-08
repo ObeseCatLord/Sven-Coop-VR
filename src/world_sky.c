@@ -2,6 +2,10 @@
 #include "bsp_wad.h"
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <dirent.h>
+#include <strings.h>
+#endif
 
 bool vr_sky_decode(VrSkyImage *image, const unsigned char *data, size_t length)
 {
@@ -48,9 +52,34 @@ bool vr_sky_decode(VrSkyImage *image, const unsigned char *data, size_t length)
     return false;
 }
 
-static bool read_face(VrSkyImage *image, const char *path)
+static FILE *open_face(const char *path)
 {
     FILE *file = fopen(path, "rb");
+#ifndef _WIN32
+    if (file) return file;
+    const char *name = strrchr(path, '/');
+    if (!name || name-path >= 511) return NULL;
+    char directory[512];
+    memcpy(directory, path, (size_t)(name-path));
+    directory[name-path] = 0;
+    DIR *dir = opendir(directory);
+    if (!dir) return NULL;
+    struct dirent *entry;
+    while ((entry = readdir(dir))) {
+        if (strcasecmp(entry->d_name, name+1)) continue;
+        char match[512];
+        int length = snprintf(match, sizeof(match), "%s/%s", directory, entry->d_name);
+        if (length > 0 && (size_t)length < sizeof(match)) file = fopen(match, "rb");
+        if (file) break;
+    }
+    closedir(dir);
+#endif
+    return file;
+}
+
+static bool read_face(VrSkyImage *image, const char *path)
+{
+    FILE *file = open_face(path);
     if (!file) return false;
     long length = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
     unsigned char *bytes = length > 0 && length <= 24*1024*1024 ? malloc((size_t)length) : NULL;
@@ -62,36 +91,66 @@ static bool read_face(VrSkyImage *image, const char *path)
     return loaded;
 }
 
-bool vr_sky_read(VrSkyImage images[VrSkyFaceCount], const char *map,
-    const unsigned char *entities, size_t length)
+static bool valid_name(const char *sky)
 {
-    const char *maps = vr_bsp_maps_path(map);
-    if (!maps || maps-map > 400) return false;
+    size_t size = strspn(sky, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-");
+    return size != 0 && size < VrSkyNameSize && !sky[size];
+}
+
+bool vr_sky_map_name(char sky[VrSkyNameSize], const unsigned char *entities, size_t length)
+{
     const unsigned char *name;
     size_t size = vr_bsp_worldspawn_value(entities, length, "skyname", &name);
     if (!size) {
         name = (const unsigned char *)"desert";
         size = 6;
     }
-    char sky[64];
-    if (size >= sizeof(sky)) return false;
+    if (size >= VrSkyNameSize || memchr(name, 0, size)) return false;
     memcpy(sky, name, size);
     sky[size] = 0;
-    if (strspn(sky, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != size)
-        return false;
+    return valid_name(sky);
+}
+
+bool vr_sky_read_named(VrSkyImage images[VrSkyFaceCount], const char *map, const char *sky)
+{
+    const char *maps = vr_bsp_maps_path(map);
+    if (!maps || maps-map > 400 || !sky || !valid_name(sky)) return false;
 
     /* Faces in +X, -X, +Y, -Y, +Z, -Z order. */
     static const char *const suffix[] = {"rt", "lf", "bk", "ft", "up", "dn"};
+    static const char *const roots[] = {"svencoop_addon", "svencoop_downloads", "svencoop"};
     for (unsigned i = 0; i < VrSkyFaceCount; ++i) {
         char path[512];
         snprintf(path, sizeof(path), "%.*sgfx/env/%s%s.tga", (int)(maps-map), map, sky, suffix[i]);
-        if (!read_face(&images[i], path) || images[i].width != images[0].width ||
-            images[i].height != images[0].height) {
+        bool loaded = read_face(&images[i], path);
+        for (unsigned root = 0; !loaded && root < sizeof(roots)/sizeof(*roots); ++root) {
+            snprintf(path, sizeof(path), "%s/gfx/env/%s%s.tga", roots[root], sky, suffix[i]);
+            loaded = read_face(&images[i], path);
+        }
+        if (!loaded || images[i].width != images[0].width || images[i].height != images[0].height) {
             vr_sky_free(images);
             return false;
         }
     }
     return true;
+}
+
+void vr_sky_pack(const VrSkyImage images[VrSkyFaceCount], unsigned char *rgba, unsigned stride)
+{
+    unsigned width = images[0].width, height = images[0].height;
+    for (unsigned i = 0; i < VrSkyFaceCount; ++i) {
+        unsigned x0 = i%3*(width+2), y0 = i/3*(height+2);
+        for (unsigned y = 0; y < height+2; ++y) {
+            unsigned src_y = y == 0 ? 0 : y > height ? height-1 : y-1;
+            unsigned char *output = rgba + (size_t)(y0+y)*stride*4 + x0*4;
+            for (unsigned x = 0; x < width+2; ++x) {
+                unsigned src_x = x == 0 ? 0 : x > width ? width-1 : x-1;
+                memcpy(output, images[i].rgb + ((size_t)src_y*width+src_x)*3, 3);
+                output[3] = 255;
+                output += 4;
+            }
+        }
+    }
 }
 
 void vr_sky_free(VrSkyImage images[VrSkyFaceCount])

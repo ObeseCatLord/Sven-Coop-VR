@@ -2,6 +2,7 @@
 #define SVENVR_BSP_WORLD_H
 
 #include "bsp_visibility.h"
+#include "world_sky.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -30,6 +31,8 @@ typedef struct {
     VrBspLiquidVolume *liquid_volumes;
     VrBspVisibility *visibility;
     unsigned model_count;
+    char sky_name[VrSkyNameSize];
+    bool has_sky_portals;
     uint32_t count;
     unsigned char *atlas;
     uint32_t atlas_width, atlas_height, materials, lightmaps, sky_faces, liquid_faces, liquid_triangles, animations;

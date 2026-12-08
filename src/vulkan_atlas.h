@@ -17,6 +17,7 @@ typedef struct {
 
 VkResult vr_vulkan_atlas_create(VrVulkanAtlas *atlas, const VrVulkanDevice *device,
     uint32_t width, uint32_t height, const unsigned char *rgba, VkBuffer lighting);
+void vr_vulkan_atlas_set_sky(VrVulkanAtlas *world, const VrVulkanAtlas *sky);
 VkResult vr_vulkan_atlas_refresh(VrVulkanAtlas *atlas, const unsigned char *rgba, uint32_t rows);
 void vr_vulkan_atlas_retire_upload(VrVulkanAtlas *atlas);
 /* Wait for queued draws before destroying the atlas. */

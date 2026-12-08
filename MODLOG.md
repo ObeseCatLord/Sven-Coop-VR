@@ -230,6 +230,12 @@
 - The renderer takes one frame snapshot of up to 16 active lights. Both eyes and the scope share it. Brush transforms place animated brushes in the same coordinate system as static geometry and Studio models. The GPU buffer is updated after outstanding reads finish.
 - The isolated tests exercised expired lights, invalid data, bounded selection and rotated brush coordinates. Lavapipe accepted stereo and scope submissions on `svencoop1` before and after a test light expired. Both Windows adapter variants compiled. Live light events, visual comparison against stock Sven and Steam Frame performance still need verification.
 
+## Server sky changes in native Vulkan
+
+- The supported i386 engine builds pass the client movevars pointer at `ref_params_t+0xcc`. The stock Linux sky loader uses the string at `movevars+0x44`. The Windows movevars pointer and the string passed to the stock sky loader differ by the same offset. The adapter follows this value without changing any server commands or packets.
+- The native renderer keeps the BSP sky in the world atlas and binds a separate replacement only after all six installed TGA faces load and upload successfully. Missing or invalid sky names preserve the prior selection. The renderer can switch back to the BSP sky without reopening the map.
+- The isolated Vulkan probe submitted stereo and scope frames across `grassy` to `neb2b` and `grassy` back to `svencoop1`’s `morning` sky. It supplied the sky names directly. A live server-triggered switch and headset inspection still need verification.
+
 ## Controller weapon cycling
 
 - The dominant stick queues Sven’s local inventory commands, with up selecting the previous weapon and down selecting the next. A neutral latch prevents repeats and requires the player to center the stick after focus or input loss. Horizontal turning and the floating menu keep their existing bindings. [Lambda1VR weapon chooser](https://github.com/Team-Beef-Studios/Lambda1VR/blob/613de3e624ac57548167a26845d7a117c11d9a38/Projects/Android/jni/src/Lambda1VR/VrInputDefault.c#L492)

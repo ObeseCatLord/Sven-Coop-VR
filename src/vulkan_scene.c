@@ -35,7 +35,10 @@ struct VrVulkanScene {
     VrBspVisibility *visibility;
     bool foveated, reported_eye_tracking, reported_fixed_fallback;
     bool reported_brushes, reported_visibility, reported_studio;
-    VrVulkanAtlas atlas, studio_atlas;
+    VrVulkanAtlas atlas, studio_atlas, sky_atlas;
+    char map_sky[VrSkyNameSize], attempted_sky[VrSkyNameSize], active_sky[VrSkyNameSize];
+    uint32_t sky_width, sky_height;
+    bool has_sky_portals, has_map_sky;
     bool tried_scope;
     VrVulkanDepth depth[SceneViewCount];
     VrVulkanEyeTargets targets[SceneViewCount];
@@ -317,6 +320,7 @@ static void free_resources(VkDevice device, struct VrVulkanScene *scene)
 {
     free_targets(scene);
     vr_vulkan_atlas_destroy(&scene->atlas);
+    vr_vulkan_atlas_destroy(&scene->sky_atlas);
     vr_vulkan_atlas_destroy(&scene->studio_atlas);
     if (scene->light_mapped) vkUnmapMemory(device, scene->light_memory);
     if (scene->lighting) vkDestroyBuffer(device, scene->lighting, NULL);
@@ -459,6 +463,10 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
     scene->liquid_volumes = mesh.liquid_volumes;
     scene->model_count = mesh.model_count;
     scene->visibility = mesh.visibility;
+    scene->has_sky_portals = mesh.has_sky_portals;
+    scene->has_map_sky = mesh.sky_faces != 0;
+    memcpy(scene->map_sky, mesh.sky_name, sizeof(scene->map_sky));
+    if (scene->has_map_sky) strcpy(scene->active_sky, scene->map_sky);
     mesh.visibility = NULL;
     mesh.models = NULL;
     mesh.model_centers = NULL;
@@ -476,6 +484,61 @@ fail:
     free_resources(device, scene);
     vr_bsp_world_destroy(&mesh);
     return false;
+}
+
+static bool load_sky_atlas(VrSession *vr, struct VrVulkanScene *scene, const char *name,
+    VrVulkanAtlas *atlas, uint32_t size[2])
+{
+    VrSkyImage faces[VrSkyFaceCount] = {0};
+    if (!vr_sky_read_named(faces, scene->path, name)) return false;
+    size[0] = faces[0].width;
+    size[1] = faces[0].height;
+    unsigned width = 3*(size[0]+2), height = 2*(size[1]+2);
+    PFN_vkGetPhysicalDeviceProperties get_properties = (PFN_vkGetPhysicalDeviceProperties)
+        vkGetInstanceProcAddr(vr->vulkan.binding.instance, "vkGetPhysicalDeviceProperties");
+    VkPhysicalDeviceProperties properties = {0};
+    if (get_properties) get_properties(vr->vulkan.binding.physicalDevice, &properties);
+    unsigned limit = properties.limits.maxImageDimension2D;
+    unsigned char *rgba = width <= limit && height <= limit ? malloc((size_t)width*height*4) : NULL;
+    VkResult result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    if (rgba) {
+        vr_sky_pack(faces, rgba, width);
+        result = vr_vulkan_atlas_create(atlas, &vr->vulkan, width, height, rgba, scene->lighting);
+    }
+    free(rgba);
+    vr_sky_free(faces);
+    return result == VK_SUCCESS;
+}
+
+bool vr_vulkan_scene_set_sky(VrSession *vr, const char *name)
+{
+    struct VrVulkanScene *scene = vr->native_scene;
+    if (!scene || !scene->has_sky_portals || !name || !*name || strlen(name) >= sizeof(scene->attempted_sky))
+        return false;
+    if (!strcmp(scene->active_sky, name)) {
+        strcpy(scene->attempted_sky, name);
+        return true;
+    }
+    if (!strcmp(scene->attempted_sky, name)) return false;
+    strcpy(scene->attempted_sky, name);
+    bool use_map = scene->has_map_sky && !strcmp(scene->map_sky, name);
+    VrVulkanAtlas next = {0};
+    uint32_t size[2] = {0};
+    if (!use_map && !load_sky_atlas(vr, scene, name, &next, size)) return false;
+
+    /* The world descriptors and the old sky may still be in use by either eye or the scope. */
+    if (vkDeviceWaitIdle(vr->vulkan.binding.device) != VK_SUCCESS) {
+        vr_vulkan_atlas_destroy(&next);
+        return false;
+    }
+    vr_vulkan_atlas_set_sky(&scene->atlas, use_map ? NULL : &next);
+    vr_vulkan_atlas_destroy(&scene->sky_atlas);
+    scene->sky_atlas = next;
+    scene->sky_width = size[0];
+    scene->sky_height = size[1];
+    strcpy(scene->active_sky, name);
+    vr_log("SvenVR: switched native sky to %s\n", name);
+    return true;
 }
 
 static VrBspFog scene_fog(const struct VrVulkanScene *scene, const VrBrushFrame *brushes, const float center[3])
@@ -502,6 +565,8 @@ static bool update_lighting(VrSession *vr, struct VrVulkanScene *scene, const in
     for (unsigned i = 0; i < VrLightStyleCount; ++i)
         lighting.styles[i] = styles ? fminf(fmaxf(styles[i], 0), 550)/256 : 1;
     if (dynamic) lighting.dynamic = *dynamic;
+    lighting.sky_size[0] = scene->sky_width;
+    lighting.sky_size[1] = scene->sky_height;
     if (lighting.dynamic.count[0] && brushes)
         for (unsigned i = 0; i < brushes->count; ++i)
             vr_brush_world_rows(lighting.brush_rows[i], &brushes->instances[i]);
@@ -523,6 +588,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     struct VrVulkanScene *scene = vr->native_scene;
     if (!scene || !scene->models || !vr->begun || !vr->render) return false;
     vr_vulkan_atlas_retire_upload(&scene->atlas);
+    if (scene->sky_atlas.device) vr_vulkan_atlas_retire_upload(&scene->sky_atlas);
     if (!update_lighting(vr, scene, light_styles, dynamic, brushes)) return false;
     update_studio(vr, scene, studio);
     if (scene->foveated && vr->foveation.eye_tracked) {

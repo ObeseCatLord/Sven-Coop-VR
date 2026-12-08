@@ -214,6 +214,9 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         vr_studio_frame_destroy(&studio);
         return false;
     }
+    const char *sky = getenv("SVENVR_PROBE_SKY");
+    const char *next_sky = getenv("SVENVR_PROBE_SKY_NEXT");
+    if (sky && !vr_vulkan_scene_set_sky(vr, sky)) ready = false;
     VrEngineLight engine_light = {.expires = 2.25f};
     VrDynamicLights lights;
     const char *test_dlight = getenv("SVENVR_PROBE_DYNAMIC_LIGHT");
@@ -235,12 +238,16 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         scoped ? zoom_matrix : NULL, position, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
     if (scoped && !vr->scope_ready) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
-    if (drawn && complete && (refresh || test_light_styles || test_wave || test_dlight || (brushes.count && brushes.instances[0].wave_height))) {
+    if (drawn && complete && (refresh || test_light_styles || test_wave || test_dlight || next_sky || (brushes.count && brushes.instances[0].wave_height))) {
         if (vr_begin_frame(vr)) {
             if (refresh) {
                 studio.count = 0;
                 ready = load_studio_pose(&studio, refresh, position, yaw, colors) && has_textured_pose(&studio);
             }
+            if (sky && (vr_vulkan_scene_set_sky(vr, "../invalid-sky") ||
+                        vr_vulkan_scene_set_sky(vr, "svenvr_missing_test_sky"))) ready = false;
+            if (sky && !vr_vulkan_scene_set_sky(vr, sky)) ready = false;
+            if (next_sky && !vr_vulkan_scene_set_sky(vr, next_sky)) ready = false;
             light_styles[32] = 275;
             vr_world_dynamic_lights(&lights, &engine_light, 1, 2.5, position);
             if (test_dlight && lights.count[0] != 0) ready = false;
@@ -251,6 +258,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         } else complete = false;
     }
     vr_studio_frame_destroy(&studio);
+    if (drawn && complete && next_sky) puts("Submitted frames across a native sky change");
     if (drawn && complete && test_dlight) puts("Submitted frames before and after dynamic light expiry");
     if (drawn && complete) puts(scoped ?
         "Submitted a native Vulkan BSP scene with both eye projections and a separate scope layer" :
