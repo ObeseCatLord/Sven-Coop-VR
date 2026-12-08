@@ -308,7 +308,7 @@ static XrResult make_foveated_pair(VrSession *vr, XrSystemId system, int64_t for
     const VkExtent2D extents[2], bool eye_tracked)
 {
     XrResult status = vr_foveation_create(&vr->foveation, vr->instance, system, vr->session, eye_tracked);
-    if (XR_SUCCEEDED(status))
+    if (status == XR_SUCCESS)
         status = vr_vulkan_eye_pair_create(vr->foveated_eyes, &vr->foveation, vr->session,
             format, extents, vr->vulkan.subsampled);
     return status;
@@ -322,14 +322,16 @@ static void make_foveated_views(VrSession *vr, XrSystemId system, int64_t format
         {config[1].recommendedImageRectWidth, config[1].recommendedImageRectHeight},
     };
     XrResult status = make_foveated_pair(vr, system, format, extents, eye_tracked);
-    if (XR_FAILED(status) && vr->foveation.eye_tracked) {
+    if (XR_FAILED(status) && status != XR_ERROR_SESSION_LOST && status != XR_ERROR_INSTANCE_LOST &&
+        vr->foveation.eye_tracked) {
         vr_foveation_destroy(&vr->foveation);
         status = make_foveated_pair(vr, system, format, extents, false);
     }
-    if (XR_SUCCEEDED(status))
+    if (status == XR_SUCCESS)
         vr_log("SvenVR: Vulkan foveation swapchains ready (%s)\n",
             vr->foveation.eye_tracked ? "eye-tracked" : "fixed");
     else {
+        ok(vr, status, "foveated swapchain setup");
         vr_log("SvenVR: foveated swapchains unavailable (%d), retaining ordinary stereo\n", (int)status);
         vr_foveation_destroy(&vr->foveation);
     }

@@ -51,33 +51,76 @@ XrResult vr_foveation_create(VrFoveation *foveation, XrInstance instance,
         .level = XR_FOVEATION_LEVEL_MEDIUM_FB, .dynamic = XR_FOVEATION_DYNAMIC_DISABLED_FB};
     XrFoveationProfileCreateInfoFB create = {.type = XR_TYPE_FOVEATION_PROFILE_CREATE_INFO_FB,
         .next = &level};
-    XrFoveationEyeTrackedProfileCreateInfoMETA eye = {
-        .type = XR_TYPE_FOVEATION_EYE_TRACKED_PROFILE_CREATE_INFO_META};
-    if (request_eye_tracking) {
+    XrResult result = foveation->create_profile(session, &create, &foveation->profile);
+    if (result != XR_SUCCESS || !request_eye_tracking) return result;
+    if (XR_SUCCEEDED(xrGetInstanceProcAddr(instance, "xrGetFoveationEyeTrackedStateMETA",
+            (PFN_xrVoidFunction *)&foveation->get_eye_state)) && foveation->get_eye_state) {
         XrSystemFoveationEyeTrackedPropertiesMETA supports = {
             .type = XR_TYPE_SYSTEM_FOVEATION_EYE_TRACKED_PROPERTIES_META};
         XrSystemProperties properties = {.type = XR_TYPE_SYSTEM_PROPERTIES, .next = &supports};
-        if (XR_SUCCEEDED(xrGetSystemProperties(instance, system, &properties)) &&
-            supports.supportsFoveationEyeTracked) {
+        result = xrGetSystemProperties(instance, system, &properties);
+        if (result == XR_SESSION_LOSS_PENDING || result == XR_ERROR_INSTANCE_LOST) return result;
+        if (XR_SUCCEEDED(result) && supports.supportsFoveationEyeTracked) {
+            XrFoveationEyeTrackedProfileCreateInfoMETA eye = {
+                .type = XR_TYPE_FOVEATION_EYE_TRACKED_PROFILE_CREATE_INFO_META};
             level.next = &eye;
-            XrResult result = foveation->create_profile(session, &create, &foveation->profile);
-            if (XR_SUCCEEDED(result)) { foveation->eye_tracked = true; return result; }
-            level.next = NULL;
+            XrFoveationProfileFB dynamic = XR_NULL_HANDLE;
+            result = foveation->create_profile(session, &create, &dynamic);
+            if (XR_SUCCEEDED(result)) {
+                foveation->fixed_profile = foveation->profile;
+                foveation->profile = dynamic;
+                foveation->eye_tracked = true;
+                return result;
+            }
+            if (result == XR_ERROR_SESSION_LOST || result == XR_ERROR_INSTANCE_LOST) return result;
         }
     }
-    return foveation->create_profile(session, &create, &foveation->profile);
+    return XR_SUCCESS;
+}
+
+static XrResult apply(const VrFoveation *foveation, XrSwapchain swapchain, XrFoveationProfileFB profile)
+{
+    if (!profile || !foveation->update_swapchain) return XR_ERROR_CALL_ORDER_INVALID;
+    XrSwapchainStateFoveationFB state = {.type = XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB,
+        .profile = profile};
+    return foveation->update_swapchain(swapchain, (const XrSwapchainStateBaseHeaderFB *)&state);
 }
 
 XrResult vr_foveation_apply(const VrFoveation *foveation, XrSwapchain swapchain)
 {
-    if (!foveation->profile || !foveation->update_swapchain) return XR_ERROR_CALL_ORDER_INVALID;
-    XrSwapchainStateFoveationFB state = {.type = XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB,
-        .profile = foveation->profile};
-    return foveation->update_swapchain(swapchain, (const XrSwapchainStateBaseHeaderFB *)&state);
+    return apply(foveation, swapchain, foveation->profile);
+}
+
+static bool session_lost(XrResult result)
+{
+    return result == XR_SESSION_LOSS_PENDING || result == XR_ERROR_SESSION_LOST ||
+        result == XR_ERROR_INSTANCE_LOST;
+}
+
+XrResult vr_foveation_prepare_frame(const VrFoveation *foveation, XrSession session,
+    const XrSwapchain eyes[2], bool *tracked)
+{
+    *tracked = false;
+    if (!foveation->eye_tracked) return XR_SUCCESS;
+    XrResult result = vr_foveation_apply(foveation, eyes[0]);
+    if (result == XR_SUCCESS) result = vr_foveation_apply(foveation, eyes[1]);
+    if (result == XR_SUCCESS) {
+        XrFoveationEyeTrackedStateMETA state = {.type = XR_TYPE_FOVEATION_EYE_TRACKED_STATE_META};
+        result = foveation->get_eye_state(session, &state);
+        if (result == XR_SUCCESS && (state.flags & XR_FOVEATION_EYE_TRACKED_STATE_VALID_BIT_META)) {
+            *tracked = true;
+            return XR_SUCCESS;
+        }
+    }
+    if (session_lost(result)) return result;
+    result = apply(foveation, eyes[0], foveation->fixed_profile);
+    if (result == XR_SUCCESS) result = apply(foveation, eyes[1], foveation->fixed_profile);
+    return result;
 }
 
 void vr_foveation_destroy(VrFoveation *foveation)
 {
     if (foveation->profile) foveation->destroy_profile(foveation->profile);
+    if (foveation->fixed_profile) foveation->destroy_profile(foveation->fixed_profile);
     memset(foveation, 0, sizeof(*foveation));
 }

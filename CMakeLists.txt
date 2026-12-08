@@ -7,6 +7,12 @@ option(SVENVR_BUILD_DESKTOP "Build the x86 desktop OpenXR components" ON)
 set(SVENVR_STOCK_SDL_DLL "" CACHE FILEPATH "SDL2.dll from the Sven Co-op 5.26 Windows depot")
 find_package(OpenXR CONFIG REQUIRED)
 
+if(NOT WIN32)
+  add_executable(svenvr_xr_info tools/xr_info.c src/foveation.c)
+  target_include_directories(svenvr_xr_info PRIVATE src)
+  target_link_libraries(svenvr_xr_info PRIVATE OpenXR::openxr_loader)
+endif()
+
 if(SVENVR_BUILD_DESKTOP)
   if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     message(FATAL_ERROR "The stock Sven Co-op 5.26 client needs a 32-bit build")

@@ -25,7 +25,8 @@ struct VrVulkanScene {
     uint32_t reticle_first;
     VrWorldMesh *models;
     VrBspVisibility *visibility;
-    bool foveated, warned_update, reported_brushes, reported_visibility, reported_studio;
+    bool foveated, reported_eye_tracking, reported_fixed_fallback;
+    bool reported_brushes, reported_visibility, reported_studio;
     VrVulkanAtlas atlas, studio_atlas;
     bool tried_scope;
     VrVulkanDepth depth[SceneViewCount];
@@ -316,7 +317,8 @@ static VkResult prepare_targets(VrSession *vr, struct VrVulkanScene *scene, bool
     for (unsigned i = 0; i < 2; ++i) {
         VkResult result = prepare_eye(vr, scene, i, foveated);
         if (result != VK_SUCCESS) {
-            free_targets(scene);
+            free_target(scene, 0);
+            free_target(scene, 1);
             return result;
         }
     }
@@ -382,12 +384,32 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     vr_vulkan_atlas_retire_upload(&scene->atlas);
     update_studio(vr, scene, studio);
     if (scene->foveated && vr->foveation.eye_tracked) {
+        /* The runtime may rewrite the density images when the profile changes. */
         for (unsigned i = 0; i < 2; ++i) {
-            XrResult status = vr_foveation_apply(&vr->foveation, vr->foveated_eyes[i].handle);
-            if (XR_FAILED(status) && !scene->warned_update) {
-                vr_log("SvenVR: eye-tracked foveation update failed (%d)\n", (int)status);
-                scene->warned_update = true;
+            if (vr_vulkan_upload_begin(&vr->eyes[i].vk_upload) != VK_SUCCESS) return false;
+        }
+        const XrSwapchain eyes[] = {vr->foveated_eyes[0].handle, vr->foveated_eyes[1].handle};
+        bool tracked;
+        XrResult status = vr_foveation_prepare_frame(&vr->foveation, vr->session, eyes, &tracked);
+        if (status == XR_SESSION_LOSS_PENDING || status == XR_ERROR_SESSION_LOST ||
+            status == XR_ERROR_INSTANCE_LOST) {
+            vr->stopping = true;
+            return false;
+        }
+        if (XR_FAILED(status)) {
+            vr_log("SvenVR: foveation update failed (%d), switching to ordinary Vulkan stereo\n", (int)status);
+            free_target(scene, 0);
+            free_target(scene, 1);
+            if (prepare_targets(vr, scene, false) != VK_SUCCESS) {
+                vr->stopping = true;
+                return false;
             }
+        } else if (tracked && !scene->reported_eye_tracking) {
+            vr_log("SvenVR: valid eye-tracked foveation state\n");
+            scene->reported_eye_tracking = true;
+        } else if (!tracked && !scene->reported_fixed_fallback) {
+            vr_log("SvenVR: eye tracking unavailable, using fixed foveation\n");
+            scene->reported_fixed_fallback = true;
         }
     }
     uint32_t span_count;

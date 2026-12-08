@@ -1,6 +1,70 @@
 #include "foveation.h"
 #include <string.h>
 
+static bool gaze_valid = true, tracked_symbols = true;
+static XrResult gaze_result = XR_SUCCESS;
+static unsigned activated[5], calls, destroyed;
+
+static XrResult XRAPI_CALL create_profile(XrSession session, const XrFoveationProfileCreateInfoFB *info,
+    XrFoveationProfileFB *profile)
+{
+    (void)session;
+    const XrFoveationLevelProfileCreateInfoFB *level = info->next;
+    if (!level || level->level != XR_FOVEATION_LEVEL_MEDIUM_FB) return XR_ERROR_VALIDATION_FAILURE;
+    *profile = (XrFoveationProfileFB)(uintptr_t)(level->next ? 2 : 1);
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL destroy_profile(XrFoveationProfileFB profile)
+{
+    destroyed |= 1u << (uintptr_t)profile;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL update(XrSwapchain eye, const XrSwapchainStateBaseHeaderFB *state)
+{
+    const XrSwapchainStateFoveationFB *foveation = (const void *)state;
+    if (calls >= 5 || state->type != XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB)
+        return XR_ERROR_VALIDATION_FAILURE;
+    activated[calls++] = (unsigned)(uintptr_t)foveation->profile * 10 + (unsigned)(uintptr_t)eye;
+    return XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL gaze(XrSession session, XrFoveationEyeTrackedStateMETA *state)
+{
+    (void)session;
+    if (calls != 2 || state->type != XR_TYPE_FOVEATION_EYE_TRACKED_STATE_META)
+        return XR_ERROR_CALL_ORDER_INVALID;
+    activated[calls++] = 0;
+    if (gaze_valid) state->flags = XR_FOVEATION_EYE_TRACKED_STATE_VALID_BIT_META;
+    return gaze_result;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrGetInstanceProcAddr(XrInstance instance, const char *name,
+    PFN_xrVoidFunction *function)
+{
+    (void)instance;
+    if (!strcmp(name, "xrCreateFoveationProfileFB")) *function = (PFN_xrVoidFunction)create_profile;
+    else if (!strcmp(name, "xrDestroyFoveationProfileFB")) *function = (PFN_xrVoidFunction)destroy_profile;
+    else if (!strcmp(name, "xrUpdateSwapchainFB")) *function = (PFN_xrVoidFunction)update;
+    else if (tracked_symbols && !strcmp(name, "xrGetFoveationEyeTrackedStateMETA"))
+        *function = (PFN_xrVoidFunction)gaze;
+    else return XR_ERROR_FUNCTION_UNSUPPORTED;
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrGetSystemProperties(XrInstance instance, XrSystemId system,
+    XrSystemProperties *properties)
+{
+    (void)instance;
+    (void)system;
+    XrSystemFoveationEyeTrackedPropertiesMETA *tracking = properties->next;
+    if (!tracking || tracking->type != XR_TYPE_SYSTEM_FOVEATION_EYE_TRACKED_PROPERTIES_META)
+        return XR_ERROR_VALIDATION_FAILURE;
+    tracking->supportsFoveationEyeTracked = true;
+    return XR_SUCCESS;
+}
+
 int main(void)
 {
     XrExtensionProperties advertised[] = {
@@ -23,5 +87,35 @@ int main(void)
         strcmp(requested[4], XR_META_FOVEATION_EYE_TRACKED_EXTENSION_NAME) ||
         strcmp(requested[5], "XR_META_vulkan_swapchain_create_info"))
         return 4;
+
+    VrFoveation foveation = {0};
+    if (vr_foveation_create(&foveation, XR_NULL_HANDLE, 1, XR_NULL_HANDLE, true) != XR_SUCCESS ||
+        !foveation.eye_tracked || (uintptr_t)foveation.profile != 2 || (uintptr_t)foveation.fixed_profile != 1)
+        return 5;
+    const XrSwapchain eyes[2] = {(XrSwapchain)(uintptr_t)1, (XrSwapchain)(uintptr_t)2};
+    bool tracked = false;
+    if (vr_foveation_prepare_frame(&foveation, XR_NULL_HANDLE, eyes, &tracked) != XR_SUCCESS ||
+        !tracked || calls != 3 || activated[0] != 21 || activated[1] != 22 || activated[2] != 0)
+        return 6;
+    gaze_valid = false;
+    calls = 0;
+    if (vr_foveation_prepare_frame(&foveation, XR_NULL_HANDLE, eyes, &tracked) != XR_SUCCESS ||
+        tracked || calls != 5 || activated[3] != 11 || activated[4] != 12)
+        return 7;
+    gaze_valid = true;
+    calls = 0;
+    if (vr_foveation_prepare_frame(&foveation, XR_NULL_HANDLE, eyes, &tracked) != XR_SUCCESS ||
+        !tracked || calls != 3 || activated[0] != 21 || activated[1] != 22)
+        return 8;
+    gaze_result = XR_SESSION_LOSS_PENDING;
+    calls = 0;
+    if (vr_foveation_prepare_frame(&foveation, XR_NULL_HANDLE, eyes, &tracked) != XR_SESSION_LOSS_PENDING ||
+        tracked || calls != 3) return 9;
+    vr_foveation_destroy(&foveation);
+    if (destroyed != 6 || foveation.profile || foveation.fixed_profile) return 10;
+    tracked_symbols = false;
+    if (vr_foveation_create(&foveation, XR_NULL_HANDLE, 1, XR_NULL_HANDLE, true) != XR_SUCCESS ||
+        foveation.eye_tracked || (uintptr_t)foveation.profile != 1) return 11;
+    vr_foveation_destroy(&foveation);
     return 0;
 }
