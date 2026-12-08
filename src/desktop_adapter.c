@@ -4,6 +4,7 @@
 #include "session.h"
 #include "external_keyboard.h"
 #include "grenade_command.h"
+#include "ladder_move.h"
 #include "scope_view.h"
 #include "pose_net.h"
 #include "pose_tracking.h"
@@ -90,6 +91,8 @@ static bool weapon_recoil, physical_melee, physical_grenade;
 static bool scope_follow_aim;
 static float camera_punch[3];
 static CreateMove real_move;
+static void (*real_player_move)(void *, int);
+static bool ladder_enabled, ladder_hand_aim;
 static int (*real_update_client_data)(void *, float);
 static float (*get_cvar_float)(const char *);
 static float (*get_client_maxspeed)(void);
@@ -1232,6 +1235,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     if (one_hand)
         solo_walk = vr_move_one_hand(&one_hand_stick, walk_allowed ? walk_axes : (VrMoveAxes){NAN, NAN});
     if (walk_allowed && walk_tracked) {
+        uint16_t desktop_buttons = cmd->buttons;
         float reference_yaw = stock_yaw;
         if (centered) {
             float body = body_yaw();
@@ -1259,6 +1263,24 @@ static void move(float frametime, UserCmd *cmd, int active)
             speed *= scale > 0 && scale <= 1 ? scale : .3f;
         }
         if (speed > 0) cmd->buttons = vr_move_buttons(cmd->buttons, stick);
+        if (sizeof(void *) == 4 && real_player_move && centered &&
+            !(desktop_buttons & SVENVR_LADDER_DIRECTION_BUTTONS) &&
+            (cmd->buttons & SVENVR_LADDER_DIRECTION_BUTTONS) && !(cmd->buttons & SVENVR_IN_JUMP) &&
+            !cmd->impact_index && !cmd->impact_position[0] && !cmd->impact_position[1] &&
+            !cmd->impact_position[2] && vr_pose_net_ladder_ready(now)) {
+            XrVector3f climb = forward;
+            if (ladder_hand_aim && !one_hand) {
+                climb = support->aim_valid ?
+                    vr_tracking_rotate(support->aim.orientation, (XrVector3f){0, 0, -1}) :
+                    (XrVector3f){NAN, NAN, NAN};
+            }
+            if (isfinite(climb.y) && isfinite(climb.x) && isfinite(climb.z)) {
+                float pitch = atan2f(-climb.y, hypotf(climb.x, climb.z)) * 180.f/pi;
+                if (vr_ladder_pack(fminf(89.f, fmaxf(-89.f, pitch)),
+                        reference_yaw * 180.f/pi, cmd->impact_position))
+                    cmd->impact_index = SVENVR_LADDER_MARKER;
+            }
+        }
         vr_motion |= speed > 0 && (analog.forward != 0 || analog.side != 0);
         cmd->forward += walk.forward * speed;
         cmd->side += walk.side * speed;
@@ -1298,6 +1320,14 @@ static void move(float frametime, UserCmd *cmd, int active)
     cmd->side += room.side;
     if (get_client_maxspeed && (vr_motion || room.forward != 0 || room.side != 0))
         vr_move_limit(&cmd->forward, &cmd->side, &cmd->up, get_client_maxspeed());
+}
+
+static void player_move(void *movement, int server)
+{
+    VrLadderMove ladder;
+    bool apply = sizeof(void *) == 4 && ladder_enabled && !server && vr_ladder_begin(&ladder, movement);
+    real_player_move(movement, server);
+    if (apply) vr_ladder_end(&ladder);
 }
 
 void vr_desktop_projection(double *left, double *right, double *bottom, double *top, double near)
@@ -1424,6 +1454,10 @@ void *vr_desktop_client_export(const char *name, void *address)
     if (!strcmp(name, "CL_CreateMove")) {
         real_move = (CreateMove)address;
         return (void *)move;
+    }
+    if (sizeof(void *) == 4 && !strcmp(name, "HUD_PlayerMove")) {
+        real_player_move = (void (*)(void *, int))address;
+        return (void *)player_move;
     }
     return address;
 }
@@ -1924,6 +1958,9 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         room_scale = physical_walk && !strcmp(physical_walk, "1");
         const char *swim_direction = getenv("SVENVR_SWIM_LOOK");
         swim_look = !swim_direction || strcmp(swim_direction, "0");
+        const char *ladder_aim = getenv("SVENVR_LADDER_AIM");
+        ladder_hand_aim = ladder_aim && !strcmp(ladder_aim, "hand");
+        ladder_enabled = ladder_hand_aim || (ladder_aim && !strcmp(ladder_aim, "head"));
         positional_factor = float_setting("SVENVR_POSITIONAL_FACTOR", 1, .25f, 2);
         lean_radius = float_setting("SVENVR_LEAN_RADIUS", 0, 0, 2);
         turn_degrees = float_setting("SVENVR_TURN_ANGLE", smooth_turn ? 15 : 30, 0, 180);

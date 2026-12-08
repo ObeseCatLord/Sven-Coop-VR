@@ -5,10 +5,23 @@
 #include "meta_api.h"
 #include "h_export.h"
 #include "usercmd.h"
+#include "pm_defs.h"
 #include "grenade_command.h"
+#include "ladder_move.h"
 
 static_assert(offsetof(usercmd_t, impact_index) == 36 &&
     offsetof(usercmd_t, impact_position) == 40, "Sven 5.26 usercmd impact ABI");
+static_assert(offsetof(playermove_10152_t, origin) == LadderOrigin &&
+    offsetof(playermove_10152_t, angles) == LadderAngles &&
+    offsetof(playermove_10152_t, movetype) == LadderMoveType &&
+    offsetof(playermove_10152_t, nummoveent) == LadderEntityCount &&
+    offsetof(playermove_10152_t, moveents) == LadderEntities &&
+    offsetof(playermove_10152_t, cmd) + offsetof(usercmd_t, buttons) == LadderCmdButtons &&
+    offsetof(playermove_10152_t, cmd) + offsetof(usercmd_t, impact_index) == LadderCmdMarker &&
+    offsetof(playermove_10152_t, cmd) + offsetof(usercmd_t, impact_position) == LadderCmdData &&
+    offsetof(playermove_10152_t, PM_TraceModel) == LadderModelTrace &&
+    sizeof(physent_t) == LadderEntitySize && offsetof(physent_t, skin) == LadderEntitySkin &&
+    offsetof(trace_t, fraction) == LadderTraceFraction, "Sven 5.26 ladder ABI");
 
 namespace {
 struct EntityIdentity {
@@ -19,6 +32,8 @@ struct EntityIdentity {
 struct Throw {
     int user_id;
     float confirmed_at;
+    int ladder_user_id;
+    float ladder_confirmed_at;
     bool pending, released;
     float offset[3], velocity[3];
     unsigned prior_count;
@@ -30,6 +45,7 @@ globalvars_t *globals;
 meta_globals_t *meta;
 mutil_funcs_t *metamod;
 std::array<Throw, 65> throws;
+VrLadderMove ladder_movement{};
 constexpr float confirmation_lifetime = 4.f;
 
 Throw *state(const edict_t *player)
@@ -41,20 +57,43 @@ Throw *state(const edict_t *player)
 void client_command(edict_t *player)
 {
     meta->mres = MRES_IGNORED;
-    if (std::strcmp(engine.pfnCmd_Argv(0), ".svenvrthrow")) return;
+    bool ladder = !std::strcmp(engine.pfnCmd_Argv(0), ".svenvrladder");
+    if (!ladder && std::strcmp(engine.pfnCmd_Argv(0), ".svenvrthrow")) return;
     meta->mres = MRES_SUPERCEDE;
     Throw *sample = state(player);
     if (!sample || engine.pfnCmd_Argc() != 2 || std::strcmp(engine.pfnCmd_Argv(1), "1")) return;
     int id = engine.pfnGetPlayerUserId(player);
-    if (id <= 0 || (id == sample->user_id && globals->time - sample->confirmed_at < .75f)) return;
+    int &confirmed_id = ladder ? sample->ladder_user_id : sample->user_id;
+    float &confirmed_at = ladder ? sample->ladder_confirmed_at : sample->confirmed_at;
+    if (id <= 0 || (id == confirmed_id && globals->time - confirmed_at < .75f)) return;
     int message = metamod->pfnGetUserMsgID(PLID, "TextMsg", nullptr);
     if (message <= 0) return;
-    sample->user_id = id;
-    sample->confirmed_at = globals->time;
+    confirmed_id = id;
+    confirmed_at = globals->time;
     engine.pfnMessageBegin(MSG_ONE, message, nullptr, player);
     engine.pfnWriteByte(2);
-    engine.pfnWriteString(SVENVR_GRENADE_REPLY + 1);
+    engine.pfnWriteString(ladder ? SVENVR_LADDER_REPLY + 1 : SVENVR_GRENADE_REPLY + 1);
     engine.pfnMessageEnd();
+}
+
+void before_ladder_move(playermove_t *movement, qboolean server)
+{
+    meta->mres = MRES_IGNORED;
+    if (!server || !movement || ladder_movement.movement || movement->player_index < 0 ||
+        movement->player_index >= globals->maxClients ||
+        static_cast<unsigned>(movement->player_index) >= throws.size() - 1) return;
+    const Throw &sample = throws[static_cast<unsigned>(movement->player_index) + 1];
+    if (!sample.ladder_user_id || globals->time - sample.ladder_confirmed_at >= confirmation_lifetime) return;
+    edict_t *player = engine.pfnPEntityOfEntIndex(movement->player_index + 1);
+    if (!player || player->free || sample.ladder_user_id != engine.pfnGetPlayerUserId(player)) return;
+    vr_ladder_begin(&ladder_movement, movement);
+}
+
+void after_ladder_move(playermove_t *movement, qboolean)
+{
+    meta->mres = MRES_IGNORED;
+    if (movement && reinterpret_cast<unsigned char *>(movement) == ladder_movement.movement)
+        vr_ladder_end(&ladder_movement);
 }
 
 void command_start(const edict_t *player, const usercmd_t *command, unsigned)
@@ -164,6 +203,7 @@ int pre_api(DLL_FUNCTIONS *api, int *version)
     api->pfnCmdStart = command_start;
     api->pfnCmdEnd = command_end;
     api->pfnPlayerPreThink = before_move;
+    api->pfnPM_Move = before_ladder_move;
     return 1;
 }
 
@@ -172,11 +212,12 @@ int post_api(DLL_FUNCTIONS *api, int *version)
     if (*version != INTERFACE_VERSION) { *version = INTERFACE_VERSION; return 0; }
     *api = {};
     api->pfnPlayerPostThink = after_move;
+    api->pfnPM_Move = after_ladder_move;
     return 1;
 }
 }
 
-plugin_info_t Plugin_info{META_INTERFACE_VERSION, "SvenVR physical throws", "1", __DATE__,
+plugin_info_t Plugin_info{META_INTERFACE_VERSION, "SvenVR movement and throws", "2", __DATE__,
     "Sven Co-op VR", "https://github.com/ObeseCatLord/Sven-Coop-VR", "SVENVR", PT_STARTUP, PT_ANYTIME};
 
 void WINAPI GiveFnptrsToDll(enginefuncs_t *source, globalvars_t *engine_globals)

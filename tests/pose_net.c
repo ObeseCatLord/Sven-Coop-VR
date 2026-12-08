@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "pose_net.h"
 #include "grenade_command.h"
+#include "ladder_command.h"
 #include <arpa/inet.h>
 #include <math.h>
 #include <stdlib.h>
@@ -21,7 +22,7 @@ typedef struct {
 } TestStatus;
 
 static TestStatus current;
-static unsigned sends, probes, head_probes, wrist_probes, suspends, throw_probes;
+static unsigned sends, probes, head_probes, wrist_probes, suspends, throw_probes, ladder_probes;
 static char last_command[112];
 
 static void status(TestStatus *out)
@@ -33,6 +34,10 @@ static int send_command(const char *command)
 {
     if (!strcmp(command, SVENVR_GRENADE_PROBE)) {
         ++throw_probes;
+        return 1;
+    }
+    if (!strcmp(command, SVENVR_LADDER_PROBE)) {
+        ++ladder_probes;
         return 1;
     }
     if (!strcmp(command, ".svenvrpose 0")) {
@@ -78,6 +83,7 @@ int main(int argc, char **argv)
 
     unsetenv("SVENVR_POSE_SERVER");
     unsetenv("SVENVR_SERVER_THROWS");
+    unsetenv("SVENVR_LADDER_AIM");
     vr_pose_net_bind(&engine);
     vr_pose_net_send(1000, 3, 35, hands, twist, head, NULL);
     if (sends || probes) return 1;
@@ -377,5 +383,28 @@ int main(int argc, char **argv)
     if (vr_pose_net_throw_ready(14691)) return 66;
     current.remote.port = htons(27015);
     if (vr_pose_net_throw_ready(14692)) return 67;
+    float angles[3];
+    if (!vr_ladder_pack(-34.07f, -90.f, encoded) || !vr_ladder_unpack(encoded, angles) ||
+        angles[0] != -34.125f || angles[1] != 270.f || angles[2] != 0.f ||
+        vr_ladder_pack(91.f, 0.f, encoded) || vr_ladder_pack(0.f, NAN, encoded)) return 68;
+    encoded[1] = 270.01f;
+    if (vr_ladder_unpack(encoded, angles)) return 69;
+    vr_pose_net_accept_capability(17000, 4);
+    if (vr_pose_net_ladder_ready(17000) || ladder_probes) return 70;
+    setenv("SVENVR_LADDER_AIM", "head", 1);
+    vr_pose_net_bind(&engine);
+    vr_pose_net_accept_ladder(17000);
+    if (vr_pose_net_ladder_ready(17000) || ladder_probes) return 71;
+    vr_pose_net_accept_capability(17100, 4);
+    if (vr_pose_net_ladder_ready(17100) || ladder_probes != 1) return 72;
+    vr_pose_net_accept_ladder(17101);
+    if (!vr_pose_net_ladder_ready(17102) || ladder_probes != 1) return 73;
+    vr_pose_net_accept_capability(19599, 4);
+    if (vr_pose_net_ladder_ready(19601) || ladder_probes != 2) return 74;
+    vr_pose_net_accept_ladder(19602);
+    if (!vr_pose_net_ladder_ready(19602)) return 75;
+    vr_pose_net_reset();
+    vr_pose_net_accept_capability(19603, 4);
+    if (vr_pose_net_ladder_ready(19603) || ladder_probes != 3) return 76;
     return 0;
 }

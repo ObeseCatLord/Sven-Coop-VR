@@ -3,6 +3,7 @@
 #include "avatar_ik.h"
 #include "game_files.h"
 #include "grenade_command.h"
+#include "ladder_command.h"
 #include "pose_net.h"
 #include "pose_wire.h"
 #include "sven_world.h"
@@ -272,13 +273,15 @@ void vr_avatar_format_pose_status(char *out, size_t size)
         !subscription ? "waiting" :
         subscription_confirmed && now-subscription_confirmed_at < ViewerConfirmationMs ? "confirmed" : "requested";
     const char *throws = !net.throws_enabled ? "off" : net.throws_confirmed ? "confirmed" : "waiting for server";
+    const char *ladder = !net.ladder_enabled ? "off" : net.ladder_confirmed ? "confirmed" : "waiting for server";
     snprintf(out, size, "SvenVR pose status: endpoint %s, relay capability %u, sender %s\n"
         "Viewer %s, fresh players %u, samples received %u, wrist samples applied %u\n"
         "Left wrist samples %u, right wrist samples %u, max arm length delta %.5f units\n"
-        "Physical grenade server support %s\n", peer,
+        "Physical grenade server support %s\n"
+        "Independent ladder server support %s\n", peer,
         net.capability, net.recent_pose ? "recent pose attempt" : "idle", viewer, fresh_players,
         received_samples, applied_wrist_samples,
-        applied_hand_samples[0], applied_hand_samples[1], max_arm_length_delta, throws);
+        applied_hand_samples[0], applied_hand_samples[1], max_arm_length_delta, throws, ladder);
 }
 
 void vr_avatar_report_pose_players(void (*print)(const char *))
@@ -491,6 +494,10 @@ static int text_message(const char *name, int length, void *message)
     }
     if (length == sizeof(SVENVR_GRENADE_REPLY) && !memcmp(text, SVENVR_GRENADE_REPLY, sizeof(SVENVR_GRENADE_REPLY))) {
         vr_pose_net_accept_throw(SDL_GetTicks());
+        return 1;
+    }
+    if (length == sizeof(SVENVR_LADDER_REPLY) && !memcmp(text, SVENVR_LADDER_REPLY, sizeof(SVENVR_LADDER_REPLY))) {
+        vr_pose_net_accept_ladder(SDL_GetTicks());
         return 1;
     }
     bool has_viewer_reply = length == 12 && text[11] == '\0' &&

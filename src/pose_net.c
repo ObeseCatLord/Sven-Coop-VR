@@ -1,6 +1,7 @@
 #include "pose_net.h"
 #include "diagnostics.h"
 #include "grenade_command.h"
+#include "ladder_command.h"
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -65,6 +66,8 @@ static uint32_t last_probe;
 static bool probed, sent;
 static bool throw_opt_in, throw_probed, throw_confirmed;
 static uint32_t throw_probe_at, throw_confirmed_at;
+static bool ladder_opt_in, ladder_probed, ladder_confirmed;
+static uint32_t ladder_probe_at, ladder_confirmed_at;
 static enum { PoseIdle, PoseLive, PoseStopRetry } pose_state;
 enum { PoseCapabilityMs = 2500, PoseVisibleMs = 650, PoseSendIntervalMs = 85, PoseStopRetryMs = 125 };
 
@@ -76,6 +79,7 @@ void vr_pose_net_reset(void)
     memset(confirmed, 0, sizeof(confirmed));
     probed = false;
     throw_probed = throw_confirmed = false;
+    ladder_probed = ladder_confirmed = false;
 }
 
 /* Resolve only during client initialization. Pose sends use the engine's existing connection. */
@@ -143,6 +147,8 @@ void vr_pose_net_bind(const void *engine_table)
     api = (EnginePoseApi){0};
     const char *throws = getenv("SVENVR_SERVER_THROWS");
     throw_opt_in = throws && !strcmp(throws, "1");
+    const char *ladder = getenv("SVENVR_LADDER_AIM");
+    ladder_opt_in = ladder && (!strcmp(ladder, "head") || !strcmp(ladder, "hand"));
     if (!engine_table) return;
 
     /* Copy the two relevant entries while the engine initializes the client. */
@@ -290,11 +296,33 @@ bool vr_pose_net_throw_ready(uint32_t now_ms)
     return throw_opt_in && vr_pose_net_connection() && throw_is_confirmed(now_ms);
 }
 
+void vr_pose_net_accept_ladder(uint32_t now_ms)
+{
+    if (!ladder_opt_in || !vr_pose_net_connection() || !ladder_probed ||
+        now_ms - ladder_probe_at >= PoseCapabilityMs) return;
+    ladder_confirmed_at = now_ms;
+    ladder_confirmed = true;
+}
+
+bool vr_pose_net_ladder_ready(uint32_t now_ms)
+{
+    if (!ladder_opt_in || !vr_pose_net_connection() || capability(now_ms) != 4) return false;
+    if (!ladder_probed || now_ms - ladder_probe_at >= 1000u) {
+        ladder_probe_at = now_ms;
+        ladder_probed = true;
+        api.send_unreliable(SVENVR_LADDER_PROBE);
+    }
+    return ladder_confirmed && now_ms - ladder_confirmed_at < PoseCapabilityMs;
+}
+
 VrPoseNetStatus vr_pose_net_status(uint32_t now)
 {
     uint32_t peer = vr_pose_net_connection();
     return (VrPoseNetStatus){.connection = peer, .capability = capability(now),
         .configured = vr_pose_net_configured(),
+        .ladder_enabled = ladder_opt_in,
+        .ladder_confirmed = peer && capability(now) == 4 &&
+            ladder_confirmed && now - ladder_confirmed_at < PoseCapabilityMs,
         .throws_enabled = throw_opt_in, .throws_confirmed = peer && throw_is_confirmed(now),
         .recent_pose = pose_state == PoseLive && now - last_pose < PoseVisibleMs};
 }

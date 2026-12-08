@@ -95,7 +95,7 @@ void *dlsym(void *handle, const char *name)
     static Dlsym resolve;
     if (!resolve) resolve = (Dlsym)dlvsym(RTLD_NEXT, "dlsym", "GLIBC_2.0");
     void *address = resolve(handle, name);
-    if (!address || (strcmp(name, "V_CalcRefdef") && strcmp(name, "CL_CreateMove") &&
+    if (!address || (strcmp(name, "V_CalcRefdef") && strcmp(name, "CL_CreateMove") && strcmp(name, "HUD_PlayerMove") &&
                      strcmp(name, "Initialize") && strcmp(name, "HUD_GetStudioModelInterface") &&
                      strcmp(name, "HUD_UpdateClientData") && strcmp(name, "HUD_DrawTransparentTriangles") &&
 #ifdef SVENVR_HAVE_WORLD

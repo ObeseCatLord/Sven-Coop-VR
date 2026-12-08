@@ -66,6 +66,12 @@ The throw fixture runs the stock Linux or Windows 5.26 dedicated server with an 
   "/path/to/Windows Sven Co-op" /path/to/metamod.dll /path/to/metamod-source
 ```
 
+## Experimental ladder steering
+
+Use version 2 of the native module from the [Metamod setup above](#experimental-physical-grenades) alongside the pose relay. Select the server for pose sharing and launch the client with `SVENVR_LADDER_AIM=head` or `SVENVR_LADDER_AIM=hand`. Move the stick and check `svenvr_pose_status` for `Independent ladder server support confirmed`. Stock servers, keyboard movement, and jump-offs keep Sven’s ordinary controls.
+
+The stock Linux and Windows dedicated-server fixtures verify the native ladder motion and preservation of the weapon angle. They inject the climb sample at the movement callback. The full headset-to-server path still needs verification.
+
 ## Player-model IK
 
 Launch the observing client with `SVENVR_POSE_SERVER` set to its endpoint for the server. Stereo VR clients start model viewing automatically after joining the configured server. Set `SVENVR_AVATAR=0` to start with viewing off. For a monitor-only observer, launch with `SVENVR_OPENXR=0 SVENVR_AVATAR=1` to start viewing automatically. You can also enter `svenvr_avatar` after joining and return to the game. Use the same command to toggle viewing off or back on. The renderer applies incoming hand positions to compatible Studio v10 arm chains and blends back to the game animation when the pose stream stops. The client clears previous poses as soon as it sees a connection change, including on the first player draw before the subscription resumes. It restores model viewing after reconnecting to the configured server or entering the next map. Switching model viewing off clears that preference.
