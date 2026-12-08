@@ -3,14 +3,38 @@
 #include <stdint.h>
 #include <string.h>
 
-static char paths[192][XR_MAX_PATH_LENGTH];
+static char paths[512][XR_MAX_PATH_LENGTH];
 static unsigned path_count;
 static char action_names[VR_ACTION_COUNT][XR_MAX_ACTION_NAME_SIZE];
 static unsigned action_count;
 static unsigned frame_bindings;
 static unsigned frame_profiles;
 static unsigned fallback_bindings;
-static bool touch_active, touched, selected;
+static bool touch_active, touched, selected, pad_active, pad_pressed, sample_pose, tracked_position, invalid_pose;
+static XrVector2f stick_position = {.5f, -.5f}, pad_position;
+static unsigned profiles_seen;
+static bool profile_valid = true;
+enum { ProfileCount = 18 };
+static const char *const expected_profiles[ProfileCount] = {
+    "/interaction_profiles/oculus/touch_controller",
+    "/interaction_profiles/valve/index_controller",
+    "/interaction_profiles/microsoft/motion_controller",
+    "/interaction_profiles/htc/vive_controller",
+    "/interaction_profiles/khr/simple_controller",
+    SVENVR_FRAME_PROFILE,
+    "/interaction_profiles/hp/mixed_reality_controller",
+    "/interaction_profiles/htc/vive_cosmos_controller",
+    "/interaction_profiles/facebook/touch_controller_pro",
+    "/interaction_profiles/meta/touch_controller_plus",
+    "/interaction_profiles/meta/touch_pro_controller",
+    "/interaction_profiles/meta/touch_plus_controller",
+    "/interaction_profiles/meta/touch_controller_rift_cv1",
+    "/interaction_profiles/meta/touch_controller_quest_1_rift_s",
+    "/interaction_profiles/meta/touch_controller_quest_2",
+    "/interaction_profiles/bytedance/pico_neo3_controller",
+    "/interaction_profiles/bytedance/pico4_controller",
+    "/interaction_profiles/bytedance/pico_ultra_controller_bd",
+};
 
 XRAPI_ATTR XrResult XRAPI_CALL xrStringToPath(XrInstance instance, const char *name, XrPath *path)
 {
@@ -46,6 +70,56 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSuggestInteractionProfileBindings(XrInstance in
 {
     (void)instance;
     const char *profile = paths[info->interactionProfile - 1];
+    unsigned index = 0;
+    while (index < ProfileCount && strcmp(profile, expected_profiles[index])) ++index;
+    if (index == ProfileCount || (profiles_seen & (1u << index))) {
+        profile_valid = false;
+        return XR_ERROR_VALIDATION_FAILURE;
+    }
+    profiles_seen |= 1u << index;
+    enum { Grip = 1, Aim = 2, Trigger = 4, Squeeze = 8, Stick = 16, Click = 32,
+        Primary = 64, Secondary = 128, Menu = 256, Haptic = 512, Pad = 1024, Bumper = 2048 };
+    unsigned bound[2] = {0};
+    for (uint32_t i = 0; i < info->countSuggestedBindings; ++i) {
+        const XrActionSuggestedBinding *binding = &info->suggestedBindings[i];
+        const char *path = paths[binding->binding - 1];
+        const char *action = action_names[(uintptr_t)binding->action - 1];
+        bool right = !strncmp(path, "/user/hand/right/", 17);
+        const char *component = path + (right ? 16 : 15);
+        unsigned mask = 0;
+        if (!strcmp(action, "grip_pose") && !strcmp(component, "/input/grip/pose")) mask = Grip;
+        if (!strcmp(action, "aim_pose") && !strcmp(component, "/input/aim/pose")) mask = Aim;
+        if ((!strcmp(action, "trigger") && !strcmp(component, "/input/trigger/value")) ||
+            (!strcmp(action, "trigger_click") && !strcmp(component, "/input/select/click"))) mask = Trigger;
+        if ((!strcmp(action, "squeeze") && !strcmp(component, "/input/squeeze/value")) ||
+            (!strcmp(action, "squeeze_click") && !strcmp(component, "/input/squeeze/click"))) mask = Squeeze;
+        if (!strcmp(action, "stick") && (!strcmp(component, "/input/thumbstick") ||
+            !strcmp(component, "/input/trackpad"))) mask = Stick;
+        if (!strcmp(action, "stick_click") && !strcmp(component, "/input/thumbstick/click")) mask = Click;
+        if (!strcmp(action, "primary") && (!strcmp(component, "/input/a/click") ||
+            !strcmp(component, "/input/x/click") || !strcmp(component, "/input/dpad_down/click"))) mask = Primary;
+        if (!strcmp(action, "secondary") && (!strcmp(component, "/input/b/click") ||
+            !strcmp(component, "/input/y/click") || !strcmp(component, "/input/dpad_right/click"))) mask = Secondary;
+        if (!strcmp(action, "menu") && (!strcmp(component, "/input/menu/click") ||
+            !strcmp(component, "/input/view/click"))) mask = Menu;
+        if (!strcmp(action, "haptic") && !strcmp(component, "/output/haptic")) mask = Haptic;
+        if (!strcmp(action, "pad_click") && !strcmp(component, "/input/trackpad/click")) mask = Pad;
+        if (!strcmp(action, "bumper") && (!strcmp(component, "/input/bumper/click") ||
+            !strcmp(component, "/input/shoulder/click"))) mask = Bumper;
+        if (bound[right] & mask) profile_valid = false;
+        bound[right] |= mask;
+    }
+    unsigned both = Grip | Aim | Trigger | Haptic;
+    if (index != 4) both |= Squeeze | Stick;
+    if (index == 2 || index == 3) both |= Pad;
+    if (index != 3 && index != 4) both |= Click;
+    if (index != 2 && index != 3 && index != 4) both |= Primary | Secondary;
+    if (index == 5 || index == 7) both |= Bumper;
+    if ((bound[0] & both) != both || (bound[1] & both) != both ||
+        (index != 1 && !(bound[0] & Menu)) ||
+        ((index == 2 || index == 3 || index == 4 || index == 5 || index == 6 || index == 15) &&
+            !(bound[1] & Menu)))
+        profile_valid = false;
     if (strcmp(profile, SVENVR_FRAME_PROFILE)) {
         bool vive = !strcmp(profile, "/interaction_profiles/htc/vive_controller");
         bool simple = !strcmp(profile, "/interaction_profiles/khr/simple_controller");
@@ -97,6 +171,25 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSyncActions(XrSession session, const XrActionsS
     return XR_SUCCESS;
 }
 
+XRAPI_ATTR XrResult XRAPI_CALL xrCreateActionSpace(XrSession session,
+    const XrActionSpaceCreateInfo *info, XrSpace *space)
+{
+    (void)session;
+    unsigned action = (unsigned)(uintptr_t)info->action - 1;
+    if (action > VR_AIM || info->subactionPath < 1 || info->subactionPath > 2 ||
+        info->poseInActionSpace.orientation.w != 1)
+        return XR_ERROR_VALIDATION_FAILURE;
+    *space = (XrSpace)(uintptr_t)(2 * action + info->subactionPath);
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrAttachSessionActionSets(XrSession session,
+    const XrSessionActionSetsAttachInfo *info)
+{
+    (void)session;
+    return info->countActionSets == 1 ? XR_SUCCESS : XR_ERROR_VALIDATION_FAILURE;
+}
+
 XRAPI_ATTR XrResult XRAPI_CALL xrLocateSpace(XrSpace source, XrSpace base, XrTime time,
     XrSpaceLocation *location)
 {
@@ -104,6 +197,13 @@ XRAPI_ATTR XrResult XRAPI_CALL xrLocateSpace(XrSpace source, XrSpace base, XrTim
     (void)base;
     (void)time;
     location->locationFlags = 0;
+    if (sample_pose && source) {
+        location->locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT |
+            XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+        if (tracked_position) location->locationFlags |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+        location->pose = (XrPosef){.orientation = {.w = invalid_pose ? NAN : 1},
+            .position = {.x = (float)(uintptr_t)source}};
+    }
     return XR_SUCCESS;
 }
 
@@ -116,6 +216,10 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateBoolean(XrSession session,
         state->isActive = touch_active;
         state->currentState = touched;
     }
+    if (!strcmp(name, "pad_click")) {
+        state->isActive = XR_TRUE;
+        state->currentState = pad_pressed;
+    }
     if (!strcmp(name, "trigger_click")) {
         state->isActive = XR_TRUE;
         state->currentState = selected;
@@ -127,9 +231,9 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateVector2f(XrSession session,
     const XrActionStateGetInfo *info, XrActionStateVector2f *state)
 {
     (void)session;
-    (void)info;
-    state->isActive = XR_TRUE;
-    state->currentState = (XrVector2f){.5f, -.5f};
+    bool pad = !strcmp(action_names[(uintptr_t)info->action - 1], "pad_position");
+    state->isActive = pad ? pad_active : XR_TRUE;
+    state->currentState = pad ? pad_position : stick_position;
     return XR_SUCCESS;
 }
 
@@ -394,13 +498,27 @@ static bool one_hand_controls(void)
 int main(void)
 {
     VrControls controls = {0};
-    if (XR_FAILED(vr_controls_create(&controls, XR_NULL_HANDLE, false)) || frame_profiles)
+    if (XR_FAILED(vr_controls_create(&controls, XR_NULL_HANDLE, 0, false)) || frame_profiles ||
+        !profile_valid || profiles_seen != 0x1fu)
         return 1;
-    path_count = action_count = 0;
+    path_count = action_count = profiles_seen = 0;
     memset(&controls, 0, sizeof(controls));
-    if (XR_FAILED(vr_controls_create(&controls, XR_NULL_HANDLE, true)) || frame_profiles != 1)
+    if (XR_FAILED(vr_controls_create(&controls, XR_NULL_HANDLE, (1u << VR_PROFILE_EXTENSION_COUNT) - 1, true)) ||
+        frame_profiles != 1 || !profile_valid || profiles_seen != (1u << ProfileCount) - 1)
         return 2;
     if (frame_bindings != 0x3ff) return 3;
+    XrExtensionProperties offered[] = {
+        {.extensionName = "XR_BD_controller_interaction"},
+        {.extensionName = SVENVR_FRAME_EXTENSION},
+        {.extensionName = SVENVR_FRAME_EXTENSION},
+        {.extensionName = "XR_IGNORED_unrelated"},
+    };
+    const char *enabled[VR_PROFILE_EXTENSION_COUNT];
+    unsigned extensions = vr_controller_extensions(offered, sizeof(offered)/sizeof(*offered));
+    if (extensions != (VR_PROFILE_FRAME | VR_PROFILE_PICO) ||
+        vr_controller_request(extensions, enabled) != 2 ||
+        strcmp(enabled[0], SVENVR_FRAME_EXTENSION) || strcmp(enabled[1], "XR_BD_controller_interaction"))
+        return 27;
 
     VrAimBrace brace = {0};
     VrHand dominant = {.grip_valid = true}, support = {.grip_valid = true, .squeeze = 1};
@@ -445,5 +563,37 @@ int main(void)
     if (!backpack_gestures()) return 17;
     if (!reach_use_gestures()) return 18;
     if (!one_hand_controls()) return 19;
+
+    if (XR_FAILED(vr_controls_attach(&controls, XR_NULL_HANDLE))) return 20;
+    sample_pose = tracked_position = true;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !hands[0].grip_valid || !hands[1].grip_valid || !hands[0].aim_valid || !hands[1].aim_valid ||
+        hands[0].grip.position.x != 1 || hands[1].grip.position.x != 2 ||
+        hands[0].aim.position.x != 3 || hands[1].aim.position.x != 4) return 21;
+    tracked_position = false;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].grip_valid || hands[1].grip_valid || !hands[0].aim_valid || !hands[1].aim_valid) return 22;
+
+    invalid_pose = tracked_position = true;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].grip_valid || hands[1].grip_valid || hands[0].aim_valid || hands[1].aim_valid) return 28;
+    invalid_pose = false;
+
+    stick_position = (XrVector2f){0, .8f};
+    pad_pressed = true;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !hands[0].primary || hands[0].stick.y) return 23;
+    stick_position.y = -.8f;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !hands[0].primary || hands[0].secondary) return 24;
+    vr_controls_clear_input(&controls);
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].primary || hands[0].secondary) return 25;
+    pad_pressed = false;
+    vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands);
+    pad_pressed = pad_active = true;
+    pad_position.y = -.8f;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !hands[0].secondary || hands[0].stick.y != -.8f) return 26;
     return 0;
 }

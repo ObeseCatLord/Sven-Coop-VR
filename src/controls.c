@@ -7,7 +7,7 @@
 static const char *const action_names[] = {
     "grip_pose", "aim_pose", "trigger", "squeeze", "stick", "stick_click",
     "primary", "secondary", "menu", "bumper", "haptic", "squeeze_click",
-    "trigger_click", "trackpad_touch"
+    "trigger_click", "trackpad_touch", "pad_position", "pad_click"
 };
 static const XrActionType action_types[] = {
     XR_ACTION_TYPE_POSE_INPUT, XR_ACTION_TYPE_POSE_INPUT,
@@ -15,64 +15,98 @@ static const XrActionType action_types[] = {
     XR_ACTION_TYPE_VECTOR2F_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT,
     XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT,
     XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_VIBRATION_OUTPUT,
-    XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT
+    XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT,
+    XR_ACTION_TYPE_VECTOR2F_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT
 };
 
 typedef struct {
     const char *path;
-    const char *left[VR_ACTION_COUNT];
-    const char *right[VR_ACTION_COUNT];
+    const char *const *left, *const *right;
+    unsigned extension;
+    bool core_11;
 } Profile;
 
-static const Profile frame = {SVENVR_FRAME_PROFILE,
-    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", "/input/squeeze/value",
-     "/input/thumbstick", "/input/thumbstick/click", "/input/dpad_down/click",
-     "/input/dpad_right/click", "/input/view/click", "/input/bumper/click", "/output/haptic"},
-    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", "/input/squeeze/value",
-     "/input/thumbstick", "/input/thumbstick/click", "/input/a/click",
-     "/input/b/click", "/input/menu/click", "/input/bumper/click", "/output/haptic"}};
+#define POSES [VR_GRIP] = "/input/grip/pose", [VR_AIM] = "/input/aim/pose"
+#define THUMBSTICK [VR_STICK] = "/input/thumbstick", [VR_STICK_CLICK] = "/input/thumbstick/click"
+#define HAPTIC [VR_HAPTIC] = "/output/haptic"
+#define TRIGGER [VR_TRIGGER] = "/input/trigger/value"
+#define SQUEEZE [VR_SQUEEZE] = "/input/squeeze/value"
+#define GRIP_CLICK [VR_SQUEEZE_CLICK] = "/input/squeeze/click"
+#define MENU [VR_MENU] = "/input/menu/click"
+#define LEFT_FACES [VR_PRIMARY] = "/input/x/click", [VR_SECONDARY] = "/input/y/click"
+#define RIGHT_FACES [VR_PRIMARY] = "/input/a/click", [VR_SECONDARY] = "/input/b/click"
+#define TOUCH_BASE POSES, THUMBSTICK, TRIGGER, SQUEEZE, HAPTIC
+#define COSMOS_BASE POSES, THUMBSTICK, TRIGGER, GRIP_CLICK, HAPTIC, [VR_BUMPER] = "/input/shoulder/click"
 
-static const Profile touch = {"/interaction_profiles/oculus/touch_controller",
-    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", "/input/squeeze/value",
-     "/input/thumbstick", "/input/thumbstick/click", "/input/x/click", "/input/y/click",
-     "/input/menu/click", NULL, "/output/haptic"},
-    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", "/input/squeeze/value",
-     "/input/thumbstick", "/input/thumbstick/click", "/input/a/click", "/input/b/click",
-     NULL, NULL, "/output/haptic"}};
+static const char *const frame_left[VR_ACTION_COUNT] = {
+    TOUCH_BASE, [VR_PRIMARY] = "/input/dpad_down/click", [VR_SECONDARY] = "/input/dpad_right/click",
+    [VR_MENU] = "/input/view/click", [VR_BUMPER] = "/input/bumper/click",
+};
+static const char *const frame_right[VR_ACTION_COUNT] = {
+    TOUCH_BASE, RIGHT_FACES, MENU, [VR_BUMPER] = "/input/bumper/click",
+};
+static const char *const touch_left[VR_ACTION_COUNT] = {TOUCH_BASE, LEFT_FACES, MENU};
+static const char *const touch_right[VR_ACTION_COUNT] = {TOUCH_BASE, RIGHT_FACES};
+static const char *const reverb_right[VR_ACTION_COUNT] = {TOUCH_BASE, RIGHT_FACES, MENU};
+static const char *const cosmos_left[VR_ACTION_COUNT] = {COSMOS_BASE, LEFT_FACES, MENU};
+static const char *const cosmos_right[VR_ACTION_COUNT] = {COSMOS_BASE, RIGHT_FACES};
+static const char *const index_bindings[VR_ACTION_COUNT] = {TOUCH_BASE, RIGHT_FACES};
+static const char *const wmr_bindings[VR_ACTION_COUNT] = {
+    POSES, THUMBSTICK, TRIGGER, GRIP_CLICK, MENU, HAPTIC,
+    [VR_PAD_POSITION] = "/input/trackpad", [VR_PAD_CLICK] = "/input/trackpad/click",
+};
+static const char *const vive_bindings[VR_ACTION_COUNT] = {
+    POSES, TRIGGER, GRIP_CLICK, MENU, HAPTIC,
+    [VR_STICK] = "/input/trackpad", [VR_TRACKPAD_TOUCH] = "/input/trackpad/touch",
+    [VR_PAD_CLICK] = "/input/trackpad/click",
+};
+static const char *const simple_bindings[VR_ACTION_COUNT] = {
+    POSES, MENU, HAPTIC, [VR_TRIGGER_CLICK] = "/input/select/click",
+};
 
-static const Profile index_profile = {"/interaction_profiles/valve/index_controller",
-    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", "/input/squeeze/value",
-     "/input/thumbstick", "/input/thumbstick/click", "/input/a/click", "/input/b/click",
-     NULL, NULL, "/output/haptic"},
-    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", "/input/squeeze/value",
-     "/input/thumbstick", "/input/thumbstick/click", "/input/a/click", "/input/b/click",
-     NULL, NULL, "/output/haptic"}};
+static const Profile profiles[] = {
+    {"/interaction_profiles/oculus/touch_controller", touch_left, touch_right, 0, false},
+    {"/interaction_profiles/valve/index_controller", index_bindings, index_bindings, 0, false},
+    {"/interaction_profiles/microsoft/motion_controller", wmr_bindings, wmr_bindings, 0, false},
+    {"/interaction_profiles/htc/vive_controller", vive_bindings, vive_bindings, 0, false},
+    {"/interaction_profiles/khr/simple_controller", simple_bindings, simple_bindings, 0, false},
+    {SVENVR_FRAME_PROFILE, frame_left, frame_right, VR_PROFILE_FRAME, false},
+    {"/interaction_profiles/hp/mixed_reality_controller", touch_left, reverb_right, VR_PROFILE_REVERB, true},
+    {"/interaction_profiles/htc/vive_cosmos_controller", cosmos_left, cosmos_right, VR_PROFILE_COSMOS, true},
+    {"/interaction_profiles/facebook/touch_controller_pro", touch_left, touch_right, VR_PROFILE_TOUCH_PRO, false},
+    {"/interaction_profiles/meta/touch_controller_plus", touch_left, touch_right, VR_PROFILE_TOUCH_PLUS, false},
+    {"/interaction_profiles/meta/touch_pro_controller", touch_left, touch_right, 0, true},
+    {"/interaction_profiles/meta/touch_plus_controller", touch_left, touch_right, 0, true},
+    {"/interaction_profiles/meta/touch_controller_rift_cv1", touch_left, touch_right, 0, true},
+    {"/interaction_profiles/meta/touch_controller_quest_1_rift_s", touch_left, touch_right, 0, true},
+    {"/interaction_profiles/meta/touch_controller_quest_2", touch_left, touch_right, 0, true},
+    {"/interaction_profiles/bytedance/pico_neo3_controller", touch_left, reverb_right, VR_PROFILE_PICO, true},
+    {"/interaction_profiles/bytedance/pico4_controller", touch_left, touch_right, VR_PROFILE_PICO, true},
+    {"/interaction_profiles/bytedance/pico_ultra_controller_bd", touch_left, touch_right, VR_PROFILE_PICO_ULTRA, false},
+};
 
-static const Profile wmr = {"/interaction_profiles/microsoft/motion_controller",
-    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", NULL,
-     "/input/thumbstick", "/input/thumbstick/click", "/input/trackpad/click", NULL,
-     "/input/menu/click", NULL, "/output/haptic", "/input/squeeze/click"},
-    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", NULL,
-     "/input/thumbstick", "/input/thumbstick/click", "/input/trackpad/click", NULL,
-     "/input/menu/click", NULL, "/output/haptic", "/input/squeeze/click"}};
+static const char *const profile_extensions[VR_PROFILE_EXTENSION_COUNT] = {
+    SVENVR_FRAME_EXTENSION, "XR_EXT_hp_mixed_reality_controller",
+    "XR_HTC_vive_cosmos_controller_interaction", "XR_FB_touch_controller_pro",
+    "XR_META_touch_controller_plus", "XR_BD_controller_interaction", "XR_BD_ultra_controller_interaction",
+};
 
-static const Profile vive = {"/interaction_profiles/htc/vive_controller",
-    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", NULL,
-     "/input/trackpad", NULL, "/input/trackpad/click", NULL,
-     "/input/menu/click", NULL, "/output/haptic", "/input/squeeze/click",
-     NULL, "/input/trackpad/touch"},
-    {"/input/grip/pose", "/input/aim/pose", "/input/trigger/value", NULL,
-     "/input/trackpad", NULL, "/input/trackpad/click", NULL,
-     "/input/menu/click", NULL, "/output/haptic", "/input/squeeze/click",
-     NULL, "/input/trackpad/touch"}};
+unsigned vr_controller_extensions(const XrExtensionProperties *properties, uint32_t count)
+{
+    unsigned enabled = 0;
+    for (uint32_t i = 0; i < count; ++i)
+        for (unsigned e = 0; e < VR_PROFILE_EXTENSION_COUNT; ++e)
+            if (!strcmp(properties[i].extensionName, profile_extensions[e])) enabled |= 1u << e;
+    return enabled;
+}
 
-static const Profile simple = {"/interaction_profiles/khr/simple_controller",
-    {[VR_GRIP] = "/input/grip/pose", [VR_AIM] = "/input/aim/pose",
-     [VR_MENU] = "/input/menu/click", [VR_HAPTIC] = "/output/haptic",
-     [VR_TRIGGER_CLICK] = "/input/select/click"},
-    {[VR_GRIP] = "/input/grip/pose", [VR_AIM] = "/input/aim/pose",
-     [VR_MENU] = "/input/menu/click", [VR_HAPTIC] = "/output/haptic",
-     [VR_TRIGGER_CLICK] = "/input/select/click"}};
+unsigned vr_controller_request(unsigned enabled, const char **names)
+{
+    unsigned count = 0;
+    for (unsigned e = 0; e < VR_PROFILE_EXTENSION_COUNT; ++e)
+        if (enabled & (1u << e)) names[count++] = profile_extensions[e];
+    return count;
+}
 
 static const char *const hand_paths[] = {"/user/hand/left", "/user/hand/right"};
 
@@ -98,7 +132,7 @@ static XrResult suggest(const VrControls *controls, XrInstance instance, const P
     return xrSuggestInteractionProfileBindings(instance, &info);
 }
 
-XrResult vr_controls_create(VrControls *controls, XrInstance instance, bool frame_supported)
+XrResult vr_controls_create(VrControls *controls, XrInstance instance, unsigned extensions, bool core_11)
 {
     XrActionSetCreateInfo set = {.type = XR_TYPE_ACTION_SET_CREATE_INFO};
     strcpy(set.actionSetName, "sven_vr");
@@ -119,14 +153,14 @@ XrResult vr_controls_create(VrControls *controls, XrInstance instance, bool fram
         result = xrCreateAction(controls->set, &info, &controls->actions[i]);
         if (XR_FAILED(result)) return result;
     }
-    suggest(controls, instance, &touch);
-    suggest(controls, instance, &index_profile);
-    suggest(controls, instance, &wmr);
-    suggest(controls, instance, &vive);
-    suggest(controls, instance, &simple);
-    if (frame_supported) {
-        result = suggest(controls, instance, &frame);
-        vr_log("SvenVR: Steam Frame native bindings result %d\n", (int)result);
+    for (unsigned i = 0; i < sizeof(profiles)/sizeof(*profiles); ++i) {
+        const Profile *profile = &profiles[i];
+        if ((profile->extension && (extensions & profile->extension)) ||
+            (profile->core_11 ? core_11 : !profile->extension)) {
+            result = suggest(controls, instance, profile);
+            if (XR_FAILED(result))
+                vr_log("SvenVR: controller bindings declined for %s (%d)\n", profile->path, (int)result);
+        }
     }
     return XR_SUCCESS;
 }
@@ -149,14 +183,21 @@ XrResult vr_controls_attach(VrControls *controls, XrSession session)
     return xrAttachSessionActionSets(session, &attach);
 }
 
-static bool pose(XrSpace source, XrSpace base, XrTime time, XrPosef *out)
+static bool pose(XrSpace source, XrSpace base, XrTime time, bool tracked_position, XrPosef *out)
 {
     XrSpaceLocation location = {.type = XR_TYPE_SPACE_LOCATION};
-    const XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT |
-                                         XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT |
+        XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+    if (tracked_position) required |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
     if (XR_FAILED(xrLocateSpace(source, base, time, &location)) ||
         (location.locationFlags & required) != required) return false;
-    *out = location.pose;
+    XrPosef sample = location.pose;
+    float norm = hypotf(hypotf(sample.orientation.x, sample.orientation.y),
+        hypotf(sample.orientation.z, sample.orientation.w));
+    if (!isfinite(norm) || fabsf(norm - 1) > .01f || !isfinite(sample.position.x) ||
+        !isfinite(sample.position.y) || !isfinite(sample.position.z))
+        return false;
+    *out = sample;
     return true;
 }
 
@@ -186,18 +227,37 @@ static bool button(const VrControls *controls, XrSession session, unsigned hand,
     return state.isActive && state.currentState;
 }
 
-bool vr_controls_read(const VrControls *controls, XrSession session, XrSpace space,
+void vr_controls_clear_input(VrControls *controls)
+{
+    for (unsigned hand = 0; hand < 2; ++hand) {
+        controls->pad_button[hand] = VR_PAD_NONE;
+        controls->pad_held[hand] = true;
+    }
+}
+
+static VrPadButton pad_click(XrVector2f position, bool separate_stick)
+{
+    float x = fabsf(position.x), y = fabsf(position.y);
+    if (x < .35f && y < .35f) return separate_stick ? VR_PAD_PRIMARY : VR_PAD_STICK;
+    if (x > y) return position.x < 0 ? VR_PAD_LEFT : VR_PAD_RIGHT;
+    return position.y > 0 ? VR_PAD_PRIMARY : VR_PAD_SECONDARY;
+}
+
+bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
                       XrTime time, VrHand hands[2])
 {
     XrActiveActionSet active = {controls->set, XR_NULL_PATH};
     XrActionsSyncInfo sync = {.type = XR_TYPE_ACTIONS_SYNC_INFO,
         .countActiveActionSets = 1, .activeActionSets = &active};
     memset(hands, 0, sizeof(*hands) * 2);
-    if (xrSyncActions(session, &sync) != XR_SUCCESS) return false;
+    if (xrSyncActions(session, &sync) != XR_SUCCESS) {
+        vr_controls_clear_input(controls);
+        return false;
+    }
     for (unsigned hand = 0; hand < 2; ++hand) {
         VrHand *out = &hands[hand];
-        out->grip_valid = pose(controls->grip[hand], space, time, &out->grip);
-        out->aim_valid = pose(controls->aim[hand], space, time, &out->aim);
+        out->grip_valid = pose(controls->grip[hand], space, time, true, &out->grip);
+        out->aim_valid = pose(controls->aim[hand], space, time, false, &out->aim);
         XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
             .action = controls->actions[VR_STICK], .subactionPath = controls->hands[hand]};
         XrActionStateVector2f stick = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
@@ -216,6 +276,23 @@ bool vr_controls_read(const VrControls *controls, XrSession session, XrSpace spa
         out->secondary = button(controls, session, hand, VR_SECONDARY);
         out->menu = button(controls, session, hand, VR_MENU);
         out->bumper = button(controls, session, hand, VR_BUMPER);
+        bool pad_down = button(controls, session, hand, VR_PAD_CLICK);
+        if (pad_down) {
+            info.action = controls->actions[VR_PAD_POSITION];
+            XrActionStateVector2f pad = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
+            bool separate = XR_SUCCEEDED(xrGetActionStateVector2f(session, &info, &pad)) && pad.isActive;
+            XrVector2f position = separate ? pad.currentState : out->stick;
+            if (!controls->pad_held[hand] && isfinite(position.x) && isfinite(position.y))
+                controls->pad_button[hand] = pad_click(position, separate);
+            VrPadButton binding = controls->pad_button[hand];
+            out->stick_click |= binding == VR_PAD_STICK;
+            out->primary |= binding == VR_PAD_PRIMARY;
+            out->secondary |= binding == VR_PAD_SECONDARY;
+            out->pad_left = binding == VR_PAD_LEFT && !separate;
+            out->bumper |= binding == VR_PAD_LEFT || binding == VR_PAD_RIGHT;
+            if (!separate) out->stick = (XrVector2f){0};
+        } else controls->pad_button[hand] = VR_PAD_NONE;
+        controls->pad_held[hand] = pad_down;
     }
     return true;
 }

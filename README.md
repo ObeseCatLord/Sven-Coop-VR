@@ -6,7 +6,7 @@ Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. The Linux buil
 | --- | --- |
 | Linux i386 | Built and tested with simulated OpenXR in the real client. The game submitted the panel. Separate stereo eye passes ran in the stock game on a local LAN with simulated OpenXR and the PipeWire audio profile. Hardware controller behavior still needs validation. |
 | Windows x86 | The experimental adapter submitted stereo gameplay through OpenXR under GE-Proton and sent controller poses to a LAN server. Native Windows hardware validation is pending. |
-| Steam Frame controllers | Native left and right profiles are declared with Valve’s paths. Oculus Touch is the fallback. Device validation is pending. |
+| Controllers | Native bindings cover Steam Frame, Index, Quest, Rift, Rift S, WMR, Reverb G2, Vive wands, Vive Cosmos and PICO Neo3, 4 and 4 Ultra. Physical validation is pending. |
 | Steam Frame standalone | An experimental Vulkan renderer requests OpenXR foveation. On-device boot and rendering still need validation. |
 | Co-op | The adapter uses Sven’s standard movement command structure. An optional Sven server plugin drives both arms of supported player models on a modded Linux observer. The arm motion and pose timeout were verified with a synthetic wave on a LAN dedicated server. A stock local dedicated server accepted the VR client. Internet server compatibility still needs testing. |
 
@@ -65,7 +65,30 @@ Set `SVENVR_PHYSICAL_CROUCH=1` on Linux or Windows to crouch by lowering your he
 
 Press jump twice within 300 ms and hold the second press to crouch mid-jump, as in Lambda1VR. Set `SVENVR_QUICK_CROUCH_JUMP=0` to make every press a normal jump.
 
-On Vive wands, touching the off-hand trackpad moves and touching the dominant trackpad turns. Clicking the pads crouches and jumps, respectively. The generic OpenXR Simple Controller profile supports tracked pointing, Select for the menu pointer or trigger, and Menu to open or close the floating panel. It has no movement axes. [OpenXR interaction profiles](https://registry.khronos.org/OpenXR/specs/1.0-khr/html/xrspec.html#well-known-paths)
+### Controller profiles
+
+The adapter binds each hand’s OpenXR aim and grip pose separately. Aim controls
+the pointer and weapon direction. Grip supplies the held model position and
+networked wrist pose. The adapter drops the wrist pose when the runtime loses
+positional tracking. Haptics are sent to the active hand.
+
+| Controller | Input layout |
+| --- | --- |
+| Steam Frame | Left D-pad Down and Right, right A and B, View or Menu, analog grips and shoulder bumpers |
+| Valve Index | A and B on both hands, analog grips and both stick clicks for the menu |
+| Quest and Rift family | Left X and Y, right A and B, analog grips and left Menu. Includes Touch, Touch Plus and Touch Pro profiles where the runtime supports them. |
+| Original Windows Mixed Reality | Thumbsticks for movement and turning. Use the separate trackpad’s center or top for the first button, bottom for the second, and sides for a bumper. |
+| HP Reverb G2 | Left X and Y, right A and B, analog grips and either menu button when exposed |
+| Vive wands | Touch the pads for movement and turning. Click center for a stick click, top for the first button, bottom for the second, or either side for a bumper. |
+| Vive Cosmos | Left X and Y, right A and B, grip clicks, shoulder buttons and left Menu |
+| PICO Neo3, 4 and 4 Ultra | Left X and Y, right A and B, analog grips and thumbsticks. Use Menu or both stick clicks where the runtime reserves Menu. |
+
+Runtime-reserved buttons can remain unavailable. Both stick clicks work as the
+menu shortcut. The generic OpenXR Simple Controller profile supplies tracked
+pointing and Select for clicking or firing. It has no movement axes. Set
+`SVENVR_TRACE=1` to see the profile OpenXR selected for each hand.
+[OpenXR interaction profiles](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html#well-known-paths)
+· [Valve’s Steam Frame binding paths](https://partner.steamgames.com/doc/steamhardware/steamframe/input)
 
 On PipeWire systems where FMOD crashes while enumerating audio devices, install the 32-bit PipeWire ALSA module and launch with `SVENVR_AUDIO=pipewire`. This selects the PipeWire PCM for Sven and keeps normal audio mixing.
 
@@ -88,8 +111,8 @@ body-relative movement. The thumbstick also scrolls when a menu is open.
 | Hold grip and click stick | Use |
 | Hold grip and press first or second face button | Swap the jump and crouch order, or toggle faster movement, respectively |
 | Grip and both face buttons | Toggle menu |
-| Grip, first face button and stick click | Toggle keyboard |
-| Grip, second face button and stick click | Hold for scoreboard |
+| Grip, first face button and stick click, or grip and Menu | Toggle keyboard |
+| Grip, second face button and stick click, or grip and left pad click on a Vive wand | Hold for scoreboard |
 | Bumper, or grip and bumper | Toggle flashlight, or hold for push-to-talk, where the controller has a bumper |
 
 The two-hand mode remains the default. In one-controller mode, releasing the

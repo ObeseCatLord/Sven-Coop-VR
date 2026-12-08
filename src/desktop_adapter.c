@@ -176,8 +176,9 @@ static void reset_controller_gestures(void)
 static bool scoreboard_pressed(void)
 {
     const VrHand *hand = &vr.hands[one_hand ? dominant_hand : 1-dominant_hand];
-    return hand->stick_click && (!one_hand ||
-        (hand->grip_valid && hand->squeeze > .75f && hand->secondary));
+    if (!one_hand) return hand->stick_click;
+    return hand->grip_valid && hand->squeeze > .75f &&
+        ((hand->stick_click && hand->secondary) || hand->pad_left);
 }
 
 static void update_scoreboard(bool available)
@@ -569,10 +570,16 @@ static void transmit_pose(void)
     }
 }
 
+static bool one_hand_menu_keyboard(void)
+{
+    const VrHand *hand = &vr.hands[dominant_hand];
+    return one_hand && hand->menu && hand->grip_valid && hand->squeeze > .75f;
+}
+
 static bool controller_menu_pressed(void)
 {
     const VrHand *hand = &vr.hands[dominant_hand];
-    return vr.hands[0].menu || vr.hands[1].menu ||
+    return (hand->menu && !one_hand_menu_keyboard()) || vr.hands[1-dominant_hand].menu ||
         (vr.hands[0].stick_click && vr.hands[1].stick_click) ||
         (one_hand && hand->grip_valid && hand->squeeze > .75f && hand->primary && hand->secondary);
 }
@@ -580,8 +587,9 @@ static bool controller_menu_pressed(void)
 static bool keyboard_chord_pressed(void)
 {
     const VrHand *hand = &vr.hands[one_hand ? dominant_hand : 1-dominant_hand];
-    return hand->grip_valid && hand->squeeze > .75f && hand->stick_click &&
-        (!one_hand || hand->primary);
+    return one_hand_menu_keyboard() ||
+        (hand->grip_valid && hand->squeeze > .75f && hand->stick_click &&
+            (!one_hand || hand->primary));
 }
 
 static void move(float frametime, UserCmd *cmd, int active)

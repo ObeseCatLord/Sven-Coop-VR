@@ -10,14 +10,25 @@
 typedef enum {
     VR_GRIP, VR_AIM, VR_TRIGGER, VR_SQUEEZE, VR_STICK, VR_STICK_CLICK,
     VR_PRIMARY, VR_SECONDARY, VR_MENU, VR_BUMPER, VR_HAPTIC, VR_SQUEEZE_CLICK,
-    VR_TRIGGER_CLICK, VR_TRACKPAD_TOUCH, VR_ACTION_COUNT
+    VR_TRIGGER_CLICK, VR_TRACKPAD_TOUCH, VR_PAD_POSITION, VR_PAD_CLICK, VR_ACTION_COUNT
 } VrAction;
+
+enum {
+    VR_PROFILE_FRAME = 1u << 0, VR_PROFILE_REVERB = 1u << 1,
+    VR_PROFILE_COSMOS = 1u << 2, VR_PROFILE_TOUCH_PRO = 1u << 3,
+    VR_PROFILE_TOUCH_PLUS = 1u << 4, VR_PROFILE_PICO = 1u << 5,
+    VR_PROFILE_PICO_ULTRA = 1u << 6, VR_PROFILE_EXTENSION_COUNT = 7,
+};
+
+typedef enum { VR_PAD_NONE, VR_PAD_STICK, VR_PAD_PRIMARY, VR_PAD_SECONDARY, VR_PAD_LEFT, VR_PAD_RIGHT } VrPadButton;
 
 typedef struct {
     XrActionSet set;
     XrAction actions[VR_ACTION_COUNT];
     XrPath hands[2];
     XrSpace grip[2], aim[2];
+    VrPadButton pad_button[2];
+    bool pad_held[2];
 } VrControls;
 
 typedef struct {
@@ -25,7 +36,7 @@ typedef struct {
     bool grip_valid, aim_valid, stick_active;
     XrVector2f stick;
     float trigger, squeeze;
-    bool stick_click, primary, secondary, menu, bumper;
+    bool stick_click, primary, secondary, menu, bumper, pad_left;
 } VrHand;
 
 typedef struct { bool grip_down, engaged; } VrAimBrace;
@@ -84,9 +95,12 @@ typedef enum {
 } VrSupportAction;
 VrSupportAction vr_controls_support_button(VrSupportButton *state, bool available, bool pressed, float squeeze);
 
-XrResult vr_controls_create(VrControls *controls, XrInstance instance, bool frame_supported);
+unsigned vr_controller_extensions(const XrExtensionProperties *properties, uint32_t count);
+unsigned vr_controller_request(unsigned enabled, const char **names);
+XrResult vr_controls_create(VrControls *controls, XrInstance instance, unsigned extensions, bool core_11);
+void vr_controls_clear_input(VrControls *controls);
 XrResult vr_controls_attach(VrControls *controls, XrSession session);
-bool vr_controls_read(const VrControls *controls, XrSession session, XrSpace space,
+bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
                       XrTime time, VrHand hands[2]);
 
 void vr_controls_pulse(const VrControls *controls, XrSession session, unsigned hand);
