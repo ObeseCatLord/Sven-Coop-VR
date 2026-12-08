@@ -1,6 +1,8 @@
 // Append after the ordered/impairment fixture completes, then reload this module.
 EHandle g_reloadViewer, g_reloadSender;
 uint g_reloadNotices = 0, g_reloadPoses = 0;
+int g_retiredSlot = 0, g_retiredGeneration = 0;
+uint g_retireNotices = 0;
 
 CConCommand g_reloadPoseCommand("svenvrlabpose", "Exercise the pose command parser after reload", @SvenVRLabReloadPose);
 
@@ -49,19 +51,65 @@ void SvenVRLabReloaded()
 
 void SvenVRLabCheckReloaded()
 {
-    if (g_reloadPoses == 1)
-        g_Game.AlertMessage(at_logged, "SvenVR live reload lab PASS: first full wrist pose relayed to the original viewer\n");
-    else
+    CBasePlayer@ sender = cast<CBasePlayer@>(g_reloadSender.GetEntity());
+    if (g_reloadPoses != 1 || sender is null)
+    {
         g_Game.AlertMessage(at_logged, "SvenVR live reload lab FAIL: expected one relayed pose after reload\n");
+        return;
+    }
+    g_Game.AlertMessage(at_logged, "SvenVR live reload lab PASS: first full wrist pose relayed to the original viewer\n");
+    // Fill the four-slot fixture before dropping the sender so the replacement
+    // has to reuse its slot even if the engine prefers untouched slots.
+    if (g_PlayerFuncs.CreateBot("SvenVR Lab Filler") is null)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR slot reuse lab FAIL: could not fill the spare slot\n");
+        return;
+    }
+    g_retiredSlot = sender.entindex();
+    g_retiredGeneration = g_EngineFuncs.GetPlayerUserId(sender.edict());
+    g_EngineFuncs.ServerCommand("kick \"SvenVR Lab Sender\"\n");
+    g_Scheduler.SetTimeout("SvenVRLabReplaceSender", 0.25f);
 }
 
-void SvenVRLabCaptureReload(CBasePlayer@ recipient, const string& in payload)
+void SvenVRLabReplaceSender()
+{
+    if (g_retireNotices != 1 || g_svenVrSamples[g_retiredSlot].serial != 0 ||
+        g_svenVrGeneration[g_retiredSlot] != 0)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR slot reuse lab FAIL: disconnect did not retire the original player\n");
+        return;
+    }
+    CBasePlayer@ replacement = g_PlayerFuncs.CreateBot("SvenVR Lab Replacement");
+    CBasePlayer@ viewer = cast<CBasePlayer@>(g_reloadViewer.GetEntity());
+    if (replacement is null || viewer is null || replacement.entindex() != g_retiredSlot ||
+        g_EngineFuncs.GetPlayerUserId(replacement.edict()) <= g_retiredGeneration)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR slot reuse lab FAIL: expected a new user ID in the same slot\n");
+        return;
+    }
+    g_EntityFuncs.SetOrigin(viewer, replacement.pev.origin + Vector(16, 0, 0));
+    g_reloadSender = EHandle(replacement);
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 20 0 30 30 0 -20 35 15 10");
+    g_Scheduler.SetTimeout("SvenVRLabCheckReplacement", 0.25f);
+}
+
+void SvenVRLabCheckReplacement()
+{
+    if (g_reloadPoses == 2 && g_svenVrSequence[g_retiredSlot] == 1)
+        g_Game.AlertMessage(at_logged, "SvenVR slot reuse lab PASS: same slot, fresh sender and first full wrist pose\n");
+    else
+        g_Game.AlertMessage(at_logged, "SvenVR slot reuse lab FAIL: replacement pose was not relayed\n");
+}
+
+void SvenVRLabCaptureReload(CBasePlayer@ recipient, const string& in payload, bool reliable)
 {
     CBasePlayer@ viewer = cast<CBasePlayer@>(g_reloadViewer.GetEntity());
     if (viewer is null || recipient !is viewer)
         return;
     if (payload == "SVIS 11800")
         ++g_reloadNotices;
+    else if (reliable && payload == "SVIR 11900 " + g_retiredSlot + " " + g_retiredGeneration)
+        ++g_retireNotices;
     else if (payload.Find("SVIK5 11900 ") == 0)
         ++g_reloadPoses;
     else return;

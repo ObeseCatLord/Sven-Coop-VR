@@ -55,7 +55,9 @@ The stock Sven 5.26 dedicated server ran a budget fixture with 31 synthetic send
 ./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-relay.sh" "/path/to/Sven Co-op"
 ```
 
-The same relay fixture passes with the stock Windows Sven 5.26 dedicated server under Wine in the isolated runner. It checks both observer formats, death, subscription recovery and a live plugin reload. The Windows server’s captured messages go through the same Linux UDP and Studio observer fixture. [Sven server command API](https://sven-coop.github.io/CEngineFuncs)
+After reload, the fixture kicks the sender through Sven’s server console while the replacement waits for the same player slot. The server sends a reliable retirement message and relays the replacement’s first full-wrist pose under a new user ID. The observer replay injects the former player’s last packet both before and after the replacement pose. It checks that the original animation returns at disconnect, the replacement moves only in response to their own packet, and the arm lengths stay fixed.
+
+The same relay fixture passes with the stock Windows Sven 5.26 dedicated server under Wine in the isolated runner. The Windows server’s captured messages go through the same Linux UDP and Studio observer fixture. Supply the optional extra library directory if that Linux test binary needs additional 32-bit libraries. [Sven server command API](https://sven-coop.github.io/CEngineFuncs)
 
 ```sh
 ./scripts/run-isolated-test.sh --x11 -- bash "$PWD/tests/run-stock-relay.sh" --windows "/path/to/Windows Sven Co-op"

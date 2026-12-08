@@ -1064,20 +1064,38 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     if (strcmp(last_command, ".svenvrwatch 8 11900") ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     simulate_render(studio);
-    if (memcmp(drawn, stock, sizeof(stock)) || !read_stock_payload(file, reset) ||
-        !stock_wave_sample(reset, 11900, remote.index, sender_generation, 1) ||
-        !deliver_datagram(relay, &observer_address, observer, reset)) goto done;
+    if (memcmp(drawn, stock, sizeof(stock)) || !read_stock_payload(file, last_pose) ||
+        !stock_wave_sample(last_pose, 11900, remote.index, sender_generation, 1) ||
+        !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     ticks += 85;
     simulate_render(studio);
-    ok = fabsf(drawn[2].row[2][3] - 26) < .01f && fabsf(drawn[2].row[2][2] - .42261826f) < .001f &&
+    if (fabsf(drawn[2].row[2][3] - 26) >= .01f || fabsf(drawn[2].row[2][2] - .42261826f) >= .001f ||
+        !read_stock_payload(file, reset) ||
+        sscanf(reset, "\002SVIR %d %d %d", &nonce, &slot, &generation) != 3 ||
+        nonce != 11900 || slot != remote.index || generation != sender_generation ||
+        !deliver_datagram(relay, &observer_address, observer, reset) ||
+        !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock)) || memcmp(attached_drawn, attached_stock, sizeof(attached_drawn)))
+        goto done;
+
+    char replacement[128];
+    if (!read_stock_payload(file, replacement) ||
+        sscanf(replacement, "\002SVIK5 %d %d %d %d", &nonce, &slot, &generation, &sequence) != 4 ||
+        nonce != 11900 || slot != remote.index || generation <= sender_generation || sequence != 1 ||
+        !deliver_datagram(relay, &observer_address, observer, replacement) ||
+        !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
+    ticks += 85;
+    simulate_render(studio);
+    ok = fabsf(drawn[2].row[2][3] - 20) < .01f && fabsf(drawn[2].row[2][2] + .25881905f) < .001f &&
         fabsf(length_between(0, 1) - 12) < .01f && fabsf(length_between(1, 2) - 10) < .01f &&
         fabsf(length_between(3, 4) - 12) < .01f && fabsf(length_between(4, 5) - 10) < .01f &&
         attachment_restored && fgetc(file) == EOF && !ferror(file);
 done:
     render_attachment = false;
-    if (!ok) fputs("Stock-server payload failed the client wave or death reset check\n", stderr);
+    if (!ok) fputs("Stock-server payload failed the client wave, reset or slot reuse check\n", stderr);
     else {
-        puts("Stock Sven relay payloads drove a fixed-length Studio wave over UDP. Death restored stock animation, and the real plugin reload resumed full wrist IK.");
+        puts("Stock Sven relay payloads drove a fixed-length Studio wave over UDP. Death restored stock animation, the real plugin reload resumed full wrist IK, and the reused slot rejected the previous player's pose.");
         if (model_count)
             printf("Stock server wrist messages moved %u installed player and weapon pairs, preserved every joint length, and reset on death.\n",
                 model_count);

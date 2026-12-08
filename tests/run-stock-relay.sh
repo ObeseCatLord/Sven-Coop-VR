@@ -112,17 +112,18 @@ if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" "$log" &&
    kill -0 "$server" 2>/dev/null; then
     cat "$SVENVR_TEST_ROOT/server/poses.as" "$SVENVR_TEST_ROOT/tests/server_reload.as" > "$plugin.next"
     sed -i '/RegisterHook(Hooks::Player::PlayerSpawn/a\    g_Scheduler.SetTimeout("SvenVRLabReloaded", 0.5f);' "$plugin.next"
-    sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRLabCaptureReload(recipient, payload);
+    sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRLabCaptureReload(recipient, payload, reliable);
 }' "$plugin.next"
     mv -- "$plugin.next" "$plugin"
     for ((attempt = 1; attempt <= 80; ++attempt)); do
-        if rg -q 'SvenVR live reload lab (PASS|FAIL)|Failed to compile|Failed to load plugin' "$log"; then
+        if rg -q 'SvenVR live reload lab FAIL|SvenVR slot reuse lab (PASS|FAIL)|Failed to compile|Failed to load plugin' "$log"; then
             break
         fi
         kill -0 "$server" 2>/dev/null || break
         sleep .2
     done
-    if rg 'SvenVR live reload lab PASS' "$log" && kill -0 "$server" 2>/dev/null; then
+    if rg 'SvenVR live reload lab PASS' "$log" && rg 'SvenVR slot reuse lab PASS' "$log" &&
+       kill -0 "$server" 2>/dev/null; then
         sed -n -e 's/\r$//' -e 's/^.* SvenVR test TextMsg: //p' "$log" > ../server-pose-messages.txt
         models=(
             svencoop/models/player/gordon/gordon.mdl svencoop/models/p_egon.mdl

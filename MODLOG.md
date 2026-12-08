@@ -611,3 +611,8 @@
 
 - Reused Lambda1VR’s world far-clip calculation with the server’s current `zmax` from Sven’s movevars. Both eyes and the scope share that distance. If the value is absent or invalid, the projection uses the previous 8,192-unit default. [Team Beef’s renderer](https://github.com/Team-Beef-Studios/xash3d-fwgs/blob/d9072f27e868c11fdb669722c5c027d4f9a85640/ref/gl/gl_rmain.c#L334) · [Sven Co-op’s draw-distance variable](https://wiki.svencoop.com/Console/Variables)
 - All 23 isolated tests passed. The camera test checks that the same distant point stays in range for both stereo and scope projection at the higher server setting. With the shipped `snd` map and its configured `sv_zmax 36000`, software Vulkan submitted both eyes and the separate scope through simulated OpenXR. Linux, both Windows configurations, and the Steam Sniper payload built.
+
+## Networked IK after player slot reuse
+
+- Extended the stock dedicated-server fixture to kick a sender after live plugin reload and connect a new bot in the freed slot. It captures the reliable retirement packet and the replacement’s first full-wrist pose using their actual Sven user IDs. The observer replay checks that delayed packets from the retired player have no effect before or after the slot is reused.
+- The stock Linux and Windows servers passed the fixture, with Windows running under Wine. The Linux run replayed the server packets against 101 installed player rigs and 35 arm-attached models. All 23 isolated tests passed. The tests used private loopback and no host graphics devices.
