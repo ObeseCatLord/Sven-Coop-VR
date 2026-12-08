@@ -23,7 +23,8 @@ typedef struct {
     float forward[3], right[3], up[3];
     float frametime, time;
     int intermission, paused, spectator;
-    unsigned char before_view_height[32];
+    unsigned char before_sim_origin[20];
+    float sim_origin[3];
     float view_height[3];
     unsigned char before_viewport[84];
     int viewport[4];
@@ -31,6 +32,7 @@ typedef struct {
 } RefParams;
 _Static_assert(offsetof(RefParams, viewport) == 0xd0, "GoldSrc viewport ABI");
 _Static_assert(offsetof(RefParams, next_view) == 0xe0, "Sven 5.26 refdef ABI");
+_Static_assert(offsetof(RefParams, sim_origin) == 0x64, "GoldSrc simulation origin ABI");
 _Static_assert(offsetof(RefParams, view_height) == 0x70, "GoldSrc view-height ABI");
 
 typedef struct {
@@ -64,6 +66,7 @@ static int (*real_update_client_data)(void *, float);
 static float (*get_cvar_float)(const char *);
 static int (*client_command)(const char *);
 static double scope_tangent;
+static float scope_origin[3], scope_angles[3];
 static float hud_fov, nominal_fov = 90;
 static bool capture_right;
 enum { ScopePass = 2 };
@@ -335,24 +338,21 @@ static void track_viewmodel(void)
     vr_avatar_set_viewmodel(get_viewmodel(), &pose, dominant_hand == 0);
 }
 
-static XrVector3f tracked_aim(const VrHand *hand, const XrVector3f *brace)
-{
-    return brace ? *brace : vr_tracking_rotate(hand->aim.orientation, (XrVector3f){0, 0, -1});
-}
-
-static void scope_camera(RefParams *params)
+static double prepare_scope(void)
 {
     const VrHand *hand = &vr.hands[dominant_hand];
+    if (!vr.focused || !vr.scope.swapchain || !hand->aim_valid) return 0;
+    double tangent = vr_scope_tangent(hud_fov, nominal_fov);
+    if (tangent <= 0) return 0;
     VrAimBrace brace = aim_brace;
-    XrVector3f braced;
-    bool stabilized = vr_controls_brace_aim(&brace, hand, &vr.hands[1-dominant_hand], &braced);
-    XrVector3f aim = tracked_aim(hand, stabilized ? &braced : NULL);
+    XrVector3f direction;
+    bool braced = vr_controls_brace_aim(&brace, hand, &vr.hands[1-dominant_hand], &direction);
     float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
-    for (unsigned axis = 0; axis < 3; ++axis)
-        params->origin[axis] = (eye_origins[0][axis] + eye_origins[1][axis]) * .5f;
-    params->angles[0] = -atan2f(aim.y, hypotf(aim.x, aim.z)) * 180/pi;
-    params->angles[1] = (body + yaw_from(aim)) * 180/pi;
-    params->angles[2] = 0;
+    if (!vr_controls_aim_angles(hand->aim.orientation, braced ? &direction : NULL, body, scope_angles) ||
+        !vr_scope_origin(scope_origin, base.sim_origin, base.view_height))
+        return 0;
+    scope_angles[2] = 0;
+    return tangent;
 }
 
 static void refdef(RefParams *params)
@@ -388,7 +388,10 @@ static void refdef(RefParams *params)
         projection_pending = capture_right;
         vr_avatar_hide_viewmodel(capture_right && get_viewmodel ? get_viewmodel() : NULL);
         vr_avatar_set_viewmodel(NULL, NULL, false);
-        if (capture_right) scope_camera(params);
+        if (capture_right) {
+            memcpy(params->origin, scope_origin, sizeof(scope_origin));
+            memcpy(params->angles, scope_angles, sizeof(scope_angles));
+        }
         return;
     }
     vr_avatar_set_viewmodel(NULL, NULL, false);
@@ -438,17 +441,13 @@ static void refdef(RefParams *params)
     prepare_eye_origins();
     eye_camera(params, 0);
     track_viewmodel();
-    scope_tangent = 0;
-    if (vr.focused && vr.scope.swapchain && vr.hands[dominant_hand].aim_valid)
-        scope_tangent = vr_scope_tangent(hud_fov, nominal_fov);
+    scope_tangent = prepare_scope();
 #ifdef SVENVR_HAVE_WORLD
     native_frame = prepare_native_frame();
     if (native_frame && scope_tangent > 0) {
-        RefParams aim = base;
-        scope_camera(&aim);
         native_scope = vr_vulkan_scope_prepare(&vr) &&
-            vr_world_scope_projection(native_scope_matrix, aim.origin,
-                aim.angles[0] * pi/180, aim.angles[1] * pi/180, (float)scope_tangent);
+            vr_world_scope_projection(native_scope_matrix, scope_origin,
+                scope_angles[0] * pi/180, scope_angles[1] * pi/180, (float)scope_tangent);
         native_frame = native_scope;
     }
     if (native_frame) {
@@ -614,22 +613,28 @@ static void move(float frametime, UserCmd *cmd, int active)
     float stock_yaw = cmd->angles[1] * pi/180;
     float command_yaw = stock_yaw;
     if (dominant->aim_valid) {
+        bool aim_valid = false;
         if (centered) {
             float turn = vr_turn_delta(dominant->stick.x, frametime, smooth_turn, &snap_held);
             if (turn) {
                 vr_turn_pivot(head.x, head.z, turn, &center_position.x, &center_position.z);
                 turn_yaw = remainderf(turn_yaw + turn, 2*pi);
             }
-            XrVector3f aim = tracked_aim(dominant, braced ? &braced_aim : NULL);
-            command_yaw = base.angles[1] * pi/180 + turn_yaw - center_yaw + yaw_from(aim);
-            cmd->angles[0] = -atan2f(aim.y, hypotf(aim.x, aim.z)) * 180/pi;
-            cmd->angles[1] = command_yaw * 180/pi;
+            float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
+            float angles[3];
+            aim_valid = vr_controls_aim_angles(dominant->aim.orientation,
+                braced ? &braced_aim : NULL, body, angles);
+            if (aim_valid) {
+                cmd->angles[0] = angles[0];
+                cmd->angles[1] = angles[1];
+                command_yaw = angles[1] * pi/180;
+            }
         }
-        if (weapon.fire == VR_FIRE_PRIMARY) cmd->buttons |= 1u; /* attack */
+        if (aim_valid && weapon.fire == VR_FIRE_PRIMARY) cmd->buttons |= 1u; /* attack */
         if (jump_action == VR_JUMP_NORMAL || (!quick_crouch_jump && dominant->primary))
             cmd->buttons |= 1u << 1; /* jump */
         if (jump_action == VR_JUMP_DUCK) cmd->buttons |= 1u << 2; /* duck */
-        if (weapon.fire == VR_FIRE_SECONDARY || dominant->secondary) cmd->buttons |= 1u << 11; /* attack2 */
+        if (aim_valid && (weapon.fire == VR_FIRE_SECONDARY || dominant->secondary)) cmd->buttons |= 1u << 11; /* attack2 */
         if (weapon.reload || dominant->bumper) cmd->buttons |= 1u << 13; /* reload */
         if (dominant->stick_click) cmd->buttons |= SVEN_USE_BUTTON;
     } else {

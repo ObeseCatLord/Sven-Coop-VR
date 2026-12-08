@@ -238,7 +238,7 @@ XrVector3f vr_tracking_rotate(XrQuaternionf q, XrVector3f p)
                        p.z+q.w*t.z+q.x*t.y-q.y*t.x};
 }
 
-bool vr_controls_viewmodel_angles(XrQuaternionf aim, const XrVector3f *brace,
+bool vr_controls_aim_angles(XrQuaternionf aim, const XrVector3f *brace,
     float body_yaw, float angles[3])
 {
     float q_length = hypotf(hypotf(aim.x, aim.y), hypotf(aim.z, aim.w));
@@ -258,10 +258,19 @@ bool vr_controls_viewmodel_angles(XrQuaternionf aim, const XrVector3f *brace,
     float right_dot = right.x * flat_right.x + right.z * flat_right.z;
     float up_dot = right.x * flat_up.x + right.y * flat_up.y + right.z * flat_up.z;
     const float degrees = 57.295779513f;
-    /* Studio model setup flips entity pitch before building its matrix. */
-    angles[0] = atan2f(look.y, horizontal) * degrees;
+    angles[0] = -atan2f(look.y, horizontal) * degrees;
     angles[1] = (body_yaw + yaw) * degrees;
     angles[2] = -atan2f(up_dot, right_dot) * degrees;
+    return true;
+}
+
+bool vr_controls_viewmodel_angles(XrQuaternionf aim, const XrVector3f *brace,
+    float body_yaw, float angles[3])
+{
+    if (!vr_controls_aim_angles(aim, brace, body_yaw, angles))
+        return false;
+    /* Studio model setup flips entity pitch before building its matrix. */
+    angles[0] = -angles[0];
     return true;
 }
 

@@ -15,5 +15,15 @@ int main(void)
         vr_scope_tangent(110, 90) || vr_scope_tangent(0, 90) ||
         vr_scope_tangent(NAN, 90) || vr_scope_tangent(INFINITY, 90))
         return 2;
+    const float player[3] = {123, -321, 15};
+    const float standing[3] = {0, 0, 28}, crouched[3] = {0, 0, 12};
+    const float bad_height[3] = {0, 0, NAN};
+    float origin[3];
+    if (!vr_scope_origin(origin, player, standing) ||
+        origin[0] != 123 || origin[1] != -321 || origin[2] != 43)
+        return 3;
+    if (!vr_scope_origin(origin, player, crouched) || origin[2] != 27 ||
+        vr_scope_origin(origin, player, bad_height))
+        return 4;
     return 0;
 }

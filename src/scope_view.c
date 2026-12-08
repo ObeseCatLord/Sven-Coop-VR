@@ -16,3 +16,12 @@ double vr_scope_tangent(float hud_fov, float default_fov)
         tan(default_fov * half_degrees_to_radians);
     return display_tangent * relative_fov;
 }
+
+bool vr_scope_origin(float origin[3], const float player[3], const float view_height[3])
+{
+    for (unsigned i = 0; i < 3; ++i) {
+        origin[i] = player[i] + view_height[i];
+        if (!isfinite(origin[i])) return false;
+    }
+    return true;
+}

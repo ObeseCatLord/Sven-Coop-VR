@@ -320,6 +320,10 @@ static bool viewmodel_orientation(void)
     if (!vr_controls_viewmodel_angles(neutral, &brace, 0, angles) ||
         fabsf(angles[0] - 45) > .01f || fabsf(angles[1] - 90) > .01f)
         return false;
+    float shot[3];
+    if (!vr_controls_aim_angles(neutral, &brace, 0, shot) ||
+        fabsf(shot[0] + angles[0]) > .01f || fabsf(shot[1] - angles[1]) > .01f)
+        return false;
     XrQuaternionf rolled = {0, 0, half_sqrt2, half_sqrt2};
     if (!vr_controls_viewmodel_angles(rolled, NULL, 0, angles) ||
         fabsf(angles[0]) > .01f || fabsf(angles[1]) > .01f ||
@@ -330,7 +334,9 @@ static bool viewmodel_orientation(void)
         return false;
     brace.x = NAN;
     return !vr_controls_viewmodel_angles(neutral, &brace, 0, angles) &&
-        !vr_controls_viewmodel_angles((XrQuaternionf){0}, NULL, 0, angles);
+        !vr_controls_aim_angles(neutral, &brace, 0, shot) &&
+        !vr_controls_aim_angles(neutral, NULL, NAN, shot) &&
+        !vr_controls_aim_angles((XrQuaternionf){0}, NULL, 0, shot);
 }
 
 int main(void)
