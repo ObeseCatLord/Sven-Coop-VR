@@ -7,7 +7,7 @@ bool vr_brush_capture(VrBrushFrame *frame, int type, const void *entity, const c
 {
     enum {
         NormalEntity = 0, TextureMode = 2, MaskedMode = 4, NoDraw = 128,
-        EffectsOffset = 0x2ec, RenderModeOffset = 0x2f8, RenderAmountOffset = 0x2fc,
+        SkinOffset = 0x2e8, EffectsOffset = 0x2ec, RenderModeOffset = 0x2f8, RenderAmountOffset = 0x2fc,
         RenderPoseOffset = 0xb48,
     };
     if (type != NormalEntity || !entity || !name || *name++ != '*' || *name < '1' || *name > '9')
@@ -25,6 +25,7 @@ bool vr_brush_capture(VrBrushFrame *frame, int type, const void *entity, const c
     memcpy(&effects, state + EffectsOffset, sizeof(effects));
     memcpy(&mode, state + RenderModeOffset, sizeof(mode));
     if (!brush.entity || (effects & NoDraw) || (mode && mode != MaskedMode && mode != TextureMode)) return false;
+    memcpy(&brush.contents, state + SkinOffset, sizeof(brush.contents));
     if (mode == TextureMode) {
         int32_t amount;
         memcpy(&amount, state + RenderAmountOffset, sizeof(amount));
@@ -77,7 +78,7 @@ unsigned vr_brush_sort_translucent(unsigned order[VrWorldMaxBrushInstances], con
     return count;
 }
 
-void vr_brush_projection(float out[16], const float view_projection[16], const VrBrushInstance *instance)
+static void brush_axes(float axes[3][3], const VrBrushInstance *instance)
 {
     const float radians = .01745329252f;
     float pitch = instance->angles[0] * radians;
@@ -91,6 +92,22 @@ void vr_brush_projection(float out[16], const float view_projection[16], const V
         {cy*sp*sr - sy*cr, sy*sp*sr + cy*cr, cp*sr},
         {cy*sp*cr + sy*sr, sy*sp*cr - cy*sr, cp*cr},
     };
+    memcpy(axes, columns, sizeof(columns));
+}
+
+void vr_brush_local_point(float out[3], const float point[3], const VrBrushInstance *instance)
+{
+    float axes[3][3], offset[3];
+    brush_axes(axes, instance);
+    for (unsigned i = 0; i < 3; ++i) offset[i] = point[i] - instance->origin[i];
+    for (unsigned i = 0; i < 3; ++i)
+        out[i] = axes[i][0]*offset[0] + axes[i][1]*offset[1] + axes[i][2]*offset[2];
+}
+
+void vr_brush_projection(float out[16], const float view_projection[16], const VrBrushInstance *instance)
+{
+    float columns[3][3];
+    brush_axes(columns, instance);
     for (unsigned row = 0; row < 4; ++row) {
         for (unsigned column = 0; column < 3; ++column)
             out[column*4 + row] = view_projection[row] * columns[column][0] +

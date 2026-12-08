@@ -9,6 +9,7 @@ struct VrBspVisibility {
     VrBspLump lumps[VrVisLumpCount];
     unsigned char *lump_bytes, *rows, *marked;
     VrWorldMesh *faces;
+    VrBspFog *face_fog;
     uint32_t root, vis_leaves, first_face, face_count, span_count;
     int cached_leaves[4];
     VrWorldMesh spans[MaxSpans];
@@ -41,7 +42,7 @@ VrBspVisibility *vr_bsp_visibility_create(const VrBspLump lumps[VrVisLumpCount],
     };
     if (!vis_leaves || vis_leaves > MaxLeaves || vis_leaves >= lumps[VrVisLeaves].count ||
         root >= lumps[VrVisNodes].count || lumps[VrVisNodes].count > MaxLeaves ||
-        !lumps[VrVisPlanes].count || !lumps[VrVisMarks].count || !lumps[VrVisCompressed].count ||
+        !lumps[VrVisPlanes].count ||
         !face_count || first_face >= MaxFaces || face_count > MaxFaces-first_face)
         return NULL;
     size_t length = 0;
@@ -55,14 +56,15 @@ VrBspVisibility *vr_bsp_visibility_create(const VrBspLump lumps[VrVisLumpCount],
     vis->rows = malloc((vis_leaves + 7)/8);
     vis->marked = malloc(face_count);
     vis->faces = calloc(face_count, sizeof(*vis->faces));
-    if (!vis->lump_bytes || !vis->rows || !vis->marked || !vis->faces) {
+    vis->face_fog = calloc(face_count, sizeof(*vis->face_fog));
+    if (!vis->lump_bytes || !vis->rows || !vis->marked || !vis->faces || !vis->face_fog) {
         vr_bsp_visibility_destroy(vis);
         return NULL;
     }
     unsigned char *dest = vis->lump_bytes;
     for (unsigned i = 0; i < VrVisLumpCount; ++i) {
         size_t bytes = lumps[i].count * strides[i];
-        memcpy(dest, lumps[i].data, bytes);
+        if (bytes) memcpy(dest, lumps[i].data, bytes);
         vis->lumps[i] = (VrBspLump){dest, lumps[i].count};
         dest += bytes;
     }
@@ -77,6 +79,7 @@ VrBspVisibility *vr_bsp_visibility_create(const VrBspLump lumps[VrVisLumpCount],
 void vr_bsp_visibility_destroy(VrBspVisibility *vis)
 {
     if (!vis) return;
+    free(vis->face_fog);
     free(vis->faces);
     free(vis->marked);
     free(vis->rows);
@@ -89,10 +92,15 @@ void vr_bsp_visibility_set_face(VrBspVisibility *vis, uint32_t index, VrWorldMes
     if (vis && index < vis->face_count) vis->faces[index] = mesh;
 }
 
-static int find_leaf(const VrBspVisibility *vis, const float point[3])
+void vr_bsp_visibility_set_fog(VrBspVisibility *vis, uint32_t index, VrBspFog fog)
+{
+    if (vis && index < vis->face_count) vis->face_fog[index] = fog;
+}
+
+static int find_leaf(const VrBspVisibility *vis, uint32_t root, const float point[3])
 {
     const VrBspLump nodes = vis->lumps[VrVisNodes], planes = vis->lumps[VrVisPlanes];
-    uint32_t index = vis->root;
+    uint32_t index = root;
     for (size_t step = 0; step < nodes.count && index < nodes.count; ++step) {
         const unsigned char *node = nodes.data + index*24;
         uint32_t plane_index = le32(node);
@@ -108,6 +116,52 @@ static int find_leaf(const VrBspVisibility *vis, const float point[3])
         }
     }
     return -1;
+}
+
+bool vr_bsp_liquid_contents(int contents)
+{
+    return (contents >= -5 && contents <= -3) || (contents >= -14 && contents <= -9);
+}
+
+static int signed_contents(const VrBspVisibility *vis, int leaf)
+{
+    const unsigned char *entry = vis->lumps[VrVisLeaves].data + (unsigned)leaf*28;
+    uint32_t raw = le32(entry);
+    return raw <= INT32_MAX ? (int)raw : -1 - (int)(UINT32_MAX-raw);
+}
+
+int vr_bsp_point_contents(const VrBspVisibility *vis, uint32_t root, const float point[3])
+{
+    if (!vis) return 0;
+    int leaf = find_leaf(vis, root, point);
+    return leaf >= 0 ? signed_contents(vis, leaf) : 0;
+}
+
+VrBspFog vr_bsp_contents_fog(int contents)
+{
+    if (!vr_bsp_liquid_contents(contents)) return (VrBspFog){0};
+    if (contents == -4) return (VrBspFog){{55, 95, 24}, 105, true};
+    if (contents == -5) return (VrBspFog){{200, 60, 16}, 120, true};
+    return (VrBspFog){{45, 79, 105}, 70, true};
+}
+
+VrBspFog vr_bsp_world_fog(const VrBspVisibility *vis, const float point[3])
+{
+    if (!vis) return (VrBspFog){0};
+    int leaf = find_leaf(vis, vis->root, point);
+    if (leaf <= 0) return (VrBspFog){0};
+    int contents = signed_contents(vis, leaf);
+    if (!vr_bsp_liquid_contents(contents)) return (VrBspFog){0};
+    const unsigned char *entry = vis->lumps[VrVisLeaves].data + (unsigned)leaf*28;
+    VrBspLump marks = vis->lumps[VrVisMarks];
+    unsigned first = le16(entry+20), count = le16(entry+22);
+    if (first <= marks.count && count <= marks.count-first) {
+        for (unsigned i = 0; i < count; ++i) {
+            uint32_t face = le16(marks.data+2*(first+i)) - vis->first_face;
+            if (face < vis->face_count && vis->face_fog[face].available) return vis->face_fog[face];
+        }
+    }
+    return vr_bsp_contents_fog(contents);
 }
 
 static uint32_t leaf_contents(const VrBspVisibility *vis, int leaf)
@@ -162,17 +216,17 @@ const VrWorldMesh *vr_bsp_visibility_spans(VrBspVisibility *vis,
     const float eyes[2][3], uint32_t *count)
 {
     *count = 0;
-    if (!vis) return NULL;
+    if (!vis || !vis->lumps[VrVisMarks].count || !vis->lumps[VrVisCompressed].count) return NULL;
     int leaves[4] = {0};
     for (unsigned eye = 0; eye < 2; ++eye) {
-        int leaf = find_leaf(vis, eyes[eye]);
+        int leaf = find_leaf(vis, vis->root, eyes[eye]);
         if (leaf <= 0 || (unsigned)leaf > vis->vis_leaves || is_solid(vis, leaf))
             return NULL;
         leaves[eye] = leaf;
         /* Match the renderer's secondary sample across a water boundary. */
         float sample[] = {eyes[eye][0], eyes[eye][1], eyes[eye][2] +
             (leaf_contents(vis, leaf) == UINT32_MAX ? -16.f : 16.f)};
-        int neighbor = find_leaf(vis, sample);
+        int neighbor = find_leaf(vis, vis->root, sample);
         if (neighbor < 0) return NULL;
         if (neighbor != leaf && !is_solid(vis, neighbor)) {
             if ((unsigned)neighbor > vis->vis_leaves) return NULL;

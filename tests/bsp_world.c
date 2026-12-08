@@ -230,11 +230,16 @@ static int parse_fixture(void)
     memset(mip, 0, 16);
     memcpy(mip, "!water", 6);
     mip[381] = 1;
+    mip[382+9] = 33;
+    mip[382+10] = 52;
+    mip[382+11] = 91;
+    mip[382+12] = 162;
     write_u32(file+172+12, 0x42000000u); /* Liquid warp ignores the texinfo shift. */
     bool water = vr_bsp_world_decode(&world, file, sizeof(file)) && world.liquid_faces == 2 &&
         world.models[0].count == 6 && world.models[1].count == 3 && !world.lightmaps &&
         world.vertices[0].tile[3] == -16 && world.vertices[0].uv[0] == 0 &&
-        world.vertices[1].uv[0] == 16;
+        world.vertices[1].uv[0] == 16 && world.liquid_volumes[1].fog.available &&
+        world.liquid_volumes[1].fog.rgb[2] == 91 && world.liquid_volumes[1].fog.density == 162;
     vr_bsp_world_destroy(&world);
     if (!water) return 10;
     return 0;

@@ -11,6 +11,7 @@ typedef struct {
     float origin[3], angles[3];
     float opacity;
     bool translucent;
+    int16_t contents;
 } VrBrushInstance;
 
 typedef struct {
@@ -22,6 +23,7 @@ typedef struct {
 bool vr_brush_capture(VrBrushFrame *frame, int type, const void *entity, const char *name);
 /* Compose a GoldSrc brush model pose with a column-major eye projection. */
 void vr_brush_projection(float out[16], const float view_projection[16], const VrBrushInstance *instance);
+void vr_brush_local_point(float out[3], const float point[3], const VrBrushInstance *instance);
 unsigned vr_brush_sort_translucent(unsigned order[VrWorldMaxBrushInstances], const VrBrushFrame *frame,
     const float matrix[16], const float (*centers)[3], unsigned models);
 

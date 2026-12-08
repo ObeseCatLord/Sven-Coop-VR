@@ -82,6 +82,14 @@ int main(void)
 
     const unsigned char wet_rows[] = {1, 0, 1, 2, 1, 4, 0, 1};
     vis = fixture(wet_rows, sizeof(wet_rows), false);
+    const float underwater[3] = {-2, 0, -4};
+    const VrBspFog authored = {{25, 50, 75}, 80, true};
+    vr_bsp_visibility_set_fog(vis, 2, authored);
+    VrBspFog fog = vr_bsp_world_fog(vis, underwater);
+    if (!fog.available || fog.density != 80 || memcmp(fog.rgb, authored.rgb, sizeof(fog.rgb)) ||
+        vr_bsp_world_fog(vis, waterline[0]).available || vr_bsp_world_fog(vis, solid[0]).available ||
+        vr_bsp_point_contents(vis, 1, underwater) != -3 ||
+        vr_bsp_point_contents(vis, UINT32_MAX, underwater) != 0) return 10;
     spans = vr_bsp_visibility_spans(vis, waterline, &count);
     if (!spans || count != 2 || spans[0].first != 33 || spans[0].count != 9) return 7;
     vr_bsp_visibility_destroy(vis);

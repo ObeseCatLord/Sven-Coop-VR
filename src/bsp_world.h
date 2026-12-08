@@ -13,9 +13,16 @@ typedef struct {
 } VrWorldVertex;
 
 typedef struct {
+    uint32_t root;
+    float minimum[3], maximum[3];
+    VrBspFog fog;
+} VrBspLiquidVolume;
+
+typedef struct {
     VrWorldVertex *vertices;
     VrWorldMesh *models;
     float (*model_centers)[3];
+    VrBspLiquidVolume *liquid_volumes;
     VrBspVisibility *visibility;
     unsigned model_count;
     uint32_t count;
@@ -27,5 +34,7 @@ typedef struct {
 bool vr_bsp_world_decode(VrBspWorld *world, const void *data, size_t size);
 bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, const char *path);
 void vr_bsp_world_destroy(VrBspWorld *world);
+VrBspFog vr_bsp_brush_fog(const VrBspVisibility *vis, const VrBspLiquidVolume *volume,
+    const float point[3], int contents);
 
 #endif

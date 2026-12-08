@@ -149,6 +149,12 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         for (unsigned axis = 0; axis < 3; ++axis)
             if (!isfinite(instance->origin[axis]) || !isfinite(instance->angles[axis])) return false;
         instance->model = model;
+        const char *medium = getenv("SVENVR_PROBE_BRUSH_CONTENTS");
+        int contents;
+        if (medium) {
+            if (sscanf(medium, "%d", &contents) != 1 || !vr_bsp_liquid_contents(contents)) return false;
+            instance->contents = (int16_t)contents;
+        }
         const char *alpha = getenv("SVENVR_PROBE_BRUSH_ALPHA");
         if (alpha) {
             if (sscanf(alpha, "%f", &instance->opacity) != 1 ||

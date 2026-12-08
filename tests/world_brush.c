@@ -15,12 +15,18 @@ int main(void)
     memcpy(entity, &index, sizeof(index));
     memcpy(entity + 0xb48, origin, sizeof(origin));
     memcpy(entity + 0xb54, angles, sizeof(angles));
+    int16_t contents = -3;
+    memcpy(entity + 0x2e8, &contents, sizeof(contents));
     VrBrushFrame frame = {0};
     if (!vr_brush_capture(&frame, 0, entity, "*25") || frame.count != 1 ||
-        frame.instances[0].entity != 17 || frame.instances[0].model != 25)
+        frame.instances[0].entity != 17 || frame.instances[0].model != 25 ||
+        frame.instances[0].contents != -3)
         return 1;
     if (memcmp(origin, frame.instances[0].origin, sizeof(origin)) ||
         memcmp(angles, frame.instances[0].angles, sizeof(angles))) return 2;
+    float local[3];
+    vr_brush_local_point(local, (const float[3]){10,-61,35}, &frame.instances[0]);
+    if (!close_to(local[0], 3) || !close_to(local[1], 2) || !close_to(local[2], 7)) return 11;
 
     float result[16];
     const float eye[16] = {2,0,0,0, 0,3,0,0, 0,0,4,0, -3,4,5,1};

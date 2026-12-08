@@ -26,7 +26,9 @@ struct VrVulkanScene {
     uint32_t reticle_first;
     VrWorldMesh *models;
     float (*model_centers)[3];
+    VrBspLiquidVolume *liquid_volumes;
     bool reported_translucent;
+    bool reported_fog;
     VrBspVisibility *visibility;
     bool foveated, reported_eye_tracking, reported_fixed_fallback;
     bool reported_brushes, reported_visibility, reported_studio;
@@ -157,13 +159,14 @@ static bool draw_brush(struct VrVulkanScene *scene, const VrVulkanWorld *rendere
 
 static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
     const float matrix[16], const float origin[3], const VrBrushFrame *brushes, const VrWorldMesh *spans,
-    uint32_t span_count, const VrStudioFrame *studio, float phase)
+    uint32_t span_count, const VrStudioFrame *studio, float phase, const float fog[4])
 {
     const VrVulkanWorld *renderer = &scene->renderer[eye];
     vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices, scene->atlas.descriptor, false);
     vr_vulkan_world_matrix(renderer, cmd, matrix);
     vr_vulkan_world_eye_origin(renderer, cmd, origin);
     vr_vulkan_world_material(renderer, cmd, phase, 1);
+    vr_vulkan_world_fog(renderer, cmd, fog);
     if (!spans) vkCmdDraw(cmd, scene->models[0].count, 1, 0, 0);
     else {
         for (uint32_t i = 0; i < span_count; ++i)
@@ -216,6 +219,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
         vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices, scene->atlas.descriptor, false);
         vr_vulkan_world_matrix(renderer, cmd, identity);
         vr_vulkan_world_material(renderer, cmd, phase, 1);
+        vr_vulkan_world_fog(renderer, cmd, (const float[4]){0});
         vkCmdDraw(cmd, ReticleVertices, 1, scene->reticle_first, 0);
     }
     return drawn;
@@ -223,7 +227,8 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
 
 static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVulkanScene *scene,
     unsigned eye, const float matrix[16], const float origin[3], const VrBrushFrame *brushes,
-    const VrWorldMesh *spans, uint32_t span_count, const VrStudioFrame *studio, float phase, unsigned *drawn)
+    const VrWorldMesh *spans, uint32_t span_count, const VrStudioFrame *studio, float phase,
+    const float fog[4], unsigned *drawn)
 {
     if (vr_vulkan_upload_begin(upload) != VK_SUCCESS) return false;
     XrSwapchainImageAcquireInfo acquire = {.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -235,11 +240,12 @@ static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVul
     VkCommandBuffer cmd = upload->commands;
     VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    VkClearColorValue clear = {.float32 = {fog[0], fog[1], fog[2], 1}};
     bool ok = vkResetCommandBuffer(cmd, 0) == VK_SUCCESS &&
         vkBeginCommandBuffer(cmd, &begin) == VK_SUCCESS &&
-        vr_vulkan_eye_begin(&scene->targets[eye], index, cmd, (VkClearColorValue){.float32 = {0,0,0,1}});
+        vr_vulkan_eye_begin(&scene->targets[eye], index, cmd, clear);
     if (ok) {
-        *drawn = draw_world(scene, eye, cmd, matrix, origin, brushes, spans, span_count, studio, phase);
+        *drawn = draw_world(scene, eye, cmd, matrix, origin, brushes, spans, span_count, studio, phase, fog);
         vkCmdEndRenderPass(cmd);
         VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
             .commandBufferCount = 1, .pCommandBuffers = &cmd};
@@ -282,8 +288,10 @@ static void free_resources(VkDevice device, struct VrVulkanScene *scene)
     scene->visibility = NULL;
     free(scene->models);
     free(scene->model_centers);
+    free(scene->liquid_volumes);
     scene->models = NULL;
     scene->model_centers = NULL;
+    scene->liquid_volumes = NULL;
     scene->model_count = 0;
 }
 
@@ -391,11 +399,13 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
         goto fail;
     scene->models = mesh.models;
     scene->model_centers = mesh.model_centers;
+    scene->liquid_volumes = mesh.liquid_volumes;
     scene->model_count = mesh.model_count;
     scene->visibility = mesh.visibility;
     mesh.visibility = NULL;
     mesh.models = NULL;
     mesh.model_centers = NULL;
+    mesh.liquid_volumes = NULL;
     vr_log("SvenVR: native map uses %u material tiles and %u baked lightmaps\n", mesh.materials, mesh.lightmaps);
     if (mesh.sky_faces) vr_log("SvenVR: loaded skybox for %u BSP sky portals\n", mesh.sky_faces);
     if (mesh.liquid_faces) vr_log("SvenVR: loaded %u animated BSP liquid surfaces\n", mesh.liquid_faces);
@@ -406,6 +416,23 @@ fail:
     free_resources(device, scene);
     vr_bsp_world_destroy(&mesh);
     return false;
+}
+
+static VrBspFog scene_fog(const struct VrVulkanScene *scene, const VrBrushFrame *brushes, const float center[3])
+{
+    if (brushes) {
+        for (unsigned i = 0; i < brushes->count; ++i) {
+            const VrBrushInstance *brush = &brushes->instances[i];
+            if (!brush->model || brush->model >= scene->model_count || !vr_bsp_liquid_contents(brush->contents))
+                continue;
+            float local[3];
+            vr_brush_local_point(local, center, brush);
+            VrBspFog fog = vr_bsp_brush_fog(scene->visibility, &scene->liquid_volumes[brush->model],
+                local, brush->contents);
+            if (fog.available) return fog;
+        }
+    }
+    return vr_bsp_world_fog(scene->visibility, center);
 }
 
 bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
@@ -448,21 +475,31 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     uint32_t span_count;
     const VrWorldMesh *spans = vr_bsp_visibility_spans(scene->visibility, origins, &span_count);
     float phase = isfinite(game_time) ? remainderf(game_time, 6.28318530718f) : 0;
+    float center[3], fog[4] = {0};
+    for (unsigned axis = 0; axis < 3; ++axis) center[axis] = (origins[0][axis] + origins[1][axis]) * .5f;
+    VrBspFog liquid = scene_fog(scene, brushes, center);
+    if (liquid.available && liquid.density) {
+        for (unsigned axis = 0; axis < 3; ++axis) fog[axis] = powf(liquid.rgb[axis]/255.0f, 2.2f);
+        fog[3] = liquid.density * .000025f;
+        if (!scene->reported_fog) {
+            vr_log("SvenVR: using underwater fog (%u %u %u, density %u)\n",
+                liquid.rgb[0], liquid.rgb[1], liquid.rgb[2], liquid.density);
+            scene->reported_fog = true;
+        }
+    }
     unsigned drawn = 0;
     for (unsigned i = 0; i < 2; ++i) {
         XrSwapchain swapchain = scene->foveated ? vr->foveated_eyes[i].handle : vr->eyes[i].swapchain;
         if (!draw_eye(&vr->eyes[i].vk_upload, swapchain, scene, i, matrices[i], origins[i], brushes, spans,
-            span_count, studio, phase, &drawn)) {
+            span_count, studio, phase, fog, &drawn)) {
             vr->stopping = true;
             return false;
         }
     }
     if (scope_matrix && scene->renderer[ScopeView].pipeline) {
         unsigned scope_brushes;
-        float center[3];
-        for (unsigned axis = 0; axis < 3; ++axis) center[axis] = (origins[0][axis] + origins[1][axis]) * .5f;
         vr->scope_ready = draw_eye(&vr->scope.vk_upload, vr->scope.swapchain, scene, ScopeView,
-            scope_matrix, center, brushes, spans, span_count, studio, phase, &scope_brushes);
+            scope_matrix, center, brushes, spans, span_count, studio, phase, fog, &scope_brushes);
         if (!vr->scope_ready) {
             vr->stopping = true;
             return false;
