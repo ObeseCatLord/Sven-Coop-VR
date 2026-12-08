@@ -106,13 +106,13 @@ Press and release the off-hand second face button to toggle Sven’s flashlight.
 
 For seated or standing play, run `svenvr_recenter` in your normal posture. Set `SVENVR_HEIGHT_ADJUST` from `-1` to `1` to lower or raise both eyes by that many metres. The default is `0`. Sven’s geometry limits the adjustment when head collision is enabled. Physical crouch measures from your recentered posture, and Sven uses its usual player height for movement and firing.
 
-Set `SVENVR_PHYSICAL_CROUCH=1` on Linux or Windows to crouch by lowering your headset. Recenter in your normal playing posture first. Lowering your head by 32 cm presses Sven’s normal crouch, and rising within 23 cm of the starting height releases it. Button crouch remains available.
+Set `SVENVR_PHYSICAL_CROUCH=1` on Linux or Windows to crouch by lowering your headset. Recenter in your normal playing posture first. Set `SVENVR_CROUCH_THRESHOLD` from `0.15` to `0.70` metres to choose how far you need to lower your head. The default is 32 cm. Rising 9 cm above the trigger height releases the crouch. Button crouch remains available.
 
 Set `SVENVR_ROOM_SCALE=1` to walk the player body by walking in your tracked space. Physical horizontal motion uses Sven’s ordinary movement commands, so the server applies its usual movement limits and collision. `SVENVR_POSITIONAL_FACTOR` scales this motion from 0.25 to 2, with a default of 1. Room-scale walking pauses while swimming and while the menu is open. Physical crouching and stick movement remain available. The default keeps Sven’s existing lean and peek behavior.
 
 When VR input adds movement, the client caps the combined keyboard, thumbstick, and room-scale command at Sven’s current player speed limit. This keeps the requested direction when a map or server lowers that limit.
 
-Press jump twice within 300 ms and hold the second press to crouch mid-jump, as in Lambda1VR. Set `SVENVR_QUICK_CROUCH_JUMP=0` to make every press a normal jump.
+Press jump twice within 300 ms and hold the second press to crouch mid-jump, as in Lambda1VR. Set `SVENVR_QUICK_CROUCH_JUMP=0` to make every press a normal jump. Set `SVENVR_SWAP_JUMP_DUCK=1` to exchange the jump and crouch inputs in Default, Alt, and Alt2, with either dominant hand.
 
 The movement stick also sets Sven’s directional buttons for ladders and scripted controls such as vehicles. While swimming, push forward and look up or down to swim along that slope, as in Lambda1VR. Your weapon still follows the controller. Jump and button crouch override look steering to ascend or descend. Extreme weapon angles can reduce horizontal swim speed. Set `SVENVR_SWIM_LOOK=0` to restore water steering from the weapon’s pitch.
 
@@ -247,6 +247,8 @@ SVENVR_LAVAPIPE_ICD=/path/to/lvp_icd.json ./scripts/run-isolated-test.sh --x11 -
   bash "$PWD/tests/run-monado-controls.sh" /path/to/monado32/openxr_monado-dev.json \
   /path/to/32-bit-libraries
 ```
+
+For a build with the native Vulkan renderer, set `SVENVR_PROBE_CROUCH_TEST=1` inside the isolated command to add tracked head movements and verify the configurable crouch threshold and release.
 
 To drive the avatar from the same simulated controller, capture a low–high–low right-hand wave and submit the captured commands to the stock dedicated server. The server fixture uses bots and records the production relay's compact messages. The observer replays those messages over UDP into the Studio renderer using the installed Gordon and Egon models. It checks that the right wrist rises and returns, the left stays in place, and the arm and attachment lengths stay fixed. Supply an optional final library path if the dedicated server needs extra 32-bit libraries.
 

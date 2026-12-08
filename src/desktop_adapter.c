@@ -193,6 +193,7 @@ static bool smooth_turn;
 static bool comfort_moving;
 static float comfort_strength;
 static bool physical_crouch, head_crouched, head_drives_duck_view;
+static float physical_crouch_drop;
 static bool clip_head = true;
 static bool quick_crouch_jump = true;
 static bool gameplay_haptics = true;
@@ -1026,11 +1027,10 @@ static void move(float frametime, UserCmd *cmd, int active)
     const VrHand *jump_hand = &vr.hands[roles.jump];
     const VrHand *turn_hand = &vr.hands[roles.turn];
     const VrHand *walk_hand = &vr.hands[roles.walk];
-    const VrHand *duck_hand = &vr.hands[roles.duck];
-    bool jump_pressed = roles.jump_second ? jump_hand->secondary : jump_hand->primary;
+    VrMovementButtons movement_buttons = vr_controls_movement_buttons(roles, vr.hands);
     bool quick_jump_enabled = !one_hand && quick_crouch_jump && base.water_level < 2;
     VrJumpAction jump_action = vr_quick_jump(&jump, quick_jump_enabled && jump_hand->aim_valid,
-                                           jump_pressed, now);
+                                           movement_buttons.jump, now);
     XrVector3f head = head_position();
     float tracking_yaw = body_yaw();
     VrMoveAxes room_metres = {0};
@@ -1082,9 +1082,8 @@ static void move(float frametime, UserCmd *cmd, int active)
         }
     }
     bool vr_jump = one_hand ? solo.jump : jump_action == VR_JUMP_NORMAL ||
-        (!quick_jump_enabled && jump_hand->aim_valid && jump_pressed);
-    bool vr_duck = solo.duck || jump_action == VR_JUMP_DUCK ||
-        (!one_hand && duck_hand->grip_valid && duck_hand->primary);
+        (!quick_jump_enabled && movement_buttons.jump);
+    bool vr_duck = solo.duck || jump_action == VR_JUMP_DUCK || (!one_hand && movement_buttons.duck);
     if (vr_jump) cmd->buttons |= SVENVR_IN_JUMP;
     if (vr_duck) cmd->buttons |= SVENVR_IN_DUCK;
     float stock_up = cmd->up;
@@ -1263,7 +1262,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     if (physical_crouch) {
         bool before = head_crouched;
         head_crouched = vr_head_crouch(before, vr.position_tracked && centered,
-            head_position().y - center_position.y);
+            head_position().y - center_position.y, physical_crouch_drop);
         if (head_crouched && !before && !(cmd->buttons & SVENVR_IN_DUCK) && isfinite(standing_view_height))
             head_drives_duck_view = true;
         if (head_crouched) cmd->buttons |= SVENVR_IN_DUCK;
@@ -1837,6 +1836,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         eye_height_adjust = float_setting("SVENVR_HEIGHT_ADJUST", 0, -1, 1);
         const char *crouch = getenv("SVENVR_PHYSICAL_CROUCH");
         physical_crouch = crouch && !strcmp(crouch, "1");
+        physical_crouch_drop = float_setting("SVENVR_CROUCH_THRESHOLD", .32f, .15f, .70f);
         const char *clip = getenv("SVENVR_HEAD_COLLISION");
         clip_head = !clip || strcmp(clip, "0");
         const char *light_gesture = getenv("SVENVR_FLASHLIGHT_REQUIRES_HEAD");
@@ -1893,7 +1893,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const char *turn = getenv("SVENVR_TURN");
         const char *direction = getenv("SVENVR_MOVE_DIRECTION");
         dominant_hand = handedness && !strcmp(handedness, "left") ? 0u : 1u;
-        roles = vr_controls_roles(control_layout, dominant_hand);
+        const char *swap_jump_duck = getenv("SVENVR_SWAP_JUMP_DUCK");
+        roles = vr_controls_roles(control_layout, dominant_hand, swap_jump_duck && !strcmp(swap_jump_duck, "1"));
         smooth_turn = turn && !strcmp(turn, "smooth");
         const char *physical_walk = getenv("SVENVR_ROOM_SCALE");
         room_scale = physical_walk && !strcmp(physical_walk, "1");

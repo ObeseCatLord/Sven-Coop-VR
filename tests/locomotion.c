@@ -270,9 +270,12 @@ int main(void)
         !close_to(after[2], -10))
         return 7;
 
-    if (vr_head_crouch(false, true, -.27f) || !vr_head_crouch(false, true, -.34f) ||
-        !vr_head_crouch(true, true, -.27f) || vr_head_crouch(true, true, -.20f) ||
-        vr_head_crouch(true, false, -.8f) || vr_head_crouch(true, true, NAN))
+    if (vr_head_crouch(false, true, -.27f, .32f) || !vr_head_crouch(false, true, -.34f, .32f) ||
+        !vr_head_crouch(true, true, -.27f, .32f) || vr_head_crouch(true, true, -.20f, .32f) ||
+        vr_head_crouch(true, false, -.8f, .32f) || vr_head_crouch(true, true, NAN, .32f) ||
+        !vr_head_crouch(false, true, -.22f, .20f) || !vr_head_crouch(true, true, -.12f, .20f) ||
+        vr_head_crouch(true, true, -.10f, .20f) || vr_head_crouch(false, true, -.34f, .48f) ||
+        vr_head_crouch(true, true, -.6f, NAN))
         return 8;
 
     if (!close_to(vr_crouch_view_compensation(-.35f, 28, 24), 4) ||

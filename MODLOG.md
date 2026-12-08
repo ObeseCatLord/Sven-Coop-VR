@@ -1192,3 +1192,8 @@
 - Scope allocation has a separate retry interval. It preserves native stereo and the captured lens while it waits. Device loss stops the session and permanently unsupported scope targets use capture.
 - With simulated Monado and Lavapipe, the installed `svencoop1` map submitted a panel after the injected startup failure, recovered the eye targets, submitted the captured lens after the scope failure, and recovered the native scope at 1× and 4× MSAA. The existing in-flight eye and submit-failure regressions also passed, as did all 28 isolated tests. The Windows adapter compiled.
 - Sven's stock Linux launcher ran the packaged Vulkan preflight and submitted stereo, the scope, the alpha HUD, and the floating menu. Its gameplay launch reached a Steam initialization failure in the isolated environment. Steam Frame's FEX runtime and physical foveation remain unverified. [Valve's Steam Frame compatibility guide](https://partner.steamgames.com/doc/steamhardware/steamframe/compatibility)
+
+## Match Lambda1VR's configurable jump and crouch controls
+
+- Default, Alt, and Alt2 can exchange their jump and duck inputs in either handedness. The same swapped jump input drives quick crouch-jump and swim ascent. Physical crouch now accepts a configurable headset drop with a 9 cm release margin. [Lambda1VR-PC input settings](https://github.com/ObeseCatLord/xash3d-fwgs/blob/5ffb9ccd9228d5f10c44dae0f808c3793abc67f5/engine/client/vr/vr_client.c#L24-L42)
+- Simulated Monado exercised the lower crouch threshold, partial rise, full release, and remapped Index A button before sending the same tracked wave through the stock relay. The Linux observer's Gordon and Egon models retained their joint lengths. All 28 isolated tests passed and the Windows adapter compiled.

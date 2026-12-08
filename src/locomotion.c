@@ -337,9 +337,13 @@ float vr_adjust_stereo_height(float eyes[2][3], float metres, VrViewTrace trace)
     return shift / GameUnitsPerMetre;
 }
 
-bool vr_head_crouch(bool crouched, bool tracked, float height_delta)
+bool vr_head_crouch(bool crouched, bool tracked, float height_delta, float drop_metres)
 {
-    return tracked && isfinite(height_delta) && height_delta <= (crouched ? -.23f : -.32f);
+    const float hysteresis_metres = .09f;
+    if (!tracked || !isfinite(height_delta) || !isfinite(drop_metres) || drop_metres <= hysteresis_metres)
+        return false;
+    float threshold = crouched ? drop_metres - hysteresis_metres : drop_metres;
+    return height_delta <= -threshold;
 }
 
 /* The eye still follows movement below the stock duck view. Cancel at most

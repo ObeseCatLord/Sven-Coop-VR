@@ -567,15 +567,44 @@ VrControlLayout vr_controls_layout(const char *name)
     return VR_LAYOUT_DEFAULT;
 }
 
-VrHandRoles vr_controls_roles(VrControlLayout layout, unsigned dominant)
+VrHandRoles vr_controls_roles(VrControlLayout layout, unsigned dominant, bool swap_jump_duck)
 {
     unsigned support = 1 - dominant;
+    VrHandRoles roles = {.walk = support, .turn = dominant, .jump = dominant, .duck = support, .light = support};
     switch (layout) {
-        case VR_LAYOUT_ALT: return (VrHandRoles){support, dominant, dominant, dominant, support, true, true};
-        case VR_LAYOUT_ALT2: return (VrHandRoles){dominant, support, support, support, dominant, true, true};
-        case VR_LAYOUT_ONE_HAND: return (VrHandRoles){dominant, dominant, dominant, dominant, dominant, false, false};
-        default: return (VrHandRoles){support, dominant, dominant, support, support, false, false};
+    case VR_LAYOUT_ALT:
+        roles.duck = dominant;
+        roles.jump_second = roles.light_first = true;
+        break;
+    case VR_LAYOUT_ALT2:
+        roles.walk = roles.light = dominant;
+        roles.turn = roles.jump = roles.duck = support;
+        roles.jump_second = roles.light_first = true;
+        break;
+    case VR_LAYOUT_ONE_HAND:
+        return (VrHandRoles){.walk = dominant, .turn = dominant, .jump = dominant, .duck = dominant, .light = dominant};
+    default:
+        break;
     }
+    if (swap_jump_duck) {
+        unsigned jump = roles.jump;
+        roles.jump = roles.duck;
+        roles.duck = jump;
+        /* Every two-hand layout uses Primary for crouch before swapping. */
+        roles.duck_second = roles.jump_second;
+        roles.jump_second = false;
+    }
+    return roles;
+}
+
+VrMovementButtons vr_controls_movement_buttons(VrHandRoles roles, const VrHand hands[2])
+{
+    const VrHand *jump = &hands[roles.jump];
+    const VrHand *duck = &hands[roles.duck];
+    return (VrMovementButtons){
+        .jump = jump->aim_valid && (roles.jump_second ? jump->secondary : jump->primary),
+        .duck = duck->grip_valid && (roles.duck_second ? duck->secondary : duck->primary),
+    };
 }
 
 VrChooserActions vr_controls_chooser(VrWeaponChooser *state, bool available, bool held, float horizontal)

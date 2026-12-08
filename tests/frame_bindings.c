@@ -855,15 +855,34 @@ static bool alternate_layouts(void)
 {
     for (unsigned weapon = 0; weapon < 2; ++weapon) {
         unsigned support = 1 - weapon;
-        VrHandRoles alt = vr_controls_roles(vr_controls_layout("alt"), weapon);
+        VrHandRoles alt = vr_controls_roles(vr_controls_layout("alt"), weapon, false);
         if (alt.walk != support || alt.turn != weapon || alt.jump != weapon || !alt.jump_second ||
             alt.duck != weapon || alt.light != support || !alt.light_first) return false;
-        VrHandRoles alt2 = vr_controls_roles(vr_controls_layout("alt2"), weapon);
+        VrHandRoles alt2 = vr_controls_roles(vr_controls_layout("alt2"), weapon, false);
         if (alt2.walk != weapon || alt2.turn != support || alt2.jump != support || !alt2.jump_second ||
             alt2.duck != support || alt2.light != weapon || !alt2.light_first) return false;
-        VrHandRoles stock = vr_controls_roles(vr_controls_layout(NULL), weapon);
+        VrHandRoles stock = vr_controls_roles(vr_controls_layout(NULL), weapon, false);
         if (stock.walk != support || stock.turn != weapon || stock.jump != weapon || stock.jump_second ||
             stock.duck != support || stock.light != support || stock.light_first) return false;
+    }
+
+    for (unsigned weapon = 0; weapon < 2; ++weapon) {
+        for (VrControlLayout layout = VR_LAYOUT_DEFAULT; layout < VR_LAYOUT_ONE_HAND; ++layout) {
+            VrHandRoles normal = vr_controls_roles(layout, weapon, false);
+            VrHandRoles swapped = vr_controls_roles(layout, weapon, true);
+            if (normal.walk != swapped.walk || normal.turn != swapped.turn || normal.light != swapped.light ||
+                normal.light_first != swapped.light_first || swapped.jump != normal.duck || swapped.duck != normal.jump)
+                return false;
+            VrHand hands[] = {{.aim_valid = true, .grip_valid = true}, {.aim_valid = true, .grip_valid = true}};
+            hands[normal.jump].primary = !normal.jump_second;
+            hands[normal.jump].secondary = normal.jump_second;
+            VrMovementButtons regular = vr_controls_movement_buttons(normal, hands);
+            VrMovementButtons reversed = vr_controls_movement_buttons(swapped, hands);
+            if (!regular.jump || regular.duck || reversed.jump || !reversed.duck) return false;
+            hands[normal.jump].aim_valid = hands[normal.jump].grip_valid = false;
+            if (vr_controls_movement_buttons(normal, hands).jump ||
+                vr_controls_movement_buttons(swapped, hands).duck) return false;
+        }
     }
 
     VrWeaponChooser chooser = {0};

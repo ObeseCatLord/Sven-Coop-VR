@@ -67,10 +67,12 @@ static inline bool vr_hand_button_ready(const VrHand *hand, VrAction action)
 typedef enum { VR_LAYOUT_DEFAULT, VR_LAYOUT_ALT, VR_LAYOUT_ALT2, VR_LAYOUT_ONE_HAND } VrControlLayout;
 typedef struct {
     unsigned walk, turn, jump, duck, light;
-    bool jump_second, light_first;
+    bool jump_second, duck_second, light_first;
 } VrHandRoles;
 VrControlLayout vr_controls_layout(const char *name);
-VrHandRoles vr_controls_roles(VrControlLayout layout, unsigned dominant);
+VrHandRoles vr_controls_roles(VrControlLayout layout, unsigned dominant, bool swap_jump_duck);
+typedef struct { bool jump, duck; } VrMovementButtons;
+VrMovementButtons vr_controls_movement_buttons(VrHandRoles roles, const VrHand hands[2]);
 
 typedef struct { bool armed, choosing, stick_ready; } VrWeaponChooser;
 typedef struct { const char *inventory; bool confirm, blocks_turn; } VrChooserActions;
