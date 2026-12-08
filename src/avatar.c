@@ -1137,6 +1137,19 @@ static float arm_span(const VrBoneMatrix bones[], int a, int b)
     return sqrtf(x*x + y*y + z*z);
 }
 
+static VrVec3 shoulder_axis(const VrBoneMatrix bones[], const int joints[], float body_yaw)
+{
+    int left = joints[0], right = joints[ArmJoints];
+    if (left >= 0 && right >= 0) {
+        float x = bones[right].row[0][3] - bones[left].row[0][3];
+        float y = bones[right].row[1][3] - bones[left].row[1][3];
+        float span = hypotf(x, y);
+        if (span > .1f && isfinite(span)) return (VrVec3){x/span, y/span, 0};
+    }
+    if (!isfinite(body_yaw)) body_yaw = 0;
+    return (VrVec3){sinf(body_yaw), -cosf(body_yaw), 0};
+}
+
 static void record_wrist_draw(RemotePose *pose, unsigned hand, VrArmChain arm,
     const VrBoneMatrix original[], const VrBoneMatrix solved[])
 {
@@ -1190,7 +1203,13 @@ static void draw_points(void)
     memcpy(original, world, size);
     memcpy(original_light, light, size);
     const float radians = .01745329252f;
-    float angle = pose_yaw(pose, now) * radians;
+    float head_yaw = pose_yaw(pose, now) * radians;
+    float body_yaw;
+    memcpy(&body_yaw, (const unsigned char *)entity + offsetof(ViewEntity, render.angles[1]),
+           sizeof(body_yaw));
+    body_yaw *= radians;
+    /* The stock torso supplies the elbow direction. The tracked yaw only turns the head. */
+    VrVec3 right = shoulder_axis(original, indices, body_yaw);
     VrVec3 render_origin = {0};
     memcpy(&render_origin, (const unsigned char *)entity + offsetof(ViewEntity, render.origin),
            sizeof(render_origin));
@@ -1211,7 +1230,7 @@ static void draw_points(void)
             float dz = target.z - render_origin.z;
             if (!(dx*dx + dy*dy + dz*dz <= LegacyPoseRadius * LegacyPoseRadius)) continue;
         }
-        VrVec3 pole = {side*sinf(angle), -side*cosf(angle), -.8f};
+        VrVec3 pole = {side*right.x, side*right.y, -.8f};
         float twist = hand_twist(hand, now) * .01745329252f;
         unsigned start = i * ArmJoints;
         VrArmChain arm = {indices[start], indices[start+1], indices[start+2]};
@@ -1229,9 +1248,6 @@ static void draw_points(void)
     }
     int head = indices[HeadJoint];
     if (head >= 0) {
-        float body_yaw;
-        memcpy(&body_yaw, (const unsigned char *)entity + offsetof(ViewEntity, render.angles[1]),
-               sizeof(body_yaw));
         float head_blend = head_weight(pose, now);
         float fraction = pose_fraction(now - pose->received, pose->interval);
         float tilt_weight = pose->previous_tilt_weight +
@@ -1239,8 +1255,8 @@ static void draw_points(void)
         VrHeadTilt tilt = pose_tilt(pose, fraction);
         tilt.pitch *= radians;
         tilt.roll *= radians;
-        if (vr_head_apply(world, light, parents, header->bones, head, body_yaw * radians,
-                          angle, &tilt, head_blend, tilt_weight)) {
+        if (vr_head_apply(world, light, parents, header->bones, head, body_yaw,
+                          head_yaw, &tilt, head_blend, tilt_weight)) {
             remember_joint(player, HeadJoint, head, original, world);
             solved = true;
         }

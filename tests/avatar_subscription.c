@@ -1776,11 +1776,14 @@ int main(int argc, char **argv)
     if (!memcmp(&without_twist, &drawn[2], sizeof(without_twist)) ||
         fabsf(drawn[2].row[2][3] - 26) > .01f ||
         fabsf(length_between(1, 2) - 10) > .01f) return 27;
+    VrBoneMatrix arm_before_head_turn[3];
+    memcpy(arm_before_head_turn, drawn, sizeof(arm_before_head_turn));
     deliver_pose('3', "11800 2 7 7 2 60 0 0 0 8 8 26 0 90");
     simulate_render(studio);
     if (memcmp(&drawn[6], &stock[6], sizeof(*stock))) return 28;
     ticks += 85;
     simulate_render(studio);
+    if (memcmp(drawn, arm_before_head_turn, sizeof(arm_before_head_turn))) return 116;
     if (fabsf(drawn[6].row[0][2] - .5f) > .001f ||
         fabsf(drawn[6].row[1][2] - .8660254f) > .001f ||
         fabsf(drawn[6].row[2][3] - stock[6].row[2][3]) > .001f ||
