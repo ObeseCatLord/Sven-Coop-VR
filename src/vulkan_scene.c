@@ -465,7 +465,9 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
     vr_log("SvenVR: native map uses %u material tiles and %u baked lightmaps\n", mesh.materials, mesh.lightmaps);
     if (mesh.sky_faces) vr_log("SvenVR: loaded skybox for %u BSP sky portals\n", mesh.sky_faces);
     if (mesh.animations) vr_log("SvenVR: loaded %u BSP texture animations\n", mesh.animations);
-    if (mesh.liquid_faces) vr_log("SvenVR: loaded %u animated BSP liquid surfaces\n", mesh.liquid_faces);
+    if (mesh.liquid_faces)
+        vr_log("SvenVR: loaded %u animated BSP liquid surfaces (%u triangles)\n",
+            mesh.liquid_faces, mesh.liquid_triangles);
     vr_bsp_world_destroy(&mesh);
     return true;
 fail:

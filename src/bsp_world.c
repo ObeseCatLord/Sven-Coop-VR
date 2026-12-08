@@ -240,6 +240,90 @@ static bool surface_uv(float uv[2], const float position[3], const unsigned char
     return true;
 }
 
+typedef struct {
+    VrWorldVertex *vertices;
+    uint32_t count, capacity;
+} MeshBuilder;
+
+static bool append_polygon(MeshBuilder *mesh, const VrWorldVertex *corners, unsigned count, uint32_t limit)
+{
+    if (count < 3) return false;
+    uint32_t needed = mesh->count + 3u*(count-2u);
+    if (needed > limit) return false;
+    if (needed > mesh->capacity) {
+        uint32_t capacity = mesh->capacity <= MaxWorldVertices/2 ? mesh->capacity*2 : MaxWorldVertices;
+        if (capacity < needed) capacity = needed;
+        VrWorldVertex *vertices = realloc(mesh->vertices, capacity * sizeof(*vertices));
+        if (!vertices) return false;
+        mesh->vertices = vertices;
+        mesh->capacity = capacity;
+    }
+    for (unsigned i = 2; i < count; ++i) {
+        mesh->vertices[mesh->count++] = corners[0];
+        mesh->vertices[mesh->count++] = corners[i-1];
+        mesh->vertices[mesh->count++] = corners[i];
+    }
+    return true;
+}
+
+enum { LiquidGrid = 64, LiquidSplitMargin = 8, LiquidMaxCorners = 64, LiquidMaxDepth = 24 };
+
+static bool liquid_split_plane(const VrWorldVertex *corners, unsigned count, unsigned *axis, float *cut)
+{
+    for (unsigned i = 0; i < 3; ++i) {
+        float min = corners[0].position[i], max = min;
+        for (unsigned j = 1; j < count; ++j) {
+            min = fminf(min, corners[j].position[i]);
+            max = fmaxf(max, corners[j].position[i]);
+        }
+        float grid = LiquidGrid * floorf((.5f*min + .5f*max) / LiquidGrid + .5f);
+        if (grid - min < LiquidSplitMargin || max - grid < LiquidSplitMargin) continue;
+        *axis = i;
+        *cut = grid;
+        return true;
+    }
+    return false;
+}
+
+static bool subdivide_liquid(MeshBuilder *mesh, const VrWorldVertex *corners, unsigned count,
+    uint32_t limit, unsigned depth, unsigned *splits_left)
+{
+    unsigned axis;
+    float cut;
+    if (!depth || !*splits_left || count > LiquidMaxCorners-2 ||
+        !liquid_split_plane(corners, count, &axis, &cut))
+        return append_polygon(mesh, corners, count, limit);
+
+    /* Clip the face against the nearest 64-unit plane as Xash3D does for water. */
+    VrWorldVertex side[2][LiquidMaxCorners];
+    unsigned lengths[2] = {0};
+    --*splits_left;
+    for (unsigned i = 0; i < count; ++i) {
+        const VrWorldVertex *a = &corners[i], *b = &corners[(i+1) % count];
+        float av = a->position[axis], bv = b->position[axis];
+        if (lengths[0] >= LiquidMaxCorners-1 || lengths[1] >= LiquidMaxCorners-1)
+            return false;
+        if (av <= cut) side[0][lengths[0]++] = *a;
+        if (av >= cut) side[1][lengths[1]++] = *a;
+        if ((av < cut && bv > cut) || (av > cut && bv < cut)) {
+            const VrWorldVertex *low = av < bv ? a : b, *high = av < bv ? b : a;
+            double start = low->position[axis];
+            double t = ((double)cut-start) / ((double)high->position[axis]-start);
+            VrWorldVertex v = *low;
+            for (unsigned k = 0; k < 3; ++k)
+                v.position[k] = (float)((1-t)*low->position[k] + t*high->position[k]);
+            v.position[axis] = cut;
+            for (unsigned k = 0; k < 2; ++k)
+                v.uv[k] = (float)((1-t)*low->uv[k] + t*high->uv[k]);
+            side[0][lengths[0]++] = v;
+            side[1][lengths[1]++] = v;
+        }
+    }
+    return lengths[0] >= 3 && lengths[1] >= 3 &&
+        subdivide_liquid(mesh, side[0], lengths[0], limit, depth-1, splits_left) &&
+        subdivide_liquid(mesh, side[1], lengths[1], limit, depth-1, splits_left);
+}
+
 static Tile add_lightmap(Atlas *atlas, Lump lighting, const unsigned char *face,
     const float minimum[2], const float maximum[2], float grid[2], uint8_t styles[4])
 {
@@ -344,7 +428,7 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
         if (!model && !capacity) return false;
     }
     VrBspVisibility *visibility = read_visibility(file, size, models.data);
-    VrWorldVertex *mesh = malloc(capacity * sizeof(*mesh));
+    MeshBuilder mesh = {.vertices = malloc(capacity * sizeof(*mesh.vertices)), .capacity = capacity};
     VrWorldMesh *model_meshes = calloc(models.count, sizeof(*model_meshes));
     float (*centers)[3] = calloc(models.count, sizeof(*centers));
     VrBspLiquidVolume *volumes = calloc(models.count, sizeof(*volumes));
@@ -354,7 +438,7 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
     Tile *materials = calloc(material_slots, sizeof(*materials));
     VrBspFog *fog = calloc(material_slots, sizeof(*fog));
     uint32_t *animations = calloc(material_slots, sizeof(*animations));
-    if (!model_meshes || !centers || !volumes || !mesh || !corners || !atlas.pixels || !materials || !fog || !animations)
+    if (!model_meshes || !centers || !volumes || !mesh.vertices || !corners || !atlas.pixels || !materials || !fog || !animations)
         goto fail;
     const unsigned char white[] = {255, 255, 255}, unlit[] = {170, 170, 170};
     Tile blank = reserve_tile(&atlas, 1, 1);
@@ -369,11 +453,12 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
     for (size_t i = 0; i < wad_count; ++i) vr_bsp_wad_close(&wads[i]);
 
     unsigned animation_count = pack_animations(&atlas, textures, materials, texture_count, animations);
-    uint32_t written = 0;
+    uint32_t remaining = capacity, liquid_triangles = 0;
+    unsigned splits_left = MaxWorldVertices/3;
     for (unsigned model = 0; model < models.count; ++model) {
         const unsigned char *entry = models.data + model*64;
         uint32_t first = u32(entry+56), count = u32(entry+60);
-        uint32_t start_vertex = written;
+        uint32_t start_vertex = mesh.count;
         volumes[model].root = u32(entry+36);
         for (unsigned axis = 0; axis < 3; ++axis) {
             volumes[model].minimum[axis] = f32(entry+axis*4);
@@ -434,32 +519,36 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
                     memcpy(corners[j].light_styles, styles, sizeof(styles));
                 }
             }
-            uint32_t first_vertex = written;
-            for (uint16_t j = 2; j < corner_count; ++j) {
-                mesh[written++] = corners[0];
-                mesh[written++] = corners[j-1];
-                mesh[written++] = corners[j];
+            uint32_t first_vertex = mesh.count;
+            remaining -= 3u*(corner_count-2u);
+            uint32_t limit = MaxWorldVertices - remaining;
+            if (surface != SurfaceLiquid ||
+                !subdivide_liquid(&mesh, corners, corner_count, limit, LiquidMaxDepth, &splits_left)) {
+                /* Preserve the original face if subdivision ran out of room. */
+                mesh.count = first_vertex;
+                if (!append_polygon(&mesh, corners, corner_count, limit)) goto fail;
             }
-            if (!model) vr_bsp_visibility_set_face(visibility, i,
-                (VrWorldMesh){first_vertex, written-first_vertex});
+            uint32_t face_vertices = mesh.count-first_vertex;
+            if (surface == SurfaceLiquid) liquid_triangles += face_vertices/3;
+            if (!model) vr_bsp_visibility_set_face(visibility, i, (VrWorldMesh){first_vertex, face_vertices});
         }
-        model_meshes[model] = (VrWorldMesh){start_vertex, written-start_vertex};
+        model_meshes[model] = (VrWorldMesh){start_vertex, mesh.count-start_vertex};
     }
     Tile sky = sky_faces ? pack_sky(&atlas, path, entities) : (Tile){0};
     if (sky_faces)
         for (uint32_t i = 0; i < model_meshes[0].count; ++i)
-            if (mesh[i].tile[2] < 0) {
-                mesh[i].tile[0] = (float)sky.x;
-                mesh[i].tile[1] = (float)sky.y;
-                mesh[i].tile[2] = -(float)sky.w;
-                mesh[i].tile[3] = (float)sky.h;
+            if (mesh.vertices[i].tile[2] < 0) {
+                mesh.vertices[i].tile[0] = (float)sky.x;
+                mesh.vertices[i].tile[1] = (float)sky.y;
+                mesh.vertices[i].tile[2] = -(float)sky.w;
+                mesh.vertices[i].tile[3] = (float)sky.h;
             }
-    *world = (VrBspWorld){.vertices = mesh, .models = model_meshes, .model_count = (unsigned)models.count,
-        .count = written, .visibility = visibility, .atlas = atlas.pixels, .model_centers = centers,
+    *world = (VrBspWorld){.vertices = mesh.vertices, .models = model_meshes, .model_count = (unsigned)models.count,
+        .count = mesh.count, .visibility = visibility, .atlas = atlas.pixels, .model_centers = centers,
         .liquid_volumes = volumes,
         .atlas_width = AtlasSize, .atlas_height = atlas.y + atlas.row_height,
         .materials = material_count, .lightmaps = lightmap_count, .sky_faces = sky.w ? sky_faces : 0,
-        .liquid_faces = liquid_faces, .animations = animation_count};
+        .liquid_faces = liquid_faces, .liquid_triangles = liquid_triangles, .animations = animation_count};
     free(materials);
     free(fog);
     free(animations);
@@ -475,7 +564,7 @@ fail:
     free(model_meshes);
     free(centers);
     free(volumes);
-    free(mesh);
+    free(mesh.vertices);
     return false;
 }
 

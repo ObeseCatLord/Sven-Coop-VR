@@ -1,5 +1,6 @@
 #include "bsp_world.h"
 #include "world_sky.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -190,6 +191,35 @@ static bool check_animations(const unsigned char *source, size_t size)
     return valid;
 }
 
+static bool check_liquid_mesh(const VrBspWorld *world)
+{
+    double area[2] = {0};
+    for (unsigned model = 0; model < 2; ++model) {
+        VrWorldMesh range = world->models[model];
+        for (unsigned i = range.first; i < range.first + range.count; i += 3) {
+            const VrWorldVertex *v = &world->vertices[i];
+            float min_x = 128, max_x = 0, min_y = 128, max_y = 0;
+            for (unsigned k = 0; k < 3; ++k) {
+                float x = v[k].position[0], y = v[k].position[1];
+                if (x < 0 || x > 128 || y < 0 || y > 128 || v[k].position[2] != 0 ||
+                    v[k].uv[0] != 16*x || v[k].uv[1] != 16*y || v[k].tile[3] != -16)
+                    return false;
+                min_x = fminf(min_x, x);
+                max_x = fmaxf(max_x, x);
+                min_y = fminf(min_y, y);
+                max_y = fmaxf(max_y, y);
+            }
+            if ((min_x < 64 && max_x > 64) || (min_y < 64 && max_y > 64)) return false;
+            double twice_area =
+                (v[1].position[0]-v[0].position[0]) * (v[2].position[1]-v[0].position[1]) -
+                (v[1].position[1]-v[0].position[1]) * (v[2].position[0]-v[0].position[0]);
+            if (twice_area <= 0) return false;
+            area[model] += .5*twice_area;
+        }
+    }
+    return area[0] == 128*128 && area[1] == 128*128/2;
+}
+
 static int parse_fixture(void)
 {
     unsigned char file[1900] = {0};
@@ -315,7 +345,16 @@ static int parse_fixture(void)
         world.liquid_volumes[1].fog.rgb[2] == 91 && world.liquid_volumes[1].fog.density == 162;
     vr_bsp_world_destroy(&world);
     if (!water) return 10;
-    return 0;
+    /* Enlarge both liquid faces to exercise subdivision of world and inline polygons. */
+    write_u32(file+124+12, 0x43000000u);
+    write_u32(file+124+24, 0x43000000u);
+    write_u32(file+124+28, 0x43000000u);
+    write_u32(file+124+40, 0x43000000u);
+    bool subdivided = vr_bsp_world_decode(&world, file, sizeof(file)) && world.liquid_faces == 2 &&
+        world.models[0].count == 24 && world.models[1].first == 24 && world.models[1].count == 12 &&
+        world.liquid_triangles == 12 && check_liquid_mesh(&world);
+    vr_bsp_world_destroy(&world);
+    return subdivided ? 0 : 12;
 }
 
 int main(int argc, char **argv)
