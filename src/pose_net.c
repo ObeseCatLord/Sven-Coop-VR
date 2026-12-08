@@ -28,6 +28,7 @@ typedef struct {
     /* The adapter only reads connection state and the two addresses. */
     unsigned char remaining[64];
 } NetStatus;
+enum { LoopbackAddress = 1, IPv4Address = 3, SteamAddress = 7 };
 
 typedef struct {
     void (*init)(void);
@@ -52,6 +53,7 @@ static EnginePoseApi api;
 static struct in_addr *hosts;
 static size_t host_count;
 static uint16_t port;
+static NetAddress selected_peer;
 static uint64_t steam_peer, active_peer;
 static uint32_t last_send, last_pose;
 static uint32_t connection;
@@ -113,16 +115,28 @@ static uint64_t parse_steam_peer(const char *id)
     return number ? (UINT64_C(0x01100001) << 32) | number : 0;
 }
 
-void vr_pose_net_bind(const void *engine_table)
+void vr_pose_net_unselect(void)
 {
     free(hosts);
     hosts = NULL;
     host_count = 0;
     loopback_only = false;
     steam_peer = 0;
+    selected_peer = (NetAddress){0};
     vr_pose_net_reset();
-    const char *endpoint = getenv("SVENVR_POSE_SERVER");
-    if (!engine_table || !endpoint || !*endpoint) return;
+}
+
+void vr_pose_net_disconnect(void)
+{
+    selected_peer = (NetAddress){0};
+    vr_pose_net_reset();
+}
+
+void vr_pose_net_bind(const void *engine_table)
+{
+    vr_pose_net_unselect();
+    api = (EnginePoseApi){0};
+    if (!engine_table) return;
 
     /* Copy the two relevant entries while the engine initializes the client. */
     const unsigned char *table = engine_table;
@@ -130,6 +144,8 @@ void vr_pose_net_bind(const void *engine_table)
     memcpy(&api.send_unreliable, table + offsetof(EnginePoseApi, send_unreliable),
         sizeof(api.send_unreliable));
     if (!api.net || !api.net->status || !api.send_unreliable) return;
+    const char *endpoint = getenv("SVENVR_POSE_SERVER");
+    if (!endpoint || !*endpoint) return;
 
     /* In-process listen servers have a GoldSrc loopback address with no UDP port. */
     if (!strcmp(endpoint, "loopback")) {
@@ -174,16 +190,52 @@ static uint32_t accept_peer(uint64_t peer)
     return connection;
 }
 
-uint32_t vr_pose_net_connection(void)
+static uint64_t steam_id(NetAddress address)
 {
-    if (!loopback_only && !host_count && !steam_peer) return 0;
+    return ((uint64_t)address.steam_id_high << 32) | address.steam_id_low;
+}
+
+bool vr_pose_net_select_current(void)
+{
+    if (!api.net || !api.net->status || !api.send_unreliable) return false;
     NetStatus status = {0};
     api.net->status(&status);
-    enum { LoopbackAddress = 1, IPv4Address = 3, SteamAddress = 7 };
+    NetAddress peer = status.remote;
+    if (!status.connected || !(peer.type == LoopbackAddress ||
+        (peer.type == IPv4Address && peer.port) || (peer.type == SteamAddress && steam_id(peer))))
+        return false;
+    vr_pose_net_unselect();
+    selected_peer = peer;
+    return true;
+}
+
+static bool matches_selected_peer(NetAddress address)
+{
+    if (address.type != selected_peer.type) return false;
+    if (address.type == LoopbackAddress) return true;
+    if (address.type == SteamAddress) return steam_id(address) == steam_id(selected_peer);
+    return address.port == selected_peer.port && !memcmp(address.ip, selected_peer.ip, sizeof(address.ip));
+}
+
+bool vr_pose_net_configured(void)
+{
+    return selected_peer.type || loopback_only || host_count || steam_peer;
+}
+
+uint32_t vr_pose_net_connection(void)
+{
+    if (!vr_pose_net_configured()) return 0;
+    NetStatus status = {0};
+    api.net->status(&status);
+    if (selected_peer.type) {
+        if (status.connected && matches_selected_peer(status.remote)) return accept_peer(0);
+        vr_pose_net_disconnect();
+        return 0;
+    }
     if (status.connected && loopback_only && status.remote.type == LoopbackAddress)
         return accept_peer(0);
     if (status.connected && steam_peer && status.remote.type == SteamAddress) {
-        uint64_t id = ((uint64_t)status.remote.steam_id_high << 32) | status.remote.steam_id_low;
+        uint64_t id = steam_id(status.remote);
         if (id == steam_peer) return accept_peer(id);
     }
     if (status.connected && status.remote.type == IPv4Address && status.remote.port == port) {
@@ -217,7 +269,7 @@ VrPoseNetStatus vr_pose_net_status(uint32_t now)
 {
     uint32_t peer = vr_pose_net_connection();
     return (VrPoseNetStatus){.connection = peer, .capability = capability(now),
-        .configured = loopback_only || host_count || steam_peer,
+        .configured = vr_pose_net_configured(),
         .recent_pose = pose_sent && now - last_pose < PoseVisibleMs};
 }
 

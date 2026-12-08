@@ -101,7 +101,7 @@ void *dlsym(void *handle, const char *name)
 #ifdef SVENVR_HAVE_WORLD
                      strcmp(name, "HUD_AddEntity") && strcmp(name, "HUD_Redraw") &&
 #endif
-                     strcmp(name, "HUD_Reset")))
+                     strcmp(name, "HUD_Reset") && strcmp(name, "HUD_OnClientDisconnect")))
         return address;
     Dl_info info;
     if (!dladdr(address, &info) || !strstr(info.dli_fname, "/svencoop/cl_dlls/client.so"))

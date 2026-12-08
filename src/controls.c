@@ -709,18 +709,31 @@ VrWeaponActions vr_controls_weapon(VrWeaponInput *input, const VrHand *hand,
     return actions;
 }
 
-const char *vr_controls_inventory_step(bool *ready, const VrHand *hand)
+const char *vr_controls_inventory_step(VrInventoryStick *input, const VrHand *hand,
+    uint32_t now, uint32_t hold_ms)
 {
     if (!hand || !hand->aim_valid || !hand->stick_active ||
         !isfinite(hand->stick.x) || !isfinite(hand->stick.y)) {
-        *ready = false;
+        *input = (VrInventoryStick){0};
         return NULL;
     }
     float x = fabsf(hand->stick.x), y = fabsf(hand->stick.y);
-    if (x < .30f && y < .30f) *ready = true;
-    if (!*ready || x >= .55f || y <= .60f) return NULL;
-    *ready = false;
-    return hand->stick.y > 0 ? "invprev" : "invnext";
+    if (x < .30f && y < .30f) input->ready = true;
+    /* Lambda1VR-PC waits for a deliberate vertical hold to open the chooser. */
+    bool choose = hold_ms ? y > .85f && y > 2.f*x : x < .55f && y > .60f;
+    if (!choose) input->direction = 0;
+    if (!input->ready || !choose) return NULL;
+    int direction = hand->stick.y > 0 ? 1 : -1;
+    if (direction != input->direction) {
+        input->direction = direction;
+        input->held_since = now;
+    }
+    if ((!input->stepped || now - input->last_step > 4000) && now - input->held_since < hold_ms)
+        return NULL;
+    input->last_step = now;
+    input->ready = false;
+    input->stepped = true;
+    return direction > 0 ? "invprev" : "invnext";
 }
 
 VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
@@ -731,7 +744,8 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
     if (!hand || !hand->aim_valid) {
         input->buttons = 0;
         input->blocked = Face1 | Face2 | Stick;
-        input->shifted = input->inventory_ready = input->duck_toggled = false;
+        input->shifted = input->duck_toggled = false;
+        input->inventory = (VrInventoryStick){0};
         input->extra_ready = input->stick_voice = false;
         input->wait_center = true;
         return action;
@@ -742,7 +756,7 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
     if (shifted != input->shifted) {
         /* Require another press before a held button can change jobs. */
         input->blocked |= input->buttons;
-        input->inventory_ready = false;
+        input->inventory = (VrInventoryStick){0};
         input->wait_center = true;
     }
     input->blocked &= buttons;
@@ -755,8 +769,8 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
         if (pressed & Face2) input->running = !input->running;
         action.use = (buttons & Stick) != 0;
         if (!action.use)
-            action.inventory = vr_controls_inventory_step(&input->inventory_ready, hand);
-        else input->inventory_ready = false;
+            action.inventory = vr_controls_inventory_step(&input->inventory, hand, now, 0);
+        else input->inventory = (VrInventoryStick){0};
         /* Horizontal shifted stick gestures provide the support controls on
            controllers without a bumper. Leave Vive pad clicks authoritative. */
         bool extra = !buttons && hand->grip_valid && hand->stick_active && !hand->stick_is_trackpad &&
@@ -765,7 +779,8 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
         else if (fabsf(hand->stick.x) < .30f && fabsf(hand->stick.y) < .30f) input->extra_ready = true;
         if (!extra || hand->stick.x >= -.30f) input->stick_voice = false;
         if (input->extra_ready && fabsf(hand->stick.x) > .70f) {
-            input->extra_ready = input->inventory_ready = false;
+            input->extra_ready = false;
+            input->inventory = (VrInventoryStick){0};
             input->stick_voice = hand->stick.x < 0;
             action.flashlight = !input->stick_voice;
         }

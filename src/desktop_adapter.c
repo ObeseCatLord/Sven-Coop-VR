@@ -76,6 +76,7 @@ typedef const MoveTrace *(*TraceLine)(float *, float *, int, int, int);
 static Initialize real_initialize;
 static VrStudioInit real_studio_init;
 static void (*real_hud_reset)(void);
+static void (*real_client_disconnect)(void);
 static CalcRefdef real_refdef;
 static const void *event_punch_angles;
 static bool weapon_recoil, physical_melee;
@@ -196,7 +197,8 @@ static VrWeaponChooser chooser;
 typedef enum { ConfirmIdle, ConfirmPressed, ConfirmReleasing } WeaponConfirm;
 static WeaponConfirm weapon_confirm;
 static uint32_t weapon_confirm_at;
-static bool inventory_ready;
+static VrInventoryStick inventory_stick;
+static uint32_t inventory_hold_ms = 150;
 static VrBackpack backpack;
 static int backpack_weapon = SVENVR_WEAPON_CROWBAR;
 static uint32_t weapon_bits;
@@ -284,7 +286,7 @@ static void reset_controller_gestures(void)
     melee_swing = (VrMeleeSwing){0};
     vr_controls_one_hand(&one_hand_input, NULL, false, 0);
     one_hand_stick = (VrOneHandStick){0};
-    inventory_ready = false;
+    inventory_stick = (VrInventoryStick){0};
     room_motion.valid = false;
     snap_held = true;
     update_support_button(NULL);
@@ -733,6 +735,24 @@ static void show_pose_status(void)
     vr_log("%s", status);
 }
 
+static void toggle_pose_share(void)
+{
+    const char *message;
+    if (vr_pose_net_connection()) {
+        vr_avatar_request_viewing(false);
+        vr_pose_net_suspend(SDL_GetTicks());
+        vr_pose_net_unselect();
+        message = "SvenVR: pose sharing disabled\n";
+    } else if (vr_pose_net_select_current()) {
+        vr_avatar_request_viewing(true);
+        message = "SvenVR: pose sharing enabled for the current connection\n";
+    } else {
+        message = "SvenVR: join a supported pose server before enabling pose sharing\n";
+    }
+    if (console_print) console_print(message);
+    vr_log("%s", message);
+}
+
 static void draw_transparent_triangles(void)
 {
     bool capture = eye >= 0 && eye < 2 && !projection_pending;
@@ -777,6 +797,7 @@ static int initialize(const void *engine, int version)
                 add_command("svenvr_restart_openxr", restart_openxr);
                 add_command("svenvr_cycle_aim_sight", cycle_aim_sight);
                 add_command("svenvr_pose_status", show_pose_status);
+                add_command("svenvr_pose_share", toggle_pose_share);
             }
             /* pfnClientCmd queues stock inventory commands on the local client. */
             memcpy(&client_command, (const unsigned char *)engine + 20*sizeof(void *), sizeof(client_command));
@@ -843,6 +864,13 @@ static void reset_hud(void)
     vr_studio_clear_materials(&studio_frame);
 #endif
     real_hud_reset();
+}
+
+static void client_disconnect(void)
+{
+    vr_pose_net_disconnect();
+    vr_avatar_reset();
+    real_client_disconnect();
 }
 
 static void transmit_pose(void)
@@ -974,9 +1002,11 @@ static void move(float frametime, UserCmd *cmd, int active)
         trigger_consumed || selection_active, now);
     VrOneHandActions solo = {0};
     if (one_hand) solo = vr_controls_one_hand(&one_hand_input, dominant, weapon.shifted, now);
+    bool can_cycle = client_command && !grab.consume_grip && !grab.command;
     const char *inventory = one_hand ? solo.inventory : control_layout == VR_LAYOUT_ALT ?
-        select.inventory : vr_controls_inventory_step(&inventory_ready, turn_hand);
-    if (inventory && client_command && !grab.consume_grip && !grab.command) client_command(inventory);
+        select.inventory : vr_controls_inventory_step(&inventory_stick, can_cycle ? turn_hand : NULL,
+                                                      now, inventory_hold_ms);
+    if (inventory && can_cycle) client_command(inventory);
     bool vr_jump = one_hand ? solo.jump : jump_action == VR_JUMP_NORMAL ||
         (!quick_jump_enabled && jump_hand->aim_valid && jump_pressed);
     bool vr_duck = solo.duck || jump_action == VR_JUMP_DUCK ||
@@ -1240,6 +1270,10 @@ void *vr_desktop_client_export(const char *name, void *address)
     if (!strcmp(name, "HUD_Reset")) {
         real_hud_reset = (void (*)(void))address;
         return (void *)reset_hud;
+    }
+    if (!strcmp(name, "HUD_OnClientDisconnect")) {
+        real_client_disconnect = (void (*)(void))address;
+        return (void *)client_disconnect;
     }
     if (!strcmp(name, "Initialize")) {
         real_initialize = (Initialize)address;
@@ -1627,6 +1661,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const char *reach = getenv("SVENVR_GESTURE_USE");
         gesture_use = reach && !strcmp(reach, "1");
         gesture_boundary = float_setting("SVENVR_GESTURE_USE_DISTANCE", .35f, .20f, .70f);
+        inventory_hold_ms = (uint32_t)float_setting("SVENVR_WEAPON_STICK_HOLD_MS", 150, 0, 1000);
         const char *sight = getenv("SVENVR_AIM_SIGHT"), *dot = getenv("SVENVR_AIM_DOT");
         if (sight && !strcmp(sight, "beam")) aim_sight = AimSightBeam;
         else if ((sight && !strcmp(sight, "dot")) || (!sight && dot && !strcmp(dot, "1")))

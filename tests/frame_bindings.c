@@ -351,35 +351,65 @@ static bool weapon_gestures(void)
 
 static bool inventory_gestures(void)
 {
-    bool ready = false;
+    VrInventoryStick input = {0};
     VrHand hand = {.aim_valid = true, .stick_active = true, .stick = {0, .8f}};
-    if (vr_controls_inventory_step(&ready, &hand)) return false;
+    if (vr_controls_inventory_step(&input, &hand, 0, 0)) return false;
     hand.stick.y = 0;
-    if (vr_controls_inventory_step(&ready, &hand) || !ready) return false;
+    if (vr_controls_inventory_step(&input, &hand, 0, 0) || !input.ready) return false;
     hand.stick = (XrVector2f){.72f, .72f};
-    if (vr_controls_inventory_step(&ready, &hand)) return false;
+    if (vr_controls_inventory_step(&input, &hand, 0, 0)) return false;
     hand.stick.x = .1f;
-    const char *command = vr_controls_inventory_step(&ready, &hand);
-    if (!command || strcmp(command, "invprev") || vr_controls_inventory_step(&ready, &hand)) return false;
+    const char *command = vr_controls_inventory_step(&input, &hand, 0, 0);
+    if (!command || strcmp(command, "invprev") || vr_controls_inventory_step(&input, &hand, 0, 0)) return false;
     hand.stick.y = .42f;
-    if (vr_controls_inventory_step(&ready, &hand) || ready) return false;
+    if (vr_controls_inventory_step(&input, &hand, 0, 0) || input.ready) return false;
     hand.stick.y = -.82f;
-    if (vr_controls_inventory_step(&ready, &hand)) return false;
+    if (vr_controls_inventory_step(&input, &hand, 0, 0)) return false;
     hand.stick.y = 0;
-    vr_controls_inventory_step(&ready, &hand);
+    vr_controls_inventory_step(&input, &hand, 0, 0);
     hand.stick.y = -.82f;
-    command = vr_controls_inventory_step(&ready, &hand);
+    command = vr_controls_inventory_step(&input, &hand, 0, 0);
     if (!command || strcmp(command, "invnext")) return false;
     hand.stick.y = 0;
-    vr_controls_inventory_step(&ready, &hand);
+    vr_controls_inventory_step(&input, &hand, 0, 0);
     hand.stick_active = false;
-    if (vr_controls_inventory_step(&ready, &hand) || ready) return false;
+    if (vr_controls_inventory_step(&input, &hand, 0, 0) || input.ready) return false;
     hand.stick_active = true;
     hand.stick.y = -.82f;
-    if (vr_controls_inventory_step(&ready, &hand)) return false;
+    if (vr_controls_inventory_step(&input, &hand, 0, 0)) return false;
     hand.stick.y = 0;
-    vr_controls_inventory_step(&ready, &hand);
-    return !vr_controls_inventory_step(&ready, NULL) && !ready;
+    vr_controls_inventory_step(&input, &hand, 0, 0);
+    return !vr_controls_inventory_step(&input, NULL, 0, 0) && !input.ready;
+}
+
+static bool inventory_hold(void)
+{
+    VrInventoryStick input = {0};
+    VrHand hand = {.aim_valid = true, .stick_active = true};
+    if (vr_controls_inventory_step(&input, &hand, 0, 150)) return false;
+    hand.stick.y = .95f;
+    if (vr_controls_inventory_step(&input, &hand, 10, 150)) return false;
+    hand.stick = (XrVector2f){.55f, .95f};
+    if (vr_controls_inventory_step(&input, &hand, 100, 150)) return false;
+    hand.stick.x = 0;
+    if (vr_controls_inventory_step(&input, &hand, 101, 150) ||
+        vr_controls_inventory_step(&input, &hand, 250, 150)) return false;
+    const char *step = vr_controls_inventory_step(&input, &hand, 251, 150);
+    if (!step || strcmp(step, "invprev") ||
+        vr_controls_inventory_step(&input, &hand, 252, 150)) return false;
+    hand.stick.y = 0;
+    vr_controls_inventory_step(&input, &hand, 260, 150);
+    hand.stick.y = -.95f;
+    step = vr_controls_inventory_step(&input, &hand, 270, 150);
+    if (!step || strcmp(step, "invnext")) return false;
+    hand.stick.y = 0;
+    vr_controls_inventory_step(&input, &hand, 4300, 150);
+    hand.stick.y = -.95f;
+    if (vr_controls_inventory_step(&input, &hand, 4310, 150)) return false;
+    hand.stick_active = false;
+    vr_controls_inventory_step(&input, &hand, 4400, 150);
+    hand.stick_active = true;
+    return !vr_controls_inventory_step(&input, &hand, 4460, 150) && !input.ready;
 }
 
 static bool backpack_gestures(void)
@@ -1029,7 +1059,7 @@ int main(void)
     if (!weapon_gestures()) return 13;
     if (!support_face_button()) return 14;
     if (!viewmodel_orientation()) return 15;
-    if (!inventory_gestures()) return 16;
+    if (!inventory_gestures() || !inventory_hold()) return 16;
     if (!backpack_gestures()) return 17;
     if (!reach_use_gestures()) return 18;
     if (!one_hand_controls()) return 19;

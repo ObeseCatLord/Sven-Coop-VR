@@ -826,3 +826,12 @@
 - The server distinguishes a sample it considered from a pose it actually sent. A reliable reset goes to a viewer only if the relay sent a pose since the previous reset. Retirement still reaches every viewer that received a pose on that subscription. A mode change with the same subscription preserves that history, and a new subscription or player clears it.
 - The stock relay fixture now subscribes an out-of-range viewer through a teleport, pause, and disconnect. It checks that the out-of-range viewer entered the relay scan and received no reset or retirement. The visible viewer must still receive both.
 - Both stock dedicated-server fixtures and all 26 GPU-isolated tests passed. The Linux replay preserved joint lengths on 101 player rigs and 35 held models.
+
+## Bring over Lambda1VR-PC’s deliberate weapon-selection hold
+
+- The default and Alt2 layouts now require a nearly vertical stick hold of 150 ms to start cycling weapons. The next steps are immediate after the stick centers, until four seconds pass without a step. The existing Sven inventory commands still determine the selected weapon. Setting the hold to zero restores immediate selection. The test covers a diagonal pass, the hold boundary, consecutive steps, idle timeout, and controller tracking loss. [Lambda1VR-PC weapon selection](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/engine/client/vr/vr_client.c#L1252-L1295)
+
+## Opt into VRIK on a running game connection
+
+- `svenvr_pose_share` enables sending and viewing on the current connection. The client matches the exact network endpoint, clears the selection on disconnect, and continues to start with pose traffic off unless an endpoint is configured. The console fixture checked command registration, toggling, and disconnect on the same endpoint. The manual-peer UDP wave fixture exercised the sender and Studio observer after selecting a peer without startup configuration.
+- All 27 GPU-isolated tests passed. The Linux and Windows builds, the Windows Vulkan build, and the Steam Linux payload built. Both stock dedicated-server fixtures relayed a simulated wave. The Linux replay preserved bone lengths on 101 player rigs and 35 held models. Physical controllers, authenticated two-headset play and standalone Steam Frame operation remain to be verified.

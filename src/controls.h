@@ -93,12 +93,19 @@ typedef struct { bool reload, shifted; VrFireMode fire; } VrWeaponActions;
 VrWeaponActions vr_controls_weapon(VrWeaponInput *input, const VrHand *hand,
     bool trigger_consumed, uint32_t now);
 
-const char *vr_controls_inventory_step(bool *ready, const VrHand *hand);
+typedef struct {
+    uint32_t held_since, last_step;
+    int direction;
+    bool ready, stepped;
+} VrInventoryStick;
+const char *vr_controls_inventory_step(VrInventoryStick *input, const VrHand *hand,
+    uint32_t now, uint32_t hold_ms);
 
 typedef struct {
     uint32_t stick_pressed;
     unsigned buttons, blocked;
-    bool shifted, inventory_ready, wait_center, extra_ready, stick_voice;
+    VrInventoryStick inventory;
+    bool shifted, wait_center, extra_ready, stick_voice;
     bool duck_first, duck_toggled, running;
 } VrOneHandInput;
 typedef struct {

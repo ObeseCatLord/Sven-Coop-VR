@@ -275,5 +275,24 @@ int main(int argc, char **argv)
     vr_pose_net_send(10703, 3, 35, hands, twist, head, wrist);
     if (!rejoined || rejoined == first || sends != prior + 2 || wrist_probes != prior_wrist_probes + 1 ||
         strcmp(last_command, ".svenvrpose 1 3 35 15 6 14 19 -8 35")) return 49;
+
+    unsetenv("SVENVR_POSE_SERVER");
+    vr_pose_net_bind(&engine);
+    prior = sends;
+    vr_pose_net_send(11000, 3, 35, hands, twist, head, wrist);
+    if (sends != prior || vr_pose_net_configured() || !vr_pose_net_select_current()) return 50;
+    vr_pose_net_send(11001, 3, 35, hands, twist, head, wrist);
+    if (sends != prior + 1 || !vr_pose_net_connection()) return 51;
+    current.remote.steam_id_low ^= 1u;
+    vr_pose_net_send(11100, 3, 35, hands, twist, head, wrist);
+    if (sends != prior + 1 || vr_pose_net_configured()) return 52;
+    current.remote = steam;
+    if (vr_pose_net_connection() || !vr_pose_net_select_current()) return 53;
+    vr_pose_net_disconnect();
+    if (vr_pose_net_configured() || vr_pose_net_connection()) return 54;
+    current.remote = (TestAddress){.type = 3, .ip = {127, 0, 0, 1}, .port = htons(27015)};
+    if (!vr_pose_net_select_current() || !vr_pose_net_connection()) return 55;
+    current.remote.port = htons(27016);
+    if (vr_pose_net_connection() || vr_pose_net_configured()) return 56;
     return 0;
 }

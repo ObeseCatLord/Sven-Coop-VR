@@ -14,7 +14,7 @@
 #include <string.h>
 
 static void (*toggle)(void);
-typedef enum { WaveIPv4, WaveListen, WaveSteam } WavePeer;
+typedef enum { WaveIPv4, WaveListen, WaveSteam, WaveManual } WavePeer;
 static bool configured_peer;
 static WavePeer wave_peer;
 static const char *level = "maps/svencoop1.bsp";
@@ -690,8 +690,13 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     wave_peer = peer;
     const char *selected_endpoint = peer == WaveListen ? "loopback" :
         peer == WaveSteam ? "STEAM_1:1:12345678" : endpoint;
-    if (setenv("SVENVR_POSE_SERVER", selected_endpoint, 1)) goto done;
+    if (peer == WaveManual ? unsetenv("SVENVR_POSE_SERVER") :
+        setenv("SVENVR_POSE_SERVER", selected_endpoint, 1)) goto done;
     vr_pose_net_bind(api);
+    if (peer == WaveManual) {
+        if (vr_pose_net_connection() || !vr_pose_net_select_current()) goto done;
+        vr_avatar_request_viewing(true);
+    }
     if (!vr_pose_net_connection()) goto done;
     vr_avatar_reset();
     ticks += 300;
@@ -944,7 +949,8 @@ done:
     if (observer >= 0) close(observer);
     if (relay >= 0) close(relay);
     if (ok) printf("%s wave reached Studio IK and native mesh capture with fixed arm lengths\n",
-        peer == WaveListen ? "Simulated listen host" : peer == WaveSteam ? "Simulated Steam peer" : "UDP loopback");
+        peer == WaveListen ? "Simulated listen host" : peer == WaveSteam ? "Simulated Steam peer" :
+        peer == WaveManual ? "Manually opted-in UDP" : "UDP loopback");
     return ok;
 }
 
@@ -1358,8 +1364,9 @@ int main(int argc, char **argv)
     bool loopback = argc == 2 && !strcmp(argv[1], "--loopback");
     bool listen = argc == 2 && !strcmp(argv[1], "--listen-host");
     bool steam = argc == 2 && !strcmp(argv[1], "--steam-peer");
+    bool manual = argc == 2 && !strcmp(argv[1], "--manual-peer");
     bool stock_relay = argc >= 3 && (argc - 3) % 2 == 0 && !strcmp(argv[1], "--stock-relay");
-    if (argc != 1 && !loopback && !listen && !steam && !stock_relay) return 1;
+    if (argc != 1 && !loopback && !listen && !steam && !manual && !stock_relay) return 1;
     struct {
         void (*init)(void);
         void (*status)(NetStatus *);
@@ -1444,8 +1451,10 @@ int main(int argc, char **argv)
     vr_avatar_capture_studio(NULL, NULL);
     if (stock_top != 85 || stock_bottom != 170) return 55;
     const StudioInterface *studio = interface;
-    if (loopback || listen || steam)
-        return loopback_wave(studio, &api, listen ? WaveListen : steam ? WaveSteam : WaveIPv4) ? 0 : 40;
+    if (loopback || listen || steam || manual) {
+        WavePeer peer = listen ? WaveListen : steam ? WaveSteam : manual ? WaveManual : WaveIPv4;
+        return loopback_wave(studio, &api, peer) ? 0 : 40;
+    }
     if (stock_relay) return stock_relay_wave(studio, argv[2], (unsigned)(argc - 3) / 2, argv + 3) ? 0 : 54;
     vr_avatar_capture_studio(&captured, NULL);
     remote.render_mode = 2;

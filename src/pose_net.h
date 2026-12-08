@@ -5,6 +5,10 @@
 
 void vr_pose_net_bind(const void *engine_table);
 void vr_pose_net_reset(void);
+void vr_pose_net_disconnect(void);
+bool vr_pose_net_select_current(void);
+void vr_pose_net_unselect(void);
+bool vr_pose_net_configured(void);
 void vr_pose_net_suspend(uint32_t now_ms);
 /* Zero unless connected to the configured endpoint. Changes when the peer changes. */
 uint32_t vr_pose_net_connection(void);

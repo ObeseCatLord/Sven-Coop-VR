@@ -224,7 +224,8 @@ void vr_avatar_format_pose_status(char *out, size_t size)
         for (unsigned i = 1; i <= PlayerSlots; ++i)
             if (poses[i].active && now - poses[i].received < PoseTimeoutMs) ++fresh_players;
     const char *peer = net.connection ? "matched" : net.configured ? "waiting for match" : "unconfigured";
-    const char *viewer = !viewing_requested ? "off" : subscription ? "requested" : "waiting";
+    const char *viewer = !viewing_requested || !net.configured ? "off" :
+        subscription ? "requested" : "waiting";
     snprintf(out, size, "SvenVR pose status: endpoint %s, relay capability %u, sender %s\n"
         "Viewer %s, fresh players %u, samples received %u, wrist samples applied %u\n", peer,
         net.capability, net.recent_pose ? "recent pose attempt" : "idle", viewer, fresh_players,
@@ -400,6 +401,7 @@ static void pose_reset(RemotePose *pose, uint32_t now, int generation, int seque
 
 static int text_message(const char *name, int length, void *message)
 {
+    if (!vr_pose_net_configured()) return stock_text_message ? stock_text_message(name, length, message) : 1;
     const char *text = message;
     if (text && length == 7 && !memcmp(text, "\002SVCP", 5) && !text[6] &&
         (text[5] >= '2' && text[5] <= '4')) {
@@ -719,10 +721,10 @@ static int hook_message(const char *name, UserMessage original)
 const void *vr_avatar_prepare_engine(const void *engine, int version, bool monitor_gameplay)
 {
     bool compatible = engine && version == ClientApiVersion;
-    enabled = compatible && getenv("SVENVR_POSE_SERVER");
+    enabled = compatible;
     watch_gameplay = compatible && monitor_gameplay;
     vr_avatar_reset_local_hud();
-    if (!enabled && !watch_gameplay) return engine;
+    if (!compatible) return engine;
     memcpy(&game_engine, engine, sizeof(game_engine));
     static EngineTable wrapped;
     wrapped = game_engine;
@@ -732,17 +734,22 @@ const void *vr_avatar_prepare_engine(const void *engine, int version, bool monit
     return &wrapped;
 }
 
+void vr_avatar_request_viewing(bool viewing)
+{
+    if (!viewing && subscription && avatar_peer() && game_engine.server_command)
+        game_engine.server_command(".svenvrwatch 0");
+    viewing_requested = viewing && enabled && game_engine.server_command;
+    vr_avatar_reset();
+}
+
 static void toggle_avatar(void)
 {
-    if (viewing_requested) {
-        viewing_requested = false;
-        if (avatar_peer() && subscription)
-            game_engine.server_command(".svenvrwatch 0");
-        vr_avatar_reset();
+    if (viewing_requested && vr_pose_net_configured()) {
+        vr_avatar_request_viewing(false);
         return;
     }
     if (!avatar_peer()) {
-        vr_log("SvenVR: connect to SVENVR_POSE_SERVER before subscribing to model IK\n");
+        vr_log("SvenVR: use svenvr_pose_share or configure SVENVR_POSE_SERVER before subscribing to model IK\n");
         return;
     }
     viewing_requested = true;
@@ -753,7 +760,7 @@ void vr_avatar_init(void)
 {
     if (!enabled || !game_engine.server_command || !game_engine.add_command) return;
     const char *view = getenv("SVENVR_AVATAR");
-    viewing_requested = view ? !strcmp(view, "1") : watch_gameplay;
+    viewing_requested = getenv("SVENVR_POSE_SERVER") && (view ? !strcmp(view, "1") : watch_gameplay);
     game_engine.add_command("svenvr_avatar", toggle_avatar);
 }
 
@@ -792,6 +799,11 @@ static void set_header(const void *header)
 
 static int draw_player(int flags, PlayerState *state)
 {
+#ifdef SVENVR_HAVE_WORLD
+    if (!subscription && !studio_frame) return studio_client.draw_player(flags, state);
+#else
+    if (!subscription) return studio_client.draw_player(flags, state);
+#endif
     PlayerDraw *saved_player = active_player;
     const StudioHeader *saved_header = active_header;
 #ifdef SVENVR_HAVE_WORLD
