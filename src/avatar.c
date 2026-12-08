@@ -173,6 +173,9 @@ static unsigned geiger_range;
 static int active_weapon;
 static bool watch_gameplay, flashlight_on;
 static int subscription, last_subscription;
+static const int subscription_modes[] = {2, 3, 4, 5, 6, 7, 8, 10, 11};
+static unsigned subscription_next;
+enum { SubscriptionModeCount = sizeof(subscription_modes) / sizeof(subscription_modes[0]) };
 static uint32_t subscription_checked_at, subscription_confirmed_at, avatar_connection;
 static bool subscription_confirmed;
 enum { ViewerCheckMs = 1000, LegacyViewerCheckMs = 4000, ViewerConfirmationMs = 2500 };
@@ -204,6 +207,7 @@ static char avatar_level[VrLevelNameSize];
 void vr_avatar_reset(void)
 {
     subscription = 0;
+    subscription_next = 0;
     subscription_confirmed = false;
     stereo_poses_valid = false;
     memset(poses, 0, sizeof(poses));
@@ -305,23 +309,21 @@ void vr_avatar_report_pose_players(void (*print)(const char *))
     }
 }
 
-static void subscribe_avatar(void)
+static void subscribe_avatar(uint32_t now)
 {
-    subscription = (int)(SDL_GetPerformanceCounter() % 90000) + 10000;
-    if (subscription == last_subscription)
-        subscription = subscription == 99999 ? 10000 : subscription + 1;
-    last_subscription = subscription;
-    subscription_checked_at = SDL_GetTicks();
+    if (!subscription) {
+        subscription = (int)(SDL_GetPerformanceCounter() % 90000) + 10000;
+        if (subscription == last_subscription)
+            subscription = subscription == 99999 ? 10000 : subscription + 1;
+        last_subscription = subscription;
+    }
     char command[40];
     /* Older plugins retain the newest mode they understand. */
-    for (int mode = 2; mode <= 8; ++mode) {
-        snprintf(command, sizeof(command), ".svenvrwatch %d %d", mode, subscription);
-        game_engine.server_command(command);
+    for (; subscription_next < SubscriptionModeCount; ++subscription_next) {
+        snprintf(command, sizeof(command), ".svenvrwatch %d %d", subscription_modes[subscription_next], subscription);
+        if (game_engine.server_command(command) <= 0) return;
     }
-    snprintf(command, sizeof(command), ".svenvrwatch 10 %d", subscription);
-    game_engine.server_command(command);
-    snprintf(command, sizeof(command), ".svenvrwatch 11 %d", subscription);
-    game_engine.server_command(command);
+    subscription_checked_at = now;
 }
 
 void vr_avatar_poll(bool in_world)
@@ -331,13 +333,13 @@ void vr_avatar_poll(bool in_world)
     if (!viewing_requested || now-last_check < 250) return;
     last_check = now;
     if (avatar_peer() && in_world) {
-        if (!subscription) {
-            subscribe_avatar();
+        if (!subscription || subscription_next < SubscriptionModeCount) {
+            subscribe_avatar(now);
         } else if (now-subscription_checked_at >= (subscription_confirmed ? ViewerCheckMs : LegacyViewerCheckMs)) {
             char command[40];
             snprintf(command, sizeof(command), ".svenvrwatch 9 %d", subscription);
-            game_engine.server_command(command);
-            subscription_checked_at = now;
+            if (game_engine.server_command(command) > 0)
+                subscription_checked_at = now;
         }
     }
 }
@@ -916,7 +918,7 @@ static void toggle_avatar(void)
         return;
     }
     viewing_requested = true;
-    subscribe_avatar();
+    subscribe_avatar(SDL_GetTicks());
 }
 
 void vr_avatar_init(void)

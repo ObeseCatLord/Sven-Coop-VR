@@ -35,6 +35,7 @@ static const char *level_name(void) { return level; }
 static Uint32 ticks;
 static Uint64 performance_counter_override;
 static unsigned commands;
+static int refused_mode = -1, refused_nonce;
 static unsigned compact_commands;
 static int compact_nonce, confirmation_nonce;
 static char last_command[40];
@@ -240,6 +241,12 @@ static int add_command(const char *name, void (*callback)(void))
 
 static int server_command(const char *command)
 {
+    int mode, nonce;
+    if (sscanf(command, ".svenvrwatch %d %d", &mode, &nonce) == 2 && mode == refused_mode) {
+        refused_nonce = nonce;
+        refused_mode = -1;
+        return 0;
+    }
     /* Keep counting the legacy chain separately to verify older relays still work. */
     if (sscanf(command, ".svenvrwatch 10 %d", &compact_nonce) == 1) {
         ++compact_commands;
@@ -1784,6 +1791,45 @@ static void poll_avatar(bool in_world)
     vr_avatar_poll(in_world);
 }
 
+static bool subscription_retry(void)
+{
+    char status[512], acknowledgement[12];
+    configured_peer = true;
+    refused_mode = 6;
+    toggle();
+    int nonce = refused_nonce;
+    if (!nonce || commands != 4 || compact_commands || confirmation_nonce) return false;
+    poll_avatar(false);
+    if (commands != 4) return false;
+    poll_avatar(true);
+    if (commands != 7 || compact_commands != 1 || compact_nonce != nonce ||
+        confirmation_nonce != nonce || strstr(second_command, ".svenvrwatch 6 ") != second_command)
+        return false;
+    snprintf(acknowledgement, sizeof(acknowledgement), "\002SVIA %d", nonce);
+    receive_pose("TextMsg", sizeof(acknowledgement), acknowledgement);
+    vr_avatar_format_pose_status(status, sizeof(status));
+    if (!strstr(status, "Viewer confirmed")) return false;
+
+    refused_mode = 9;
+    ticks += 1000;
+    vr_avatar_poll(true);
+    if (refused_mode != -1 || commands != 7) return false;
+    poll_avatar(true);
+    if (commands != 8 || strstr(last_command, ".svenvrwatch 9 ") != last_command) return false;
+
+    refused_mode = 11;
+    vr_avatar_reset();
+    poll_avatar(true);
+    if (refused_nonce == nonce || commands != 15 || confirmation_nonce != nonce) return false;
+    nonce = refused_nonce;
+    if (receive_init_hud("InitHUD", 0, NULL) != 29) return false;
+    poll_avatar(true);
+    if (commands != 22 || confirmation_nonce == nonce || confirmation_nonce != compact_nonce)
+        return false;
+    puts("Avatar subscription resumed after queue rejection and restarted on a new sign-on");
+    return true;
+}
+
 static bool packed_pose_boundaries(void)
 {
     char packet[] = "\002SVIB Yaf_B_____H__DAABkBkB9BkBkB9AAAABaAABaAABaAA";
@@ -1880,10 +1926,12 @@ int main(int argc, char **argv)
     bool listen = argc == 2 && !strcmp(argv[1], "--listen-host");
     bool steam = argc == 2 && !strcmp(argv[1], "--steam-peer");
     bool manual = argc == 2 && !strcmp(argv[1], "--manual-peer");
+    bool retry = argc == 2 && !strcmp(argv[1], "--subscription-retry");
     bool stock_relay = argc >= 3 && (argc - 3) % 2 == 0 && !strcmp(argv[1], "--stock-relay");
     bool stock_monado = argc == 5 && !strcmp(argv[1], "--stock-monado");
     bool stock_crowd = argc == 3 && !strcmp(argv[1], "--stock-crowd");
-    if (argc != 1 && !loopback && !listen && !steam && !manual && !stock_relay && !stock_monado && !stock_crowd) return 1;
+    if (argc != 1 && !loopback && !listen && !steam && !manual && !retry &&
+        !stock_relay && !stock_monado && !stock_crowd) return 1;
     struct {
         void (*init)(void);
         void (*status)(NetStatus *);
@@ -1939,6 +1987,7 @@ int main(int argc, char **argv)
     if (!hook_text("Geiger", stock_geiger) || !check_geiger_messages()) return 76;
     vr_avatar_init();
     if (!toggle) return 2;
+    if (retry) return subscription_retry() ? 0 : 102;
     toggle();
     if (commands) return 3;
 

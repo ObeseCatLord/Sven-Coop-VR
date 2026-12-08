@@ -1401,3 +1401,8 @@
 
 - The Vulkan capture path now checks whether the HUD's previous upload is finished without waiting. A busy HUD skips its layer without acquiring another image. The buffer stays pending for the next frame. A lost device still ends the session. [Vulkan fence waits](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForFences.html)
 - The simulated Monado regression reproduced the previous 250 ms wait budget by inspecting the fence call. It then confirmed a zero-timeout check, no HUD image acquisition on the delayed frame, stereo and scope submission throughout, and HUD recovery on the next frame. The native Vulkan smoke test on Sven's installed `svencoop1` also retained the 2× scope inset. All 32 isolated tests passed and both Windows variants built.
+
+## Resume avatar subscription after a refused command
+
+- The observer remembers which subscription modes Sven accepted. A rejected command is retried on the next in-world poll with the same nonce. Previously queued modes keep their existing order for compatibility. A connection or sign-on reset discards the partial negotiation. A rejected subscription health check also retries on the next poll. [Valve client engine API](https://github.com/ValveSoftware/halflife/blob/master/engine/APIProxy.h)
+- The new regression injects failures partway through negotiation, on the health check, and on the final mode before a fresh sign-on. It passes on Linux and in isolated Wine. All 33 isolated tests passed.
