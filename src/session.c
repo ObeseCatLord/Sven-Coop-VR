@@ -354,8 +354,9 @@ static void make_foveated_views(VrSession *vr, XrSystemId system, int64_t format
         {vr->eyes[0].width, vr->eyes[0].height},
         {vr->eyes[1].width, vr->eyes[1].height},
     };
+    XrFoveationLevelFB strength = vr_foveation_level(getenv("SVENVR_FOVEATION_LEVEL"));
     XrResult status = vr_vulkan_foveated_pair_open(vr->foveated_eyes, &vr->foveation,
-        vr->instance, system, vr->session, format, extents, vr->vulkan.subsampled, eye_tracked);
+        vr->instance, system, vr->session, format, extents, vr->vulkan.subsampled, eye_tracked, strength);
     if (status != XR_SUCCESS) {
         ok(vr, status, "foveated swapchain setup");
         vr_log("SvenVR: foveated swapchains unavailable (%d)%s\n", (int)status,
@@ -374,8 +375,8 @@ static void make_foveated_views(VrSession *vr, XrSystemId system, int64_t format
             return;
         }
     }
-    vr_log("SvenVR: Vulkan foveation swapchains ready (%s)\n",
-        vr->foveation.eye_tracked ? "eye-tracked" : "fixed");
+    vr_log("SvenVR: Vulkan foveation swapchains ready (%s, level %d)\n",
+        vr->foveation.eye_tracked ? "eye-tracked" : "fixed", (int)strength);
 }
 #endif
 
@@ -519,6 +520,7 @@ static bool initialize_vulkan_session(VrSession *vr, unsigned controller_profile
     const char *stereo = getenv("SVENVR_STEREO");
     const char *extensions[6];
     if (native && !strcmp(native, "1") && stereo && !strcmp(stereo, "1") &&
+        vr_foveation_level(getenv("SVENVR_FOVEATION_LEVEL")) != XR_FOVEATION_LEVEL_NONE_FB &&
         vr_foveation_request(advertised, true, extensions)) {
         if (initialize_session(vr, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, controller_profiles, advertised))
             return true;

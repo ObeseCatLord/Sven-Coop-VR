@@ -2,7 +2,8 @@
 #include <string.h>
 
 static bool gaze_valid = true, tracked_symbols = true;
-static XrResult gaze_result = XR_SUCCESS;
+static XrResult gaze_result = XR_SUCCESS, tracked_create_result = XR_SUCCESS;
+static XrFoveationLevelFB expected_level = XR_FOVEATION_LEVEL_HIGH_FB;
 static unsigned activated[5], calls, destroyed;
 
 static XrResult XRAPI_CALL create_profile(XrSession session, const XrFoveationProfileCreateInfoFB *info,
@@ -10,9 +11,9 @@ static XrResult XRAPI_CALL create_profile(XrSession session, const XrFoveationPr
 {
     (void)session;
     const XrFoveationLevelProfileCreateInfoFB *level = info->next;
-    if (!level || level->level != XR_FOVEATION_LEVEL_MEDIUM_FB) return XR_ERROR_VALIDATION_FAILURE;
+    if (!level || level->level != expected_level) return XR_ERROR_VALIDATION_FAILURE;
     *profile = (XrFoveationProfileFB)(uintptr_t)(level->next ? 2 : 1);
-    return XR_SUCCESS;
+    return level->next ? tracked_create_result : XR_SUCCESS;
 }
 
 static XrResult XRAPI_CALL destroy_profile(XrFoveationProfileFB profile)
@@ -67,6 +68,14 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetSystemProperties(XrInstance instance, XrSyst
 
 int main(void)
 {
+    if (vr_foveation_level("0") != XR_FOVEATION_LEVEL_NONE_FB ||
+        vr_foveation_level("1") != XR_FOVEATION_LEVEL_LOW_FB ||
+        vr_foveation_level("2") != XR_FOVEATION_LEVEL_MEDIUM_FB ||
+        vr_foveation_level("3") != XR_FOVEATION_LEVEL_HIGH_FB ||
+        vr_foveation_level(NULL) != XR_FOVEATION_LEVEL_MEDIUM_FB ||
+        vr_foveation_level("") != XR_FOVEATION_LEVEL_MEDIUM_FB ||
+        vr_foveation_level("42") != XR_FOVEATION_LEVEL_MEDIUM_FB)
+        return 12;
     XrExtensionProperties advertised[] = {
         {.extensionName = XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME},
         {.extensionName = XR_FB_FOVEATION_EXTENSION_NAME},
@@ -89,7 +98,8 @@ int main(void)
         return 4;
 
     VrFoveation foveation = {0};
-    if (vr_foveation_create(&foveation, XR_NULL_HANDLE, 1, XR_NULL_HANDLE, true) != XR_SUCCESS ||
+    if (vr_foveation_create(&foveation, XR_NULL_HANDLE, 1, XR_NULL_HANDLE, true,
+            vr_foveation_level("3")) != XR_SUCCESS ||
         !foveation.eye_tracked || (uintptr_t)foveation.profile != 2 || (uintptr_t)foveation.fixed_profile != 1)
         return 5;
     const XrSwapchain eyes[2] = {(XrSwapchain)(uintptr_t)1, (XrSwapchain)(uintptr_t)2};
@@ -114,8 +124,19 @@ int main(void)
     vr_foveation_destroy(&foveation);
     if (destroyed != 6 || foveation.profile || foveation.fixed_profile) return 10;
     tracked_symbols = false;
-    if (vr_foveation_create(&foveation, XR_NULL_HANDLE, 1, XR_NULL_HANDLE, true) != XR_SUCCESS ||
+    expected_level = XR_FOVEATION_LEVEL_LOW_FB;
+    if (vr_foveation_create(&foveation, XR_NULL_HANDLE, 1, XR_NULL_HANDLE, true,
+            vr_foveation_level("1")) != XR_SUCCESS ||
         foveation.eye_tracked || (uintptr_t)foveation.profile != 1) return 11;
     vr_foveation_destroy(&foveation);
+    tracked_symbols = true;
+    tracked_create_result = XR_SESSION_LOSS_PENDING;
+    destroyed = 0;
+    if (vr_foveation_create(&foveation, XR_NULL_HANDLE, 1, XR_NULL_HANDLE, true,
+            vr_foveation_level("1")) != XR_SESSION_LOSS_PENDING || foveation.eye_tracked ||
+        (uintptr_t)foveation.profile != 1 || destroyed != 4)
+        return 13;
+    vr_foveation_destroy(&foveation);
+    if (destroyed != 6 || foveation.profile) return 14;
     return 0;
 }

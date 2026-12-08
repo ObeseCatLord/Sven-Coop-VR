@@ -7,7 +7,7 @@
 enum { FrameNeedsLayers = 2 };
 #ifdef SVENVR_HAVE_VULKAN
 bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bool submit_frame,
-    VrFoveationExtensions foveation, VrControls *controls);
+    VrFoveationExtensions foveation, XrFoveationLevelFB strength, VrControls *controls);
 #endif
 
 static bool has_extension(const XrExtensionProperties *extensions, uint32_t count, const char *name)
@@ -69,6 +69,8 @@ int main(int argc, char **argv)
     unsigned controller_profiles = vr_controller_extensions(extensions, count);
     bool frame = (controller_profiles & VR_PROFILE_FRAME) != 0;
     VrFoveationExtensions foveation = vr_foveation_extensions(extensions, count);
+    XrFoveationLevelFB strength = vr_foveation_level(getenv("SVENVR_FOVEATION_LEVEL"));
+    bool use_foveation = strength != XR_FOVEATION_LEVEL_NONE_FB;
     free(extensions);
     const char *requested[1 + VR_PROFILE_EXTENSION_COUNT + 6] = {0};
     unsigned count_requested = 0;
@@ -76,12 +78,14 @@ int main(int argc, char **argv)
     unsigned requested_profiles = check_controllers ? controller_profiles :
         require_frame ? controller_profiles & VR_PROFILE_FRAME : 0;
     count_requested += vr_controller_request(requested_profiles, requested + count_requested);
-    unsigned foveation_count = vr_foveation_request(foveation, vulkan_available, requested+count_requested);
+    unsigned foveation_count = vr_foveation_request(foveation, vulkan_available && use_foveation,
+        requested+count_requested);
     count_requested += foveation_count;
     printf("Vulkan OpenXR: %s\nNative Steam Frame controller profile: %s\n"
-        "Vulkan foveation extension set: %s\n",
+        "Vulkan foveation extension set: %s\nConfigured foveation level: %d\n",
         vulkan_available ? "advertised" : "unavailable", frame ? "advertised" : "unavailable",
-        foveation_count ? "advertised" : "incomplete");
+        !use_foveation ? "disabled by configuration" : foveation_count ? "advertised" : "incomplete",
+        (int)strength);
     XrInstanceCreateInfo create = {.type = XR_TYPE_INSTANCE_CREATE_INFO,
         .applicationInfo = {.applicationName = "SvenVR capability check", .apiVersion = XR_MAKE_VERSION(1, 1, 0)},
         .enabledExtensionCount = count_requested,
@@ -116,7 +120,10 @@ int main(int argc, char **argv)
         fputs("Run the 32-bit x86 check in the same compatibility environment as Sven.\n", stderr);
         ready = false;
 #endif
-        if (!frame || !foveation_count) {
+        if (!use_foveation) {
+            fputs("Foveation is disabled. Set SVENVR_FOVEATION_LEVEL to 1, 2, or 3 for this check.\n", stderr);
+            ready = false;
+        } else if (!frame || !foveation_count) {
             fputs("This runtime lacks the native Steam Frame profile or Vulkan foveation extension set.\n", stderr);
             ready = false;
         }
@@ -138,7 +145,7 @@ int main(int argc, char **argv)
             ready = XR_SUCCEEDED(result);
             if (!ready) fprintf(stderr, "Controller action creation failed (OpenXR %d)\n", (int)result);
         }
-        if (ready) ready = check_vulkan(instance, system, require_frame, submit_frame, foveation,
+        if (ready) ready = check_vulkan(instance, system, require_frame, submit_frame, foveation, strength,
             check_controllers ? &controls : NULL);
         if (controls.set) xrDestroyActionSet(controls.set);
 #else

@@ -21,8 +21,9 @@ VrFoveationExtensions vr_foveation_extensions(const XrExtensionProperties *prope
  * these when the backend will consume VK_EXT_fragment_density_map attachments. */
 unsigned vr_foveation_request(VrFoveationExtensions caps, bool density_maps,
                               const char *extensions[6]);
+XrFoveationLevelFB vr_foveation_level(const char *value);
 XrResult vr_foveation_create(VrFoveation *foveation, XrInstance instance,
-                            XrSystemId system, XrSession session, bool request_eye_tracking);
+    XrSystemId system, XrSession session, bool request_eye_tracking, XrFoveationLevelFB strength);
 XrResult vr_foveation_apply(const VrFoveation *foveation, XrSwapchain swapchain);
 XrResult vr_foveation_prepare_frame(const VrFoveation *foveation, XrSession session,
     const XrSwapchain eyes[2], bool *tracked);

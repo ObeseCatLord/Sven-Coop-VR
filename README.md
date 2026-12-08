@@ -56,6 +56,8 @@ Set `SVENVR_HUD=wrist` in native Vulkan mode to mount Sven’s lower-left HUD re
 
 Set `SVENVR_MSAA` to `2`, `4`, or `8` for native Vulkan gameplay on Linux or Windows. The setting applies to the stereo scene and picture-in-picture scope. The default is single-sample rendering. When a sample count is unavailable, the renderer tries a lower one and reports the result. The foveated path keeps its runtime density map and resolves directly into the eye swapchain. Steam Frame’s preflight reports the sample counts it can submit.
 
+Set `SVENVR_FOVEATION_LEVEL` to `1` for low, `2` for medium, or `3` for high on runtimes that support native Vulkan foveation. The default is medium. Set `0` to use ordinary Vulkan stereo. Steam Frame’s preflight uses and reports the selected level. For a level-0 comparison, use `SVENVR_FRAME_MODE=vulkan` to check ordinary stereo and the scope. [Valve’s foveation documentation](https://partner.steamgames.com/doc/steamhardware/steamframe/engines/custom#foveated_rendering)
+
 Set `SVENVR_COMFORT_MASK` to a value from 0 to 1 to narrow the view while moving or using smooth turning. The default is 0. A value of 0.7 produces a strong mask. Both eyes fade together in OpenGL capture and native Vulkan. The floating menu, HUD, and scope stay clear.
 
 Squeeze the off-hand grip with the controllers within 50 cm to steady your aim with both hands. Bring the controllers within 15 cm for one-handed aim, or release the grip to stop bracing.

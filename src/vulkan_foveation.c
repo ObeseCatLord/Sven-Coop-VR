@@ -89,15 +89,15 @@ XrResult vr_vulkan_eye_pair_create(VrVulkanEye eyes[2], const VrFoveation *profi
 
 XrResult vr_vulkan_foveated_pair_open(VrVulkanEye eyes[2], VrFoveation *profile,
     XrInstance instance, XrSystemId system, XrSession session, int64_t format,
-    const VkExtent2D extents[2], bool subsampled, bool eye_tracked)
+    const VkExtent2D extents[2], bool subsampled, bool eye_tracked, XrFoveationLevelFB strength)
 {
-    XrResult status = vr_foveation_create(profile, instance, system, session, eye_tracked);
+    XrResult status = vr_foveation_create(profile, instance, system, session, eye_tracked, strength);
     if (status == XR_SUCCESS)
         status = vr_vulkan_eye_pair_create(eyes, profile, session, format, extents, subsampled);
     if (XR_FAILED(status) && status != XR_ERROR_SESSION_LOST && status != XR_ERROR_INSTANCE_LOST &&
         profile->eye_tracked) {
         vr_foveation_destroy(profile);
-        status = vr_foveation_create(profile, instance, system, session, false);
+        status = vr_foveation_create(profile, instance, system, session, false, strength);
         if (status == XR_SUCCESS)
             status = vr_vulkan_eye_pair_create(eyes, profile, session, format, extents, subsampled);
     }

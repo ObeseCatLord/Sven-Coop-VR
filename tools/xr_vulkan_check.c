@@ -382,7 +382,7 @@ static bool submit_stereo_frame(XrInstance instance, XrSession session, XrSpace 
 
 static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSession session,
     VrVulkanDevice *device, VkFormat format, const VkExtent2D extents[2], const XrSwapchain swapchains[5],
-    bool density, bool eye_tracking, VrControls *controls)
+    bool density, bool eye_tracking, XrFoveationLevelFB strength, VrControls *controls)
 {
     VrFoveation profile = {0};
     VrVulkanEye eyes[3] = {0};
@@ -391,7 +391,7 @@ static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSes
     bool ok = false;
     if (density) {
         XrResult status = vr_vulkan_foveated_pair_open(eyes, &profile, instance, system, session,
-            format, extents, device->subsampled, eye_tracking);
+            format, extents, device->subsampled, eye_tracking, strength);
         if (status != XR_SUCCESS) {
             fprintf(stderr, "Foveated eye swapchain setup failed (OpenXR %d)\n", (int)status);
             goto done;
@@ -439,9 +439,10 @@ done:
 #endif
 
 bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bool submit_frame,
-    VrFoveationExtensions foveation, VrControls *controls)
+    VrFoveationExtensions foveation, XrFoveationLevelFB strength, VrControls *controls)
 {
 #ifndef SVENVR_HAVE_WORLD
+    (void)strength;
     if (submit_frame) {
         fputs("Rebuild with glslangValidator to enable SvenVR's native world renderer.\n", stderr);
         return false;
@@ -529,7 +530,7 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
     }
     if (ready && submit_frame)
         ready = check_frame_submission(instance, system, session, &device, format, extents,
-            swapchains, require_frame, foveation.eye_tracked, controls);
+            swapchains, require_frame, foveation.eye_tracked, strength, controls);
 #endif
 done:
     if (XR_FAILED(result)) fprintf(stderr, "%s failed (OpenXR %d, Vulkan %d)\n", stage, (int)result, (int)vk);
