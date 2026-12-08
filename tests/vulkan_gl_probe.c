@@ -296,10 +296,12 @@ static bool check_native_capture_fallback(VrSession *vr, int width, int height)
 
 #endif
 
-enum { RemoteAwaitNeutral, RemoteAwaitCrouch, RemoteAwaitRise, RemoteAwaitStand, RemoteAwaitPress,
+enum { RemoteAwaitNeutral, RemoteAwaitCrouch, RemoteAwaitRise, RemoteAwaitStand,
+    RemoteAwaitSoloPress, RemoteAwaitSoloRelease, RemoteAwaitPress,
     RemoteAwaitDropout, RemoteAwaitRecovery, RemoteAwaitRelease, RemoteAwaitStickReuse, RemoteInputComplete };
 
-static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, unsigned stage, float *neutral_height)
+static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, VrOneHandInput *solo,
+    unsigned stage, float *neutral_height)
 {
     const VrHand *left = &vr->hands[0], *right = &vr->hands[1];
     if (!vr->focused || !left->aim_valid || !left->grip_valid || !left->stick_active)
@@ -330,7 +332,7 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, u
         const char *check_crouch = getenv("SVENVR_PROBE_CROUCH_TEST");
         if (check_crouch && *check_crouch) return RemoteAwaitCrouch;
 #endif
-        return RemoteAwaitPress;
+        return getenv("SVENVR_PROBE_ONE_HAND_TEST") ? RemoteAwaitSoloPress : RemoteAwaitPress;
     }
 #ifdef SVENVR_HAVE_WORLD
     float drop = head_height - *neutral_height;
@@ -350,9 +352,22 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, u
         !vr_head_crouch(true, true, drop, .20f)) {
         puts("OpenXR remote input: crouch released at the calibrated height");
         fflush(stdout);
-        return RemoteAwaitPress;
+        return getenv("SVENVR_PROBE_ONE_HAND_TEST") ? RemoteAwaitSoloPress : RemoteAwaitPress;
     }
 #endif
+    if (stage == RemoteAwaitSoloPress && right->primary && vr_hand_button_ready(right, VR_PRIMARY)) {
+        VrOneHandActions action = vr_controls_one_hand(solo, right, false, now);
+        if (action.duck || !solo->duck_pending) return stage;
+        puts("OpenXR remote input: one-hand crouch stayed off on press");
+        fflush(stdout);
+        return RemoteAwaitSoloRelease;
+    }
+    if (stage == RemoteAwaitSoloRelease && !right->primary && vr_hand_button_ready(right, VR_PRIMARY)) {
+        if (!vr_controls_one_hand(solo, right, false, now).duck) return stage;
+        puts("OpenXR remote input: one-hand crouch toggled on release");
+        fflush(stdout);
+        return RemoteAwaitPress;
+    }
     if (stage == RemoteAwaitPress && right->trigger > .8f && right->squeeze > .8f && left->stick.y > .6f &&
         right->stick_active && right->stick.x > .6f &&
         right->grip_velocity_valid && fabsf(right->grip_velocity.x + 1.f) < .05f &&
@@ -689,6 +704,7 @@ int main(int argc, char **argv)
     bool remote = getenv("SVENVR_PROBE_REMOTE_INPUT") != NULL;
     unsigned input_stage = remote ? 0 : RemoteInputComplete, attempts = remote ? 500 : 40;
     VrWeaponInput remote_weapon = {0};
+    VrOneHandInput remote_solo = {0};
     float neutral_height = 0;
     int width, height;
     SDL_GL_GetDrawableSize(window, &width, &height);
@@ -715,7 +731,7 @@ int main(int argc, char **argv)
             continue;
         }
         if (input_stage < RemoteInputComplete) {
-            unsigned next_stage = check_remote_input(&vr, &remote_weapon, input_stage, &neutral_height);
+            unsigned next_stage = check_remote_input(&vr, &remote_weapon, &remote_solo, input_stage, &neutral_height);
 #ifdef SVENVR_HAVE_WORLD
             const char *pose_wave = getenv("SVENVR_PROBE_POSE_WAVE");
             if (pose_wave && input_stage != next_stage && (next_stage == RemoteAwaitPress ||

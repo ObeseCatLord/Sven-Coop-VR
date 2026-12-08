@@ -895,6 +895,7 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
         input->buttons = 0;
         input->blocked = Face1 | Face2 | Stick;
         input->shifted = input->duck_toggled = false;
+        input->duck_pending = false;
         input->inventory = (VrInventoryStick){0};
         input->extra_ready = input->stick_voice = false;
         input->wait_center = true;
@@ -908,6 +909,7 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
         input->blocked |= input->buttons;
         input->inventory = (VrInventoryStick){0};
         input->wait_center = true;
+        input->duck_pending = false;
     }
     input->blocked &= buttons;
     buttons &= ~input->blocked;
@@ -939,12 +941,21 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
     }
     input->extra_ready = input->stick_voice = false;
 
-    if (pressed & Face1) input->duck_toggled = !input->duck_toggled;
+    /* Lambda1VR commits crouch on release. A press may still become a menu
+     * chord, and missing action state cannot stand in for a genuine release. */
+    bool stick = (buttons & Stick) != 0;
+    if (stick || !vr_hand_button_ready(hand, VR_PRIMARY)) {
+        input->duck_pending = false;
+    } else if (pressed & Face1) {
+        input->duck_pending = true;
+    } else if (input->duck_pending && !(buttons & Face1)) {
+        input->duck_toggled = !input->duck_toggled;
+        input->duck_pending = false;
+    }
     if (pressed & Stick) {
         input->stick_pressed = now;
         input->duck_toggled = false;
     }
-    bool stick = (buttons & Stick) != 0;
     bool late = stick && now - input->stick_pressed >= JumpDelayMs;
     action.jump = stick && (!input->duck_first || late);
     action.duck = input->duck_toggled || (stick && (input->duck_first || late));

@@ -8,6 +8,7 @@ if [[ -z ${SVENVR_TEST_ROOT:-} || $PWD != "${SVENVR_TEST_OUTPUT:-}" || -z ${DISP
 fi
 export XR_RUNTIME_JSON="$1" LD_LIBRARY_PATH="${2:-}"
 export P_OVERRIDE_ACTIVE_CONFIG=remote XRT_COMPOSITOR_NULL=1 SVENVR_PROBE_REMOTE_INPUT=1
+export SVENVR_PROBE_ONE_HAND_TEST=1
 
 mkfifo input
 exec 7<>input
@@ -41,6 +42,10 @@ check_crouch() {
 }
 
 if ! { wait_for_input 'initial controls released' && check_crouch &&
+    printf '%s\n' '{"right":{"a_click":true}}' >&7 &&
+    wait_for_input 'one-hand crouch stayed off on press' &&
+    printf '%s\n' '{"right":{"a_click":false}}' >&7 &&
+    wait_for_input 'one-hand crouch toggled on release' &&
     printf '%s\n' '{"head":{"pose":[0.173648,0,0,0.984808,0,1.6,0]},"left":{"thumbstick":[0,0.8]},"right":{"thumbstick":[0.8,0],"trigger_value":1,"squeeze_value":1,"a_click":true,"linear_velocity":[-1,0.5,-2],"pose":[0,0,0,1,0.2,1.65,-0.5]}}' >&7 &&
     wait_for_input 'detected a raised hand' &&
     printf '%s\n' '{"right":{"active":false}}' >&7 &&

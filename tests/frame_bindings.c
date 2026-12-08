@@ -763,6 +763,48 @@ static bool one_hand_controls(void)
     return vr_controls_one_hand(&input, &hand, false, 710).secondary;
 }
 
+static bool one_hand_crouch_release(void)
+{
+    VrOneHandInput input = {0};
+    VrHand hand = {.aim_valid = true, .stick_active = true, .buttons_ready = 1u << VR_PRIMARY};
+    hand.primary = true;
+    if (vr_controls_one_hand(&input, &hand, false, 10).duck) return false;
+    hand.primary = false;
+    if (!vr_controls_one_hand(&input, &hand, false, 20).duck) return false;
+    hand.primary = true;
+    if (!vr_controls_one_hand(&input, &hand, false, 30).duck) return false;
+    hand.primary = false;
+    if (vr_controls_one_hand(&input, &hand, false, 40).duck) return false;
+
+    hand.primary = true;
+    if (vr_controls_one_hand(&input, &hand, false, 50).duck) return false;
+    /* Adding grip can change the primary button's role before release. */
+    if (vr_controls_one_hand(&input, &hand, true, 260).duck) return false;
+    hand.primary = false;
+    if (vr_controls_one_hand(&input, &hand, false, 270).duck) return false;
+
+    hand.primary = true;
+    vr_controls_one_hand(&input, &hand, false, 280);
+    hand.primary = false;
+    hand.buttons_ready = 0;
+    if (vr_controls_one_hand(&input, &hand, false, 290).duck) return false;
+    hand.buttons_ready = 1u << VR_PRIMARY;
+    if (vr_controls_one_hand(&input, &hand, false, 300).duck) return false;
+
+    hand.primary = true;
+    vr_controls_one_hand(&input, &hand, false, 310);
+    vr_controls_one_hand(&input, NULL, false, 320);
+    if (vr_controls_one_hand(&input, &hand, false, 330).duck) return false;
+    hand.primary = false;
+    if (vr_controls_one_hand(&input, &hand, false, 340).duck) return false;
+
+    hand.primary = hand.stick_click = true;
+    VrOneHandActions actions = vr_controls_one_hand(&input, &hand, false, 350);
+    if (!actions.jump || actions.duck) return false;
+    hand.primary = hand.stick_click = false;
+    return !vr_controls_one_hand(&input, &hand, false, 360).duck;
+}
+
 static bool one_hand_support(void)
 {
     VrOneHandInput input = {0};
@@ -1408,6 +1450,7 @@ int main(void)
     if (!backpack_gestures()) return 17;
     if (!reach_use_gestures()) return 18;
     if (!one_hand_controls()) return 19;
+    if (!one_hand_crouch_release()) return 71;
     if (!one_hand_support()) return 49;
     if (!alternate_layouts()) return 29;
     if (!wand_shortcuts()) return 30;

@@ -190,7 +190,7 @@ for finer low-speed control. The thumbstick also scrolls when a menu is open.
 | Trigger or second face button | Primary or secondary fire, respectively |
 | Tap grip | Reload |
 | Click stick | Jump, then crouch if held for 250 ms |
-| First face button | Toggle crouch |
+| Tap and release the first face button | Toggle crouch |
 | Hold grip for 200 ms and move stick up or down | Cycle weapons |
 | Hold grip for 200 ms and move the thumbstick right or hold it left | Toggle flashlight or hold for push-to-talk, respectively |
 | Hold grip and click stick | Use |

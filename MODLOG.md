@@ -1311,3 +1311,8 @@
 
 - Sven VR continues receiving SteamVR keyboard events and checking WayVR overlay visibility while OpenXR focus is away. A WayVR dismissal clears the keyboard immediately. A SteamVR submission or cancel waits for Sven's focus before it can send text or an editing key. Closing the keyboard, replacing the window or disconnecting clears the queued reply.
 - The isolated desktop fixture queues a SteamVR reply while unfocused, verifies exactly one delivery on focus return, then repeats with a changed window and after a disconnect. It also verifies WayVR dismissal while unfocused and reopening afterward. The WayVR and SteamVR provider tests use mocks.
+
+## Match Lambda1VR's one-controller crouch release
+
+- In one-controller mode, the first face button now toggles crouch on release, matching Lambda1VR-PC. Beginning a jump macro, switching the grip modifier, opening a menu or losing button or aim tracking cancels a pending toggle. [Lambda1VR-PC one-controller input](https://github.com/ObeseCatLord/xash3d-fwgs/blob/5ffb9ccd9228d5f10c44dae0f808c3793abc67f5/engine/client/vr/vr_client.c#L569-L644)
+- The previous input code failed the release regression. The test covers a second tap, changing the modifier before release, dropped button and aim tracking, and a simultaneous jump click. The simulated Monado probe drives an Index face-button press and release through the real OpenXR actions.

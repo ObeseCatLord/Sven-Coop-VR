@@ -126,7 +126,7 @@ typedef struct {
     unsigned buttons, blocked;
     VrInventoryStick inventory;
     bool shifted, wait_center, extra_ready, stick_voice;
-    bool duck_first, duck_toggled, running;
+    bool duck_first, duck_toggled, duck_pending, running;
 } VrOneHandInput;
 typedef struct {
     const char *inventory;
