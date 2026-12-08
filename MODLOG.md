@@ -1306,3 +1306,8 @@
 
 - The game and Steam Frame probe now check every runtime-provided density image against the corresponding eye's framebuffer extent as soon as OpenXR enumerates it. The check includes partial texels at the right and bottom edges and runs before applying a profile to the incompatible eye or allocating its depth and MSAA targets. [Vulkan density map framebuffer requirements](https://docs.vulkan.org/spec/latest/chapters/renderpass.html#VUID-VkFramebufferCreateInfo-pAttachments-02555) · [Valve's foveation extensions](https://partner.steamgames.com/doc/steamhardware/steamframe/engines/custom#foveated_rendering)
 - The mocked OpenXR regression leaves the final right-eye framebuffer row uncovered in one swapchain image. It verifies that both eyes roll back, a compatible subsampled pair succeeds when supported, and a second incompatible pair leaves no foveated eyes. The regular Vulkan path is exercised separately on simulated Monado and Lavapipe.
+
+## Poll external keyboards while their overlays have focus
+
+- Sven VR continues receiving SteamVR keyboard events and checking WayVR overlay visibility while OpenXR focus is away. A WayVR dismissal clears the keyboard immediately. A SteamVR submission or cancel waits for Sven's focus before it can send text or an editing key. Closing the keyboard, replacing the window or disconnecting clears the queued reply.
+- The isolated desktop fixture queues a SteamVR reply while unfocused, verifies exactly one delivery on focus return, then repeats with a changed window and after a disconnect. It also verifies WayVR dismissal while unfocused and reopening afterward. The WayVR and SteamVR provider tests use mocks.

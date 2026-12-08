@@ -7,8 +7,9 @@
 #include <string.h>
 
 static char first_window, second_window;
-static bool focused = true, shortcut, open, text_ready;
-static unsigned opens, closes, text_events, unexpected_events, stock_disconnects;
+static bool focused = true, shortcut, open;
+static VrExternalKeyboardResult provider_result;
+static unsigned opens, closes, completions, text_events, unexpected_events, stock_disconnects;
 static Uint32 text_window;
 
 Uint32 SDLCALL SDL_GetWindowID(SDL_Window *window)
@@ -47,19 +48,21 @@ bool vr_begin_frame(VrSession *vr)
 
 bool vr_external_keyboard_open(const char *provider, bool password)
 {
-    if (!provider || strcmp(provider, "steamvr") || !password || open) return false;
+    if (!provider || (strcmp(provider, "steamvr") && strcmp(provider, "wayvr")) || !password || open)
+        return false;
     open = true;
-    text_ready = false;
+    provider_result = VR_EXTERNAL_PENDING;
     ++opens;
     return true;
 }
 
 VrExternalKeyboardResult vr_external_keyboard_poll(char *text, size_t size)
 {
-    if (!open || !text_ready) return VR_EXTERNAL_PENDING;
-    snprintf(text, size, "foo");
+    if (!open || provider_result == VR_EXTERNAL_PENDING) return VR_EXTERNAL_PENDING;
+    if (provider_result == VR_EXTERNAL_ACCEPTED && size) snprintf(text, size, "foo");
+    ++completions;
     open = false;
-    return VR_EXTERNAL_ACCEPTED;
+    return provider_result;
 }
 
 void vr_external_keyboard_close(void)
@@ -88,9 +91,9 @@ int main(void)
     show_keyboard(first);
     if (!open || opens != 1) return 2;
     focused = false;
-    text_ready = true;
+    provider_result = VR_EXTERNAL_ACCEPTED;
     vr_desktop_swap(first, swap);
-    if (!open || text_events) return 3;
+    if (open || completions != 1 || text_events) return 3;
     focused = true;
     vr_desktop_swap(first, swap);
     if (open || text_events != 1 || text_window != 1) return 4;
@@ -99,18 +102,42 @@ int main(void)
 
     show_keyboard(first);
     if (!open || opens != 2) return 6;
-    text_ready = true;
     vr_desktop_swap(second, swap);
     if (open || text_events != 1 || closes != 1) return 7;
 
     show_keyboard(second);
     if (!open || opens != 3) return 8;
-    text_ready = true;
-    void (*disconnect)(void) = vr_desktop_client_export("HUD_OnClientDisconnect", (void *)stock_disconnect);
-    if (!disconnect) return 9;
-    disconnect();
+    focused = false;
+    provider_result = VR_EXTERNAL_ACCEPTED;
     vr_desktop_swap(second, swap);
-    if (open || text_events != 1 || unexpected_events || closes != 2 || stock_disconnects != 1) return 10;
-    puts("External keyboard text waited for OpenXR focus and stayed bound to the original game window and connection.");
+    if (open || completions != 2 || text_events != 1) return 9;
+    void (*disconnect)(void) = vr_desktop_client_export("HUD_OnClientDisconnect", (void *)stock_disconnect);
+    if (!disconnect) return 10;
+    disconnect();
+    focused = true;
+    vr_desktop_swap(second, swap);
+    if (open || text_events != 1 || unexpected_events || closes != 1 || stock_disconnects != 1) return 11;
+
+    show_keyboard(second);
+    if (!open || opens != 4) return 12;
+    focused = false;
+    provider_result = VR_EXTERNAL_ACCEPTED;
+    vr_desktop_swap(second, swap);
+    if (open || completions != 3 || text_events != 1) return 13;
+    focused = true;
+    vr_desktop_swap(first, swap);
+    if (text_events != 1 || unexpected_events) return 14;
+
+    if (setenv("SVENVR_KEYBOARD", "wayvr", 1)) return 15;
+    show_keyboard(first);
+    if (!open || opens != 5) return 16;
+    focused = false;
+    provider_result = VR_EXTERNAL_DISMISSED;
+    vr_desktop_swap(first, swap);
+    if (open || completions != 4 || text_events != 1 || unexpected_events) return 17;
+    focused = true;
+    show_keyboard(first);
+    if (!open || opens != 6 || text_events != 1 || unexpected_events) return 18;
+    puts("External keyboard providers kept polling during focus loss. Queued text was delivered only to the original game window and connection.");
     return 0;
 }

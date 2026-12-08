@@ -191,6 +191,10 @@ static struct {
 } menu_click;
 static SDL_Event keyboard_release;
 static uint32_t keyboard_window;
+static struct {
+    VrExternalKeyboardResult result;
+    char text[1024];
+} keyboard_reply;
 static VrScoreboard scoreboard;
 static float panel_width, panel_distance, panel_offset;
 static bool panel_follow_head;
@@ -394,6 +398,7 @@ static void close_keyboard(SDL_Window *win, bool cancel_chat)
     if (vr.keyboard.external) vr_external_keyboard_close();
     vr.keyboard.visible = vr.keyboard.chat = vr.keyboard.ready = vr.keyboard.external = false;
     keyboard_window = 0;
+    memset(&keyboard_reply, 0, sizeof(keyboard_reply));
 }
 
 static void reset_panel_pointer_input(void)
@@ -1554,18 +1559,26 @@ static bool push_text(SDL_Window *win, const char *text)
     return true;
 }
 
-static void poll_keyboard(SDL_Window *win)
+static void poll_keyboard(SDL_Window *win, bool focused)
 {
-    char text[1024] = {0};
-    VrExternalKeyboardResult result = vr_external_keyboard_poll(text, sizeof(text));
-    if (!vr.keyboard.external) return;
+    /* Provider events and helper cleanup continue while an overlay owns focus. */
+    if (!vr.keyboard.external) {
+        vr_external_keyboard_poll(NULL, 0);
+        return;
+    }
+    if (keyboard_reply.result == VR_EXTERNAL_PENDING)
+        keyboard_reply.result = vr_external_keyboard_poll(keyboard_reply.text, sizeof(keyboard_reply.text));
+    VrExternalKeyboardResult result = keyboard_reply.result;
     if (result == VR_EXTERNAL_FAILED) {
+        memset(&keyboard_reply, 0, sizeof(keyboard_reply));
         vr.keyboard.external = false;
         vr.keyboard.ready = false;
-    } else if (result == VR_EXTERNAL_CANCELED || result == VR_EXTERNAL_DISMISSED) {
-        close_keyboard(win, result == VR_EXTERNAL_CANCELED);
-    } else if (result == VR_EXTERNAL_ACCEPTED) {
-        bool submitted = push_text(win, text);
+    } else if (result == VR_EXTERNAL_DISMISSED) {
+        close_keyboard(win, false);
+    } else if (focused && result == VR_EXTERNAL_CANCELED) {
+        close_keyboard(win, true);
+    } else if (focused && result == VR_EXTERNAL_ACCEPTED) {
+        bool submitted = push_text(win, keyboard_reply.text);
         if (submitted && vr.keyboard.chat) submitted = push_key(win, SDLK_RETURN, SDL_SCANCODE_RETURN);
         close_keyboard(win, !submitted);
     }
@@ -2000,9 +2013,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         bool anchored = vr.panel_anchor.active;
         bool frame = vr_begin_frame(&vr);
         if (anchored && !vr.panel_anchor.active) reset_panel_pointer_input();
-        /* Overlay keyboards may take OpenXR focus while open. Leave their result queued until focus returns.
-           An inactive provider can still finish cleaning up its helper process. */
-        if (!vr.keyboard.external || (frame && vr.focused && !vr.stopping)) poll_keyboard(win);
+        poll_keyboard(win, frame && vr.focused && !vr.stopping);
         if (!vr.focused) vr_pose_net_suspend(SDL_GetTicks());
         if (!frame)
             vr_controls_update_haptics(&vr.controls, vr.session, (VrHand[2]){0},
