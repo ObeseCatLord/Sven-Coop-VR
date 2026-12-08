@@ -88,6 +88,29 @@ static bool proximity_scope(void)
     return !vr_scope_proximity(&state, input, 3001) && state.stage == VrProximityIdle;
 }
 
+static float aim_trace(float start[3], float end[3])
+{
+    if (start[1] < 0) return .5f; /* An obstruction blocks only this eye. */
+    if (end[0] > 100) return (100 - start[0]) / (end[0] - start[0]);
+    return 1;
+}
+
+static bool aim_dot(void)
+{
+    const float shot[3] = {0}, bounds[4] = {-.75f, 1.25f, -.5f, 1.5f};
+    const float visible[3] = {0, 1, 0}, blocked[3] = {0, -1, 0};
+    float point[3];
+    if (!vr_aim_impact(point, shot, shot, aim_trace) || point[0] != 99.5f ||
+        fabsf(point[1]) > .001f || fabsf(point[2]) > .001f)
+        return false;
+    VrPanelHit hit = vr_aim_project(point, visible, shot, bounds, aim_trace);
+    return hit.inside && fabsf(hit.u - .380025f) < .0001f && fabsf(hit.v - .75f) < .0001f &&
+        !vr_aim_project(point, blocked, shot, bounds, aim_trace).inside &&
+        !vr_aim_project(point, visible, (float[3]){0,180,0}, bounds, aim_trace).inside &&
+        !vr_aim_impact(point, shot, (float[3]){0,180,0}, aim_trace) &&
+        !vr_aim_impact(point, shot, (float[3]){NAN,0,0}, aim_trace);
+}
+
 int main(void)
 {
     double inset = VR_SCOPE_WIDTH_M / (2.0 * VR_SCOPE_DISTANCE_M);
@@ -114,5 +137,6 @@ int main(void)
         return 4;
     if (!stabilizes_scope()) return 5;
     if (!proximity_scope()) return 6;
+    if (!aim_dot()) return 7;
     return 0;
 }

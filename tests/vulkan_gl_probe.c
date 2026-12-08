@@ -29,6 +29,16 @@ static bool top_down_pixels(const VrImage *image)
         top[3] == 255 && bottom[3] == 255;
 }
 
+static bool aim_dot_pixel(const VrImage *image, bool visible)
+{
+    const unsigned char *pixels = image->vk_upload.pixels;
+    const unsigned char *dot = pixels + ((size_t)(image->height * .75f) * image->width +
+        (size_t)(image->width * .40f))*4;
+    bool bgra = image->staging_read_format == GL_BGRA;
+    unsigned red = dot[bgra ? 2 : 0], blue = dot[bgra ? 0 : 2];
+    return visible ? red == 255 && blue > 10 && blue < 100 : red == 0 && blue == 255;
+}
+
 static bool keyboard_panel_pixels(const VrImage *image)
 {
     const unsigned char *top = image->vk_upload.pixels;
@@ -206,8 +216,13 @@ int main(int argc, char **argv)
 #endif
         paint(width, height);
         if (stereo_frames < 2) {
+            vr.aim_dot[0] = (VrPanelHit){.u = .40f, .v = .75f, .inside = stereo_frames == 0};
             bool eyes = vr_capture(&vr, &vr.eyes[0], width, height) &&
                 vr_capture(&vr, &vr.eyes[1], width, height);
+            if (!eyes || !aim_dot_pixel(&vr.eyes[0], stereo_frames == 0) || !aim_dot_pixel(&vr.eyes[1], false)) {
+                fputs("Captured aim dot did not match the expected eye and position.\n", stderr);
+                goto done;
+            }
 #ifdef SVENVR_HAVE_WORLD
             if ((stereo_frames == 0 || vr.max_layers >= 3) && !capture_hud_sample(&vr, width, height))
                 goto done;
@@ -244,6 +259,7 @@ int main(int argc, char **argv)
 #ifdef SVENVR_HAVE_WORLD
         printf("Captured and submitted transparent gameplay HUD pixels in %u stereo frames\n", redraw_calls);
 #endif
+        puts("Verified the aim dot appears only in the selected eye and clears on the next frame");
         status = 0;
     }
 

@@ -743,7 +743,9 @@ static void draw_keyboard(VrSession *vr, const VrImage *image, bool flipped)
     glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
 }
 
-static void draw_marker(const VrImage *image, VrPanelHit hit, bool flipped, bool reticle)
+typedef enum { PanelPointer, ScopeReticle, AimDot } MarkerStyle;
+
+static void draw_marker(const VrImage *image, VrPanelHit hit, bool flipped, MarkerStyle style)
 {
     GLint previous_box[4];
     GLfloat previous_color[4];
@@ -757,7 +759,7 @@ static void draw_marker(const VrImage *image, VrPanelHit hit, bool flipped, bool
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glEnable(GL_SCISSOR_TEST);
     glClearColor(.04f, .04f, .04f, 1);
-    if (reticle) {
+    if (style == ScopeReticle) {
         glScissor(x - 15, y - 2, 31, 5);
         glClear(GL_COLOR_BUFFER_BIT);
         glScissor(x - 2, y - 15, 5, 31);
@@ -766,8 +768,9 @@ static void draw_marker(const VrImage *image, VrPanelHit hit, bool flipped, bool
         glScissor(x - 5, y - 5, 11, 11);
         glClear(GL_COLOR_BUFFER_BIT);
     }
-    glClearColor(.96f, .96f, .96f, 1);
-    if (reticle) {
+    if (style == AimDot) glClearColor(1, .08f, .08f, 1);
+    else glClearColor(.96f, .96f, .96f, 1);
+    if (style == ScopeReticle) {
         glScissor(x - 13, y, 27, 1);
         glClear(GL_COLOR_BUFFER_BIT);
         glScissor(x, y - 13, 1, 27);
@@ -850,12 +853,15 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
                           GL_COLOR_BUFFER_BIT, GL_NEAREST);
         if (image == &vr->panel) {
             if (vr->keyboard.visible && !vr->keyboard.external) draw_keyboard(vr, image, flip);
-            if (vr->panel_pointer.inside) draw_marker(image, vr->panel_pointer, flip, false);
+            if (vr->panel_pointer.inside) draw_marker(image, vr->panel_pointer, flip, PanelPointer);
         }
         if (image == &vr->scope)
-            draw_marker(image, (VrPanelHit){.u = .5f, .v = .5f}, flip, true);
-        if (image == &vr->eyes[0] || image == &vr->eyes[1])
+            draw_marker(image, (VrPanelHit){.u = .5f, .v = .5f}, flip, ScopeReticle);
+        if (image == &vr->eyes[0] || image == &vr->eyes[1]) {
+            VrPanelHit dot = vr->aim_dot[image == &vr->eyes[1]];
+            if (dot.inside) draw_marker(image, dot, flip, AimDot);
             vr_draw_eye_mask(image->width, image->height, vr->comfort_level);
+        }
 #ifdef _WIN32
         if (vr->d3d_device) {
             if (image->d3d_images[index].texture) upload_d3d_image(vr, image, index);

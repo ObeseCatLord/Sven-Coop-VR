@@ -2,6 +2,8 @@
 #define SVENVR_SCOPE_VIEW_H
 
 /* The square inset and its distance determine its apparent field of view. */
+#include "locomotion.h"
+#include "menu_panel.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -14,6 +16,12 @@ double vr_scope_tangent(float hud_fov, float default_fov);
 
 /* The stock shot uses the simulation origin and view height, without VR lean. */
 bool vr_scope_origin(float origin[3], const float player[3], const float view_height[3]);
+
+/* Trace the unspread shot ray, then project a surface hit for each eye. */
+bool vr_aim_impact(float point[3], const float shot_origin[3], const float shot_angles[3], VrViewTrace trace);
+/* FOV bounds are the left, right, down and up tangents, in that order. */
+VrPanelHit vr_aim_project(const float point[3], const float origin[3], const float angles[3],
+    const float fov[4], VrViewTrace trace);
 
 typedef struct {
     float pitch, yaw;

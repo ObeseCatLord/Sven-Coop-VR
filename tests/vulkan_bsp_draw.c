@@ -234,6 +234,10 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
     }
     vr_world_dynamic_lights(&lights, &engine_light, 1, 2, position);
     if (test_dlight && !lights.count[0]) ready = false;
+    if (getenv("SVENVR_PROBE_AIM_DOT")) {
+        vr->aim_dot[0] = (VrPanelHit){.u = .35f, .v = .65f, .inside = true};
+        vr->aim_dot[1] = (VrPanelHit){.u = .40f, .v = .65f, .inside = true};
+    }
     bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,
         scoped ? zoom_matrix : NULL, position, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
     if (scoped && !vr->scope_ready) drawn = false;

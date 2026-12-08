@@ -1,4 +1,6 @@
 #include "scope_view.h"
+#include "view_axes.h"
+#include <string.h>
 #include <math.h>
 
 float vr_scope_default_fov(float default_fov)
@@ -24,6 +26,49 @@ bool vr_scope_origin(float origin[3], const float player[3], const float view_he
         if (!isfinite(origin[i])) return false;
     }
     return true;
+}
+
+bool vr_aim_impact(float point[3], const float shot_origin[3], const float shot_angles[3], VrViewTrace trace)
+{
+    const float range = 8192, radians = .0174532925199433f;
+    float pitch = shot_angles[0]*radians, yaw = shot_angles[1]*radians;
+    float direction[3] = {cosf(pitch)*cosf(yaw), cosf(pitch)*sinf(yaw), -sinf(pitch)};
+    float start[3], end[3];
+    memcpy(start, shot_origin, sizeof(start));
+    for (unsigned i = 0; i < 3; ++i) {
+        end[i] = shot_origin[i] + range*direction[i];
+        if (!isfinite(end[i])) return false;
+    }
+    float fraction = trace(start, end);
+    if (!(fraction > 1/range && fraction < 1)) return false;
+    float distance = fraction*range - .5f;
+    for (unsigned i = 0; i < 3; ++i)
+        point[i] = shot_origin[i] + distance*direction[i];
+    return true;
+}
+
+VrPanelHit vr_aim_project(const float point[3], const float origin[3], const float angles[3],
+    const float fov[4], VrViewTrace trace)
+{
+    const float radians = .0174532925199433f;
+    float right[3], up[3], forward[3];
+    vr_world_view_axes(angles[0]*radians, angles[1]*radians, angles[2]*radians, right, up, forward);
+    float x = 0, y = 0, depth = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        float delta = point[i] - origin[i];
+        x += right[i]*delta;
+        y += up[i]*delta;
+        depth += forward[i]*delta;
+    }
+    if (!(depth > 2)) return (VrPanelHit){0};
+    float u = (x/depth - fov[0]) / (fov[1] - fov[0]);
+    float v = (fov[3] - y/depth) / (fov[3] - fov[2]);
+    if (!(u > 0 && u < 1 && v > 0 && v < 1)) return (VrPanelHit){0};
+    float start[3], end[3];
+    memcpy(start, origin, sizeof(start));
+    memcpy(end, point, sizeof(end));
+    if (trace(start, end) != 1) return (VrPanelHit){0};
+    return (VrPanelHit){.u = u, .v = v, .valid = true, .inside = true};
 }
 
 void vr_scope_select(VrScopeAim *state, bool scoped, bool available, bool pressed, bool default_stable)

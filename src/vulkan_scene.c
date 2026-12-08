@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { ScopeView = 2, SceneViewCount = 3, ReticleVertices = 24 };
+enum { ScopeView = 2, SceneViewCount = 3, ReticleVertices = 24, AimDotVertices = 12 };
 
 struct VrVulkanScene {
     char path[256];
@@ -45,7 +45,7 @@ struct VrVulkanScene {
     VrVulkanWorld renderer[SceneViewCount];
 };
 
-static void reticle_rect(VrWorldVertex *out, float width, float height, float color)
+static void overlay_rect(VrWorldVertex *out, float width, float height, float color)
 {
     const float corners[6][2] = {{-width,-height},{width,-height},{width,height},
         {-width,-height},{width,height},{-width,height}};
@@ -56,10 +56,18 @@ static void reticle_rect(VrWorldVertex *out, float width, float height, float co
 
 static void make_reticle(VrWorldVertex *out)
 {
-    reticle_rect(out, .061f, .010f, .004f);
-    reticle_rect(out+6, .010f, .061f, .004f);
-    reticle_rect(out+12, .053f, .002f, .92f);
-    reticle_rect(out+18, .002f, .053f, .92f);
+    overlay_rect(out, .061f, .010f, .004f);
+    overlay_rect(out+6, .010f, .061f, .004f);
+    overlay_rect(out+12, .053f, .002f, .92f);
+    overlay_rect(out+18, .002f, .053f, .92f);
+}
+
+static void make_aim_dot(VrWorldVertex *out)
+{
+    overlay_rect(out, 1, 1, .004f);
+    overlay_rect(out+6, .45f, .45f, 1);
+    for (unsigned i = 6; i < AimDotVertices; ++i)
+        out[i].color[1] = out[i].color[2] = .008f;
 }
 
 static bool load_map(VrBspWorld *mesh, const char *path)
@@ -214,7 +222,8 @@ static void draw_studio(struct VrVulkanScene *scene, unsigned eye, VkCommandBuff
 
 static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
     const float matrix[16], const float origin[3], const VrBrushFrame *brushes, const VrWorldMesh *spans,
-    uint32_t span_count, const VrStudioFrame *studio, float phase, int animation_tick, float wave_height, const float fog[4], const VrFlashlight *light)
+    uint32_t span_count, const VrStudioFrame *studio, float phase, int animation_tick,
+    float wave_height, const float fog[4], const VrFlashlight *light, VrPanelHit dot)
 {
     const VrVulkanWorld *renderer = &scene->renderer[eye];
     vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices, scene->atlas.descriptor, VrBrushOpaque);
@@ -260,14 +269,21 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
         }
     }
     draw_studio(scene, eye, cmd, matrix, origin, studio, phase, true);
-    if (eye == ScopeView) {
-        const float identity[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    if (eye == ScopeView || dot.inside) {
+        float overlay[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+        if (eye != ScopeView) {
+            overlay[0] = 11.f/scene->targets[eye].extent.width;
+            overlay[5] = 11.f/scene->targets[eye].extent.height;
+            overlay[12] = 2*dot.u - 1;
+            overlay[13] = 2*dot.v - 1;
+        }
         vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices, scene->atlas.descriptor, VrBrushOpaque);
-        vr_vulkan_world_matrix(renderer, cmd, identity);
+        vr_vulkan_world_matrix(renderer, cmd, overlay);
         vr_vulkan_world_material(renderer, cmd, phase, NULL, 0);
         vr_vulkan_world_fog(renderer, cmd, (const float[4]){0});
         vr_vulkan_world_light(renderer, cmd, NULL);
-        vkCmdDraw(cmd, ReticleVertices, 1, scene->reticle_first, 0);
+        if (eye == ScopeView) vkCmdDraw(cmd, ReticleVertices, 1, scene->reticle_first, 0);
+        else vkCmdDraw(cmd, AimDotVertices, 1, scene->reticle_first + ReticleVertices, 0);
     }
     return drawn;
 }
@@ -275,7 +291,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
 static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVulkanScene *scene,
     unsigned eye, const float matrix[16], const float origin[3], const VrBrushFrame *brushes,
     const VrWorldMesh *spans, uint32_t span_count, const VrStudioFrame *studio, float phase, int animation_tick,
-    float wave_height, const float fog[4], const VrFlashlight *light, unsigned *drawn)
+    float wave_height, const float fog[4], const VrFlashlight *light, VrPanelHit dot, unsigned *drawn)
 {
     if (vr_vulkan_upload_begin(upload) != VK_SUCCESS) return false;
     XrSwapchainImageAcquireInfo acquire = {.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -292,7 +308,7 @@ static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVul
         vkBeginCommandBuffer(cmd, &begin) == VK_SUCCESS &&
         vr_vulkan_eye_begin(&scene->targets[eye], index, cmd, clear);
     if (ok) {
-        *drawn = draw_world(scene, eye, cmd, matrix, origin, brushes, spans, span_count, studio, phase, animation_tick, wave_height, fog, light);
+        *drawn = draw_world(scene, eye, cmd, matrix, origin, brushes, spans, span_count, studio, phase, animation_tick, wave_height, fog, light, dot);
         vkCmdEndRenderPass(cmd);
         VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
             .commandBufferCount = 1, .pCommandBuffers = &cmd};
@@ -434,12 +450,13 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
     if (!load_map(&mesh, path)) goto fail;
     size_t vertex_size = mesh.count * sizeof(*mesh.vertices);
     void *mapped;
-    if (!make_mapped_buffer(&vr->vulkan, vertex_size + ReticleVertices*sizeof(*mesh.vertices),
+    if (!make_mapped_buffer(&vr->vulkan, vertex_size + (ReticleVertices + AimDotVertices)*sizeof(*mesh.vertices),
         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &scene->vertices, &scene->memory, &mapped))
         goto fail;
     memcpy(mapped, mesh.vertices, vertex_size);
     scene->reticle_first = mesh.count;
-    make_reticle((VrWorldVertex *)mapped+mesh.count);
+    make_reticle((VrWorldVertex *)mapped + mesh.count);
+    make_aim_dot((VrWorldVertex *)mapped + mesh.count + ReticleVertices);
     vkUnmapMemory(device, scene->memory);
     if (!make_mapped_buffer(&vr->vulkan, sizeof(VrWorldLighting), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
         &scene->lighting, &scene->light_memory, &scene->light_mapped))
@@ -657,7 +674,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     for (unsigned i = 0; i < 2; ++i) {
         XrSwapchain swapchain = scene->foveated ? vr->foveated_eyes[i].handle : vr->eyes[i].swapchain;
         if (!draw_eye(&vr->eyes[i].vk_upload, swapchain, scene, i, matrices[i], origins[i], brushes, spans,
-            span_count, studio, phase, animation_tick, wave_height, fog, light, &drawn)) {
+            span_count, studio, phase, animation_tick, wave_height, fog, light, vr->aim_dot[i], &drawn)) {
             vr->stopping = true;
             return false;
         }
@@ -665,7 +682,8 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     if (scope_matrix && scene->renderer[ScopeView].pipelines[VrBrushOpaque]) {
         unsigned scope_brushes;
         vr->scope_ready = draw_eye(&vr->scope.vk_upload, vr->scope.swapchain, scene, ScopeView,
-            scope_matrix, scope_origin, brushes, spans, span_count, studio, phase, animation_tick, wave_height, fog, light, &scope_brushes);
+            scope_matrix, scope_origin, brushes, spans, span_count, studio, phase, animation_tick, wave_height, fog, light,
+            (VrPanelHit){0}, &scope_brushes);
         if (!vr->scope_ready) {
             vr->stopping = true;
             return false;

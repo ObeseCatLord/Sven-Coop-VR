@@ -318,3 +318,9 @@
 
 - The OpenXR capability tool builds for Win32 and shares the same undecorated loader imports as the game adapter. The Vulkan build can check and submit the same stereo and scope frames as the Linux i386 probe from inside the Windows compatibility environment.
 - Frame submission requires a composition-layer limit of at least two. Strict Steam Frame mode also requires the native controller profile and Vulkan foveation capabilities. Standalone gameplay and controller tracking still need on-device verification.
+
+## Stereo aim dot
+
+- Adapted Lambda1VR’s traced aim-dot behavior to Sven’s predicted firing origin and braced aim. The client projects the first hit separately for both eyes and hides the dot in any eye with an obstructed sightline. The indicator is local, off by default, and suppressed while zoomed.
+- The OpenGL capture and native Vulkan paths draw the dot into existing eye images. It takes no extra compositor layer. The beam variant and in-game weapon validation remain open.
+- All 18 isolated tests and the Linux and Windows builds passed. Monado with llvmpipe submitted native stereo with a synthetic dot. The OpenGL capture test checked the dot pixels in the selected eye, the other eye, and the next frame.

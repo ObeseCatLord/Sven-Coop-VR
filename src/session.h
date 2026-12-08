@@ -60,7 +60,7 @@ typedef struct {
     struct ID3D11DeviceContext *d3d_context;
 #endif
     VrPanelLayout panel_layout;
-    VrPanelHit panel_pointer;
+    VrPanelHit panel_pointer, aim_dot[2];
     float comfort_level;
     bool running, focused, begun, render, stopping, position_tracked;
 } VrSession;

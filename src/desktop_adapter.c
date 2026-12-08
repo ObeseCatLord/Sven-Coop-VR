@@ -79,6 +79,7 @@ static float (*get_cvar_float)(const char *);
 static int (*client_command)(const char *);
 static double scope_tangent;
 static VrScopeAim scope_aim;
+static bool aim_dot;
 static bool scope_default_stable = true, scope_proximity_enabled = true;
 static VrScopeProximity scope_proximity;
 static float scope_origin[3], scope_angles[3];
@@ -434,6 +435,32 @@ static double prepare_scope(void)
     return tangent;
 }
 
+static void prepare_aim_dot(void)
+{
+    const VrHand *hand = &vr.hands[dominant_hand];
+    if (!aim_dot || !vr.focused || !hand->aim_valid || !trace_line ||
+        vr_avatar_active_weapon() <= 0 || vr_scope_tangent(hud_fov, nominal_fov) > 0)
+        return;
+
+    VrAimBrace brace = aim_brace;
+    XrVector3f direction;
+    bool braced = vr_controls_brace_aim(&brace, hand, &vr.hands[1-dominant_hand], &direction);
+    float shot[3], origin[3], point[3];
+    if (!weapon_aim_angles(hand->aim.orientation, braced ? &direction : NULL, body_yaw(), shot) ||
+        !vr_scope_origin(origin, base.sim_origin, base.view_height) ||
+        !vr_aim_impact(point, origin, shot, trace_head))
+        return;
+    for (unsigned i = 0; i < 2; ++i) {
+        float angles[3];
+        if (!vr_controls_eye_angles(vr.views[i].pose.orientation, body_yaw(), camera_punch, angles))
+            continue;
+        XrFovf fov = vr.views[i].fov;
+        const float tangents[4] = {tanf(fov.angleLeft), tanf(fov.angleRight),
+            tanf(fov.angleDown), tanf(fov.angleUp)};
+        vr.aim_dot[i] = vr_aim_project(point, eye_origins[i], angles, tangents, trace_head);
+    }
+}
+
 static void refdef(RefParams *params)
 {
     if (!seen_refdef) {
@@ -529,6 +556,7 @@ static void refdef(RefParams *params)
     eye_camera(params, 0);
     track_viewmodel();
     scope_tangent = prepare_scope();
+    prepare_aim_dot();
 #ifdef SVENVR_HAVE_WORLD
     native_frame = prepare_native_frame();
     if (native_frame && scope_tangent > 0) {
@@ -1172,6 +1200,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     vr_avatar_hide_viewmodel(NULL);
     capture_left = capture_right = projection_pending = false;
     scope_tangent = 0;
+    memset(vr.aim_dot, 0, sizeof(vr.aim_dot));
     original(win);
     if (!tried) {
         tried = true;
@@ -1194,6 +1223,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const char *reach = getenv("SVENVR_GESTURE_USE");
         gesture_use = reach && !strcmp(reach, "1");
         gesture_boundary = float_setting("SVENVR_GESTURE_USE_DISTANCE", .35f, .20f, .70f);
+        const char *dot = getenv("SVENVR_AIM_DOT");
+        aim_dot = dot && !strcmp(dot, "1");
         const char *recoil = getenv("SVENVR_WEAPON_RECOIL");
         weapon_recoil = recoil && !strcmp(recoil, "1");
         const char *scope_stable = getenv("SVENVR_SCOPE_STABILIZE");
