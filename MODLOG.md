@@ -889,3 +889,9 @@
 
 - Default and Alt2 users can set `SVENVR_WEAPON_STICK_UP_NEXT=1` to reverse the inventory cycle. The adapter uses Lambda1VR-PC's direction rule with Sven's stock inventory commands and the existing hold and confirmation logic. [Lambda1VR-PC input policy](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/engine/client/vr/vr_client.c#L1280-L1285)
 - The controller fixture passed both directions through the hold, subsequent step, and idle reset. All 28 isolated tests passed. The Windows OpenGL and Vulkan builds and the Steam Linux payload built.
+
+## Deliver a fresh pose when a viewer enters relay range
+
+- The relay keeps a fresh pose eligible when a viewer is outside its 768-unit range. It can deliver that same sample once the players are close enough and the visibility trace passes. Out-of-range checks compare squared distances.
+- The old relay dropped the sample in the stock-server regression. The updated Linux and Windows servers delivered it once after the viewer entered range through a stock glass window. The opaque window test still suppressed delivery.
+- Isolated UDP replays preserved joint lengths across 101 player rigs and 35 held models. The 32-bot Linux server relayed at least 20 poses for all 992 sender-viewer pairs, with a 167 ms maximum gap. All 28 isolated CTests passed. Authenticated two-headset gameplay and physical Steam Frame testing remain open.

@@ -403,11 +403,10 @@ void SvenVRRelay()
                 continue;
 
             Vector origin = sender.pev.origin;
-            if ((viewer.pev.origin - origin).Length() > 768.0f)
-            {
-                g_svenVrDelivered[delivered] = sample.serial;
+            // Keep the sample eligible while fresh in case either player moves into range.
+            Vector separation = viewer.pev.origin - origin;
+            if (DotProduct(separation, separation) > 768.0f * 768.0f)
                 continue;
-            }
             Vector neck = origin + Vector(0, 0, sender.pev.view_ofs.z - 4.0f);
             TraceResult trace;
             IGNORE_GLASS glass = g_svenVrNonce[i] != 0 ? ignore_glass : dont_ignore_glass;

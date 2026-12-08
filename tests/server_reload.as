@@ -133,11 +133,27 @@ void SvenVRLabCheckVisibility()
     }
 
     g_testingVisibility = true;
+    const Vector nearby = viewer.pev.origin;
+    g_EntityFuncs.SetOrigin(viewer, nearby + Vector(-900, 0, 0));
     g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 26 0 30 30 0 -20 35 -25 50");
+    SvenVRRelay();
+    if (g_glassPoses != 0)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: out-of-range viewer received a wrist pose\n");
+        return;
+    }
+    g_EntityFuncs.SetOrigin(viewer, nearby);
     SvenVRRelay();
     if (g_glassPoses != 1)
     {
-        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: visible teammate behind glass did not receive wrist pose\n");
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: viewer entered range but the fresh wrist pose was lost\n");
+        return;
+    }
+
+    SvenVRRelay();
+    if (g_glassPoses != 1)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: entering range delivered the same pose twice\n");
         return;
     }
 
@@ -148,7 +164,7 @@ void SvenVRLabCheckVisibility()
     window.pev.rendermode = renderMode;
     if (g_glassPoses == 1)
     {
-        g_Game.AlertMessage(at_logged, "SvenVR visibility lab PASS: glass allowed wrist IK and an opaque blocker suppressed it\n");
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab PASS: fresh wrist pose delivered upon entering range through glass; opaque blocker still suppressed it\n");
         g_EngineFuncs.ServerCommand("changelevel svencoop2\n");
     }
     else
@@ -302,9 +318,10 @@ void SvenVRLabCheckResumePose()
     CBasePlayer@ sender = cast<CBasePlayer@>(g_reloadSender.GetEntity());
     CBasePlayer@ unseen = cast<CBasePlayer@>(g_unseenViewer.GetEntity());
     if (sender is null || unseen is null || !unseen.IsConnected() ||
-        g_svenVrDelivered[unseen.entindex() * g_svenVrViewers.length() + sender.entindex()] == 0)
+        g_svenVrViewers[unseen.entindex()].GetEntity() !is unseen ||
+        g_svenVrLifecycle[unseen.entindex() * g_svenVrViewers.length() + sender.entindex()] != 0)
     {
-        g_Game.AlertMessage(at_logged, "SvenVR lifecycle lab FAIL: unseen viewer did not enter the relay scan\n");
+        g_Game.AlertMessage(at_logged, "SvenVR lifecycle lab FAIL: unseen viewer was not subscribed or recorded a delivery\n");
         return;
     }
     SvenVRDisconnect(sender);
