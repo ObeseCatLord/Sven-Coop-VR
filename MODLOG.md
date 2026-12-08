@@ -937,3 +937,9 @@
 - Windows Mixed Reality’s separate trackpad no longer borrows the thumbstick position when OpenXR loses the trackpad axis. The thumbstick continues to work. A pressed pad with no valid position clears its current action and waits for a physical release before accepting another click.
 - Vive wand clicks still use the shared trackpad axis. Losing that input during a grip-and-pad click cancels the pending menu or keyboard shortcut.
 - The previous build failed the WMR dropout regression. The updated fixture passed unavailable-position clicks, held recovery, and Vive gesture cancellation. All 28 isolated CTests passed. The software Monado Index smoke test, both Windows builds, and the Steam Linux payload also passed. Physical controller and authenticated co-op tests remain open.
+
+## Match Lambda1VR-PC’s two-handed aim range
+
+- Two-handed aim requires valid aim and grip poses from both controllers and 15–50 cm of separation. Outside that range, the weapon returns to the dominant hand’s aim. Tracking recovery requires a fresh support-hand squeeze. [Lambda1VR-PC weapon pose](https://github.com/ObeseCatLord/SevenKewp/blob/2bd506a9ead4a969d3cac34cd7bae07eab39500b/cl_dll/vr_client.cpp#L286-L305)
+- Crossbow and sniper proximity zoom now pauses automatic toggles during either hand’s aim or grip outage. The previous adapter unzoomed during the aim-only dropout fixture. The updated adapter kept the zoom, restored tracking, and accepted the normal release gesture.
+- All 28 isolated tests passed. The simulated Monado Index smoke test passed, and both Windows variants and the Steam Linux payload built. Physical weapon behavior, standalone Steam Frame, and authenticated two-headset co-op remain open.

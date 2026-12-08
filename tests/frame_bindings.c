@@ -1137,7 +1137,8 @@ int main(void)
         return 27;
 
     VrAimBrace brace = {0};
-    VrHand dominant = {.grip_valid = true}, support = {.grip_valid = true, .squeeze = 1};
+    VrHand dominant = {.grip_valid = true, .aim_valid = true};
+    VrHand support = {.grip_valid = true, .aim_valid = true, .squeeze = 1};
     XrVector3f aim = {0};
     support.grip.position.z = -.6f;
     if (vr_controls_brace_aim(&brace, &dominant, &support, &aim)) return 4;
@@ -1149,6 +1150,18 @@ int main(void)
     support.grip.position.y = .2f;
     if (!vr_controls_brace_aim(&brace, &dominant, &support, &aim) ||
         aim.y != .2f || aim.z != -.3f) return 6;
+    support.grip.position = (XrVector3f){0, 0, -.6f};
+    if (vr_controls_brace_aim(&brace, &dominant, &support, &aim)) return 51;
+    support.grip.position.z = -.3f;
+    if (!vr_controls_brace_aim(&brace, &dominant, &support, &aim)) return 52;
+    support.aim_valid = false;
+    if (vr_controls_brace_aim(&brace, &dominant, &support, &aim)) return 53;
+    support.aim_valid = true;
+    if (vr_controls_brace_aim(&brace, &dominant, &support, &aim)) return 54;
+    support.squeeze = 0;
+    vr_controls_brace_aim(&brace, &dominant, &support, &aim);
+    support.squeeze = 1;
+    if (!vr_controls_brace_aim(&brace, &dominant, &support, &aim)) return 55;
     support.grip.position = (XrVector3f){0, 0, -.1f};
     if (vr_controls_brace_aim(&brace, &dominant, &support, &aim)) return 7;
     support.grip_valid = false;

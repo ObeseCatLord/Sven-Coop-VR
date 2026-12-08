@@ -671,7 +671,8 @@ bool vr_controls_viewmodel_angles(XrQuaternionf aim, const XrVector3f *brace,
 bool vr_controls_brace_aim(VrAimBrace *brace, const VrHand *dominant,
     const VrHand *support, XrVector3f *aim)
 {
-    if (!dominant->grip_valid || !support->grip_valid || !isfinite(support->squeeze)) {
+    if (!dominant->aim_valid || !support->aim_valid || !dominant->grip_valid ||
+        !support->grip_valid || !isfinite(support->squeeze)) {
         /* Tracking recovery requires a fresh squeeze. */
         *brace = (VrAimBrace){.grip_down = true};
         return false;
@@ -681,14 +682,16 @@ bool vr_controls_brace_aim(VrAimBrace *brace, const VrHand *dominant,
         support->grip.position.y - dominant->grip.position.y,
         support->grip.position.z - dominant->grip.position.z,
     };
-    float horizontal = direction.x * direction.x + direction.z * direction.z;
-    float distance = horizontal + direction.y * direction.y;
+    float horizontal_sq = direction.x * direction.x + direction.z * direction.z;
+    float distance_sq = horizontal_sq + direction.y * direction.y;
+    const float max_brace_sq = .50f * .50f;
     bool down = support->squeeze > (brace->grip_down ? .55f : .75f);
     if (!down) brace->engaged = false;
-    else if (!brace->grip_down) brace->engaged = distance < .50f * .50f;
+    else if (!brace->grip_down) brace->engaged = distance_sq < max_brace_sq;
     brace->grip_down = down;
-    if (!brace->engaged || !isfinite(distance) ||
-        !(distance > .15f * .15f && horizontal > .000001f))
+    /* Lambda1VR-PC uses two-handed aim only while both hands are in range. */
+    if (!brace->engaged || !(distance_sq > .15f * .15f && distance_sq < max_brace_sq &&
+                            horizontal_sq > .000001f))
         return false;
     *aim = direction;
     return true;
