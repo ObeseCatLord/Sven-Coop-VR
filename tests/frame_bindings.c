@@ -31,7 +31,7 @@ static float analog_value;
 static XrVector2f stick_position = {.5f, -.5f}, pad_position;
 static unsigned profiles_seen;
 static bool profile_valid = true;
-enum { PicoSdkUltraProfile = 19, ProfileCount };
+enum { PicoSdkUltraProfile = 19, PicoG3Profile, ProfileCount };
 static const char *const expected_profiles[ProfileCount] = {
     "/interaction_profiles/oculus/touch_controller",
     "/interaction_profiles/valve/index_controller",
@@ -53,6 +53,7 @@ static const char *const expected_profiles[ProfileCount] = {
     "/interaction_profiles/bytedance/pico_ultra_controller_bd",
     "/interaction_profiles/khr/generic_controller",
     "/interaction_profiles/bytedance/pico4s_controller",
+    "/interaction_profiles/bytedance/pico_g3_controller",
 };
 
 XRAPI_ATTR XrResult XRAPI_CALL xrStringToPath(XrInstance instance, const char *name, XrPath *path)
@@ -147,6 +148,12 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSuggestInteractionProfileBindings(XrInstance in
     if (index == 1 || index == 3 || index == 5 || index == 7 || pico)
         both |= TriggerClick;
     if (index == 5 || pico) both |= SqueezeClick;
+    if (index == PicoG3Profile) {
+        both = Grip | Aim | Trigger | TriggerClick | Stick | Click | Menu;
+        if (bound[0] != both || bound[1] != both || info->countSuggestedBindings != 14)
+            profile_valid = false;
+        return XR_SUCCESS;
+    }
     if ((bound[0] & both) != both || (bound[1] & both) != both ||
         (index != 1 && index != 18 && !(bound[0] & Menu)) ||
         ((index == 2 || index == 3 || index == 4 || index == 5 || index == 6 || index == 15) &&
@@ -1513,7 +1520,8 @@ int main(void)
     path_count = action_count = profiles_seen = 0;
     memset(&controls, 0, sizeof(controls));
     if (XR_FAILED(vr_controls_create(&controls, XR_NULL_HANDLE, VR_PROFILE_PICO, false)) || frame_profiles ||
-        !profile_valid || profiles_seen != (0x1fu | (1u << 15) | (1u << 16) | (1u << PicoSdkUltraProfile)))
+        !profile_valid || profiles_seen != (0x1fu | (1u << 15) | (1u << 16) |
+            (1u << PicoSdkUltraProfile) | (1u << PicoG3Profile)))
         return 70;
     path_count = action_count = profiles_seen = 0;
     memset(&controls, 0, sizeof(controls));

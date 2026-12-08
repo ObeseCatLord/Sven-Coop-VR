@@ -6,7 +6,7 @@ Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. Its floating O
 | --- | --- |
 | Linux i386 | Built and tested with simulated OpenXR in the real client. The game submitted the panel. Separate stereo eye passes ran in the stock game on a local LAN with simulated OpenXR and the PipeWire audio profile. Hardware controller behavior still needs validation. |
 | Windows x86 | The experimental adapter submitted stereo gameplay through OpenXR under GE-Proton and sent controller poses to a LAN server. Native Windows hardware validation is pending. |
-| Controllers | Native bindings cover Steam Frame, Index, Quest, Rift, Rift S, WMR, Reverb G2, Vive wands, Vive Cosmos and PICO Neo3, 4 and 4 Ultra. Physical validation is pending. |
+| Controllers | Native bindings cover Steam Frame, Index, Quest, Rift, Rift S, WMR, Reverb G2, Vive wands, Vive Cosmos and PICO Neo3, 4, 4 Ultra and G3. Physical validation is pending. |
 | Steam Frame standalone | An experimental Vulkan renderer requests OpenXR foveation. On-device boot and rendering still need validation. |
 | Co-op | The adapter uses Sven’s standard movement command structure. An optional Sven server plugin drives both arms of supported player models on a modded Linux observer. The arm motion and pose timeout were verified with a synthetic wave on a LAN dedicated server. A stock local dedicated server accepted the VR client. Internet server compatibility still needs testing. |
 
@@ -139,6 +139,7 @@ positional tracking. Haptics are sent to the active hand.
 | Vive wands | Touch the pads for movement and turning. Click center for a stick click, top for the first button, bottom for the second, or either side for a bumper. One-controller mode gives the pad sides dedicated shortcuts. |
 | Vive Cosmos | Left X and Y, right A and B, grip clicks, shoulder buttons and left Menu |
 | PICO Neo3, 4 and 4 Ultra | Left X and Y, right A and B, analog grips and thumbsticks. Use Menu or both stick clicks where the runtime reserves Menu. The 4 Ultra supports both PICO's vendor-specific profile and the standardized OpenXR profile. |
+| PICO G3 | Use the one-controller layout for the stick, trigger, and Menu. The OpenXR profile has no squeeze, face buttons, or haptic output. Position-dependent actions require tracked positions from the runtime. |
 
 Runtime-reserved buttons can remain unavailable. Click both sticks to open the
 menu on controllers with clickable sticks. The Khronos Generic

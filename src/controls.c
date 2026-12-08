@@ -58,6 +58,7 @@ static const char *const reverb_right[VR_ACTION_COUNT] = {TOUCH_BASE, RIGHT_FACE
 static const char *const pico_left[VR_ACTION_COUNT] = {ANALOG_WITH_CLICKS, LEFT_FACES, MENU};
 static const char *const pico_right[VR_ACTION_COUNT] = {ANALOG_WITH_CLICKS, RIGHT_FACES};
 static const char *const pico_neo3_right[VR_ACTION_COUNT] = {ANALOG_WITH_CLICKS, RIGHT_FACES, MENU};
+static const char *const pico_g3_bindings[VR_ACTION_COUNT] = {POSES, THUMBSTICK, TRIGGER, TRIGGER_CLICK, MENU};
 static const char *const cosmos_left[VR_ACTION_COUNT] = {COSMOS_BASE, LEFT_FACES, MENU};
 static const char *const cosmos_right[VR_ACTION_COUNT] = {COSMOS_BASE, RIGHT_FACES};
 static const char *const index_bindings[VR_ACTION_COUNT] = {TOUCH_BASE, TRIGGER_CLICK, RIGHT_FACES};
@@ -95,6 +96,7 @@ static const Profile profiles[] = {
     {"/interaction_profiles/meta/touch_controller_quest_2", touch_left, touch_right, 0, true},
     {"/interaction_profiles/bytedance/pico_neo3_controller", pico_left, pico_neo3_right, VR_PROFILE_PICO, true},
     {"/interaction_profiles/bytedance/pico4_controller", pico_left, pico_right, VR_PROFILE_PICO, true},
+    {"/interaction_profiles/bytedance/pico_g3_controller", pico_g3_bindings, pico_g3_bindings, VR_PROFILE_PICO, true},
     {"/interaction_profiles/bytedance/pico4s_controller", pico_left, pico_right, VR_PROFILE_PICO, false},
     {"/interaction_profiles/bytedance/pico_ultra_controller_bd", pico_left, pico_right, VR_PROFILE_PICO_ULTRA, false},
     {"/interaction_profiles/khr/generic_controller", generic_bindings, generic_bindings, VR_PROFILE_GENERIC, false},
