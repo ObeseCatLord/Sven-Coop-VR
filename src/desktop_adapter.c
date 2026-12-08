@@ -41,7 +41,7 @@ typedef struct {
 } UserCmd;
 _Static_assert(offsetof(UserCmd, buttons) == 30, "GoldSrc usercmd ABI");
 _Static_assert(offsetof(UserCmd, impulse) == 32, "Sven 5.26 usercmd impulse ABI");
-enum { SVEN_FLASHLIGHT_IMPULSE = 100, SVEN_CROWBAR_WEAPON = 1 };
+enum { SVEN_FLASHLIGHT_IMPULSE = 100, SVEN_CROWBAR_WEAPON = 1, SVEN_USE_BUTTON = 1u << 5 };
 
 typedef int (*Initialize)(const void *, int);
 typedef void (*CalcRefdef)(RefParams *);
@@ -109,6 +109,9 @@ static VrBackpack backpack;
 static uint32_t weapon_bits;
 static VrButtonState flashlight_button;
 static bool flashlight_pending;
+static bool gesture_use;
+static float gesture_boundary;
+static VrUseReach reach_use[2];
 static unsigned dominant_hand = 1;
 static VrMoveDirection move_direction;
 static int eye = -1;
@@ -147,6 +150,7 @@ static void reset_controller_gestures(void)
     inventory_ready = false;
     flashlight_button = VR_BUTTON_WAIT_RELEASE;
     flashlight_pending = false;
+    memset(reach_use, 0, sizeof(reach_use));
 }
 
 static void recenter(void)
@@ -490,11 +494,18 @@ static void transmit_pose(void)
     }
 }
 
+static bool controller_menu_pressed(void)
+{
+    return vr.hands[0].menu || vr.hands[1].menu ||
+        (vr.hands[0].stick_click && vr.hands[1].stick_click);
+}
+
 static void move(float frametime, UserCmd *cmd, int active)
 {
     real_move(frametime, cmd, active);
     comfort_moving = false;
-    bool gameplay = active && vr.focused && world_input && vr.running && !menu_down && vr.render;
+    bool gameplay = active && vr.focused && world_input && vr.running && vr.render &&
+        !menu_down && !controller_menu_pressed();
     uint32_t now = SDL_GetTicks();
     int weapon_id = vr_avatar_active_weapon();
     bool crowbar_owned = (weapon_bits & (UINT32_C(1) << SVEN_CROWBAR_WEAPON)) != 0;
@@ -512,9 +523,10 @@ static void move(float frametime, UserCmd *cmd, int active)
     const VrHand *dominant = &vr.hands[dominant_hand];
     VrJumpAction jump_action = quick_crouch_jump ?
         vr_quick_jump(&jump, dominant->aim_valid, dominant->primary, now) : VR_JUMP_NONE;
+    XrVector3f head = head_position();
     XrVector3f forward = vr_tracking_rotate(vr.views[0].pose.orientation, (XrVector3f){0, 0, -1});
     bool over_shoulder = vr.position_tracked && dominant->grip_valid &&
-        vr_controls_backpack_zone(head_position(), forward, dominant->grip.position);
+        vr_controls_backpack_zone(head, forward, dominant->grip.position);
     VrBackpackAction grab = vr_controls_backpack(&backpack, dominant, over_shoulder,
         crowbar_owned, client_command && weapon_id > 0, crowbar_active, now);
     if (grab.command) client_command(grab.command);
@@ -532,7 +544,6 @@ static void move(float frametime, UserCmd *cmd, int active)
         if (centered) {
             float turn = vr_turn_delta(dominant->stick.x, frametime, smooth_turn, &snap_held);
             if (turn) {
-                XrVector3f head = head_position();
                 vr_turn_pivot(head.x, head.z, turn, &center_position.x, &center_position.z);
                 turn_yaw = remainderf(turn_yaw + turn, 2*pi);
             }
@@ -547,6 +558,7 @@ static void move(float frametime, UserCmd *cmd, int active)
         if (jump_action == VR_JUMP_DUCK) cmd->buttons |= 1u << 2; /* duck */
         if (weapon.fire == VR_FIRE_SECONDARY || dominant->secondary) cmd->buttons |= 1u << 11; /* attack2 */
         if (weapon.reload || dominant->bumper) cmd->buttons |= 1u << 13; /* reload */
+        if (dominant->stick_click) cmd->buttons |= SVEN_USE_BUTTON;
     } else {
         snap_held = false;
     }
@@ -574,7 +586,16 @@ static void move(float frametime, UserCmd *cmd, int active)
         cmd->forward += walk.forward * 240;
         cmd->side += walk.side * 240;
         if (support->primary) cmd->buttons |= 1u << 2; /* duck */
-        if (support->bumper || support->trigger > .55f) cmd->buttons |= 1u << 5; /* use */
+        if (support->bumper || support->trigger > .55f) cmd->buttons |= SVEN_USE_BUTTON;
+    }
+    if (gesture_use) {
+        bool available = vr.position_tracked && dominant->aim_valid && !braced;
+        bool reach_with_weapon = vr_controls_reach_use(&reach_use[dominant_hand],
+            available && dominant->grip_valid && !grab.consume_grip && !over_shoulder,
+            head, dominant->grip.position, gesture_boundary);
+        bool reach_with_support = vr_controls_reach_use(&reach_use[1-dominant_hand],
+            available && support->grip_valid, head, support->grip.position, gesture_boundary);
+        if (reach_with_weapon || reach_with_support) cmd->buttons |= SVEN_USE_BUTTON;
     }
     if (physical_crouch) {
         const uint16_t duck = 1u << 2;
@@ -711,8 +732,7 @@ static VrPanelHit menu_hit(VrPanelLayout layout)
 static void menu_events(SDL_Window *win, bool panel)
 {
     uint32_t window_id = SDL_GetWindowID(win);
-    bool down = vr.focused && (vr.hands[0].menu || vr.hands[1].menu ||
-        (vr.hands[0].stick_click && vr.hands[1].stick_click));
+    bool down = vr.focused && controller_menu_pressed();
     if (down && !menu_down) {
         SDL_Event event = {.type = SDL_KEYDOWN};
         event.key.windowID = window_id;
@@ -863,6 +883,9 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const char *native = getenv("SVENVR_VULKAN_WORLD");
         enable_native_world = native && !strcmp(native, "1");
 #endif
+        const char *reach = getenv("SVENVR_GESTURE_USE");
+        gesture_use = reach && !strcmp(reach, "1");
+        gesture_boundary = panel_setting("SVENVR_GESTURE_USE_DISTANCE", .35f, .20f, .70f);
         const char *quick_jump = getenv("SVENVR_QUICK_CROUCH_JUMP");
         quick_crouch_jump = !quick_jump || strcmp(quick_jump, "0");
         standing_view_height = NAN;

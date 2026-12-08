@@ -262,6 +262,26 @@ static bool backpack_gestures(void)
     return action.command && !strcmp(action.command, "lastinv");
 }
 
+static bool reach_use_gestures(void)
+{
+    VrUseReach reach = {0};
+    const XrVector3f head = {0, 1.7f, 0};
+    const XrVector3f near = {0, 1.0f, -.24f}, far = {.24f, 1.4f, -.30f};
+    const XrVector3f edge = {0, 1.4f, -.33f};
+    if (vr_controls_reach_use(&reach, true, head, far, .35f) ||
+        vr_controls_reach_use(&reach, true, head, near, .35f) ||
+        !vr_controls_reach_use(&reach, true, head, far, .35f) ||
+        !vr_controls_reach_use(&reach, true, head, edge, .35f) ||
+        vr_controls_reach_use(&reach, true, head, near, .35f) ||
+        !vr_controls_reach_use(&reach, true, head, far, .35f)) return false;
+    /* Brace, menu or tracking loss all make the gesture unavailable. */
+    if (vr_controls_reach_use(&reach, false, head, far, .35f) ||
+        vr_controls_reach_use(&reach, true, head, far, .35f)) return false;
+    vr_controls_reach_use(&reach, true, head, near, .35f);
+    return vr_controls_reach_use(&reach, true, head, far, .35f) &&
+        !vr_controls_reach_use(&reach, true, head, (XrVector3f){NAN, 0, 0}, .35f);
+}
+
 static bool flashlight_release(void)
 {
     VrButtonState state = VR_BUTTON_WAIT_RELEASE;
@@ -355,5 +375,6 @@ int main(void)
     if (!viewmodel_orientation()) return 15;
     if (!inventory_gestures()) return 16;
     if (!backpack_gestures()) return 17;
+    if (!reach_use_gestures()) return 18;
     return 0;
 }

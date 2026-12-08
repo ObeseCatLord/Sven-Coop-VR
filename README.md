@@ -49,6 +49,8 @@ Reach behind your head with the dominant controller and squeeze the grip to draw
 
 Tap the dominant grip and release within 200 ms to reload. Hold it for 200 ms before pulling the trigger to use secondary fire. Each trigger pull keeps its fire mode until released. The dominant bumper and second face button also give direct reload and secondary fire where available.
 
+Click the dominant stick to Use. Set `SVENVR_GESTURE_USE=1` to also Use by reaching either controller more than 35 cm horizontally from the headset. Retract the controller to release. `SVENVR_GESTURE_USE_DISTANCE` sets the reach in metres. Bracing with both hands suspends reach gestures. Sven applies its usual interaction targeting and range.
+
 Press and release the off-hand second face button to toggle Sven’s flashlight. The default right-handed bindings use left Y on Touch, left B on Index, and left D-pad Right on Steam Frame. The game and server apply their usual flashlight rules. [Sven flashlight command](https://wiki.svencoop.com/Console/Commands/Impulse)
 
 Set `SVENVR_PHYSICAL_CROUCH=1` on Linux or Windows to crouch by lowering your headset. Recenter in your normal playing posture first. Lowering your head by 32 cm presses Sven’s normal crouch, and rising within 23 cm of the starting height releases it. Button crouch remains available.

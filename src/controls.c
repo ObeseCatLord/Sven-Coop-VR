@@ -393,6 +393,25 @@ VrBackpackAction vr_controls_backpack(VrBackpack *state, const VrHand *hand, boo
     return action;
 }
 
+bool vr_controls_reach_use(VrUseReach *state, bool available, XrVector3f head, XrVector3f grip,
+    float boundary)
+{
+    float distance = hypotf(grip.x - head.x, grip.z - head.z);
+    if (!available || !isfinite(distance) || !isfinite(grip.y) || !isfinite(head.y) ||
+        !isfinite(boundary) || boundary <= .05f) {
+        *state = (VrUseReach){0};
+        return false;
+    }
+    /* Rearm inside the release boundary after loss of tracking or gameplay focus. */
+    if (distance < boundary - .05f) {
+        state->armed = true;
+        state->held = false;
+    } else if (state->armed && distance > boundary) {
+        state->held = true;
+    }
+    return state->held;
+}
+
 bool vr_controls_button_released(VrButtonState *state, bool available, bool pressed)
 {
     if (!available) {

@@ -56,6 +56,10 @@ bool vr_controls_backpack_zone(XrVector3f head, XrVector3f forward, XrVector3f h
 VrBackpackAction vr_controls_backpack(VrBackpack *state, const VrHand *hand, bool in_zone,
     bool owned, bool active, bool crowbar, uint32_t now);
 
+typedef struct { bool armed, held; } VrUseReach;
+bool vr_controls_reach_use(VrUseReach *state, bool available, XrVector3f head, XrVector3f grip,
+    float boundary);
+
 typedef enum { VR_BUTTON_WAIT_RELEASE, VR_BUTTON_UP, VR_BUTTON_DOWN } VrButtonState;
 bool vr_controls_button_released(VrButtonState *state, bool available, bool pressed);
 
