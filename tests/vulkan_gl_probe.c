@@ -25,6 +25,19 @@ XrResult XRAPI_CALL __wrap_xrCreateSession(XrInstance instance,
     return __real_xrCreateSession(instance, info, session);
 }
 
+VkCommandBuffer probe_fail_scope_begin;
+unsigned probe_scope_begin_failures;
+VkResult VKAPI_CALL __real_vkBeginCommandBuffer(VkCommandBuffer, const VkCommandBufferBeginInfo *);
+
+VkResult VKAPI_CALL __wrap_vkBeginCommandBuffer(VkCommandBuffer command, const VkCommandBufferBeginInfo *info)
+{
+    if (command && command == probe_fail_scope_begin) {
+        ++probe_scope_begin_failures;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    return __real_vkBeginCommandBuffer(command, info);
+}
+
 static void paint(int width, int height)
 {
     glDisable(GL_SCISSOR_TEST);
@@ -443,8 +456,10 @@ int main(int argc, char **argv)
 #ifdef SVENVR_HAVE_WORLD
         if (argc == 2) {
             if (vr.max_layers >= 3 && !capture_hud_sample(&vr, width, height)) goto done;
+            bool scope_capture_test = getenv("SVENVR_PROBE_CAPTURED_SCOPE") ||
+                getenv("SVENVR_PROBE_SCOPE_DRAW_FALLBACK");
             status = probe_bsp_draw(&vr, argv[1], width, height) &&
-                (getenv("SVENVR_PROBE_CAPTURED_SCOPE") || check_native_capture_fallback(&vr, width, height)) ? 0 : 7;
+                (scope_capture_test || check_native_capture_fallback(&vr, width, height)) ? 0 : 7;
             goto done;
         }
 #endif

@@ -901,3 +901,9 @@
 - The Steam Frame launcher prefers Vulkan and tries other OpenXR graphics bindings if the runtime rejects setup. On Windows those bindings are WGL and D3D11. Explicit Vulkan mode and the Frame preflight still require Vulkan. Session or device loss stops the setup attempt.
 - Isolated 32-bit Monado with Lavapipe and llvmpipe rejected Vulkan session creation at the probe boundary, then submitted OpenGL stereo, scope, and menu frames. The probe verified that strict Vulkan and session loss stopped without another graphics binding. Ordinary Vulkan stereo, scope, menu, and session restart also passed.
 - All 28 isolated CTests passed. Both Windows adapters and the Steam Linux payload built. The packaged launcher fixture verified the Vulkan preference and the explicit override. Physical Steam Frame and authenticated two-headset tests remain open.
+
+## Keep native stereo when the scope cannot start drawing
+
+- Native rendering prepares the Vulkan command buffer before acquiring the OpenXR image. If recoverable scope command setup fails, both eyes still submit and Sven captures the lens through OpenGL on the next frame. Native lens rendering can be attempted again when the scene changes. Device loss and swapchain ownership failures still stop the session.
+- On the installed `svencoop1` map, the isolated probe injected a scope-only command setup failure. The previous build stopped stereo. The updated build submitted both native eyes through the failure and restored the lens on the next frame without using pixel readback for the eyes. The ordinary native scope run also passed.
+- All 28 isolated CTests passed. The Windows Vulkan adapter and Steam Linux payload built. Physical Steam Frame and authenticated two-headset tests remain open.

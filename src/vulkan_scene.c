@@ -50,7 +50,7 @@ struct VrVulkanScene {
     char map_sky[VrSkyNameSize], attempted_sky[VrSkyNameSize], active_sky[VrSkyNameSize];
     uint32_t sky_width, sky_height;
     bool has_sky_portals, has_map_sky;
-    bool tried_scope;
+    bool tried_scope, scope_capture_only;
     VrVulkanAttachments attachments[SceneViewCount];
     VrVulkanEyeTargets targets[SceneViewCount];
     VrVulkanWorld renderer[SceneViewCount];
@@ -562,26 +562,38 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
     return drawn;
 }
 
-static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVulkanScene *scene,
+typedef enum { DrawSuccess, DrawDeferred, DrawUseCapture, DrawFatal } DrawResult;
+
+static DrawResult draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVulkanScene *scene,
     unsigned eye, const float matrix[16], const float origin[3], const VrBrushFrame *brushes,
     const VrWorldMesh *spans, uint32_t span_count, const VrStudioFrame *studio, const SpriteBatch *sprites, float phase, int animation_tick,
     float wave_height, const float fog[4], const VrFlashlight *light, VrPanelHit dot, const VrAimBeam *beam,
     float comfort_level, float darkness, unsigned *drawn)
 {
-    if (vr_vulkan_upload_begin(upload) != VK_SUCCESS) return false;
-    uint32_t index;
-    XrResult status = vr_xr_wait_image(swapchain, VrSwapchainWaitNs, &index);
-    if (status != XR_SUCCESS) {
-        vr_log("SvenVR: native Vulkan swapchain acquire or wait failed (OpenXR %d)\n", (int)status);
-        return false;
+    VkResult result = vr_vulkan_upload_begin(upload);
+    if (result == VK_TIMEOUT) return DrawDeferred;
+    if (result != VK_SUCCESS) {
+        vr_log("SvenVR: native Vulkan view fence wait failed (%d)\n", (int)result);
+        return DrawFatal;
     }
     VkCommandBuffer cmd = upload->commands;
     VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    /* Prepare the command buffer before taking ownership of the runtime's image. */
+    result = vkResetCommandBuffer(cmd, 0);
+    if (result == VK_SUCCESS) result = vkBeginCommandBuffer(cmd, &begin);
+    if (result != VK_SUCCESS) {
+        vr_log("SvenVR: native Vulkan view command setup failed (%d)\n", (int)result);
+        return result == VK_ERROR_DEVICE_LOST ? DrawFatal : DrawUseCapture;
+    }
+    uint32_t index;
+    XrResult status = vr_xr_wait_image(swapchain, VrSwapchainWaitNs, &index);
+    if (status != XR_SUCCESS) {
+        vr_log("SvenVR: native Vulkan swapchain acquire or wait failed (OpenXR %d)\n", (int)status);
+        return DrawFatal;
+    }
     VkClearColorValue clear = {.float32 = {fog[0], fog[1], fog[2], 1}};
-    bool ok = vkResetCommandBuffer(cmd, 0) == VK_SUCCESS &&
-        vkBeginCommandBuffer(cmd, &begin) == VK_SUCCESS &&
-        vr_vulkan_eye_begin(&scene->targets[eye], index, cmd, clear);
+    bool ok = vr_vulkan_eye_begin(&scene->targets[eye], index, cmd, clear);
     if (ok) {
         *drawn = draw_world(scene, eye, cmd, matrix, origin, brushes, spans, span_count, studio, sprites, phase, animation_tick, wave_height, fog, light, dot, beam);
         vr_vulkan_eye_mask(cmd, scene->targets[eye].extent, comfort_level);
@@ -608,7 +620,7 @@ static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVul
     status = vr_xr_release_image(swapchain);
     if (status != XR_SUCCESS)
         vr_log("SvenVR: native Vulkan swapchain release failed (OpenXR %d)\n", (int)status);
-    return status == XR_SUCCESS && ok;
+    return status == XR_SUCCESS && ok ? DrawSuccess : DrawFatal;
 }
 
 static void free_target(struct VrVulkanScene *scene, unsigned i)
@@ -691,7 +703,7 @@ static VkResult prepare_eye(VrSession *vr, struct VrVulkanScene *scene, unsigned
 bool vr_vulkan_scope_prepare(VrSession *vr)
 {
     struct VrVulkanScene *scene = vr->native_scene;
-    if (!scene || !scene->models || !vr->scope.swapchain) return false;
+    if (!scene || !scene->models || !vr->scope.swapchain || scene->scope_capture_only) return false;
     if (!scene->tried_scope) {
         scene->tried_scope = true;
         VkResult result = VK_ERROR_FORMAT_NOT_SUPPORTED;
@@ -1053,22 +1065,24 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     unsigned drawn = 0;
     for (unsigned i = 0; i < 2; ++i) {
         XrSwapchain swapchain = scene->foveated ? vr->foveated_eyes[i].handle : vr->eyes[i].swapchain;
-        if (!draw_eye(&vr->eyes[i].vk_upload, swapchain, scene, i, matrices[i], origins[i], brushes, spans,
+        DrawResult result = draw_eye(&vr->eyes[i].vk_upload, swapchain, scene, i, matrices[i], origins[i], brushes, spans,
             span_count, studio, &sprite_batch, phase, animation_tick, wave_height, fog, light,
-            vr->aim_dot[i], &vr->aim_beam, vr->comfort_level, vr->world_dark, &drawn)) {
+            vr->aim_dot[i], &vr->aim_beam, vr->comfort_level, vr->world_dark, &drawn);
+        if (result != DrawSuccess) {
             vr->stopping = true;
             return false;
         }
     }
-    if (scope_matrix && scene->renderer[ScopeView].pipelines[VrBrushOpaque]) {
+    if (scope_matrix && !scene->scope_capture_only && scene->renderer[ScopeView].pipelines[VrBrushOpaque]) {
         uint32_t scope_count;
         const VrWorldMesh *scope_spans = vr_bsp_scope_spans(scene->visibility, scope_origin, &scope_count);
         float scope_fog[4] = {0};
         pack_fog(scope_fog, scene_fog(scene, brushes, scope_origin));
         unsigned scope_brushes;
-        vr->scope_ready = draw_eye(&vr->scope.vk_upload, vr->scope.swapchain, scene, ScopeView,
+        DrawResult result = draw_eye(&vr->scope.vk_upload, vr->scope.swapchain, scene, ScopeView,
             scope_matrix, scope_origin, brushes, scope_spans, scope_count, studio, &sprite_batch, phase, animation_tick, wave_height,
             scope_fog, light, (VrPanelHit){0}, NULL, 0, 0, &scope_brushes);
+        vr->scope_ready = result == DrawSuccess;
         if (vr->scope_ready && !scene->reported_scope_visibility) {
             uint32_t vertices = scope_spans ? 0 : scene->models[0].count;
             for (uint32_t i = 0; i < scope_count; ++i) vertices += scope_spans[i].count;
@@ -1076,9 +1090,13 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
                 vertices/3, scene->models[0].count/3, scope_fog[3]);
             scene->reported_scope_visibility = true;
         }
-        if (!vr->scope_ready) {
+        if (result == DrawFatal) {
             vr->stopping = true;
             return false;
+        }
+        if (result == DrawUseCapture) {
+            scene->scope_capture_only = true;
+            vr_log("SvenVR: using OpenGL capture for the scope after native draw setup failed\n");
         }
     }
     if (spans && !scene->reported_visibility) {

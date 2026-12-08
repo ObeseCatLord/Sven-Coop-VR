@@ -72,6 +72,37 @@ static bool capture_test_lens(VrSession *vr, int width, int height)
     return !pixels[3] && pixels[center+3] == 255;
 }
 
+extern VkCommandBuffer probe_fail_scope_begin;
+extern unsigned probe_scope_begin_failures;
+
+static bool check_native_scope_draw_fallback(VrSession *vr, const float matrices[2][16],
+    const float origins[2][3], const float zoom[16], const float scope_origin[3], int width, int height)
+{
+    if (!vr_begin_frame(vr)) return false;
+    probe_fail_scope_begin = vr->scope.vk_upload.commands;
+    bool stereo = vr_vulkan_scene_draw(vr, matrices, origins, NULL, NULL, NULL,
+        zoom, scope_origin, 2.0f, 0, NULL, NULL, NULL);
+    probe_fail_scope_begin = VK_NULL_HANDLE;
+    bool scoped = vr->scope_ready;
+    bool submitted = vr_end_frame(vr, stereo, false);
+    if (!submitted || !stereo || scoped || vr->stopping || probe_scope_begin_failures != 1 ||
+        vr_vulkan_scope_prepare(vr)) {
+        fputs("A native scope command failure did not preserve stereo and select lens capture.\n", stderr);
+        return false;
+    }
+    if (!vr_begin_frame(vr)) return false;
+    bool captured = capture_test_lens(vr, width, height);
+    stereo = vr_vulkan_scene_draw(vr, matrices, origins, NULL, NULL, NULL,
+        NULL, scope_origin, 2.0f, 0, NULL, NULL, NULL);
+    bool scope_ready = vr->scope_ready;
+    submitted = vr_end_frame(vr, stereo, false);
+    bool fallback = captured && stereo && scope_ready && submitted &&
+        !vr->eyes[0].vk_upload.pixels && !vr->eyes[1].vk_upload.pixels;
+    if (fallback) puts("Native scope command failure preserved both eyes and captured the lens on the next frame");
+    else fputs("Failed to submit native stereo with the recovered lens.\n", stderr);
+    return fallback;
+}
+
 static bool defer_sky_for_scope(VrSession *vr, const char *sky)
 {
     VkDevice device = vr->vulkan.binding.device;
@@ -473,6 +504,9 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
             complete = vr_end_frame(vr, drawn, false);
         } else complete = false;
     }
+    if (drawn && complete && getenv("SVENVR_PROBE_SCOPE_DRAW_FALLBACK"))
+        complete = scoped && check_native_scope_draw_fallback(vr, matrices, origins,
+            zoom_matrix, scope_origin, width, drawable_height);
     vr_studio_frame_destroy(&studio);
     if (drawn && complete && next_sky) puts("Submitted frames across a native sky change");
     if (drawn && complete && test_dlight) puts("Submitted frames before and after dynamic light expiry");
