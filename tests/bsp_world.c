@@ -140,6 +140,56 @@ static bool check_sky(unsigned char *bsp, size_t size)
     return valid;
 }
 
+static bool check_animations(const unsigned char *source, size_t size)
+{
+    static const char *const names[] = {"+1test", "+atest", "+0test", "+3test"};
+    const unsigned count = sizeof(names)/sizeof(*names);
+    const unsigned header = 4 + count*4;
+    const unsigned lump_size = header + count*TextureLength;
+    unsigned char *bsp = calloc(1, size+lump_size);
+    if (!bsp) return false;
+    memcpy(bsp, source, size);
+    set_lump(bsp, 2, (unsigned)size, lump_size);
+    unsigned char *lump = bsp + size;
+    write_u32(lump, count);
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned offset = header + i*TextureLength;
+        write_u32(lump + 4 + i*4, offset);
+        unsigned char *mip = lump + offset;
+        make_texture(mip);
+        memset(mip, 0, 16);
+        memcpy(mip, names[i], strlen(names[i]));
+        mip[385] = 40 + i;
+    }
+    VrBspWorld world = {0};
+    bool valid = vr_bsp_world_decode(&world, bsp, size+lump_size);
+    uint32_t address = valid ? world.vertices[0].animation : 0;
+    unsigned x = address & 65535u, y = address >> 16;
+    valid = valid && world.animations == 1 && x > 0 && x + 3 < world.atlas_width &&
+        y > 0 && y < world.atlas_height;
+    if (valid) {
+        const unsigned char *table = pixel(&world, x, y);
+        const unsigned expected[] = {42, 40, 41};
+        valid = table[0] == 2 && table[1] == 1;
+        for (unsigned i = 0; valid && i < 3; ++i) {
+            const unsigned char *frame = table + (i+1)*4;
+            unsigned u = frame[0] | (unsigned)frame[1] << 8;
+            unsigned v = frame[2] | (unsigned)frame[3] << 8;
+            valid = u < world.atlas_width && v < world.atlas_height && pixel(&world, u, v)[0] == expected[i];
+        }
+    }
+    vr_bsp_world_destroy(&world);
+    write_u32(bsp+172+32, 1);
+    valid = valid && vr_bsp_world_decode(&world, bsp, size+lump_size) &&
+        world.vertices[0].animation == (address | UINT32_C(0x80000000));
+    vr_bsp_world_destroy(&world);
+    write_u32(bsp+172+32, 3);
+    valid = valid && vr_bsp_world_decode(&world, bsp, size+lump_size) && !world.vertices[0].animation;
+    vr_bsp_world_destroy(&world);
+    free(bsp);
+    return valid;
+}
+
 static int parse_fixture(void)
 {
     unsigned char file[1900] = {0};
@@ -188,6 +238,7 @@ static int parse_fixture(void)
         world.vertices[5].position[1] != 1 || !check_samples(&world))
         return 1;
     vr_bsp_world_destroy(&world);
+    if (!check_animations(file, sizeof(file))) return 11;
 
     file[225] = 32;
     file[LightOffset+12] = 93;

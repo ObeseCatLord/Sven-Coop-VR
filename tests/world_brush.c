@@ -38,9 +38,11 @@ int main(void)
         return 3;
 
     uint32_t mode = 4;
+    float animated = 1;
+    memcpy(entity + 0x2e0, &animated, sizeof(animated));
     memcpy(entity + 0x2f8, &mode, sizeof(mode));
-    if (!vr_brush_capture(&frame, 0, entity, "*51") || frame.count != 1 || frame.instances[0].model != 51)
-        return 4;
+    if (!vr_brush_capture(&frame, 0, entity, "*51") || frame.count != 1 || frame.instances[0].model != 51 ||
+        !frame.instances[0].alternate_texture) return 4;
     if (vr_brush_capture(&frame, 3, entity, "*1") ||
         vr_brush_capture(&frame, 0, entity, "models/player.mdl") ||
         vr_brush_capture(&frame, 0, entity, "*4096") ||

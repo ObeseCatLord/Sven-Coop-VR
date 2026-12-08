@@ -17,7 +17,7 @@ typedef struct {
     VrBrushBlend blend;
     int16_t contents;
     uint8_t color[3];
-    bool solid_color;
+    bool solid_color, alternate_texture;
 } VrBrushInstance;
 
 typedef struct {

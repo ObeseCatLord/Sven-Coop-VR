@@ -14,6 +14,7 @@ typedef struct {
     float uv[2], tile[4], light_uv[2];
     float light_stride;
     uint8_t light_styles[4];
+    uint32_t animation;
 } VrWorldVertex;
 
 typedef struct {
@@ -31,7 +32,7 @@ typedef struct {
     unsigned model_count;
     uint32_t count;
     unsigned char *atlas;
-    uint32_t atlas_width, atlas_height, materials, lightmaps, sky_faces, liquid_faces;
+    uint32_t atlas_width, atlas_height, materials, lightmaps, sky_faces, liquid_faces, animations;
 } VrBspWorld;
 
 /* Decode the static world and inline brush models from a little-endian GoldSrc BSP v30. */

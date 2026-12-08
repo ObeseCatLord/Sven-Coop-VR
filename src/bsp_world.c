@@ -155,6 +155,64 @@ static Tile read_texture(Atlas *atlas, Lump textures, uint32_t index, uint32_t c
     return (Tile){0};
 }
 
+static int animation_slot(const unsigned char *mip)
+{
+    if (!mip || mip[0] != '+' || !mip[2]) return -1;
+    unsigned char frame = mip[1] & 0xdf;
+    if (mip[1] >= '0' && mip[1] <= '9') return mip[1] - '0';
+    if (frame >= 'A' && frame <= 'J') return 10 + frame - 'A';
+    return -1;
+}
+
+static unsigned pack_animations(Atlas *atlas, Lump textures, const Tile *materials,
+    uint32_t count, uint32_t *animations)
+{
+    unsigned packed = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const unsigned char *first = miptex(textures, i, count);
+        if (animations[i] || !materials[i].w || animation_slot(first) < 0) continue;
+        Tile frames[20] = {0};
+        uint32_t indices[20];
+        for (uint32_t j = i; j < count; ++j) {
+            const unsigned char *mip = miptex(textures, j, count);
+            int slot = animation_slot(mip);
+            if (slot < 0 || animations[j] || strncmp((const char *)first + 2, (const char *)mip + 2, 14) ||
+                materials[j].w != materials[i].w || materials[j].h != materials[i].h) continue;
+            animations[j] = UINT32_MAX;
+            if (!frames[slot].w) {
+                frames[slot] = materials[j];
+                indices[slot] = j;
+            }
+        }
+        unsigned primary = 0, alternate = 0;
+        while (primary < 10 && frames[primary].w) ++primary;
+        while (alternate < 10 && frames[10+alternate].w) ++alternate;
+        if (primary + alternate < 2) continue;
+        Tile table = reserve_tile(atlas, 1 + primary + alternate, 1);
+        if (!table.w) continue;
+
+        /* One header texel with the loop lengths, then a pair of LE uint16
+           atlas coordinates per frame. The high bit selects the base loop. */
+        unsigned char *data = atlas->pixels + ((size_t)table.y * AtlasSize + table.x) * 4;
+        data[0] = (unsigned char)primary;
+        data[1] = (unsigned char)alternate;
+        uint32_t address = table.x | table.y << 16;
+        for (unsigned f = 0; f < primary + alternate; ++f) {
+            bool second = f >= primary;
+            unsigned slot = second ? 10 + f - primary : f;
+            Tile tile = frames[slot];
+            data += 4;
+            data[0] = (unsigned char)tile.x;
+            data[1] = (unsigned char)(tile.x >> 8);
+            data[2] = (unsigned char)tile.y;
+            data[3] = (unsigned char)(tile.y >> 8);
+            animations[indices[slot]] = address | (second ? UINT32_C(0x80000000) : 0u);
+        }
+        ++packed;
+    }
+    return packed;
+}
+
 static Tile pack_sky(Atlas *atlas, const char *path, Lump entities)
 {
     VrSkyImage images[VrSkyFaceCount] = {0};
@@ -295,7 +353,8 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
     size_t material_slots = texture_count ? texture_count : 1;
     Tile *materials = calloc(material_slots, sizeof(*materials));
     VrBspFog *fog = calloc(material_slots, sizeof(*fog));
-    if (!model_meshes || !centers || !volumes || !mesh || !corners || !atlas.pixels || !materials || !fog)
+    uint32_t *animations = calloc(material_slots, sizeof(*animations));
+    if (!model_meshes || !centers || !volumes || !mesh || !corners || !atlas.pixels || !materials || !fog || !animations)
         goto fail;
     const unsigned char white[] = {255, 255, 255}, unlit[] = {170, 170, 170};
     Tile blank = reserve_tile(&atlas, 1, 1);
@@ -309,6 +368,7 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
     }
     for (size_t i = 0; i < wad_count; ++i) vr_bsp_wad_close(&wads[i]);
 
+    unsigned animation_count = pack_animations(&atlas, textures, materials, texture_count, animations);
     uint32_t written = 0;
     for (unsigned model = 0; model < models.count; ++model) {
         const unsigned char *entry = models.data + model*64;
@@ -368,6 +428,8 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
                 }
                 for (uint16_t j = 0; j < corner_count; ++j) {
                     material_vertex(&corners[j], material, light, grid, fallback_rgb);
+                    if (image < texture_count && animations[image] != UINT32_MAX)
+                        corners[j].animation = animations[image];
                     corners[j].light_stride = light.w + 2;
                     memcpy(corners[j].light_styles, styles, sizeof(styles));
                 }
@@ -397,15 +459,17 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
         .liquid_volumes = volumes,
         .atlas_width = AtlasSize, .atlas_height = atlas.y + atlas.row_height,
         .materials = material_count, .lightmaps = lightmap_count, .sky_faces = sky.w ? sky_faces : 0,
-        .liquid_faces = liquid_faces};
+        .liquid_faces = liquid_faces, .animations = animation_count};
     free(materials);
     free(fog);
+    free(animations);
     free(corners);
     return true;
 fail:
     vr_bsp_visibility_destroy(visibility);
     free(materials);
     free(fog);
+    free(animations);
     free(corners);
     free(atlas.pixels);
     free(model_meshes);

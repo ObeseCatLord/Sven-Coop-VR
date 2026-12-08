@@ -148,7 +148,8 @@ static void update_studio(VrSession *vr, struct VrVulkanScene *scene, const VrSt
 }
 
 static bool draw_brush(struct VrVulkanScene *scene, const VrVulkanWorld *renderer, VkCommandBuffer cmd,
-    const float matrix[16], const VrBrushInstance *instance, const float light[4])
+    const float matrix[16], const float origin[3], const VrBrushInstance *instance, const float light[4],
+    int animation_tick)
 {
     if (!instance->model || instance->model >= scene->model_count) return false;
     const VrWorldMesh *mesh = &scene->models[instance->model];
@@ -156,6 +157,7 @@ static bool draw_brush(struct VrVulkanScene *scene, const VrVulkanWorld *rendere
     float projection[16];
     vr_brush_projection(projection, matrix, instance);
     vr_vulkan_world_matrix(renderer, cmd, projection);
+    vr_vulkan_world_eye_origin(renderer, cmd, origin, instance->alternate_texture ? -animation_tick-1 : animation_tick);
     if (light[3] > 0) {
         float local[4] = {0, 0, 0, light[3]};
         vr_brush_local_point(local, light, instance);
@@ -167,12 +169,12 @@ static bool draw_brush(struct VrVulkanScene *scene, const VrVulkanWorld *rendere
 
 static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
     const float matrix[16], const float origin[3], const VrBrushFrame *brushes, const VrWorldMesh *spans,
-    uint32_t span_count, const VrStudioFrame *studio, float phase, const float fog[4], const float light[4])
+    uint32_t span_count, const VrStudioFrame *studio, float phase, int animation_tick, const float fog[4], const float light[4])
 {
     const VrVulkanWorld *renderer = &scene->renderer[eye];
     vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices, scene->atlas.descriptor, VrBrushOpaque);
     vr_vulkan_world_matrix(renderer, cmd, matrix);
-    vr_vulkan_world_eye_origin(renderer, cmd, origin);
+    vr_vulkan_world_eye_origin(renderer, cmd, origin, animation_tick);
     vr_vulkan_world_material(renderer, cmd, phase, NULL);
     vr_vulkan_world_fog(renderer, cmd, fog);
     vr_vulkan_world_light(renderer, cmd, light);
@@ -185,7 +187,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
     if (brushes) {
         for (unsigned i = 0; i < brushes->count; ++i) {
             const VrBrushInstance *instance = &brushes->instances[i];
-            if (instance->blend == VrBrushOpaque) drawn += draw_brush(scene, renderer, cmd, matrix, instance, light);
+            if (instance->blend == VrBrushOpaque) drawn += draw_brush(scene, renderer, cmd, matrix, origin, instance, light, animation_tick);
         }
     }
     if (scene->studio_count) {
@@ -220,7 +222,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
             }
             bool additive = bound == VrBrushAdditive;
             vr_vulkan_world_material(renderer, cmd, phase, instance);
-            if (!draw_brush(scene, renderer, cmd, matrix, instance, light)) continue;
+            if (!draw_brush(scene, renderer, cmd, matrix, origin, instance, light, animation_tick)) continue;
             ++drawn;
             bool *reported = additive ? &scene->reported_additive : instance->solid_color ?
                 &scene->reported_solid_color : &scene->reported_translucent;
@@ -245,7 +247,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
 
 static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVulkanScene *scene,
     unsigned eye, const float matrix[16], const float origin[3], const VrBrushFrame *brushes,
-    const VrWorldMesh *spans, uint32_t span_count, const VrStudioFrame *studio, float phase,
+    const VrWorldMesh *spans, uint32_t span_count, const VrStudioFrame *studio, float phase, int animation_tick,
     const float fog[4], const float light[4], unsigned *drawn)
 {
     if (vr_vulkan_upload_begin(upload) != VK_SUCCESS) return false;
@@ -263,7 +265,7 @@ static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVul
         vkBeginCommandBuffer(cmd, &begin) == VK_SUCCESS &&
         vr_vulkan_eye_begin(&scene->targets[eye], index, cmd, clear);
     if (ok) {
-        *drawn = draw_world(scene, eye, cmd, matrix, origin, brushes, spans, span_count, studio, phase, fog, light);
+        *drawn = draw_world(scene, eye, cmd, matrix, origin, brushes, spans, span_count, studio, phase, animation_tick, fog, light);
         vkCmdEndRenderPass(cmd);
         VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
             .commandBufferCount = 1, .pCommandBuffers = &cmd};
@@ -438,6 +440,7 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
     mesh.liquid_volumes = NULL;
     vr_log("SvenVR: native map uses %u material tiles and %u baked lightmaps\n", mesh.materials, mesh.lightmaps);
     if (mesh.sky_faces) vr_log("SvenVR: loaded skybox for %u BSP sky portals\n", mesh.sky_faces);
+    if (mesh.animations) vr_log("SvenVR: loaded %u BSP texture animations\n", mesh.animations);
     if (mesh.liquid_faces) vr_log("SvenVR: loaded %u animated BSP liquid surfaces\n", mesh.liquid_faces);
     vr_bsp_world_destroy(&mesh);
     return true;
@@ -521,6 +524,9 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     uint32_t span_count;
     const VrWorldMesh *spans = vr_bsp_visibility_spans(scene->visibility, origins, &span_count);
     float phase = isfinite(game_time) ? remainderf(game_time, 6.28318530718f) : 0;
+    /* 2520 ticks is a common multiple of every supported loop length (1–10). */
+    int animation_tick = isfinite(game_time) && game_time > 0 ?
+        (int)floor(fmod((double)game_time * 10, 2520)) : 0;
     float center[3], fog[4] = {0};
     for (unsigned axis = 0; axis < 3; ++axis) center[axis] = (origins[0][axis] + origins[1][axis]) * .5f;
     VrBspFog liquid = scene_fog(scene, brushes, center);
@@ -542,7 +548,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     for (unsigned i = 0; i < 2; ++i) {
         XrSwapchain swapchain = scene->foveated ? vr->foveated_eyes[i].handle : vr->eyes[i].swapchain;
         if (!draw_eye(&vr->eyes[i].vk_upload, swapchain, scene, i, matrices[i], origins[i], brushes, spans,
-            span_count, studio, phase, fog, light, &drawn)) {
+            span_count, studio, phase, animation_tick, fog, light, &drawn)) {
             vr->stopping = true;
             return false;
         }
@@ -550,7 +556,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     if (scope_matrix && scene->renderer[ScopeView].pipelines[VrBrushOpaque]) {
         unsigned scope_brushes;
         vr->scope_ready = draw_eye(&vr->scope.vk_upload, vr->scope.swapchain, scene, ScopeView,
-            scope_matrix, center, brushes, spans, span_count, studio, phase, fog, light, &scope_brushes);
+            scope_matrix, center, brushes, spans, span_count, studio, phase, animation_tick, fog, light, &scope_brushes);
         if (!vr->scope_ready) {
             vr->stopping = true;
             return false;

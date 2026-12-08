@@ -17,7 +17,7 @@ void vr_vulkan_world_destroy(VrVulkanWorld *world);
 void vr_vulkan_world_bind(const VrVulkanWorld *world, VkCommandBuffer commands, VkExtent2D extent,
     VkBuffer vertices, VkDescriptorSet atlas, VrBrushBlend blend);
 void vr_vulkan_world_matrix(const VrVulkanWorld *world, VkCommandBuffer commands, const float matrix[16]);
-void vr_vulkan_world_eye_origin(const VrVulkanWorld *world, VkCommandBuffer commands, const float origin[3]);
+void vr_vulkan_world_eye_origin(const VrVulkanWorld *world, VkCommandBuffer commands, const float origin[3], int animation_tick);
 void vr_vulkan_world_material(const VrVulkanWorld *world, VkCommandBuffer commands, float phase,
     const VrBrushInstance *brush);
 void vr_vulkan_world_fog(const VrVulkanWorld *world, VkCommandBuffer commands, const float fog[4]);

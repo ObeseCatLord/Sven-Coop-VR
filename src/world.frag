@@ -7,6 +7,7 @@ layout(location = 4) in vec3 sky_direction;
 layout(location = 5) flat in float layer_stride;
 layout(location = 6) flat in uvec4 layer_styles;
 layout(location = 7) in vec3 surface_position;
+layout(location = 8) flat in uvec2 texture_animation;
 layout(set = 0, binding = 0) uniform sampler2D atlas;
 layout(std140, set = 0, binding = 1) uniform LightStyles { vec4 scales[64]; } lights;
 layout(push_constant) uniform Material {
@@ -42,6 +43,21 @@ vec3 sky_color(vec2 texel)
     return pow(texture(atlas, (origin + uv * size) * texel).rgb, vec3(2.2));
 }
 
+vec2 material_origin()
+{
+    uint address = texture_animation.x;
+    if (address == 0u) return material_tile.xy;
+    ivec2 table = ivec2(address & 65535u, (address >> 16u) & 32767u);
+    uvec2 lengths = uvec2(round(texelFetch(atlas, table, 0).rg * 255.0));
+    bool second = (address & 0x80000000u) != 0u;
+    if (lengths[second ? 1 : 0] == 0u) second = !second;
+    uint frames = lengths[second ? 1 : 0];
+    if (frames == 0u) return material_tile.xy;
+    int offset = 1 + int((second ? lengths.x : 0u) + texture_animation.y % frames);
+    uvec4 xy = uvec4(round(texelFetch(atlas, table + ivec2(offset, 0), 0) * 255.0));
+    return vec2(xy.x | (xy.y << 8u), xy.z | (xy.w << 8u));
+}
+
 vec3 surface_color()
 {
     if (material.mode_color.x == SolidColor)
@@ -61,7 +77,7 @@ vec3 surface_color()
         vec2 uv = material_tile.xy + fract(warped / 64.0) * vec2(material_tile.z, -material_tile.w);
         return pow(texture(atlas, uv * texel).rgb, vec3(2.2));
     }
-    vec2 color_uv = material_tile.xy + fract(material_uv) * material_tile.zw;
+    vec2 color_uv = material_origin() + fract(material_uv) * material_tile.zw;
     vec4 surface = texture(atlas, color_uv * texel);
     if (surface.a < 0.5)
         discard;

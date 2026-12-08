@@ -43,6 +43,7 @@ VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *
         {.location = 4, .format = VK_FORMAT_R32G32_SFLOAT, .offset = offsetof(VrWorldVertex, light_uv)},
         {.location = 5, .format = VK_FORMAT_R32_SFLOAT, .offset = offsetof(VrWorldVertex, light_stride)},
         {.location = 6, .format = VK_FORMAT_R8G8B8A8_UINT, .offset = offsetof(VrWorldVertex, light_styles)},
+        {.location = 7, .format = VK_FORMAT_R32_UINT, .offset = offsetof(VrWorldVertex, animation)},
     };
     VkPipelineVertexInputStateCreateInfo input = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
         .vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &binding,
@@ -118,9 +119,9 @@ void vr_vulkan_world_matrix(const VrVulkanWorld *world, VkCommandBuffer commands
     vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 16*sizeof(float), matrix);
 }
 
-void vr_vulkan_world_eye_origin(const VrVulkanWorld *world, VkCommandBuffer commands, const float origin[3])
+void vr_vulkan_world_eye_origin(const VrVulkanWorld *world, VkCommandBuffer commands, const float origin[3], int animation_tick)
 {
-    const float value[4] = {origin[0], origin[1], origin[2], 0};
+    const float value[4] = {origin[0], origin[1], origin[2], (float)animation_tick};
     vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_VERTEX_BIT, 16*sizeof(float), sizeof(value), value);
 }
 
