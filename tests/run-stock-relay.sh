@@ -111,8 +111,8 @@ if $ladder; then
 elif [[ -n $monado_wave ]]; then
     mapfile -t commands < "$monado_wave"
     pose_pattern='^\.svenvrpose 4( -?[0-9]{1,3}){16}$'
-    if (( ${#commands[@]} != 4 )); then
-        printf 'The Monado wave must contain four pose commands.\n' >&2
+    if (( ${#commands[@]} != 5 )); then
+        printf 'The Monado wave must contain five pose commands.\n' >&2
         exit 1
     fi
     for line in "${commands[@]}"; do

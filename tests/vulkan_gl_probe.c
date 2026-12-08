@@ -439,27 +439,19 @@ static bool record_remote_pose(const VrSession *vr, const char *path, unsigned s
 {
     XrVector3f left = vr->views[0].pose.position, right = vr->views[1].pose.position;
     XrVector3f head = {(left.x+right.x)*.5f, (left.y+right.y)*.5f, (left.z+right.z)*.5f};
+    /* The recovery frame has tracked hands again. Replay it without a positional reference. */
+    const XrVector3f *center = stage == RemoteAwaitRelease ? NULL : &head;
+    int expected_mask = !center ? 0 : stage == RemoteAwaitRecovery ? 1 : 3;
     VrTrackedPose sample;
     char command[112];
     if (!vr->position_tracked ||
-        !vr_pose_track_sample(vr->hands, vr->views[0].pose.orientation, &head, false, 0, 26, &sample) ||
-        sample.mask != 3 ||
+        !vr_pose_track_sample(vr->hands, vr->views[0].pose.orientation, center, false, 0, 26, &sample) ||
+        sample.mask != expected_mask ||
         !vr_pose_format_command(command, sizeof(command), 4, sample.mask, sample.yaw,
             sample.hands, sample.twist, sample.head_tilt, sample.wrist)) return false;
     FILE *file = fopen(path, stage == RemoteAwaitPress ? "w" : "a");
     if (!file) return false;
     bool written = fprintf(file, "%s\n", command) > 0;
-    if (written && stage == RemoteAwaitDropout) {
-        /* The controllers still track while the headset loses its position reference. */
-        VrTrackedPose missing_position;
-        written = vr_pose_track_sample(vr->hands, vr->views[0].pose.orientation, NULL,
-                false, 0, 26, &missing_position) &&
-            missing_position.mask == 0 && sample.yaw == missing_position.yaw &&
-            !memcmp(sample.head_tilt, missing_position.head_tilt, sizeof(sample.head_tilt)) &&
-            vr_pose_format_command(command, sizeof(command), 4, missing_position.mask, missing_position.yaw,
-                missing_position.hands, missing_position.twist, missing_position.head_tilt, missing_position.wrist) &&
-            fprintf(file, "%s\n", command) > 0;
-    }
     return fclose(file) == 0 && written;
 }
 #endif
@@ -771,7 +763,8 @@ int main(int argc, char **argv)
 #ifdef SVENVR_HAVE_WORLD
             const char *pose_wave = getenv("SVENVR_PROBE_POSE_WAVE");
             if (pose_wave && input_stage != next_stage && (next_stage == RemoteAwaitPress ||
-                    next_stage == RemoteAwaitDropout || next_stage == RemoteInputComplete) &&
+                    next_stage == RemoteAwaitDropout || next_stage == RemoteAwaitRecovery ||
+                    next_stage == RemoteAwaitRelease || next_stage == RemoteInputComplete) &&
                 !record_remote_pose(&vr, pose_wave, next_stage)) {
                 fputs("Could not record tracked grip pose for the stock relay.\n", stderr);
                 vr_end_frame(&vr, false, false);

@@ -1351,3 +1351,8 @@
 
 - The Monado wave fixture now accepts `SVENVR_TEST_WAVE_HAND=left` or `right`. Put the setting inside the isolated command so it reaches both the capture process and the stock-server observer. In the README's capture-and-replay command, use `--x11 -- env SVENVR_TEST_WAVE_HAND=left bash -ceu` and repeat with `right`. The simulated Index device moves the selected grip while the other device keeps its position.
 - Stock Linux and Windows Sven 5.26 dedicated servers relayed both low–high–low waves. The Windows server and observer ran in the isolated Wine environment. In both cases the selected Gordon wrist rose and returned, the other hand stayed still, and the Studio snapshots preserved the joint lengths on Gordon and the held Egon. The Egon's right-hand attachment stayed fixed through the left-hand wave. Simulated position loss restored both stock arms and the weapon. All 30 isolated tests passed.
+
+## Verify a single controller dropping out through Monado
+
+- The wave fixture now captures a five-sample sequence. Monado disconnects the virtual right controller during the raised pose while leaving the left controller tracked. The original sender turns that into a left-only pose, the stock Sven relay forwards it, and the observer checks the right wrist midway through its fade and after it returns to stock. The left wrist keeps its transmitted pose, the held Egon returns with the right arm, and both rigs retain their joint lengths.
+- Both wave directions passed on the stock Linux dedicated server. The left-hand wave and dropout also passed through the stock Windows server and Windows observer under Wine. The fixture still checks the separate head-only sample for simulated headset position loss. All 30 isolated tests passed.
