@@ -954,3 +954,9 @@
 
 - Applied Lambda1VR-PC’s head-pitch swimming to the complete movement direction. Sven’s water movement projects the ordinary command axes through the weapon angles. The adapter compensates for that projection while keeping the weapon aim and stock movement command format. The correction is bounded near vertical weapon angles, which can reduce horizontal swim speed. [Lambda1VR-PC’s head pitch](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/engine/client/vr/vr_client.c#L1733)
 - The isolated locomotion test covers forward, reverse, strafe, mismatched weapon and headset angles, straight-up swimming, and manual depth. The desktop command fixture verified upward steering with the headset pitched 60° up and the weapon aimed 30° down, preserved the stock impulse and land movement, and exercised the crouch override and setting. Live underwater play remains unverified.
+
+## Smooth the elbow when a tracked wrist crosses its outward direction
+
+- The outward elbow direction used by the observer loses its projection and reverses as the wrist crosses that direction. The solver now blends toward Sven’s animated elbow near the crossing. The wrist reaches the same target, and the original lengths govern both arm segments and the wrist’s child bones.
+- The previous solver snapped during a 241-sample wrist sweep. The corrected solver passed the sweep under address and undefined-behavior sanitizers. All 28 GPU-isolated tests passed, and the Steam Linux payload and both Windows configurations built.
+- Stock Linux and Windows Sven 5.26 servers relayed simulated waves. The impaired UDP replay reached the Studio draw in 125 ms on both runs, with one dropped and one reordered pose. The full Linux replay preserved every joint length on 101 player rigs and 35 held models. An authenticated two-headset session and physical Steam Frame testing remain open.

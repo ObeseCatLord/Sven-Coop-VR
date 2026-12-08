@@ -115,17 +115,29 @@ static VrVec3 elbow_pole(VrVec3 direction, VrVec3 upper, VrVec3 outward, float b
     VrVec3 stock = subtract(upper, scale(direction, dot(upper, direction)));
     VrVec3 tracked = subtract(outward, scale(direction, dot(outward, direction)));
     float stock_length = length(stock), tracked_length = length(tracked);
-    if (!(tracked_length > .001f && isfinite(tracked_length))) {
-        if (stock_length > .01f) return scale(stock, 1/stock_length);
-        VrVec3 fallback = orthogonal(direction);
-        return scale(fallback, 1/length(fallback));
+    /* The projected outward axis reverses as the wrist crosses it. Fade to
+       the animated elbow inside that cone before the direction becomes unstable. */
+    float outward_length = length(outward);
+    float confidence = isfinite(tracked_length) && outward_length > .001f ?
+        fmaxf(0, fminf(1, (tracked_length / outward_length - .10f) / .25f)) : 0;
+    if (stock_length <= .01f) {
+        if (confidence == 1) return scale(tracked, 1/tracked_length);
+        /* Prefer a lowered elbow if the animation supplies no bend direction. */
+        stock = subtract((VrVec3){0,0,-1}, scale(direction, -direction.z));
+        stock_length = length(stock);
+        if (stock_length <= .01f) {
+            stock = orthogonal(direction);
+            stock_length = length(stock);
+        }
     }
+    stock = scale(stock, 1/stock_length);
+    if (confidence == 0) return stock;
+    blend *= confidence*confidence*(3 - 2*confidence);
     tracked = scale(tracked, 1/tracked_length);
-    if (stock_length <= .01f || blend == 1) return tracked;
+    if (blend == 1) return tracked;
 
     /* Opposite elbow poles cancel under a linear blend and snap across the wrist line.
      * Rotate about that line instead. At exactly half a turn, prefer lowering the elbow. */
-    stock = scale(stock, 1/stock_length);
     VrVec3 tangent = cross(direction, stock);
     float sine = dot(tangent, tracked), cosine = dot(stock, tracked);
     float angle = cosine < 0 && fabsf(sine) <= .000001f ?
