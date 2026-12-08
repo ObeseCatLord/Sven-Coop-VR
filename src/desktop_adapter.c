@@ -117,7 +117,7 @@ static VrBrushFrame brushes;
 static VrSpriteFrame sprites;
 static VrStudioFrame studio_frame;
 static bool enable_native_world, native_frame, native_scope, head_flashlight, reverse_flashlight;
-static bool flashlight_model;
+static bool flashlight_model, hand_model;
 static bool scope_capture_attempted;
 static float native_matrices[2][16];
 static float native_scope_matrix[16];
@@ -436,11 +436,10 @@ static void world_axis(float out[3], XrVector3f vector, float body)
     for (unsigned i = 0; i < 3; ++i) out[i] /= 40;
 }
 
-static void prepare_native_light(VrFlashlight *light)
+static bool prepare_native_light(VrFlashlight *light, const XrVector3f *braced_direction)
 {
-    if (!vr_avatar_flashlight_on() || !trace_line) return;
+    if (!vr_avatar_flashlight_on() || !trace_line) return false;
     const VrHand *light_hand = &vr.hands[one_hand ? dominant_hand : 1-dominant_hand];
-    const VrHand *weapon_hand = &vr.hands[dominant_hand];
     float eye[3], hand[3], direction[3];
     for (unsigned i = 0; i < 3; ++i) eye[i] = (eye_origins[0][i] + eye_origins[1][i]) * .5f;
     memcpy(hand, eye, sizeof(hand));
@@ -450,15 +449,9 @@ static void prepare_native_light(VrFlashlight *light)
     bool held = false;
     if (!head_flashlight && vr.position_tracked && light_hand->aim_valid && light_hand->grip_valid) {
         tracking_origin(hand, light_hand->grip.position, body);
-        beam = vr_tracking_rotate(light_hand->aim.orientation, forward);
         /* Like Lambda1VR, follow the two-hand weapon aim while braced. */
-        VrAimBrace brace = aim_brace;
-        XrVector3f weapon_direction;
-        bool braced = !one_hand && weapon_hand->aim_valid &&
-            vr_controls_brace_aim(&brace, weapon_hand, &vr.hands[1-dominant_hand],
-                &weapon_direction);
-        if (braced) beam = weapon_direction;
-        held = flashlight_model && !one_hand && !braced && vr.focused;
+        beam = braced_direction ? *braced_direction : vr_tracking_rotate(light_hand->aim.orientation, forward);
+        held = flashlight_model && !one_hand && !braced_direction && vr.focused;
     }
     world_axis(direction, beam, body);
     if (reverse_flashlight)
@@ -466,9 +459,38 @@ static void prepare_native_light(VrFlashlight *light)
     if (held) {
         float up[3];
         world_axis(up, vr_tracking_rotate(light_hand->aim.orientation, (XrVector3f){0, 1, 0}), body);
-        vr_studio_append_flashlight(&studio_frame, hand, direction, up, hand);
+        held = vr_studio_append_flashlight(&studio_frame, hand, direction, up, hand);
     }
     vr_world_flashlight(light, eye, hand, direction, trace_head);
+    return held;
+}
+
+static void prepare_native_hands(bool braced, bool holding_flashlight, uint32_t captured_vertices)
+{
+    if (!hand_model || !vr.focused || !vr.position_tracked) return;
+    bool weapon_visible = vr_avatar_active_weapon() > 0;
+    for (uint32_t i = 0; !weapon_visible && i < captured_vertices; i += 3)
+        weapon_visible = studio_frame.vertices[i].light_uv[VrStudioDrawGroup] < 0;
+    float body = body_yaw();
+    for (unsigned i = 0; i < 2; ++i) {
+        const VrHand *hand = &vr.hands[i];
+        bool occupied = i == dominant_hand ? weapon_visible : one_hand || braced || holding_flashlight;
+        if (occupied || !hand->grip_valid) continue;
+        float angles[3], origin[3], up[3], right[3], forward[3];
+        if (!vr_controls_aim_angles(hand->grip.orientation, NULL, body, angles)) continue;
+        tracking_origin(origin, hand->grip.position, body);
+        vr_world_view_axes(angles[0]*pi/180, angles[1]*pi/180, angles[2]*pi/180, right, up, forward);
+        VrBoneMatrix pose;
+        float side = i == 0 ? -1 : 1;
+        /* Bip01 +X runs from wrist to fingers. Center the palm on the grip. */
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            pose.row[axis][0] = up[axis];
+            pose.row[axis][1] = side * right[axis];
+            pose.row[axis][2] = side * forward[axis];
+            pose.row[axis][3] = origin[axis] - 3*up[axis];
+        }
+        vr_studio_append_hand(&studio_frame, i == 0, &pose);
+    }
 }
 
 static bool prepare_native_frame(float far_plane)
@@ -1619,7 +1641,14 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
                 vr_vulkan_scene_set_sky(&vr, sky);
             }
             VrFlashlight light = {0};
-            prepare_native_light(&light);
+            VrAimBrace brace = aim_brace;
+            XrVector3f brace_direction;
+            bool braced = !one_hand && vr.hands[dominant_hand].aim_valid &&
+                vr_controls_brace_aim(&brace, &vr.hands[dominant_hand], &vr.hands[1-dominant_hand],
+                    &brace_direction);
+            uint32_t captured_vertices = studio_frame.count;
+            bool holding_flashlight = prepare_native_light(&light, braced ? &brace_direction : NULL);
+            prepare_native_hands(braced, holding_flashlight, captured_vertices);
             double time = base.time;
             if (engine_light_time) memcpy(&time, engine_light_time, sizeof(time));
             VrDynamicLights dynamic;
@@ -1762,6 +1791,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         head_flashlight = headlamp && !strcmp(headlamp, "1");
         const char *torch = getenv("SVENVR_FLASHLIGHT_MODEL");
         flashlight_model = !torch || strcmp(torch, "0");
+        const char *hands = getenv("SVENVR_HAND_MODEL");
+        hand_model = !hands || strcmp(hands, "0");
         const char *reversed = getenv("SVENVR_REVERSE_FLASHLIGHT");
         reverse_flashlight = reversed && !strcmp(reversed, "1");
 #endif

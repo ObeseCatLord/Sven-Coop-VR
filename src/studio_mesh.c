@@ -5,7 +5,7 @@
 #include <string.h>
 
 enum {
-    HeaderSize = 244, BodyPartSize = 76, ModelSize = 112, MeshSize = 20,
+    HeaderSize = 244, BodyPartSize = 76, ModelSize = 112, MeshSize = 20, BoneSize = 112,
     MaxBodyParts = 32, MaxSubmodels = 128, MaxMeshes = 256,
 };
 typedef struct { const unsigned char *data; size_t size; } StudioData;
@@ -118,13 +118,16 @@ static void transform(float out[3], const unsigned char *source, const VrBoneMat
 }
 
 static bool vertex(VrWorldVertex *out, const unsigned char *entry, const ModelVertices *mesh,
-    const VrBoneMatrix *bones, unsigned bone_count, const VrStudioTexture *texture, uint32_t colors)
+    const VrBoneMatrix *bones, unsigned bone_count, const VrStudioTexture *texture, uint32_t colors,
+    const bool *selected_bones, bool *selected)
 {
     unsigned position = le16(entry), normal = le16(entry+2);
     if (position >= mesh->vertex_count || normal >= mesh->normal_count) return false;
     unsigned position_bone = mesh->vertex_bones[position], normal_bone = mesh->normal_bones[normal];
     if (position_bone >= bone_count || normal_bone >= bone_count) return false;
     *out = (VrWorldVertex){0};
+    *selected = !selected_bones || (selected_bones[position_bone] && selected_bones[normal_bone]);
+    if (!*selected) return true;
     transform(out->position, mesh->vertices + position*12, &bones[position_bone], true);
     float n[3];
     transform(n, mesh->normals + normal*12, &bones[normal_bone], false);
@@ -206,7 +209,8 @@ static bool reserve(VrStudioFrame *frame, unsigned more)
 }
 
 static bool draw_mesh(VrStudioFrame *frame, StudioData studio, size_t offset, const ModelVertices *mesh,
-    const VrBoneMatrix *bones, unsigned bone_count, const VrStudioTexture *texture, uint32_t colors)
+    const VrBoneMatrix *bones, unsigned bone_count, const VrStudioTexture *texture, uint32_t colors,
+    const bool *selected_bones)
 {
     if (offset < HeaderSize || offset >= studio.size) return false;
     while (studio.size-offset >= 2) {
@@ -218,25 +222,34 @@ static bool draw_mesh(VrStudioFrame *frame, StudioData studio, size_t offset, co
         if (count < 3 || count > (studio.size-offset)/8 || !reserve(frame, 3*(count-2)))
             return false;
         VrWorldVertex a, b, c;
-        if (!vertex(&a, studio.data+offset, mesh, bones, bone_count, texture, colors) ||
-            !vertex(&b, studio.data+offset+8, mesh, bones, bone_count, texture, colors)) return false;
+        bool use_a, use_b, use_c;
+        if (!vertex(&a, studio.data+offset, mesh, bones, bone_count, texture, colors, selected_bones, &use_a) ||
+            !vertex(&b, studio.data+offset+8, mesh, bones, bone_count, texture, colors, selected_bones, &use_b))
+            return false;
         for (unsigned i = 2; i < count; ++i) {
-            if (!vertex(&c, studio.data+offset+i*8, mesh, bones, bone_count, texture, colors)) return false;
-            bool reverse = !fan && (i & 1);
-            frame->vertices[frame->count++] = reverse ? b : a;
-            frame->vertices[frame->count++] = reverse ? a : b;
-            frame->vertices[frame->count++] = c;
-            if (!fan) a = b;
+            if (!vertex(&c, studio.data+offset+i*8, mesh, bones, bone_count, texture, colors, selected_bones, &use_c))
+                return false;
+            if (use_a && use_b && use_c) {
+                bool reverse = !fan && (i & 1);
+                frame->vertices[frame->count++] = reverse ? b : a;
+                frame->vertices[frame->count++] = reverse ? a : b;
+                frame->vertices[frame->count++] = c;
+            }
+            if (!fan) {
+                a = b;
+                use_a = use_b;
+            }
             b = c;
+            use_b = use_c;
         }
         offset += count*8;
     }
     return false;
 }
 
-bool vr_studio_append(VrStudioFrame *frame, const void *data, size_t size,
+static bool append_studio(VrStudioFrame *frame, const void *data, size_t size,
     const void *submodel, const VrBoneMatrix *bones, unsigned bone_count,
-    const VrStudioSkin *skin, unsigned family, uint32_t colors)
+    const VrStudioSkin *skin, unsigned family, uint32_t colors, const bool *selected_bones)
 {
     StudioData studio;
     if (!frame || !submodel || !bones || !open_studio(&studio, data, size) ||
@@ -256,10 +269,102 @@ bool vr_studio_append(VrStudioFrame *frame, const void *data, size_t size,
     for (unsigned i = 0; i < mesh_count; ++i) {
         const unsigned char *mesh = meshes+i*MeshSize;
         const VrStudioTexture *texture = vr_studio_skin_texture(skin, family, le32(mesh+8));
-        if (draw_mesh(frame, studio, le32(mesh+4), &source, bones, bone_count, texture, colors)) continue;
+        if (draw_mesh(frame, studio, le32(mesh+4), &source, bones, bone_count, texture, colors, selected_bones))
+            continue;
         frame->count = first;
         return false;
     }
+    return true;
+}
+
+bool vr_studio_append(VrStudioFrame *frame, const void *data, size_t size,
+    const void *submodel, const VrBoneMatrix *bones, unsigned bone_count,
+    const VrStudioSkin *skin, unsigned family, uint32_t colors)
+{
+    return append_studio(frame, data, size, submodel, bones, bone_count, skin, family, colors, NULL);
+}
+
+static VrBoneMatrix hand_bone_pose(const VrBoneMatrix *parent, const unsigned char *bone)
+{
+    float x = real32(bone+76), y = real32(bone+80), z = real32(bone+84);
+    float sx = sinf(x), sy = sinf(y), sz = sinf(z);
+    float cx = cosf(x), cy = cosf(y), cz = cosf(z);
+    const float local[][4] = {
+        {cz*cy, cz*sy*sx - sz*cx, cz*sy*cx + sz*sx, real32(bone+64)},
+        {sz*cy, sz*sy*sx + cz*cx, sz*sy*cx - cz*sx, real32(bone+68)},
+        {-sy, cy*sx, cy*cx, real32(bone+72)},
+    };
+    VrBoneMatrix world;
+    for (unsigned row = 0; row < 3; ++row)
+        for (unsigned col = 0; col < 4; ++col)
+            world.row[row][col] = parent->row[row][0]*local[0][col] +
+                parent->row[row][1]*local[1][col] + parent->row[row][2]*local[2][col] +
+                (col == 3 ? parent->row[row][3] : 0);
+    return world;
+}
+
+bool vr_studio_hand_mesh(VrStudioFrame *mesh, const void *data, size_t size,
+    const VrStudioSkin *skin, bool left)
+{
+    StudioData studio;
+    if (!open_studio(&studio, data, size)) return false;
+    unsigned count = le32(studio.data+140);
+    const unsigned char *bones = section(studio, le32(studio.data+144), count, BoneSize);
+    const void *body = vr_studio_body_model(data, size, 0, 0);
+    if (!count || count > VR_STUDIO_BONES || !bones || !body) return false;
+
+    const char *name = left ? "Bip01 L Hand" : "Bip01 R Hand";
+    const VrBoneMatrix identity = {.row = {{1,0,0,0}, {0,1,0,0}, {0,0,1,0}}};
+    VrBoneMatrix pose[VR_STUDIO_BONES];
+    bool selected[VR_STUDIO_BONES] = {0};
+    for (unsigned i = 0; i < count; ++i) {
+        const unsigned char *bone = bones + i*BoneSize;
+        unsigned parent = le32(bone+32);
+        if (!strncmp((const char *)bone, name, 32)) {
+            pose[i] = identity;
+            selected[i] = true;
+        } else if (parent < i && selected[parent]) {
+            pose[i] = hand_bone_pose(&pose[parent], bone);
+            selected[i] = true;
+        }
+    }
+    unsigned first = mesh->count;
+    return append_studio(mesh, data, size, body, pose, count, skin, 0, 0, selected) && mesh->count > first;
+}
+
+bool vr_studio_place_hand(VrStudioFrame *frame, const VrStudioFrame *mesh, const VrBoneMatrix *pose)
+{
+    if (!mesh->count || !reserve(frame, mesh->count)) return false;
+    unsigned first = frame->count;
+    for (unsigned i = 0; i < mesh->count; ++i) {
+        VrWorldVertex vertex = mesh->vertices[i];
+        const float *old = mesh->vertices[i].position;
+        bool chrome = vertex.light_styles[3] != 0;
+        const float normal[] = {vertex.light_styles[0]/127.5f - 1,
+            vertex.light_styles[1]/127.5f - 1, vertex.light_styles[2]/127.5f - 1};
+        const float joint[] = {vertex.uv[0], vertex.uv[1], vertex.light_stride};
+        float chrome_origin[3] = {0};
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            const float *row = pose->row[axis];
+            vertex.position[axis] = row[0]*old[0] + row[1]*old[1] + row[2]*old[2] + row[3];
+            if (!(fabsf(vertex.position[axis]) <= 2*VrSvenWorldLimit)) {
+                frame->count = first;
+                return false;
+            }
+            if (chrome) {
+                float component = row[0]*normal[0] + row[1]*normal[1] + row[2]*normal[2];
+                vertex.light_styles[axis] = (uint8_t)lroundf(127.5f*(1 + fmaxf(-1, fminf(1, component))));
+                chrome_origin[axis] = row[0]*joint[0] + row[1]*joint[1] + row[2]*joint[2] + row[3];
+            }
+        }
+        if (chrome) {
+            vertex.uv[0] = chrome_origin[0];
+            vertex.uv[1] = chrome_origin[1];
+            vertex.light_stride = chrome_origin[2];
+        }
+        frame->vertices[frame->count++] = vertex;
+    }
+    vr_studio_mark_entity(frame, first, 0, 255, true);
     return true;
 }
 

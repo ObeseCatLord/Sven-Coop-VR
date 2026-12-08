@@ -994,3 +994,9 @@
 
 - The native Vulkan renderer loads Sven’s installed `models/w_flashlight.mdl` and anchors its handle to the off-hand grip. Its beam follows the aiming pose and starts at the lens, including with reverse flashlight enabled. As in Lambda1VR, bracing or using the head-mounted light suppresses the held model. The first-person model stays outside the scope image. [Lambda1VR-PC held torch](https://github.com/ObeseCatLord/SevenKewp/blob/2bd506a9ead4a969d3cac34cd7bae07eab39500b/cl_dll/vr_client.cpp#L355-L401)
 - The isolated Monado and Lavapipe probe loaded the installed textured model, checked that the beam origin aligned with the front of the mesh in both directions, and submitted stereo and a separate scope frame. All 28 isolated tests passed. Both Windows configurations and Steam Linux built, and both client previews were refreshed. Live flashlight use still needs verification.
+
+## Render free hands from the installed Gordon model
+
+- Native Vulkan now extracts only triangles attached to the wrist and finger bones of Sven’s installed Gordon player model. Each hand follows its own grip through a rigid transform. The dominant hand is shown while unarmed, and the off hand clears when it braces the weapon or holds the flashlight. Both hands are confined to the stereo gameplay view. [Lambda1VR-PC’s free-hand presentation](https://github.com/ObeseCatLord/SevenKewp/blob/2bd506a9ead4a969d3cac34cd7bae07eab39500b/cl_dll/vr_client.cpp#L395-L401)
+- The isolated Monado and Lavapipe probe submitted all 326 textured hand triangles in stereo and checked edge lengths after rotation and translation. The adapter fixture checked rigid placement with a slightly non-unit grip quaternion, weapon and flashlight occupancy, bracing, and tracking loss. All 28 isolated tests passed.
+- The stock Linux UDP replay still preserved joint lengths across 101 player rigs and 35 held models. The Windows and Steam Linux previews were rebuilt. Live headset use remains unverified.

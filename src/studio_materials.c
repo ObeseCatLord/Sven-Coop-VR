@@ -22,6 +22,8 @@ struct VrStudioMaterials {
     unsigned char *flashlight;
     size_t flashlight_size;
     bool flashlight_checked;
+    VrStudioFrame hands[2];
+    bool hands_checked;
     unsigned count, revision, x, y, row_height;
     VrStudioSkin models[MaxModels];
 };
@@ -249,6 +251,29 @@ bool vr_studio_append_flashlight(VrStudioFrame *frame, const float grip[3],
     return true;
 }
 
+bool vr_studio_append_hand(VrStudioFrame *frame, bool left, const VrBoneMatrix *pose)
+{
+    const char *name = "models/player/gordon/gordon.mdl";
+    VrStudioSkin *skin = find_skin(frame, name);
+    if (!skin) return false;
+    VrStudioMaterials *materials = frame->materials;
+    if (!materials->hands_checked) {
+        materials->hands_checked = true;
+        size_t size;
+        unsigned char *data = load_model(name, &size);
+        if (data && !skin->loaded) {
+            skin->loaded = true;
+            decode(materials, skin, data, size);
+        }
+        if (data && skin->texture_count)
+            for (unsigned i = 0; i < 2; ++i)
+                if (!vr_studio_hand_mesh(&materials->hands[i], data, size, skin, i == 0))
+                    vr_studio_frame_destroy(&materials->hands[i]);
+        free(data);
+    }
+    return vr_studio_place_hand(frame, &materials->hands[left ? 0 : 1], pose);
+}
+
 const VrStudioTexture *vr_studio_skin_texture(const VrStudioSkin *skin, unsigned family, unsigned reference)
 {
     if (!skin || !skin->families || reference >= skin->references) return NULL;
@@ -275,6 +300,7 @@ void vr_studio_clear_materials(VrStudioFrame *frame)
     }
     free(materials->atlas);
     free(materials->flashlight);
+    for (unsigned i = 0; i < 2; ++i) vr_studio_frame_destroy(&materials->hands[i]);
     free(materials);
     frame->materials = NULL;
     ++frame->atlas_generation;

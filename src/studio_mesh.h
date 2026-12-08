@@ -44,6 +44,11 @@ bool vr_studio_append(VrStudioFrame *frame, const void *data, size_t size,
 /* Draw Sven's installed single-bone flashlight as a first-person prop. */
 bool vr_studio_append_flashlight(VrStudioFrame *frame, const float grip[3],
     const float forward[3], const float up[3], float lens[3]);
+/* Derive a wrist-local mesh using only the hand and its descendants. */
+bool vr_studio_hand_mesh(VrStudioFrame *mesh, const void *data, size_t size,
+    const VrStudioSkin *skin, bool left);
+bool vr_studio_place_hand(VrStudioFrame *frame, const VrStudioFrame *mesh, const VrBoneMatrix *pose);
+bool vr_studio_append_hand(VrStudioFrame *frame, bool left, const VrBoneMatrix *pose);
 void vr_studio_mark_entity(VrStudioFrame *frame, uint32_t first, unsigned mode, int amount, bool viewmodel);
 VrBrushBlend vr_studio_vertex_blend(const VrWorldVertex *vertex, bool textured, float *opacity);
 /* Mirror an unmirrored pose about the entity's local XZ plane. */

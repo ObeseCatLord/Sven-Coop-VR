@@ -161,6 +161,53 @@ static bool defer_sky_for_scope(VrSession *vr, const char *sky)
     return deferred;
 }
 
+static float hand_edge(const VrWorldVertex *a, const VrWorldVertex *b)
+{
+    return hypotf(hypotf(a->position[0] - b->position[0], a->position[1] - b->position[1]),
+        a->position[2] - b->position[2]);
+}
+
+static bool probe_hand_models(VrStudioFrame *studio, const float origin[3],
+    const float forward[3], const float right[3], const float up[3])
+{
+    const VrBoneMatrix identity = {.row = {{1,0,0,0}, {0,1,0,0}, {0,0,1,0}}};
+    for (unsigned hand = 0; hand < 2; ++hand) {
+        bool left = hand == 0;
+        float side = left ? -1 : 1;
+        uint32_t first = studio->count;
+        if (!vr_studio_append_hand(studio, left, &identity)) return false;
+        uint32_t second = studio->count;
+        VrBoneMatrix placed;
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            placed.row[axis][0] = up[axis];
+            placed.row[axis][1] = side * right[axis];
+            placed.row[axis][2] = side * forward[axis];
+            placed.row[axis][3] = origin[axis] + 30*forward[axis] + 9*side*right[axis] - 9*up[axis];
+        }
+        if (!vr_studio_append_hand(studio, left, &placed) || studio->count - second != second - first)
+            return false;
+        bool chrome = false;
+        for (uint32_t i = 0; first + i < second; ++i) {
+            const VrWorldVertex *local = &studio->vertices[first+i], *world = &studio->vertices[second+i];
+            const float *v = local->position;
+            for (unsigned axis = 0; axis < 3; ++axis)
+                if (fabsf(v[axis]) > 10) return false; /* No forearm or other body geometry. */
+            if (!world->tile[2] || world->light_uv[VrStudioDrawGroup] >= 0) return false;
+            if (world->light_styles[3]) chrome = true;
+            uint32_t previous = i % 3 ? i-1 : i+2;
+            if (fabsf(hand_edge(local, &studio->vertices[first+previous]) -
+                      hand_edge(world, &studio->vertices[second+previous])) > .001f)
+                return false;
+        }
+        if (!chrome) return false;
+        uint32_t count = second - first;
+        memmove(studio->vertices+first, studio->vertices+second, count * sizeof(*studio->vertices));
+        studio->count = first + count;
+        vr_studio_mark_entity(studio, first, 0, 255, true);
+    }
+    return true;
+}
+
 bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_height)
 {
     const char *camera = getenv("SVENVR_PROBE_CAMERA");
@@ -318,6 +365,11 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
             if (!vertex->tile[2] || vertex->light_uv[VrStudioDrawGroup] >= 0) ready = false;
         }
         if (!(far >= -.2f && far <= .2f && far - near > 15)) ready = false;
+    }
+    bool hands = getenv("SVENVR_PROBE_HAND_MODELS") != NULL;
+    if (hands && !probe_hand_models(&studio, position, eye_forward[0], eye_right[0], eye_up[0])) {
+        fputs("Could not place both rigid textured hands.\n", stderr);
+        ready = false;
     }
     int32_t light_styles[VrLightStyleCount];
     const char *test_light_styles = getenv("SVENVR_PROBE_LIGHT_STYLES");
@@ -581,6 +633,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
     if (drawn && complete && next_sky) puts("Submitted frames across a native sky change");
     if (drawn && complete && test_dlight) puts("Submitted frames before and after dynamic light expiry");
     if (drawn && complete && held_flashlight) puts("Submitted Sven's flashlight model with the beam at its lens");
+    if (drawn && complete && hands) puts("Submitted both rigid textured hand models");
     if (drawn && complete && captured_scope) puts("Submitted native Vulkan eyes with an OpenGL-captured scope");
     else if (drawn && complete) puts(scoped ?
         "Submitted a native Vulkan BSP scene with both eye projections and a separate scope layer" :
