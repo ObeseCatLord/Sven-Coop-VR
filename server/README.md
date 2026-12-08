@@ -122,11 +122,23 @@ After the map changes, the fixture uses the stock server’s command parser to s
 
 The server also watches the stock position of players whose poses may still be visible. A discontinuous position jump clears the queued sample and sends the same reliable reset used at death. Ordinary movement has a time-based allowance between position checks. Short teleports inside that allowance use the normal pose update and expiry rules. The stock fixture checks small movement and a 512-unit reposition, then replays the reset ahead of a delayed pose and a fresh wrist update. [Sven teleport behavior](https://wiki.svencoop.com/Trigger_teleport)
 
-The same relay fixture passes with the stock Windows Sven 5.26 dedicated server under Wine in the isolated runner. The Windows server’s captured messages go through the same Linux UDP and Studio observer fixture. Supply the optional extra library directory if that Linux test binary needs additional 32-bit libraries. [Sven server command API](https://sven-coop.github.io/CEngineFuncs)
+The same relay fixture supports the stock Windows Sven 5.26 dedicated server under Wine. The default replay uses the Linux UDP and Studio observer. Supply the optional extra library directory if that Linux test binary needs additional 32-bit libraries. [Sven server command API](https://sven-coop.github.io/CEngineFuncs)
 
 ```sh
 ./scripts/run-isolated-test.sh --x11 -- bash "$PWD/tests/run-stock-relay.sh" --windows "/path/to/Windows Sven Co-op"
 ```
+
+To replay the captured packets through the Win32 build of the Studio observer, build `avatar_subscription_test` in your configured Windows adapter build and pass its executable to `--wine-observer`. You can stage the Windows depot and the shared game files in the same temporary directory.
+
+```sh
+cmake --build build-win32 --target avatar_subscription_test
+./scripts/run-isolated-test.sh --x11 -- bash "$PWD/tests/run-stock-relay.sh" \
+  --windows-depot "/path/to/depot_225842" \
+  --wine-observer "$PWD/build-win32/avatar_subscription_test.exe" \
+  --full-roster "/path/to/Sven Co-op"
+```
+
+For the Linux server with the Win32 observer, use the same private X11 runner and omit `--windows-depot`. Keep `--wine-observer` to select the Win32 replay.
 
 The initial wave is also replayed against Gordon with the Egon, Barney with dual Uzis, and Gina with the crossbow. The fixture starts from the installed player and weapon reference poses and reproduces the stock renderer’s bone merge. It checks that the player and weapon geometry moves, every bone transform stays rigid, and every parent-to-child length is preserved. The server’s death reset restores the original player and weapon matrices exactly. The fixture reads the models from the local game installation.
 
@@ -138,7 +150,7 @@ Pass `--crowd` to run the stock server with 32 bots in the same visible area. Ea
 ./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-relay.sh" --crowd "/path/to/Sven Co-op"
 ```
 
-For the Windows server under Wine, use the private X11 runner and pass `--windows --crowd` to the test script. The bot run exercises server scheduling and delivery to the send API. Authenticated gameplay is needed to measure delivery through Sven’s game connection to remote clients.
+For the Windows server under Wine, use the private X11 runner and pass `--windows --crowd` to the test script. You can also substitute `--crowd` for `--full-roster` in the Windows depot example. The bot run exercises server scheduling and delivery to the send API. Authenticated gameplay is needed to measure delivery through Sven’s game connection to remote clients.
 
 Server frame time, traffic overhead, and delivery to an authenticated client
 still need a full live match.

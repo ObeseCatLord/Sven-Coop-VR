@@ -10,8 +10,9 @@ full_roster=false
 crowd=false
 executable=svends_i686
 windows_depot=
+wine_observer=
 usage() {
-    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--full-roster | --crowd] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
+    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--full-roster | --crowd] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
     exit 2
 }
 while (( $# )); do
@@ -28,15 +29,26 @@ while (( $# )); do
             windows_depot=$2
             shift
             ;;
+        --wine-observer)
+            (( $# >= 2 )) || usage
+            [[ $2 == /* && -f $2 ]] || usage
+            wine_observer=$2
+            shift
+            ;;
         --full-roster) full_roster=true ;;
         --crowd) crowd=true ;;
         *) break ;;
     esac
     shift
 done
-if $windows && { [[ -z ${DISPLAY:-} ]] || ! command -v wine >/dev/null; }; then
-    printf 'The Windows server fixture requires Wine and the runner’s private X11 display.\n' >&2
-    exit 2
+use_wine=false
+if $windows || [[ -n $wine_observer ]]; then
+    use_wine=true
+    if [[ -z ${DISPLAY:-} ]] || ! command -v wine >/dev/null; then
+        printf 'The Windows server or observer requires Wine and the runner’s private X11 display.\n' >&2
+        exit 2
+    fi
+    export WINEPREFIX="$SVENVR_TEST_OUTPUT/wine" WINEDEBUG=-all
 fi
 if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -d $1 ]] ||
    [[ -z $windows_depot && ! -x $1/$executable ]] || { $crowd && $full_roster; }; then
@@ -47,7 +59,10 @@ if [[ $# == 2 && ( $2 != /* || ! -d $2 ) ]]; then
     exit 2
 fi
 
-if [[ ! -x $SVENVR_TEST_ROOT/build-linux/avatar_subscription_test ]]; then
+observer=("$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test")
+if [[ -n $wine_observer ]]; then
+    observer=(wine "$wine_observer")
+elif [[ ! -x ${observer[0]} ]]; then
     printf 'Build the Linux avatar_subscription_test target before running the relay fixture.\n' >&2
     exit 2
 fi
@@ -96,7 +111,6 @@ find . -maxdepth 2 -type l -name 'console*.log' -delete
 
 server_args=(-nobreakpad -nomaster -port 27137 -maxplayers "$capacity" +sv_lan 1 +developer 1 +map svencoop1)
 if $windows; then
-    export WINEPREFIX="$SVENVR_TEST_OUTPUT/wine" WINEDEBUG=-all
     log="console-$(date +%F).log"
     touch "$log"
     wine ./svends.exe -console -condebug "${server_args[@]}" > ../wine.log 2>&1 &
@@ -111,7 +125,7 @@ server=$!
 cleanup() {
     kill "$server" 2>/dev/null || true
     wait "$server" 2>/dev/null || true
-    if $windows; then wineserver -k 2>/dev/null || true; fi
+    if $use_wine; then wineserver -k 2>/dev/null || true; fi
 }
 trap cleanup EXIT
 
@@ -127,7 +141,7 @@ if $crowd; then
     fi
     sed -n -e 's/\r$//' -e 's/^.* SvenVR crowd TextMsg: //p' "$log" > ../crowd-pose-messages.txt
     export LD_LIBRARY_PATH="$PWD${2:+:$2}"
-    "$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test" --stock-crowd ../crowd-pose-messages.txt
+    "${observer[@]}" --stock-crowd ../crowd-pose-messages.txt
     exit
 fi
 
@@ -180,7 +194,7 @@ if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" "$log" &&
             svencoop/models/player/gina/gina.mdl svencoop/models/p_crossbow.mdl
         )
         export LD_LIBRARY_PATH="$PWD${2:+:$2}"
-        replay=("$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test" --stock-relay ../server-pose-messages.txt)
+        replay=("${observer[@]}" --stock-relay ../server-pose-messages.txt)
         "${replay[@]}" "${models[@]}"
         if $full_roster; then
             shopt -s nullglob

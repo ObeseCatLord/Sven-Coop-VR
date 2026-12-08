@@ -1093,3 +1093,8 @@
 
 - The SDL proxy applies the same gameplay defaults as the Linux launcher when `SVENVR_FRAME_MODE=play` is set. It enables OpenXR, stereo and the native Vulkan world renderer, with Vulkan preferred. Explicit environment settings take precedence. Three isolated Wine runs tested the defaults, explicit overrides and ordinary startup.
 - The isolated stock relay test uses files from the read-only Steam installation. For Windows it can add the Windows depot through symlinks and create a Wine prefix that the runner removes on exit.
+
+## Replay stock relay packets with the Win32 observer
+
+- The same UDP fixture now builds against Winsock and the Win32 Studio IK code. Under Wine it passed the direct UDP, simulated listen host, simulated Steam peer and manual opt-in cases, including delay, packet loss, reordering and lost stop command recovery.
+- The stock Windows server’s captured packets replayed through that observer with fixed arm lengths on 101 player rigs and 35 arm-attached models. The Linux and Windows 32-bot tests each covered 992 directed player pairs, with at least 20 poses per pair. For each server the Win32 observer rendered all 31 teammates independently and restored stock animation when each stream expired. The fixture captures the server’s send API and replays the messages over private UDP. A live Steam session still needs verification.

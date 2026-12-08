@@ -4,10 +4,21 @@
 #include "pose_wire.h"
 #include "studio_reference.h"
 #include <SDL_timer.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+typedef SOCKET TestSocket;
+#define TestInvalidSocket INVALID_SOCKET
+#define close_socket closesocket
+#else
 #include <arpa/inet.h>
-#include <poll.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
+typedef int TestSocket;
+#define TestInvalidSocket (-1)
+#define close_socket close
+#endif
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -184,7 +195,7 @@ typedef struct {
 } NetStatus;
 
 static uint16_t connection_port;
-static int sender_socket = -1;
+static TestSocket sender_socket = TestInvalidSocket;
 
 static void connection_status(NetStatus *out)
 {
@@ -197,9 +208,9 @@ static void connection_status(NetStatus *out)
 
 static int send_unreliable(const char *command)
 {
-    if (sender_socket < 0) return 1;
-    size_t length = strlen(command) + 1;
-    return send(sender_socket, command, length, 0) == (ssize_t)length;
+    if (sender_socket == TestInvalidSocket) return 1;
+    int length = (int)strlen(command) + 1;
+    return send(sender_socket, command, length, 0) == length;
 }
 
 static struct ViewmodelCvar *find_cvar(const char *name)
@@ -523,14 +534,14 @@ static int draw_model(int flags)
     return flags;
 }
 
-static int load_studio(int version, void **interface, const void *engine)
+static int load_studio(int version, void **studio_interface, const void *engine)
 {
     static const StudioInterface studio = {
         .version = 1, .draw_model = draw_model, .draw_player = draw_player
     };
     if (version != 1) return 0;
     wrapped = engine;
-    *interface = (void *)&studio;
+    *studio_interface = (void *)&studio;
     return 1;
 }
 
@@ -560,31 +571,40 @@ static void deliver_pose(char version, const char *text)
     receive_pose("TextMsg", n + 1, message);
 }
 
-static int bind_loopback(struct sockaddr_in *address)
+static TestSocket bind_loopback(struct sockaddr_in *address)
 {
     *address = (struct sockaddr_in){.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-    int fd = socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) return -1;
+    TestSocket fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd == TestInvalidSocket) return TestInvalidSocket;
     socklen_t length = sizeof(*address);
     if (!bind(fd, (const struct sockaddr *)address, length) &&
         !getsockname(fd, (struct sockaddr *)address, &length)) return fd;
-    close(fd);
-    return -1;
+    close_socket(fd);
+    return TestInvalidSocket;
 }
 
-static int receive_datagram(int fd, char *message, size_t length)
+static int receive_datagram(TestSocket fd, char *message, int length)
 {
-    struct pollfd ready = {.fd = fd, .events = POLLIN};
-    if (poll(&ready, 1, 500) != 1 || !(ready.revents & POLLIN)) return -1;
-    ssize_t bytes = recv(fd, message, length, 0);
-    return bytes > 0 && message[bytes-1] == 0 ? (int)bytes : -1;
+    fd_set ready;
+    FD_ZERO(&ready);
+    FD_SET(fd, &ready);
+    struct timeval timeout = {.tv_usec = 500000};
+#ifdef _WIN32
+    int count = 0; /* Winsock ignores this argument. */
+#else
+    int count = fd + 1;
+#endif
+    if (select(count, &ready, NULL, NULL, &timeout) != 1) return -1;
+    int bytes = (int)recv(fd, message, length, 0);
+    return bytes > 0 && message[bytes-1] == 0 ? bytes : -1;
 }
 
-static bool deliver_datagram(int relay, const struct sockaddr_in *address, int receiver, const char *payload)
+static bool deliver_datagram(TestSocket relay, const struct sockaddr_in *address, TestSocket receiver,
+                             const char *payload)
 {
-    size_t length = strlen(payload) + 1;
+    int length = (int)strlen(payload) + 1;
     if (sendto(relay, payload, length, 0, (const struct sockaddr *)address, sizeof(*address)) !=
-        (ssize_t)length) return false;
+        length) return false;
     char received[128];
     int bytes = receive_datagram(receiver, received, sizeof(received));
     return bytes > 0 && receive_pose("TextMsg", bytes, received) == 1;
@@ -616,7 +636,7 @@ static bool stock_wave_sample(const char *payload, int nonce, int slot, int gene
 
 /* Model two 50 ms network legs on the fixture clock. UDP still carries
  * every submitted sample to the test relay and each surviving pose to Studio. */
-static bool impaired_wave(const StudioInterface *studio, int relay, int observer,
+static bool impaired_wave(const StudioInterface *studio, TestSocket relay, TestSocket observer,
     const struct sockaddr_in *observer_address, int nonce, int generation, FILE *recording)
 {
     enum {
@@ -738,13 +758,22 @@ static void collect_player_report(const char *line)
     strncat(player_report, line, sizeof(player_report) - strlen(player_report) - 1);
 }
 
+static int set_test_env(const char *key, const char *value)
+{
+#ifdef _WIN32
+    return _putenv_s(key, value ? value : "");
+#else
+    return value ? setenv(key, value, 1) : unsetenv(key);
+#endif
+}
+
 static bool loopback_wave(const StudioInterface *studio, const void *api, WavePeer peer)
 {
     struct sockaddr_in relay_address, observer_address;
-    int relay = bind_loopback(&relay_address), observer = bind_loopback(&observer_address);
+    TestSocket relay = bind_loopback(&relay_address), observer = bind_loopback(&observer_address);
     sender_socket = socket(AF_INET, SOCK_DGRAM, 0);
     bool ok = false;
-    if (relay < 0 || observer < 0 || sender_socket < 0 ||
+    if (relay == TestInvalidSocket || observer == TestInvalidSocket || sender_socket == TestInvalidSocket ||
         connect(sender_socket, (const struct sockaddr *)&relay_address, sizeof(relay_address))) goto done;
     connection_port = relay_address.sin_port;
     char endpoint[24];
@@ -752,8 +781,7 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     wave_peer = peer;
     const char *selected_endpoint = peer == WaveListen ? "loopback" :
         peer == WaveSteam ? "STEAM_1:1:12345678" : endpoint;
-    if (peer == WaveManual ? unsetenv("SVENVR_POSE_SERVER") :
-        setenv("SVENVR_POSE_SERVER", selected_endpoint, 1)) goto done;
+    if (set_test_env("SVENVR_POSE_SERVER", peer == WaveManual ? NULL : selected_endpoint)) goto done;
     vr_pose_net_bind(api);
     if (peer == WaveManual) {
         if (vr_pose_net_connection() || !vr_pose_net_select_current()) goto done;
@@ -1069,9 +1097,9 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     if (ok) puts("The stop retry restored stock animation over UDP after the first stop was dropped.");
 done:
     vr_studio_frame_destroy(&captured);
-    if (sender_socket >= 0) close(sender_socket);
-    if (observer >= 0) close(observer);
-    if (relay >= 0) close(relay);
+    if (sender_socket != TestInvalidSocket) close_socket(sender_socket);
+    if (observer != TestInvalidSocket) close_socket(observer);
+    if (relay != TestInvalidSocket) close_socket(relay);
     if (ok) printf("%s wave reached Studio IK and native mesh capture with fixed arm lengths\n",
         peer == WaveListen ? "Simulated listen host" : peer == WaveSteam ? "Simulated Steam peer" :
         peer == WaveManual ? "Manually opted-in UDP" : "UDP loopback");
@@ -1185,11 +1213,11 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     FILE *file = fopen(recording, "r");
     if (!file) return false;
     struct sockaddr_in relay_address, observer_address;
-    int relay = bind_loopback(&relay_address), observer = bind_loopback(&observer_address);
+    TestSocket relay = bind_loopback(&relay_address), observer = bind_loopback(&observer_address);
     char last_pose[128], reset[128];
     bool ok = false;
     WaveModel *models = model_count ? calloc(model_count, sizeof(*models)) : NULL;
-    if (relay < 0 || observer < 0 || (model_count && !models)) goto done;
+    if (relay == TestInvalidSocket || observer == TestInvalidSocket || (model_count && !models)) goto done;
     /* The player entity is centered in the standing hull. The model's reference origin is at its feet. */
     const float feet[] = {remote.origin[0], remote.origin[1], remote.origin[2] - 36};
     for (unsigned m = 0; m < model_count; ++m) {
@@ -1478,8 +1506,8 @@ done:
         }
     free(models);
     vr_studio_frame_destroy(&captured);
-    if (observer >= 0) close(observer);
-    if (relay >= 0) close(relay);
+    if (observer != TestInvalidSocket) close_socket(observer);
+    if (relay != TestInvalidSocket) close_socket(relay);
     fclose(file);
     return ok;
 }
@@ -1514,9 +1542,9 @@ static bool stock_crowd_wave(const StudioInterface *studio, const char *recordin
     if (!file) return false;
     char samples[2][LastSender + 1][128] = {0};
     struct sockaddr_in relay_address, observer_address;
-    int relay = bind_loopback(&relay_address), observer = bind_loopback(&observer_address);
+    TestSocket relay = bind_loopback(&relay_address), observer = bind_loopback(&observer_address);
     bool ok = false;
-    if (relay < 0 || observer < 0) goto finish;
+    if (relay == TestInvalidSocket || observer == TestInvalidSocket) goto finish;
     for (unsigned i = 0; i < Poses; ++i) {
         char packet[128];
         int fields[20];
@@ -1557,19 +1585,31 @@ static bool stock_crowd_wave(const StudioInterface *studio, const char *recordin
     }
     ok = true;
 finish:
-    if (relay >= 0) close(relay);
-    if (observer >= 0) close(observer);
+    if (relay != TestInvalidSocket) close_socket(relay);
+    if (observer != TestInvalidSocket) close_socket(observer);
     fclose(file);
     if (ok) puts("All 31 captured teammates waved with fixed arm lengths and restored stock animation after expiry.");
     else fputs("Crowd recording did not produce 31 independent fixed-length waves.\n", stderr);
     return ok;
 }
 
+#ifdef _WIN32
+static void cleanup_winsock(void) { WSACleanup(); }
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
+    WSADATA sockets;
+    if (WSAStartup(MAKEWORD(2, 2), &sockets)) return 101;
+    if (atexit(cleanup_winsock)) {
+        cleanup_winsock();
+        return 101;
+    }
+#endif
     if (!packed_pose_boundaries()) return 100;
-    if (setenv("SVENVR_AVATAR", "0", 1) || setenv("SVENVR_VULKAN_WORLD", "1", 1) ||
-        unsetenv("SVENVR_VIEWMODEL_GRIP")) return 1;
+    if (set_test_env("SVENVR_AVATAR", "0") || set_test_env("SVENVR_VULKAN_WORLD", "1") ||
+        set_test_env("SVENVR_VIEWMODEL_GRIP", NULL)) return 1;
     bool loopback = argc == 2 && !strcmp(argv[1], "--loopback");
     bool listen = argc == 2 && !strcmp(argv[1], "--listen-host");
     bool steam = argc == 2 && !strcmp(argv[1], "--steam-peer");
@@ -1603,7 +1643,7 @@ int main(int argc, char **argv)
         void *remaining[36];
     } api = {.net = &net, .send = send_unreliable, .register_var = register_cvar, .find_var = find_cvar, .add_command = add_command, .hook_message = hook_message, .server_command = server_command, .level_name = level_name,
         .local_player = local_player, .hook_event = hook_event};
-    if (setenv("SVENVR_POSE_SERVER", "localhost:27137", 1) != 0) return 1;
+    if (set_test_env("SVENVR_POSE_SERVER", "localhost:27137") != 0) return 1;
     connection_port = htons(27137);
     vr_pose_net_bind(&api);
     const void *wrapped_engine = vr_avatar_prepare_engine(&api, 7, true);
@@ -1664,15 +1704,15 @@ int main(int argc, char **argv)
         .current_entity = current_entity, .bone_transform = bone_transform,
         .light_transform = light_transform, .rotation_matrix = rotation_matrix, .setup_model = setup_model,
         .set_header = set_header, .draw_points = draw_points, .set_remap_colors = stock_remap_colors};
-    void *interface = NULL;
-    if (!receive_pose || !vr_avatar_studio_interface(load_studio, 1, &interface, &engine, true))
+    void *studio_interface = NULL;
+    if (!receive_pose || !vr_avatar_studio_interface(load_studio, 1, &studio_interface, &engine, true))
         return 11;
     if (wrapped->set_remap_colors == stock_remap_colors || !wrapped->set_remap_colors) return 55;
     vr_avatar_capture_studio(&captured, NULL);
     wrapped->set_remap_colors(85, 170);
     vr_avatar_capture_studio(NULL, NULL);
     if (stock_top != 85 || stock_bottom != 170) return 55;
-    const StudioInterface *studio = interface;
+    const StudioInterface *studio = studio_interface;
     if (loopback || listen || steam || manual) {
         WavePeer peer = listen ? WaveListen : steam ? WaveSteam : manual ? WaveManual : WaveIPv4;
         return loopback_wave(studio, &api, peer) ? 0 : 40;
@@ -1865,7 +1905,7 @@ int main(int argc, char **argv)
     poll_avatar(true);
     if (commands != 22 || strcmp(last_command, ".svenvrwatch 0")) return 10;
 
-    unsetenv("SVENVR_AVATAR");
+    set_test_env("SVENVR_AVATAR", NULL);
     vr_avatar_init();
     poll_avatar(false);
     if (commands != 22) return 42;
@@ -1990,17 +2030,17 @@ int main(int argc, char **argv)
     vr_avatar_init();
     poll_avatar(true);
     if (commands != 44) return 70;
-    if (setenv("SVENVR_AVATAR", "1", 1)) return 41;
+    if (set_test_env("SVENVR_AVATAR", "1")) return 41;
     vr_avatar_init();
     poll_avatar(true);
     if (commands != 51) return 71;
 
-    unsetenv("SVENVR_AVATAR");
-    unsetenv("SVENVR_POSE_SERVER");
+    set_test_env("SVENVR_AVATAR", NULL);
+    set_test_env("SVENVR_POSE_SERVER", NULL);
     vr_avatar_reset();
     vr_avatar_prepare_engine(&api, 7, true);
-    if (!vr_avatar_studio_interface(load_studio, 1, &interface, &engine, true)) return 15;
-    studio = interface;
+    if (!vr_avatar_studio_interface(load_studio, 1, &studio_interface, &engine, true)) return 15;
+    studio = studio_interface;
     VrViewmodelPose pose = {{15, 8, 3}, {10, 90, -15}};
     VrViewmodelPose stock_pose = {{8, 2, 20}, {0, 45, 0}};
     float stock_angles[] = {1, 46, 2};
@@ -2047,9 +2087,9 @@ int main(int argc, char **argv)
     if (studio->draw_model(1) != 1 || memcmp(&drawn_viewmodel, &stock_pose, sizeof(stock_pose)))
         return 19;
     if (captured.count != 3 || captured.vertices[0].position[1] != stock_pose.origin[1] - 4) return 47;
-    if (setenv("SVENVR_VIEWMODEL_GRIP", "1", 1) ||
-        !vr_avatar_studio_interface(load_studio, 1, &interface, &engine, true)) return 72;
-    studio = interface;
+    if (set_test_env("SVENVR_VIEWMODEL_GRIP", "1") ||
+        !vr_avatar_studio_interface(load_studio, 1, &studio_interface, &engine, true)) return 72;
+    studio = studio_interface;
     vr_avatar_set_viewmodel(weapon, &pose, true);
     VrBoneMatrix original_light[8];
     memcpy(original_light, light, sizeof(light));
