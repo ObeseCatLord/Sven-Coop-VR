@@ -22,4 +22,11 @@ VrPanelHit vr_panel_hit(VrPanelLayout panel, const float origin[3], const float 
 VrPanelEvents vr_panel_input(VrPanelInput *input, bool active, VrPanelHit hit,
     float trigger, float scroll_axis, uint32_t now);
 
+typedef struct {
+    uint32_t pressed_at;
+    bool armed, pressed, visible;
+} VrScoreboard;
+typedef enum { VR_SCOREBOARD_NONE, VR_SCOREBOARD_SHOW, VR_SCOREBOARD_HIDE } VrScoreboardEvent;
+VrScoreboardEvent vr_scoreboard_input(VrScoreboard *state, bool available, bool pressed, uint32_t now);
+
 #endif

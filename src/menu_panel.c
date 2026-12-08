@@ -49,3 +49,22 @@ VrPanelEvents vr_panel_input(VrPanelInput *input, bool active, VrPanelHit hit,
     input->scroll_direction = direction;
     return events;
 }
+
+VrScoreboardEvent vr_scoreboard_input(VrScoreboard *state, bool available, bool pressed, uint32_t now)
+{
+    /* Leave time for the two-stick menu chord to resolve. */
+    const uint32_t hold_ms = 160;
+    if (!available || !pressed) {
+        bool was_visible = state->visible;
+        *state = (VrScoreboard){.armed = available};
+        return was_visible ? VR_SCOREBOARD_HIDE : VR_SCOREBOARD_NONE;
+    }
+    if (!state->armed || state->visible) return VR_SCOREBOARD_NONE;
+    if (!state->pressed) {
+        state->pressed = true;
+        state->pressed_at = now;
+    }
+    if (now - state->pressed_at < hold_ms) return VR_SCOREBOARD_NONE;
+    state->visible = true;
+    return VR_SCOREBOARD_SHOW;
+}

@@ -94,6 +94,7 @@ static bool warned_stereo;
 static bool centered, snap_held, world_input, menu_down, trigger_consumed;
 static bool menu_screen, relative_play, menu_released_mouse;
 static VrPanelInput menu_input;
+static VrScoreboard scoreboard;
 static float panel_width, panel_distance, panel_offset;
 static bool smooth_turn;
 static bool comfort_moving;
@@ -151,6 +152,15 @@ static void reset_controller_gestures(void)
     flashlight_button = VR_BUTTON_WAIT_RELEASE;
     flashlight_pending = false;
     memset(reach_use, 0, sizeof(reach_use));
+}
+
+static void update_scoreboard(bool available)
+{
+    VrScoreboardEvent event = vr_scoreboard_input(&scoreboard, available && client_command,
+        vr.hands[1-dominant_hand].stick_click, SDL_GetTicks());
+    if (event == VR_SCOREBOARD_NONE || !client_command) return;
+    /* Give the controller its own token in Sven’s held-command state. */
+    client_command(event == VR_SCOREBOARD_SHOW ? "+showscores -2" : "-showscores -2");
 }
 
 static void recenter(void)
@@ -356,7 +366,7 @@ static void refdef(RefParams *params)
         if (!relative) menu_released_mouse = true;
         else if (menu_released_mouse) menu_screen = menu_released_mouse = false;
     }
-    bool stock_menu = relative_play && !relative && SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE;
+    bool stock_menu = !scoreboard.visible && relative_play && !relative && SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE;
     world_input = world_input && !menu_screen && !stock_menu;
     network_yaw = params->angles[1];
     static int traced = -1;
@@ -368,7 +378,7 @@ static void refdef(RefParams *params)
         vr_log("SvenVR: refdef flags=%d nextView=%d pass=%d\n", flags, params->next_view, eye);
         traced = flags;
     }
-    if (!enable_stereo || !vr.render || !world_input || params->next_view || eye != -1)
+    if (!enable_stereo || !vr.render || !world_input || scoreboard.visible || params->next_view || eye != -1)
         return;
     base = *params;
     crouch_compensation = 0;
@@ -458,6 +468,7 @@ static int studio_init(int version, void **interface, const void *engine)
 
 static void reset_hud(void)
 {
+    update_scoreboard(false);
     vr_avatar_reset();
     vr_pose_net_reset();
     vr_avatar_reset_local_hud();
@@ -522,7 +533,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     real_move(frametime, cmd, active);
     comfort_moving = false;
     bool gameplay = active && vr.focused && world_input && vr.running && vr.render &&
-        !menu_down && !controller_menu_pressed();
+        !menu_down && !controller_menu_pressed() && !scoreboard.visible;
     uint32_t now = SDL_GetTicks();
     int weapon_id = vr_avatar_active_weapon();
     bool crowbar_owned = (weapon_bits & (UINT32_C(1) << SVEN_CROWBAR_WEAPON)) != 0;
@@ -679,7 +690,7 @@ static int update_client_data(void *data, float time)
         memcpy(&weapon_bits, bytes + 0x18, sizeof(weapon_bits));
         unsigned char *fov = (unsigned char *)data + 0x1c;
         memcpy(&hud_fov, fov, sizeof(hud_fov));
-        if (enable_stereo && vr.focused && world_input && vr.scope.swapchain &&
+        if (enable_stereo && vr.focused && world_input && !scoreboard.visible && vr.scope.swapchain &&
             vr.hands[dominant_hand].aim_valid) {
             nominal_fov = vr_scope_default_fov(get_cvar_float ? get_cvar_float("default_fov") : 90);
             /* Keep the engine culling frustum wide, including the peripheral passes. */
@@ -772,10 +783,10 @@ static void menu_events(SDL_Window *win, bool panel)
     float trigger = vr.hands[dominant_hand].trigger;
     if (!vr.focused || !isfinite(trigger)) trigger_consumed = true;
     else if (trigger <= .45f) trigger_consumed = false;
-    else if (panel && trigger > .55f) trigger_consumed = true;
+    else if ((panel || scoreboard.visible) && trigger > .55f) trigger_consumed = true;
 
     VrPanelHit hit = vr.panel_pointer;
-    VrPanelEvents events = vr_panel_input(&menu_input, panel && vr.focused, hit,
+    VrPanelEvents events = vr_panel_input(&menu_input, panel && vr.focused && !scoreboard.visible, hit,
         trigger, vr.hands[1 - dominant_hand].stick.y, SDL_GetTicks());
     int x, y;
     SDL_GetMouseState(&x, &y);
@@ -847,14 +858,14 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             warned_stereo = true;
         }
         if (!stereo) {
-            world_input = false;
+            if (!scoreboard.visible) world_input = false;
             vr.comfort_level = 0;
             comfort_moving = false;
             vr.panel_layout = (VrPanelLayout){panel_width,
                 width > 0 ? panel_width * (float)height / (float)width : 0,
                 panel_distance, panel_offset};
         }
-        vr.panel_pointer = stereo ? (VrPanelHit){0} : menu_hit(vr.panel_layout);
+        vr.panel_pointer = stereo || scoreboard.visible ? (VrPanelHit){0} : menu_hit(vr.panel_layout);
         bool panel = !stereo && vr_capture(&vr, &vr.panel, width, height);
         menu_events(win, panel);
         if (!stereo || !vr.focused || menu_down)
@@ -921,6 +932,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         if (!openxr || strcmp(openxr, "0")) vr_session_create(&vr);
     }
     if (vr.stopping) {
+        update_scoreboard(false);
         reset_controller_gestures();
         menu_events(win, false);
         vr_log("SvenVR: runtime lost, continuing in desktop mode\n");
@@ -929,6 +941,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
 #endif
         vr_session_destroy(&vr);
     } else {
-        vr_begin_frame(&vr);
+        bool frame = vr_begin_frame(&vr);
+        update_scoreboard(frame && enable_stereo && vr.render && vr.focused && world_input &&
+            !menu_screen && !menu_down && !controller_menu_pressed());
     }
 }

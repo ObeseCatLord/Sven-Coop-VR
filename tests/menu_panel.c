@@ -1,6 +1,31 @@
 #include "menu_panel.h"
 #include <math.h>
 
+static bool scoreboard_hold(void)
+{
+    VrScoreboard state = {0};
+    if (vr_scoreboard_input(&state, true, true, 0) || vr_scoreboard_input(&state, true, true, 500))
+        return false;
+    vr_scoreboard_input(&state, true, false, 520);
+    vr_scoreboard_input(&state, true, true, 540);
+    /* The other stick completes the menu chord before the hold settles. */
+    if (vr_scoreboard_input(&state, false, true, 620) ||
+        vr_scoreboard_input(&state, true, true, 800) || state.visible) return false;
+
+    vr_scoreboard_input(&state, true, false, UINT32_MAX - 90);
+    if (vr_scoreboard_input(&state, true, true, UINT32_MAX - 80) ||
+        vr_scoreboard_input(&state, true, true, 78) ||
+        vr_scoreboard_input(&state, true, true, 79) != VR_SCOREBOARD_SHOW || !state.visible ||
+        vr_scoreboard_input(&state, true, true, 90)) return false;
+    if (vr_scoreboard_input(&state, false, true, 100) != VR_SCOREBOARD_HIDE || state.visible ||
+        vr_scoreboard_input(&state, true, true, 290)) return false;
+
+    vr_scoreboard_input(&state, true, false, 300);
+    vr_scoreboard_input(&state, true, true, 320);
+    return vr_scoreboard_input(&state, true, true, 480) == VR_SCOREBOARD_SHOW &&
+        vr_scoreboard_input(&state, true, false, 500) == VR_SCOREBOARD_HIDE && !state.visible;
+}
+
 int main(void)
 {
     VrPanelLayout panel = {2, 1.5f, 3, -.3f};
@@ -40,5 +65,6 @@ int main(void)
         vr_panel_input(&input, true, center, 0, -1, 301).scroll != -1 ||
         vr_panel_input(&input, true, outside, 0, -1, 700).scroll)
         return 8;
+    if (!scoreboard_hold()) return 9;
     return 0;
 }
