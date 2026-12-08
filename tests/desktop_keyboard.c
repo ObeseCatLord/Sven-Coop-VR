@@ -26,6 +26,11 @@ static float headset_x, first_eye_y;
 static bool scope_fixture, lost_poses, scope_captured;
 static float support_squeeze, dominant_depth = -.4f;
 static Uint32 scope_time;
+static bool menu_drag_fixture;
+static float menu_x[2] = {-.5f, 3}, menu_trigger[2];
+static SDL_MouseButtonEvent menu_buttons[4];
+static unsigned menu_button_count, menu_haptic_count;
+static XrPath menu_haptic_hand;
 
 Uint32 SDLCALL SDL_GetTicks(void) { return scope_time; }
 int vr_avatar_active_weapon(void) { return scope_fixture ? 23 : 0; }
@@ -34,6 +39,23 @@ Uint32 SDLCALL SDL_GetWindowID(SDL_Window *window)
 {
     if (window == (SDL_Window *)&first_window) return 1;
     return window == (SDL_Window *)&second_window ? 2 : 0;
+}
+
+SDL_Window *SDLCALL SDL_GetWindowFromID(Uint32 id)
+{
+    return id == 1 ? (SDL_Window *)&first_window : id == 2 ? (SDL_Window *)&second_window : NULL;
+}
+
+void SDLCALL SDL_GetWindowSize(SDL_Window *window, int *width, int *height)
+{
+    SDL_GL_GetDrawableSize(window, width, height);
+}
+
+void SDLCALL SDL_WarpMouseInWindow(SDL_Window *window, int x, int y)
+{
+    (void)window;
+    (void)x;
+    (void)y;
 }
 
 void SDLCALL SDL_GL_GetDrawableSize(SDL_Window *window, int *width, int *height)
@@ -50,6 +72,11 @@ void SDLCALL SDL_GetVersion(SDL_version *version)
 
 int SDLCALL SDL_PushEvent(SDL_Event *event)
 {
+    if (menu_drag_fixture && (event->type == SDL_MOUSEBUTTONDOWN || event->type == SDL_MOUSEBUTTONUP)) {
+        if (menu_button_count >= sizeof(menu_buttons) / sizeof(menu_buttons[0])) return 0;
+        menu_buttons[menu_button_count++] = event->button;
+        return 1;
+    }
     if (text_retry_fixture && event->type == SDL_TEXTINPUT) {
         if (text_queue_blocked && text_events) {
             ++text_refusals;
@@ -112,7 +139,26 @@ bool vr_begin_frame(VrSession *vr)
             }
         }
     }
+    if (menu_drag_fixture) {
+        vr->position_tracked = true;
+        vr->controls.actions[VR_HAPTIC] = (XrAction)(uintptr_t)1;
+        for (unsigned hand = 0; hand < 2; ++hand) {
+            vr->controls.hands[hand] = hand + 1;
+            vr->hands[hand].aim.position.x = menu_x[hand];
+            vr->hands[hand].trigger = menu_trigger[hand];
+        }
+    }
     return true;
+}
+
+XrResult XRAPI_CALL xrApplyHapticFeedback(XrSession session, const XrHapticActionInfo *info,
+    const XrHapticBaseHeader *feedback)
+{
+    (void)session;
+    if (!menu_drag_fixture || feedback->type != XR_TYPE_HAPTIC_VIBRATION) return XR_ERROR_VALIDATION_FAILURE;
+    ++menu_haptic_count;
+    menu_haptic_hand = info->subactionPath;
+    return XR_SUCCESS;
 }
 
 XrResult XRAPI_CALL xrLocateSpace(XrSpace space, XrSpace base, XrTime time, XrSpaceLocation *location)
@@ -293,6 +339,50 @@ static int test_stereo_dropout(void)
 
 static int stock_client_data(void *data, float time) { (void)data; (void)time; return 1; }
 
+static int test_menu_drag(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_CONTROLS", "default", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_HANDEDNESS", "right", 1) ||
+        setenv("SVENVR_PANEL_WIDTH", "2", 1) || setenv("SVENVR_PANEL_FOLLOW_HEAD", "0", 1))
+        return 1;
+    menu_drag_fixture = stereo_dropout = true;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    vr_desktop_swap(window, swap);
+    vr_desktop_swap(window, swap);
+    menu_trigger[0] = 1;
+    vr_desktop_swap(window, swap);
+    vr_desktop_swap(window, swap);
+    if (menu_button_count != 1 || menu_buttons[0].type != SDL_MOUSEBUTTONDOWN ||
+        menu_buttons[0].x != 160 || menu_haptic_count != 1) return 2;
+    XrPath first_haptic = menu_haptic_hand;
+
+    menu_x[0] = 2;
+    menu_trigger[0] = 0;
+    menu_x[1] = .5f;
+    vr_desktop_swap(window, swap);
+    vr_desktop_swap(window, swap);
+    if (menu_button_count != 2 || menu_buttons[1].type != SDL_MOUSEBUTTONUP ||
+        menu_buttons[1].x != 639) return 3;
+    if (first_haptic != 1) return 4;
+
+    vr_desktop_swap(window, swap);
+    menu_trigger[1] = 1;
+    vr_desktop_swap(window, swap);
+    vr_desktop_swap(window, swap);
+    if (menu_button_count != 3 || menu_buttons[2].type != SDL_MOUSEBUTTONDOWN ||
+        menu_buttons[2].x != 480 || menu_haptic_count != 2 || menu_haptic_hand != 2) return 5;
+    menu_x[0] = -.5f;
+    menu_trigger[0] = 1;
+    menu_x[1] = NAN;
+    vr_desktop_swap(window, swap);
+    vr_desktop_swap(window, swap);
+    vr_desktop_swap(window, swap);
+    if (menu_button_count != 4 || menu_buttons[3].type != SDL_MOUSEBUTTONUP ||
+        menu_buttons[3].x != 480 || menu_haptic_count != 2) return 6;
+    puts("The menu preserved the edge release, pulsed the clicking hand, and ended a drag on tracking loss.");
+    return 0;
+}
+
 static int test_scope_release(void)
 {
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
@@ -431,6 +521,7 @@ static int test_external_text_retry(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--menu-drag")) return test_menu_drag();
     if (argc == 2 && !strcmp(argv[1], "--stereo-dropout")) return test_stereo_dropout();
     if (argc == 2 && !strcmp(argv[1], "--scope-release")) return test_scope_release();
     if (argc == 2 && !strcmp(argv[1], "--external-text-retry")) return test_external_text_retry();

@@ -1514,7 +1514,10 @@ static VrPanelHit update_panel_pointer(bool available)
         if (!one_hand) hits[1-dominant_hand] = menu_hit(vr.panel_layout, 1-dominant_hand);
     }
     float triggers[2] = {vr.hands[0].trigger, vr.hands[1].trigger};
-    int hand = vr_panel_pointer_hand(panel_hand, dominant_hand, hits, triggers);
+    int hand = panel_hand;
+    /* Use the drag owner's final coordinates before allowing another pointer to take over. */
+    if (!menu_input.pressed || hand < 0 || !hits[hand].valid || !isfinite(triggers[hand]))
+        hand = vr_panel_pointer_hand(panel_hand, dominant_hand, hits, triggers);
     if (hand != panel_hand) {
         /* Finish the old SDL drag and require a release before clicking with the new pointer. */
         reset_panel_pointer_input();
@@ -1700,7 +1703,7 @@ static void menu_events(SDL_Window *win, bool panel)
             menu_click.window_id = window_id;
             menu_click.x = x;
             menu_click.y = y;
-            vr_controls_pulse(&vr.controls, vr.session, dominant_hand, SDL_GetTicks());
+            vr_controls_pulse(&vr.controls, vr.session, (unsigned)panel_hand, now);
         } else {
             menu_input.pressed = false;
         }

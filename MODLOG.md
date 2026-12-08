@@ -1411,3 +1411,8 @@
 
 - The OpenXR session now keeps pending changes to the local tracking origin in display-time order. It clears the old input and panel anchor when the first frame reaches each change. Notices for the same instant share one reset, and notices for other reference spaces leave the local origin alone. [OpenXR reference-space changes](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrEventDataReferenceSpaceChangePending.html)
 - The regression queues two distinct changes and a duplicate before rendering either changed frame. Both distinct changes interrupt held input at the announced time. The frames between them can accept neutral input again. All 33 isolated tests passed, both Windows variants built, and simulated Monado submitted stereo, the scope, the HUD, and floating menus with software rendering.
+
+## Preserve the controller's final menu drag position
+
+- A panel drag keeps its controller pointer through release. If the pointer crosses the panel edge on the release frame, Sven gets the final clamped coordinates before the other hand can take over. The haptic click now goes to the controller that clicked.
+- The adapter regression observes the SDL press and release coordinates and the OpenXR haptic hand. It also verifies that losing a tracked pointer releases at the previous coordinates without triggering a held substitute controller. All 34 isolated tests passed, both Windows variants built, and software-rendered Monado submitted the floating menu.
