@@ -308,3 +308,8 @@
 - Reused Lambda1VR’s camera-only recoil model. The stock client still performs prediction, weapon events, and recoil decay. Both stereo render paths share the aim-angle conversion and add the same pitch, yaw, and roll when camera recoil is enabled. OpenGL headset roll now uses the same sign as the Vulkan view.
 - The Sven 5.26 Linux and Windows clients copy clean view angles from the `ref_params_t` client angles at offset `0x80` and add prediction punch from `0xa0` and a separate event vector. Verified the Linux event vector at module offset `0xaa3bdc` and the Windows vector at RVA `0x645a88`. The adapters read the vector only on those builds and snapshot it before the stock callback decays it. Other builds use the prediction field alone.
 - Body yaw, tracked weapon aim, scope, and network poses use the clean yaw. The setting adds recoil to the eye angles after tracking. The simulated tests cover default-off behavior, combined punch, and projection of a rolled eye. Live headset recoil still needs verification.
+
+## Adjustable turning
+
+- Reused Lambda1VR’s snap thresholds and quadratic smooth-turn response. `SVENVR_TURN_ANGLE` adjusts the snap angle or smooth rate and can disable stick turning. Sven keeps the previous default snap angle and maximum smooth rate. The smooth-rate calculation still limits long frame times.
+- Turning follows the turn stick action even when the weapon aim pose is unavailable. Snap turning requires centering the stick again after the turn action becomes unavailable. The turn updates the room-scale pivot before sending the co-op pose and contributes to the comfort mask only when smooth turning actually occurs.

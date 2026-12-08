@@ -160,7 +160,7 @@ static VrUseReach reach_use[2];
 static unsigned dominant_hand = 1;
 static VrMoveDirection move_direction;
 static int eye = -1;
-static float center_yaw, network_yaw, turn_yaw;
+static float center_yaw, network_yaw, turn_yaw, turn_degrees;
 static float eye_origins[2][3];
 static float standing_view_height;
 static float crouch_compensation;
@@ -227,6 +227,7 @@ static void reset_controller_gestures(void)
     vr_controls_weapon(&weapon_input, NULL, false, 0);
     vr_controls_one_hand(&one_hand_input, NULL, false, 0);
     inventory_ready = false;
+    snap_held = true;
     update_support_button(NULL);
     flashlight_pending = false;
     memset(reach_use, 0, sizeof(reach_use));
@@ -282,7 +283,6 @@ static void recenter(void)
     vr_avatar_set_viewmodel(NULL, NULL, false);
     centered = false;
     scope_aim.valid = false;
-    snap_held = false;
     turn_yaw = 0;
     aim_brace = (VrAimBrace){.grip_down = true};
     reset_controller_gestures();
@@ -692,8 +692,10 @@ static void move(float frametime, UserCmd *cmd, int active)
         reset_controller_gestures();
         return;
     }
-    transmit_pose();
-    if (!seen_stereo) return;
+    if (!seen_stereo) {
+        transmit_pose();
+        return;
+    }
     const VrHand *support = &vr.hands[1-dominant_hand];
     const VrHand *dominant = &vr.hands[dominant_hand];
     const VrHand *jump_hand = &vr.hands[roles.jump];
@@ -743,17 +745,20 @@ static void move(float frametime, UserCmd *cmd, int active)
     cmd->up = vr_swim_upmove(cmd->up, base.water_level, vr_duck, cmd->buttons);
     XrVector3f braced_aim;
     bool braced = vr_controls_brace_aim(&aim_brace, dominant, support, &braced_aim);
+    bool turn_available = centered && !one_hand && !select.blocks_turn && turn_hand->stick_active;
+    float turn = vr_turn_delta(turn_available ? turn_hand->stick.x : NAN,
+        frametime, turn_degrees, smooth_turn, &snap_held);
+    if (turn) {
+        if (vr.position_tracked)
+            vr_turn_pivot(head.x, head.z, turn, &center_position.x, &center_position.z);
+        turn_yaw = remainderf(turn_yaw + turn, 2*pi);
+    }
+    transmit_pose();
     float stock_yaw = cmd->angles[1] * pi/180;
     float command_yaw = stock_yaw;
     if (dominant->aim_valid) {
         bool aim_valid = false;
         if (centered) {
-            float turn = one_hand || select.blocks_turn ? 0 :
-                vr_turn_delta(turn_hand->stick.x, frametime, smooth_turn, &snap_held);
-            if (turn) {
-                vr_turn_pivot(head.x, head.z, turn, &center_position.x, &center_position.z);
-                turn_yaw = remainderf(turn_yaw + turn, 2*pi);
-            }
             float body = body_yaw();
             float angles[3];
             aim_valid = weapon_aim_angles(dominant->aim.orientation,
@@ -773,7 +778,6 @@ static void move(float frametime, UserCmd *cmd, int active)
         if (one_hand ? solo.use : dominant->stick_click) cmd->buttons |= SVEN_USE_BUTTON;
     } else {
         scope_aim.valid = false;
-        snap_held = false;
     }
     if (scope_proximity_enabled && !one_hand && vr.scope.swapchain) {
         float distance = NAN;
@@ -848,8 +852,7 @@ static void move(float frametime, UserCmd *cmd, int active)
                 head_crouched ? "pressed" : "released", head_position().y - center_position.y);
     }
     comfort_moving = fabsf(cmd->forward) + fabsf(cmd->side) > 2.4f ||
-        (!one_hand && !select.blocks_turn && smooth_turn && centered &&
-            turn_hand->aim_valid && fabsf(turn_hand->stick.x) > .6f);
+        (smooth_turn && turn != 0);
 }
 
 void vr_desktop_projection(double *left, double *right, double *bottom, double *top, double near)
@@ -1081,7 +1084,7 @@ static void menu_events(SDL_Window *win, bool panel)
     }
 }
 
-static float panel_setting(const char *key, float fallback, float minimum, float maximum)
+static float float_setting(const char *key, float fallback, float minimum, float maximum)
 {
     const char *value = getenv(key);
     if (!value || !*value) return fallback;
@@ -1174,10 +1177,10 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         tried = true;
         enable_stereo = getenv("SVENVR_STEREO") && !strcmp(getenv("SVENVR_STEREO"), "1");
         enable_trace = getenv("SVENVR_TRACE") && !strcmp(getenv("SVENVR_TRACE"), "1");
-        panel_width = panel_setting("SVENVR_PANEL_WIDTH", 2, .75f, 4);
-        panel_distance = panel_setting("SVENVR_PANEL_DISTANCE", 2, .75f, 5);
-        panel_offset = panel_setting("SVENVR_PANEL_OFFSET", 0, -1, 1);
-        comfort_strength = panel_setting("SVENVR_COMFORT_MASK", 0, 0, 1);
+        panel_width = float_setting("SVENVR_PANEL_WIDTH", 2, .75f, 4);
+        panel_distance = float_setting("SVENVR_PANEL_DISTANCE", 2, .75f, 5);
+        panel_offset = float_setting("SVENVR_PANEL_OFFSET", 0, -1, 1);
+        comfort_strength = float_setting("SVENVR_COMFORT_MASK", 0, 0, 1);
         const char *crouch = getenv("SVENVR_PHYSICAL_CROUCH");
         physical_crouch = crouch && !strcmp(crouch, "1");
         const char *clip = getenv("SVENVR_HEAD_COLLISION");
@@ -1190,7 +1193,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
 #endif
         const char *reach = getenv("SVENVR_GESTURE_USE");
         gesture_use = reach && !strcmp(reach, "1");
-        gesture_boundary = panel_setting("SVENVR_GESTURE_USE_DISTANCE", .35f, .20f, .70f);
+        gesture_boundary = float_setting("SVENVR_GESTURE_USE_DISTANCE", .35f, .20f, .70f);
         const char *recoil = getenv("SVENVR_WEAPON_RECOIL");
         weapon_recoil = recoil && !strcmp(recoil, "1");
         const char *scope_stable = getenv("SVENVR_SCOPE_STABILIZE");
@@ -1208,6 +1211,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         dominant_hand = handedness && !strcmp(handedness, "left") ? 0u : 1u;
         roles = vr_controls_roles(control_layout, dominant_hand);
         smooth_turn = turn && !strcmp(turn, "smooth");
+        turn_degrees = float_setting("SVENVR_TURN_ANGLE", smooth_turn ? 15 : 30, 0, 180);
         move_direction = direction && !strcmp(direction, "head") ? VR_MOVE_HEAD :
             (direction && !strcmp(direction, "hand") ? VR_MOVE_HAND :
                 (!direction && one_hand ? VR_MOVE_HEAD : VR_MOVE_BODY));

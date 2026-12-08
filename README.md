@@ -40,6 +40,8 @@ The menu follows the headset. To adjust it on Linux or Windows, set `SVENVR_PANE
 
 The default controls are right-handed with 30° snap turning and body-relative movement. Set `SVENVR_HANDEDNESS=left` to swap the dominant hand, `SVENVR_TURN=smooth` for smooth turning, or `SVENVR_MOVE_DIRECTION=head` or `hand` to choose the movement reference. Enter `svenvr_recenter` in the game console to reset the calibrated position and heading.
 
+Set `SVENVR_TURN_ANGLE` from 0 to 180 to choose the snap angle in degrees. In smooth mode the same setting controls speed, with full stick deflection turning at eight times that value in degrees per second. The smooth default is 120° per second, and small deflections turn more slowly using Lambda1VR’s response curve. Set the angle to 0 to turn physically only.
+
 In experimental stereo mode, physical headset movement is clipped against Sven’s solid geometry. Both eyes use the same correction, preserving their separation. Physical leaning moves the camera while the player’s collision hull continues to use ordinary Sven movement. Set `SVENVR_HEAD_COLLISION=0` to disable camera clipping.
 
 Set `SVENVR_COMFORT_MASK` to a value from 0 to 1 to narrow the view while moving or using smooth turning. The default is 0. A value of 0.7 produces a strong mask. Both eyes fade together, and the floating menu stays clear.

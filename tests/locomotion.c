@@ -60,14 +60,26 @@ int main(void)
         return 3;
 
     bool held = false;
-    float turn = vr_turn_delta(1, .016f, false, &held);
-    if (!close_to(turn, -quarter/3) || !held || vr_turn_delta(1, .016f, false, &held))
+    float turn = vr_turn_delta(.71f, .016f, 45, false, &held);
+    if (!close_to(turn, -quarter/2) || !held || vr_turn_delta(-1, .016f, 45, false, &held))
         return 4;
-    if (vr_turn_delta(.1f, .016f, false, &held) || !close_to(vr_turn_delta(-1, .016f, false, &held), quarter/3))
+    if (vr_turn_delta(.20f, .016f, 30, false, &held) || !held ||
+        vr_turn_delta(.19f, .016f, 30, false, &held) ||
+        !close_to(vr_turn_delta(-1, .016f, 30, false, &held), quarter/3))
         return 5;
-    if (!close_to(vr_turn_delta(1, 1, true, &held), -.104719755f) ||
-        vr_turn_delta(1, -1, true, &held))
+    if (!close_to(vr_turn_delta(1, 1, 15, true, &held), -.104719755f) ||
+        !close_to(vr_turn_delta(-.60f, .025f, 45, true, &held), .039269908f) ||
+        vr_turn_delta(1, -1, 45, true, &held) ||
+        vr_turn_delta(1, .016f, 0, true, &held) ||
+        vr_turn_delta(.2f, .016f, 45, true, &held))
         return 6;
+
+    held = false;
+    if (vr_turn_delta(NAN, .016f, 45, false, &held) || !held ||
+        vr_turn_delta(1, .016f, 45, false, &held) ||
+        vr_turn_delta(0, .016f, 45, false, &held) || held ||
+        !close_to(vr_turn_delta(1, .016f, 45, false, &held), -quarter/2))
+        return 18;
 
     float x = .8f, z = -.3f, center_x = .4f, center_z = .5f, yaw = -.8f;
     float before[3], after[3];

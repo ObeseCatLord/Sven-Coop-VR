@@ -28,7 +28,9 @@ VrMoveAxes vr_move_to_command(VrMoveAxes axes, float reference_yaw, float comman
 VrMoveAxes vr_move_stick(float forward, float side);
 uint16_t vr_move_buttons(uint16_t stock, VrMoveAxes stick);
 float vr_swim_upmove(float stock, int water_level, bool vr_duck, uint16_t buttons);
-float vr_turn_delta(float axis, float dt, bool smooth, bool *snap_held);
+/* Pass a non-finite axis while the turn stick is unavailable. Snap turning then
+ * needs a fresh neutral reading before it can activate. */
+float vr_turn_delta(float axis, float dt, float degrees, bool smooth, bool *snap_held);
 float vr_comfort_step(float level, float strength, bool moving, float frame_seconds);
 void vr_turn_pivot(float x, float z, float radians, float *center_x, float *center_z);
 void vr_tracking_offset(float out[3], float x, float y, float z, float body_yaw);

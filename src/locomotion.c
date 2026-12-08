@@ -44,18 +44,26 @@ float vr_swim_upmove(float stock, int water_level, bool vr_duck, uint16_t button
     return stock;
 }
 
-float vr_turn_delta(float axis, float dt, bool smooth, bool *snap_held)
+float vr_turn_delta(float axis, float dt, float degrees, bool smooth, bool *snap_held)
 {
-    if (!isfinite(axis)) return 0;
-    if (!smooth) {
-        if (fabsf(axis) < .25f) *snap_held = false;
-        if (fabsf(axis) <= .75f || *snap_held) return 0;
+    if (!isfinite(axis)) {
         *snap_held = true;
-        return copysignf(.5235987756f, -axis);
+        return 0;
     }
-    float input = vr_move_stick(axis, 0).forward;
-    if (!isfinite(dt) || dt <= 0) return 0;
-    return -input * 2.094395102f * fminf(dt, .05f);
+    if (!(degrees > 0 && degrees <= 180)) return 0;
+    const float radians = degrees * .0174532925199433f;
+    float magnitude = fabsf(axis);
+    if (!smooth) {
+        if (magnitude < .20f) *snap_held = false;
+        if (magnitude <= .70f || *snap_held) return 0;
+        *snap_held = true;
+        return copysignf(radians, -axis);
+    }
+
+    if (magnitude <= .20f || !isfinite(dt) || dt <= 0) return 0;
+    /* Lambda1VR's squared response makes fine turns easier near center. */
+    float input = (fminf(magnitude, 1) - .20f) / .80f;
+    return copysignf(input * input * radians * 8 * fminf(dt, .05f), -axis);
 }
 
 float vr_comfort_step(float level, float strength, bool moving, float frame_seconds)
