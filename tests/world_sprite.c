@@ -288,6 +288,38 @@ static bool standalone_particles(void)
         frame.particles[VrParticleMaxCount-1].color == 111;
 }
 
+static bool tracer_streaks(void)
+{
+    const uint32_t base = 0x71000000;
+    VrEngineParticle items[] = {
+        {.origin = {2,0,0}, .velocity = {100,0,0}, .ramp = 2, .die = 2,
+            .color = 5, .packed_color = 0xab80, .next = base+0x38},
+        {.origin = {4,0,0}, .velocity = {0,64,0}, .ramp = 2, .die = 1.03125f,
+            .color = 999, .packed_color = 255, .type = 1, .next = base+2*0x38},
+        {.velocity = {0,0,900}, .ramp = 2, .die = 1, .packed_color = 255, .next = base+3*0x38},
+        {.velocity = {0,NAN,0}, .ramp = 2, .die = 2, .packed_color = 255, .next = base+4*0x38},
+        {.ramp = 2, .die = 2, .packed_color = 255, .next = base},
+    };
+    const VrEngineParticlePool pool = {items, base, sizeof(items)/sizeof(*items)};
+    const float color[] = {1, .5f, 0, .5f};
+    VrSpriteFrame frame = {0};
+    vr_sprite_capture_tracers(&frame, &pool, base, 1, color);
+    if (frame.tracer_count != 2 || frame.particle_count ||
+        frame.tracers[0].rgba != 0x8011a7ff || frame.tracers[0].half_width != 1.5f ||
+        frame.tracers[0].start[0] != 2 || frame.tracers[0].end[0] != 22 ||
+        frame.tracers[1].rgba != 0xff004080 || frame.tracers[1].half_width != .5f ||
+        frame.tracers[1].end[0] != 4 || frame.tracers[1].end[1] != 4)
+        return false;
+
+    frame.tracer_count = 0;
+    vr_sprite_capture_tracers(&frame, &pool, base + sizeof(items), 1, color);
+    vr_sprite_capture_tracers(&frame, &pool, base + 1, 1, color);
+    if (frame.tracer_count) return false;
+    frame.tracer_count = VrTracerMaxCount - 1;
+    vr_sprite_capture_tracers(&frame, &pool, base, 1, color);
+    return frame.tracer_count == VrTracerMaxCount && frame.tracers[VrTracerMaxCount-1].end[0] == 22;
+}
+
 int main(void)
 {
     unsigned char bytes[900] = {0};
@@ -335,6 +367,7 @@ int main(void)
     if (!circular_beams()) return 8;
     if (!beam_trail()) return 9;
     if (!standalone_particles()) return 10;
+    if (!tracer_streaks()) return 11;
     vr_sprite_cache_destroy(cache);
     return 0;
 }

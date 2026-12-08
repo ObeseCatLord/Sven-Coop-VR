@@ -169,10 +169,14 @@ void vr_vulkan_world_sprite(const VrVulkanWorld *world, VkCommandBuffer commands
 _Static_assert(sizeof(VrVulkanParticle) == 16 && offsetof(VrWorldLighting, particles) == 50720,
     "Particle storage layout must match the world vertex shader");
 
-void vr_vulkan_world_particles(const VrVulkanWorld *world, VkCommandBuffer commands)
+_Static_assert(sizeof(VrTracerSample) == 32 && offsetof(VrTracerSample, end) == 16 &&
+    offsetof(VrWorldLighting, tracers) == 83488, "Tracer storage layout must match the world vertex shader");
+
+void vr_vulkan_world_particles(const VrVulkanWorld *world, VkCommandBuffer commands, bool tracers)
 {
-    enum { ParticleMode = 6 };
-    const struct { float time, opacity; uint32_t mode, extra; } material = {.mode = ParticleMode};
+    enum { ParticleMode = 6, TracerMode = 7 };
+    const struct { float time, opacity; uint32_t mode, extra; } material = {
+        .mode = tracers ? TracerMode : ParticleMode};
     vkCmdPushConstants(commands, world->layout, WorldPushStages, 20*sizeof(float), sizeof(material), &material);
 }
 

@@ -433,3 +433,9 @@
 - Verified the stock standalone active-list pointer at module offset `0x79aae34` on Linux and `0x685dea8` on Windows. Its entries use the same `0x38` particle pool stride as beam-follow trails. The bounded snapshot checks membership, alignment, duplicates, lifespan, and palette indices. Sven maintains simulation and lifetime.
 - Adapted Lambda1VR's distance scaling and end-of-life fade. Vulkan draws up to 2,048 instances of the existing sprite quad in one depth-tested batch per eye and scope. Colors come from the installed palette. The shader approximates the particle texture with a soft circular edge.
 - Linux and Windows builds and all 19 isolated tests passed. Tests covered expiration, fade, palette bounds, cycles, corrupt links, and the draw limit. Simulated Monado accepted a synthetic particle burst and beam trail on Lavapipe. Live gameplay and the separate stock tracer effects remain pending.
+
+## Native Vulkan tracer streaks
+
+- Confirmed the tracer head at module offset `0x79aae2c` on Linux and `0x685deb0` on Windows by locating the stock allocation routines. The tracer list shares the `0x38` particle pool. Its color index is at `0x0c`, opacity byte at `0x0e`, velocity at `0x14`, length multiplier at `0x20`, and lifetime at `0x24`.
+- Adapted Lambda1VR’s length, width, color, and additive blend rules. Sven continues to advance the stock simulation. A bounded snapshot rejects expired or invalid samples and uses the existing particle draw path for one instanced additive batch per eye and scope. The shader approximates the soft texture edge analytically.
+- Linux and both Windows build configurations compiled. All 19 isolated tests passed, including tracer data, short-lived streaks, stale and invalid entries, cycles, and batch capacity. A synthetic tracer batch ran through both eye projections and the aim-following scope under simulated Monado and Lavapipe. Live weapon fire and physical headsets still need verification.

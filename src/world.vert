@@ -25,11 +25,13 @@ layout(std430, set = 0, binding = 1) readonly buffer Lighting {
     uvec4 sky_size;
     mat3x4 brush_rows[1024];
     uvec4 particles[2048];
+    uvec4 tracer_endpoints[2048];
 } lights;
 const uint SolidColor = 2u;
 const uint SpriteMode = 3u;
 const uint BeamMode = 4u;
 const uint ParticleMode = 6u;
+const uint TracerMode = 7u;
 layout(push_constant) uniform Camera {
     mat4 view_projection;
     vec4 eye_origin;
@@ -79,8 +81,30 @@ void draw_particle()
     layer_stride = rgba.a;
 }
 
+void draw_tracer()
+{
+    uvec4 a = lights.tracer_endpoints[2 * gl_InstanceIndex];
+    uvec4 b = lights.tracer_endpoints[2 * gl_InstanceIndex + 1];
+    vec3 start = uintBitsToFloat(a.xyz);
+    vec3 end = uintBitsToFloat(b.xyz);
+    vec4 rgba = unpackUnorm4x8(a.w);
+    mat4 vp = camera.view_projection;
+    vec3 side = cross(normalize(end - start), (start + end) * 0.5 - camera.eye_origin.xyz);
+    float side_length = length(side);
+    if (side_length > 0.00001) side /= side_length;
+    material_uv = vec2(uv.x * 2.0 - 1.0, uv.y);
+    vec3 vertex = mix(start, end, uv.y) + side * (uintBitsToFloat(b.w) * material_uv.x);
+    gl_Position = vp * vec4(vertex, 1);
+    vertex_color = pow(rgba.rgb, vec3(2.2));
+    layer_stride = rgba.a;
+}
+
 void main()
 {
+    if (camera.mode == TracerMode) {
+        draw_tracer();
+        return;
+    }
     if (camera.mode == ParticleMode) {
         draw_particle();
         return;

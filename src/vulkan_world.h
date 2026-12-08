@@ -15,6 +15,7 @@ typedef struct {
     uint32_t sky_size[4];
     float brush_rows[VrWorldMaxBrushInstances][3][4];
     VrVulkanParticle particles[VrParticleMaxCount];
+    VrTracerSample tracers[VrTracerMaxCount];
 } VrWorldLighting;
 
 typedef struct {
@@ -35,7 +36,7 @@ void vr_vulkan_world_material(const VrVulkanWorld *world, VkCommandBuffer comman
     const VrBrushInstance *brush, float wave_height);
 void vr_vulkan_world_sprite(const VrVulkanWorld *world, VkCommandBuffer commands, const float tile[4],
     float opacity, const float tint[3], VrBrushBlend blend, const VrBeamSpan *beam);
-void vr_vulkan_world_particles(const VrVulkanWorld *world, VkCommandBuffer commands);
+void vr_vulkan_world_particles(const VrVulkanWorld *world, VkCommandBuffer commands, bool tracers);
 void vr_vulkan_world_scope_mask(const VrVulkanWorld *world, VkCommandBuffer commands);
 void vr_vulkan_world_fog(const VrVulkanWorld *world, VkCommandBuffer commands, const float fog[4]);
 void vr_vulkan_world_light(const VrVulkanWorld *world, VkCommandBuffer commands, const VrFlashlight *light);

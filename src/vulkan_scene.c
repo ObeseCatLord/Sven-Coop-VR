@@ -29,9 +29,9 @@ struct VrVulkanScene {
     uint32_t reticle_first, sprite_first;
     VrSpriteCache *sprite_cache;
     VrVulkanAtlas sprite_atlas;
-    unsigned sprite_revision, particle_count;
+    unsigned sprite_revision, particle_count, tracer_count;
     unsigned char particle_palette[256][3];
-    bool tried_particle_palette, has_particle_palette, reported_particles;
+    bool tried_particle_palette, has_particle_palette, reported_particles, reported_tracers;
     bool reported_sprites, reported_beams, reported_temp_sprites, reported_temp_beams;
     bool reported_circle_beams, reported_trails;
     VrWorldMesh *models;
@@ -363,19 +363,22 @@ static void draw_sprites(struct VrVulkanScene *scene, unsigned eye, VkCommandBuf
 }
 
 static void draw_particles(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
-    const float matrix[16], const float origin[3], const float fog[4])
+    const float matrix[16], const float origin[3], const float fog[4], bool tracers)
 {
-    if (!scene->particle_count) return;
+    unsigned count = tracers ? scene->tracer_count : scene->particle_count;
+    if (!count) return;
+    bool *reported = tracers ? &scene->reported_tracers : &scene->reported_particles;
     const VrVulkanWorld *renderer = &scene->renderer[eye];
-    vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices, scene->atlas.descriptor, VrBrushAlpha);
+    vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices, scene->atlas.descriptor,
+        tracers ? VrBrushAdditive : VrBrushAlpha);
     vr_vulkan_world_matrix(renderer, cmd, matrix);
     vr_vulkan_world_eye_origin(renderer, cmd, origin, 0);
-    vr_vulkan_world_particles(renderer, cmd);
+    vr_vulkan_world_particles(renderer, cmd, tracers);
     vr_vulkan_world_fog(renderer, cmd, fog);
-    vkCmdDraw(cmd, SpriteQuadVertices, scene->particle_count, scene->sprite_first, 0);
-    if (!scene->reported_particles) {
-        scene->reported_particles = true;
-        vr_log("SvenVR: drew native particles in one depth-tested batch\n");
+    vkCmdDraw(cmd, SpriteQuadVertices, count, scene->sprite_first, 0);
+    if (!*reported) {
+        *reported = true;
+        vr_log("SvenVR: drew native %s in one depth-tested batch\n", tracers ? "tracers" : "particles");
     }
 }
 
@@ -430,7 +433,8 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
     }
     draw_studio(scene, eye, cmd, matrix, origin, studio, phase, true);
     draw_sprites(scene, eye, cmd, matrix, origin, sprites, phase, fog, false);
-    draw_particles(scene, eye, cmd, matrix, origin, fog);
+    draw_particles(scene, eye, cmd, matrix, origin, fog, false);
+    draw_particles(scene, eye, cmd, matrix, origin, fog, true);
     if (beam && beam->valid) draw_aim_beam(scene, eye, cmd, matrix, origin, beam, phase, fog);
     if (eye == ScopeView || dot.inside) {
         float overlay[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
@@ -788,6 +792,9 @@ static bool update_lighting(VrSession *vr, struct VrVulkanScene *scene, const in
 {
     VrWorldLighting lighting = {0};
     prepare_particles(scene, &lighting, effects);
+    scene->tracer_count = effects && effects->tracer_count <= VrTracerMaxCount ? effects->tracer_count : 0;
+    if (scene->tracer_count)
+        memcpy(lighting.tracers, effects->tracers, scene->tracer_count * sizeof(*lighting.tracers));
     for (unsigned i = 0; i < VrLightStyleCount; ++i)
         lighting.styles[i] = styles ? fminf(fmaxf(styles[i], 0), 550)/256 : 1;
     if (dynamic) lighting.dynamic = *dynamic;

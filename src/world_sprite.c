@@ -376,6 +376,55 @@ void vr_sprite_capture_particles(VrSpriteFrame *frame, const VrEngineParticlePoo
     }
 }
 
+void vr_sprite_capture_tracers(VrSpriteFrame *frame, const VrEngineParticlePool *pool,
+    uintptr_t active, double time, const float custom_color[4])
+{
+    /* Lambda1VR's tracer color indices and separate additive opacity. */
+    enum { CustomColor = 4 };
+    const uint8_t colors[][3] = {
+        {255,255,255}, {255,0,0}, {0,255,0}, {0,0,255}, {0,0,0}, {255,167,17},
+        {255,130,90}, {55,60,144}, {255,130,90}, {255,140,90}, {200,130,90}, {255,120,70}
+    };
+    if (!frame || !isfinite(time)) return;
+    uint8_t visited[ParticlePoolLimit/8] = {0};
+    unsigned index;
+    while (frame->tracer_count < VrTracerMaxCount && particle_index(pool, active, &index)) {
+        unsigned bit = 1u << (index % 8);
+        if (visited[index / 8] & bit) break;
+        visited[index / 8] |= bit;
+
+        VrEngineParticle tracer;
+        memcpy(&tracer, pool->items + index, sizeof(tracer));
+        active = tracer.next;
+        double remaining = tracer.die - time;
+        unsigned alpha = tracer.packed_color & 255u;
+        if (!alpha || !isfinite(remaining) || remaining <= 0 || !isfinite(tracer.ramp)) continue;
+
+        /* Shorten the streak near expiry, using Sven's current origin and velocity. */
+        double scale = fmin(remaining, .1) * tracer.ramp;
+        VrTracerSample sample = {.half_width = tracer.type == 0 ? 1.5f : tracer.type == 1 ? .5f : 1.f};
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            sample.start[axis] = tracer.origin[axis];
+            sample.end[axis] = tracer.origin[axis] + (float)(tracer.velocity[axis] * scale);
+        }
+        float dx = sample.end[0] - sample.start[0], dy = sample.end[1] - sample.start[1];
+        float dz = sample.end[2] - sample.start[2], length_squared = dx*dx + dy*dy + dz*dz;
+        if (!isfinite(length_squared) || length_squared < .000001f) continue;
+
+        unsigned color = tracer.color < sizeof(colors)/sizeof(*colors) ? tracer.color : CustomColor;
+        sample.rgba = alpha << 24;
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            unsigned byte = colors[color][axis];
+            if (color == CustomColor)
+                byte = (unsigned)lroundf(255 * fminf(1, fmaxf(0, custom_color[axis])) *
+                    fminf(1, fmaxf(0, custom_color[3])));
+            sample.rgba |= byte << (8*axis);
+        }
+        frame->tracers[frame->tracer_count++] = sample;
+    }
+}
+
+
 static void trail_point(VrSpriteFrame *frame, unsigned first, const float position[3], float brightness)
 {
     if (frame->trail_count == VrBeamTrailCapacity ||
