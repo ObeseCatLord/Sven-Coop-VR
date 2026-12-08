@@ -5,6 +5,7 @@
 #include "vulkan_world.h"
 #include "vulkan_atlas.h"
 #include "vulkan_depth.h"
+#include "xr_proc.h"
 #include "xr_swapchain.h"
 #include <math.h>
 #include <stdio.h>
@@ -879,6 +880,18 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now)
     VkResult targets = VK_ERROR_FEATURE_NOT_PRESENT;
     if (vr->foveated_eyes[0].handle && vr->foveated_eyes[1].handle) {
         targets = prepare_targets(vr, scene, true);
+        if (targets != VK_SUCCESS && targets != VK_ERROR_DEVICE_LOST) {
+            XrResult retry = vr_vulkan_retry_subsampled_pair(vr->foveated_eyes, &vr->foveation,
+                vr->session, &vr->vulkan, targets);
+            if (vr_xr_session_lost(retry)) {
+                vr->stopping = true;
+                goto fail;
+            }
+            if (retry == XR_SUCCESS) {
+                vr_log("SvenVR: retrying foveated world targets with subsampled images\n");
+                targets = prepare_targets(vr, scene, true);
+            }
+        }
         if (targets == VK_ERROR_DEVICE_LOST) {
             vr->stopping = true;
             goto fail;

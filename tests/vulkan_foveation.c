@@ -114,6 +114,48 @@ static bool check_deferred_tracking(const VkExtent2D extents[2])
     return fixed_at_creation && fixed_without_gaze && fixed_for_both && tracked_in_frame;
 }
 
+static bool check_target_layout_retry(const VkExtent2D extents[2], bool lose_session)
+{
+    VrFoveation profile = {.profile = (XrFoveationProfileFB)2, .fixed_profile = (XrFoveationProfileFB)1,
+        .eye_tracked = true, .update_swapchain = apply, .get_eye_state = gaze};
+    VrVulkanDevice device = {.allow_subsampled = false, .max_density_texel = max_texel};
+    VrVulkanEye stereo[2] = {0};
+    created = destroyed = non_subsampled_requests = subsampled_requests = 0;
+    expect_subsampled = short_right_layout = false;
+    invalid_eye = loss_on_create = loss_on_update = 0;
+    if (vr_vulkan_eye_pair_create(stereo, &profile, XR_NULL_HANDLE, VK_FORMAT_R8G8B8A8_SRGB,
+        extents, max_texel, true, false) != XR_SUCCESS)
+        return false;
+    bool disabled = vr_vulkan_retry_subsampled_pair(stereo, &profile, XR_NULL_HANDLE,
+        &device, VK_ERROR_FORMAT_NOT_SUPPORTED) == XR_ERROR_FEATURE_UNSUPPORTED;
+    device.allow_subsampled = true;
+    bool device_lost = vr_vulkan_retry_subsampled_pair(stereo, &profile, XR_NULL_HANDLE,
+        &device, VK_ERROR_DEVICE_LOST) == XR_ERROR_FEATURE_UNSUPPORTED;
+    bool unchanged = !destroyed && !subsampled_requests && created == 2 &&
+        (uintptr_t)stereo[0].handle == 1 && (uintptr_t)stereo[1].handle == 2;
+
+    expect_subsampled = true;
+    if (lose_session) loss_on_update = 4;
+    XrResult status = vr_vulkan_retry_subsampled_pair(stereo, &profile, XR_NULL_HANDLE,
+        &device, VK_ERROR_FORMAT_NOT_SUPPORTED);
+    bool transitioned;
+    if (lose_session) {
+        transitioned = status == XR_SESSION_LOSS_PENDING && destroyed == 30 &&
+            !stereo[0].handle && !stereo[1].handle && !stereo[0].images && !stereo[1].images;
+    } else {
+        transitioned = status == XR_SUCCESS && destroyed == 6 &&
+            stereo[0].subsampled && stereo[1].subsampled &&
+            stereo[0].extent.width == extents[0].width && stereo[1].extent.height == extents[1].height &&
+            stereo[1].color_format == VK_FORMAT_R8G8B8A8_SRGB &&
+            applied[3] == profile.fixed_profile && applied[4] == profile.fixed_profile &&
+            vr_vulkan_retry_subsampled_pair(stereo, &profile, XR_NULL_HANDLE,
+                &device, VK_ERROR_FEATURE_NOT_PRESENT) == XR_ERROR_FEATURE_UNSUPPORTED && destroyed == 6;
+    }
+    vr_vulkan_eye_destroy(&stereo[0]);
+    vr_vulkan_eye_destroy(&stereo[1]);
+    return disabled && device_lost && unchanged && transitioned && subsampled_requests == 2 && created == 4;
+}
+
 int main(void)
 {
     VrFoveation profile = {.profile = (XrFoveationProfileFB)1, .update_swapchain = apply};
@@ -206,5 +248,7 @@ int main(void)
         stereo[0].handle || stereo[1].handle || stereo[0].images || stereo[1].images ||
         destroyed != (15u << first) || updated != (5u << first))
         return 14;
+    if (!check_target_layout_retry(extents, false)) return 15;
+    if (!check_target_layout_retry(extents, true)) return 16;
     return 0;
 }

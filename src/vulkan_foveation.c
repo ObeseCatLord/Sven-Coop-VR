@@ -117,6 +117,21 @@ XrResult vr_vulkan_foveated_pair_open(VrVulkanEye eyes[2], VrFoveation *profile,
         device->density.fragmentDensityMapNonSubsampledImages, device->allow_subsampled);
 }
 
+XrResult vr_vulkan_retry_subsampled_pair(VrVulkanEye eyes[2], const VrFoveation *profile,
+    XrSession session, const VrVulkanDevice *device, VkResult target_error)
+{
+    if (!device->allow_subsampled || !eyes[0].handle || !eyes[1].handle ||
+        eyes[0].subsampled || eyes[1].subsampled ||
+        (target_error != VK_ERROR_FORMAT_NOT_SUPPORTED && target_error != VK_ERROR_FEATURE_NOT_PRESENT))
+        return XR_ERROR_FEATURE_UNSUPPORTED;
+    const VkExtent2D extents[2] = {eyes[0].extent, eyes[1].extent};
+    VkFormat format = eyes[0].color_format;
+    vr_vulkan_eye_destroy(&eyes[0]);
+    vr_vulkan_eye_destroy(&eyes[1]);
+    return vr_vulkan_eye_pair_create(eyes, profile, session, format, extents,
+        device->max_density_texel, false, true);
+}
+
 void vr_vulkan_eye_destroy(VrVulkanEye *eye)
 {
     if (eye->handle) xrDestroySwapchain(eye->handle);

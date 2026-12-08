@@ -103,6 +103,24 @@ static VkResult prepare_target(CheckTarget *target, const VrVulkanDevice *device
     return status;
 }
 
+static void free_target(CheckTarget *target)
+{
+    vr_vulkan_upload_destroy(&target->upload);
+    vr_vulkan_render_targets_destroy(&target->targets, &target->attachments);
+}
+
+static VkResult prepare_stereo(CheckTarget targets[2], const VrVulkanDevice *device,
+    const VrVulkanEye eyes[2], bool density)
+{
+    VkResult result = prepare_target(&targets[0], device, &eyes[0], density);
+    if (result == VK_SUCCESS) result = prepare_target(&targets[1], device, &eyes[1], density);
+    if (result != VK_SUCCESS) {
+        free_target(&targets[0]);
+        free_target(&targets[1]);
+    }
+    return result;
+}
+
 static bool draw_color(CheckTarget *target, XrSwapchain swapchain, VkClearColorValue color)
 {
     uint32_t image;
@@ -482,6 +500,22 @@ static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSes
         fputs("The runtime did not create an eye-tracked foveation profile for this headset.\n", stderr);
         goto done;
     }
+    VkResult vk = prepare_stereo(targets, device, eyes, density);
+    if (density && vk != VK_SUCCESS && vk != VK_ERROR_DEVICE_LOST) {
+        XrResult retry = vr_vulkan_retry_subsampled_pair(eyes, &profile, session, device, vk);
+        if (vr_xr_session_lost(retry)) {
+            fprintf(stderr, "Probe foveated eye retry lost OpenXR session (%d)\n", (int)retry);
+            goto done;
+        }
+        if (retry == XR_SUCCESS) {
+            puts("Retrying foveated eye framebuffers with subsampled images");
+            vk = prepare_stereo(targets, device, eyes, true);
+        }
+    }
+    if (vk != VK_SUCCESS) {
+        fprintf(stderr, "Probe eye framebuffer or command setup failed (Vulkan %d)\n", (int)vk);
+        goto done;
+    }
     if (!read_color_images(&eyes[2], swapchains[3], format, scope_extent)) goto done;
     VkResult panel_result = prepare_panel(&menu, device, swapchains[2], format, menu_extent, false);
     if (panel_result == VK_SUCCESS)
@@ -490,12 +524,10 @@ static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSes
         fprintf(stderr, "Probe menu or HUD transfer setup failed (Vulkan %d)\n", (int)panel_result);
         goto done;
     }
-    for (unsigned i = 0; i < 3; ++i) {
-        VkResult vk = prepare_target(&targets[i], device, &eyes[i], density && i < 2);
-        if (vk != VK_SUCCESS) {
-            fprintf(stderr, "Probe framebuffer or command setup failed (Vulkan %d)\n", (int)vk);
-            goto done;
-        }
+    vk = prepare_target(&targets[2], device, &eyes[2], false);
+    if (vk != VK_SUCCESS) {
+        fprintf(stderr, "Probe scope framebuffer or command setup failed (Vulkan %d)\n", (int)vk);
+        goto done;
     }
     printf("Framebuffer samples: left %ux, right %ux, scope %ux\n",
         targets[0].targets.samples, targets[1].targets.samples, targets[2].targets.samples);
@@ -518,8 +550,7 @@ done:
     if (head) xrDestroySpace(head);
     if (local) xrDestroySpace(local);
     for (unsigned i = 0; i < 3; ++i) {
-        vr_vulkan_upload_destroy(&targets[i].upload);
-        vr_vulkan_render_targets_destroy(&targets[i].targets, &targets[i].attachments);
+        free_target(&targets[i]);
         if (density && i < 2) vr_vulkan_eye_destroy(&eyes[i]);
         else free(eyes[i].images);
     }
