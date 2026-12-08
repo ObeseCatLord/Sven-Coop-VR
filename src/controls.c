@@ -1016,6 +1016,44 @@ bool vr_controls_melee(VrMeleeSwing *state, int weapon, XrVector3f head, XrVecto
     return previous.ready && speed >= threshold;
 }
 
+bool vr_controls_grenade_throw(VrGrenadeThrow *state, bool available, bool held,
+    XrVector3f head, XrVector3f grip, XrTime time, XrVector3f *direction)
+{
+    const XrDuration sample_gap = 100000000, pin_delay = 500000000;
+    XrVector3f position = {grip.x - head.x, grip.y - head.y, grip.z - head.z};
+    if (!available || time <= 0 || time < state->sampled ||
+        !isfinite(position.x) || !isfinite(position.y) || !isfinite(position.z)) {
+        *state = (VrGrenadeThrow){0};
+        return false;
+    }
+    if (!state->pressed) {
+        if (held) *state = (VrGrenadeThrow){.position = position, .pressed = time, .sampled = time};
+        return false;
+    }
+
+    XrDuration elapsed = time - state->sampled;
+    if (elapsed >= 2000000) {
+        XrVector3f delta = {position.x - state->position.x, position.y - state->position.y,
+                            position.z - state->position.z};
+        float distance = hypotf(hypotf(delta.x, delta.y), delta.z);
+        float speed = distance / (elapsed * 1e-9f);
+        if (elapsed > sample_gap || distance > .35f || speed > 12.f)
+            state->swung = 0;
+        else if (speed >= .75f) {
+            state->direction = delta;
+            state->swung = time;
+        }
+        state->position = position;
+        state->sampled = time;
+    }
+    if (held) return false;
+    bool released = time - state->pressed >= pin_delay && state->swung &&
+        time - state->swung <= sample_gap;
+    if (released) *direction = state->direction;
+    *state = (VrGrenadeThrow){0};
+    return released;
+}
+
 VrSupportAction vr_controls_support_button(VrSupportButton *state, bool available, bool pressed, float squeeze)
 {
     if (!available || !isfinite(squeeze)) {

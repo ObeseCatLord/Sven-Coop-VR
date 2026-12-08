@@ -803,6 +803,60 @@ static bool alternate_layouts(void)
     return !result.confirm && !result.blocks_turn;
 }
 
+static bool grenade_throw(void)
+{
+    VrGrenadeThrow state = {0};
+    XrVector3f head = {0, 1.6f, 0};
+    XrVector3f grip = {.12f, 1.3f, -.15f};
+    XrVector3f direction;
+    XrTime time = 1000000000;
+    const XrDuration frame = 20000000;
+    for (int sample = 0; sample < 30; ++sample) {
+        if (vr_controls_grenade_throw(&state, true, true, head, grip, time, &direction))
+            return false;
+        time += frame;
+    }
+    grip.z -= .06f;
+    if (vr_controls_grenade_throw(&state, true, true, head, grip, time, &direction) ||
+        !vr_controls_grenade_throw(&state, true, false, head, grip, time, &direction) ||
+        fabsf(direction.z + .06f) > .0001f ||
+        vr_controls_grenade_throw(&state, true, false, head, grip, time, &direction))
+        return false;
+
+    /* A release during the pin animation leaves normal controller aim intact. */
+    time += frame;
+    if (vr_controls_grenade_throw(&state, true, true, head, grip, time, &direction))
+        return false;
+    time += frame;
+    grip.z -= .06f;
+    if (vr_controls_grenade_throw(&state, true, false, head, grip, time, &direction))
+        return false;
+
+    for (int sample = 0; sample < 30; ++sample) {
+        time += frame;
+        head.x += .03f;
+        grip.x += .03f;
+        if (vr_controls_grenade_throw(&state, true, true, head, grip, time, &direction))
+            return false;
+    }
+    time += frame;
+    if (vr_controls_grenade_throw(&state, true, false, head, grip, time, &direction))
+        return false;
+
+    for (int sample = 0; sample < 30; ++sample) {
+        time += frame;
+        if (vr_controls_grenade_throw(&state, true, true, head, grip, time, &direction))
+            return false;
+    }
+    time += frame;
+    grip.z -= .06f;
+    if (vr_controls_grenade_throw(&state, true, true, head, grip, time, &direction) ||
+        vr_controls_grenade_throw(&state, false, false, head, grip, time, &direction) ||
+        vr_controls_grenade_throw(&state, true, false, head, grip, time + frame, &direction))
+        return false;
+    return !state.pressed;
+}
+
 static bool melee_swing(void)
 {
     VrMeleeSwing state = {0};
@@ -1126,6 +1180,7 @@ int main(void)
     if (!camera_recoil()) return 34;
     if (!weapon_calibration()) return 35;
     if (!melee_swing()) return 36;
+    if (!grenade_throw()) return 51;
     VrControls controls = {0};
     if (XR_FAILED(vr_controls_create(&controls, XR_NULL_HANDLE, 0, false)) || frame_profiles ||
         !profile_valid || profiles_seen != 0x1fu)

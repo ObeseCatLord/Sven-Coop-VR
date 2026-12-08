@@ -79,7 +79,7 @@ static void (*real_hud_reset)(void);
 static void (*real_client_disconnect)(void);
 static CalcRefdef real_refdef;
 static const void *event_punch_angles;
-static bool weapon_recoil, physical_melee;
+static bool weapon_recoil, physical_melee, physical_grenade;
 static bool scope_follow_aim;
 static float camera_punch[3];
 static CreateMove real_move;
@@ -192,6 +192,7 @@ static VrQuickJump jump;
 static VrAimBrace aim_brace;
 static VrWeaponInput weapon_input;
 static VrMeleeSwing melee_swing;
+static VrGrenadeThrow grenade_throw;
 static VrOneHandInput one_hand_input;
 static VrOneHandStick one_hand_stick;
 static VrWandShortcut wand_shortcut;
@@ -299,6 +300,7 @@ static void reset_controller_gestures(void)
     vr_quick_jump(&jump, false, false, 0);
     vr_controls_weapon(&weapon_input, NULL, false, 0);
     melee_swing = (VrMeleeSwing){0};
+    grenade_throw = (VrGrenadeThrow){0};
     vr_controls_one_hand(&one_hand_input, NULL, false, 0);
     one_hand_stick = (VrOneHandStick){0};
     inventory_stick = (VrInventoryStick){0};
@@ -1097,7 +1099,8 @@ static void move(float frametime, UserCmd *cmd, int active)
     transmit_pose();
     float stock_yaw = cmd->angles[1] * pi/180;
     float command_yaw = stock_yaw;
-    bool aim_valid = false;
+    bool aim_valid = false, primary = false;
+    bool desktop_attack = (cmd->buttons & 1u) != 0;
     if (dominant->aim_valid) {
         if (centered) {
             float body = body_yaw();
@@ -1110,7 +1113,7 @@ static void move(float frametime, UserCmd *cmd, int active)
                 command_yaw = angles[1] * pi/180;
             }
         }
-        bool primary = weapon.fire == VR_FIRE_PRIMARY || (one_hand && weapon.fire != VR_FIRE_NONE);
+        primary = weapon.fire == VR_FIRE_PRIMARY || (one_hand && weapon.fire != VR_FIRE_NONE);
         bool secondary = one_hand ? solo.secondary : weapon.fire == VR_FIRE_SECONDARY ||
             (control_layout == VR_LAYOUT_DEFAULT && dominant->secondary);
         if (aim_valid && primary) cmd->buttons |= 1u; /* attack */
@@ -1120,6 +1123,22 @@ static void move(float frametime, UserCmd *cmd, int active)
         if (one_hand ? solo.use : dominant->stick_click) cmd->buttons |= SVEN_USE_BUTTON;
     } else {
         scope_aim.valid = false;
+    }
+    bool can_throw = physical_grenade && weapon_id == SVEN_GRENADE_WEAPON && aim_valid &&
+        vr.position_tracked && dominant->grip_valid && isfinite(dominant->trigger) &&
+        !selection_active && !inventory_selection.pending && !inventory && !grab.command &&
+        !grab.consume_grip && !trigger_consumed && !weapon.shifted && !desktop_attack &&
+        !(cmd->buttons & (1u << 11)) && (primary || dominant->trigger <= .45f);
+    XrVector3f throw_direction;
+    float throw_angles[3];
+    if (vr_controls_grenade_throw(&grenade_throw, can_throw, primary, head, dominant->grip.position,
+            vr.time, &throw_direction) &&
+        vr_controls_aim_angles(dominant->aim.orientation, &throw_direction, body_yaw(), throw_angles)) {
+        /* Undo the built-in launch pitch offset and scaling. Sven still launches the grenade. */
+        float pitch = (throw_angles[0] + 10.f) * (throw_angles[0] < -10.f ? 90.f / 80.f : 90.f / 100.f);
+        cmd->angles[0] = fminf(89.f, fmaxf(-89.f, pitch));
+        cmd->angles[1] = throw_angles[1];
+        command_yaw = throw_angles[1] * pi / 180.f;
     }
     bool backpack_melee = backpack.held && backpack.equipped && weapon_id == backpack_weapon;
     bool swing_ready = physical_melee && aim_valid && vr.position_tracked && dominant->grip_valid &&
@@ -1819,6 +1838,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const char *melee = getenv("SVENVR_PHYSICAL_MELEE");
         backpack_weapon = vr_controls_backpack_weapon(getenv("SVENVR_BACKPACK_WEAPON"));
         physical_melee = !melee || strcmp(melee, "0");
+        const char *grenade = getenv("SVENVR_PHYSICAL_GRENADE");
+        physical_grenade = !grenade || strcmp(grenade, "0");
         const char *scope_stable = getenv("SVENVR_SCOPE_STABILIZE");
         scope_default_stable = !scope_stable || strcmp(scope_stable, "0");
         const char *scope_follow = getenv("SVENVR_SCOPE_FOLLOW_AIM");

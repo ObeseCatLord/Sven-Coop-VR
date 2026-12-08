@@ -158,6 +158,13 @@ typedef struct {
 } VrMeleeSwing;
 bool vr_controls_melee(VrMeleeSwing *state, int weapon, XrVector3f head, XrVector3f grip, XrTime time);
 
+typedef struct {
+    XrVector3f position, direction;
+    XrTime pressed, sampled, swung;
+} VrGrenadeThrow;
+bool vr_controls_grenade_throw(VrGrenadeThrow *state, bool available, bool held,
+    XrVector3f head, XrVector3f grip, XrTime time, XrVector3f *direction);
+
 typedef enum {
     VR_SUPPORT_WAIT_RELEASE, VR_SUPPORT_READY, VR_SUPPORT_FLASHLIGHT, VR_SUPPORT_RECORDING,
 } VrSupportButton;
