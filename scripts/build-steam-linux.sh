@@ -9,11 +9,25 @@ project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 openxr=$(realpath -e -- "$1")
 mkdir -p -- "$2"
 out=$(mktemp -d -- "$(realpath -e -- "$2")/sniper.XXXXXXXX")
-trap 'rm -rf -- "$out"' EXIT
+sdk_image=${SVENVR_STEAM_SDK_IMAGE:-registry.gitlab.steamos.cloud/steamrt/sniper/sdk@sha256:bb30053d3cd19d35c76ae69b2790dbaa1430448006f8240cb6d7e723f2d1940e}
+downloaded_image=0
+keep_payload=0
+cleanup() {
+    local status=$?
+    if (( keep_payload )); then
+        rm -rf -- "$out/openxr" "$out/build" "$out/loader" || status=1
+    else
+        rm -rf -- "$out" || status=1
+    fi
+    if (( downloaded_image )) && docker image inspect "$sdk_image" >/dev/null 2>&1; then
+        docker image rm "$sdk_image" >/dev/null || printf 'Could not remove the temporary SDK image: %s\n' "$sdk_image" >&2
+    fi
+    exit "$status"
+}
+trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-sdk_image=${SVENVR_STEAM_SDK_IMAGE:-registry.gitlab.steamos.cloud/steamrt/sniper/sdk@sha256:bb30053d3cd19d35c76ae69b2790dbaa1430448006f8240cb6d7e723f2d1940e}
 mounts=(
     --mount "type=bind,src=$project,dst=/svenvr,readonly"
     --mount "type=bind,src=$openxr,dst=/openxr,readonly"
@@ -28,7 +42,18 @@ if [[ -n ${SVENVR_OPENVR_SDK:-} ]]; then
     mounts+=(--mount "type=bind,src=$openvr,dst=/openvr,readonly")
 fi
 
-docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+# Serialize SDK ownership within this checkout so one build cannot remove another's image.
+mkdir -p -- "$project/.lab"
+exec {sdk_lock}>"$project/.lab/steam-sdk.lock"
+flock "$sdk_lock"
+if ! docker image inspect "$sdk_image" >/dev/null 2>&1; then
+    if [[ ${SVENVR_KEEP_STEAM_SDK:-0} != 1 ]]; then
+        downloaded_image=1
+    fi
+    docker pull "$sdk_image"
+fi
+
+docker run --pull never --rm --network none --cap-drop ALL --security-opt no-new-privileges \
     --user "$(id -u):$(id -g)" --env HOME=/tmp \
     --env PKG_CONFIG_LIBDIR=/usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig \
     "${mounts[@]}" "$sdk_image" bash -ceu '
@@ -71,6 +96,5 @@ docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
         readelf --version-info "$file" | grep -oE "GLIBC_[0-9.]+" | sort -Vu | tail -1
     done
 '
-rm -rf -- "$out/openxr" "$out/build" "$out/loader"
-trap - EXIT
+keep_payload=1
 printf 'Steam payload: %s/payload/svenvr\n' "$out"

@@ -299,6 +299,8 @@ To build the Linux i386 payload against Valve’s Sniper SDK, install Docker and
 ./scripts/build-steam-linux.sh "/path/to/OpenXR-SDK" "$PWD/build-steam-linux"
 ```
 
+The script keeps the finished payload and removes its build intermediates. It also removes an SDK image it downloaded for the build. Set `SVENVR_KEEP_STEAM_SDK=1` to cache that image for repeat builds. Existing Docker images are reused.
+
 Copy the `svenvr` directory printed by the build into the Steam-installed Linux Sven Co-op 5.26 directory on the headset. A build made outside the SDK may require a newer glibc than the target provides. If you already build in a compatible i386 SDK, you can stage the adapter with `cmake --install build-linux --component linux-steam --prefix "/path/to/staging"`. For that manual build, add the matching i386 `libopenxr_loader.so.1` if the target lacks one.
 
 Set the Linux Sven Co-op title’s Steam launch options to the following. Sven’s launcher runs the adapter inside the same Steam session with stereo enabled and native Vulkan preferred. If the runtime rejects Vulkan setup and offers OpenGL, the adapter falls back to ordinary OpenGL stereo. Clearing the launch options restores the ordinary Steam launch. [Valve’s Steam launch options](https://partner.steamgames.com/doc/steamhardware/steamframe/loadgames)

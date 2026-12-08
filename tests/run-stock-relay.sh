@@ -212,18 +212,22 @@ if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" "$log" &&
                 ((++player_count))
             done
             weapon_count=0
+            head_count=0
             for weapon in svencoop/models/p_*.mdl; do
-                # These attach at the head. The wave fixture expects an arm attachment.
-                [[ $weapon == */p_headcrab_* ]] && continue
                 if ! "${replay[@]}" svencoop/models/player/gordon/gordon.mdl "$weapon" > ../roster.log 2>&1; then
                     printf 'Held rig failed: %s\n' "$weapon" >&2
                     cat ../roster.log >&2
                     exit 1
                 fi
-                ((++weapon_count))
+                if [[ $weapon == */p_headcrab_* ]]; then
+                    ((++head_count))
+                else
+                    ((++weapon_count))
+                fi
             done
             (( player_count && weapon_count ))
-            printf 'Full roster: %d player rigs and %d arm-attached models passed the fixed-length wave.\n'                 "$player_count" "$weapon_count"
+            printf 'Full roster: %d player rigs, %d arm-attached models, and %d head-attached models preserved their joint lengths.\n' \
+                "$player_count" "$weapon_count" "$head_count"
         fi
         exit 0
     fi

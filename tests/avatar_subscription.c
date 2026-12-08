@@ -1111,7 +1111,7 @@ done:
 typedef struct {
     StudioReference model, held;
     char held_name[64];
-    int left, right, held_right, held_left;
+    int left, right, held_right, held_left, head, held_head;
     float low_wrist;
     float (*low_mesh)[3];
     uint32_t mesh_count;
@@ -1123,7 +1123,7 @@ static float joint_distance(const VrBoneMatrix *parent, const VrBoneMatrix *chil
         parent->row[2][3] - child->row[2][3]);
 }
 
-typedef enum { WaveStart, WavePeak, WaveEnd, WaveReset } WaveStage;
+typedef enum { WaveStart, WavePeak, WaveEnd, WaveReset, WaveHeadOnly } WaveStage;
 
 static bool rigid_transform(const VrBoneMatrix *transform)
 {
@@ -1157,6 +1157,30 @@ static bool raised_vertices(const WaveModel *probe, uint32_t start, uint32_t end
     return false;
 }
 
+static bool same_transform(const VrBoneMatrix *a, const VrBoneMatrix *b)
+{
+    for (unsigned row = 0; row < 3; ++row)
+        for (unsigned col = 0; col < 4; ++col)
+            if (!(fabsf(a->row[row][col] - b->row[row][col]) < .001f)) return false;
+    return true;
+}
+
+static bool observe_head_model(const WaveModel *probe, uint32_t start, WaveStage stage)
+{
+    const VrBoneMatrix *head = &reference_observed[probe->head];
+    const VrBoneMatrix *held = &held_observed[probe->held_head];
+    if (!same_transform(head, held) || same_transform(head, &probe->model.bones[probe->head]) ||
+        captured.count != probe->mesh_count) return false;
+    if (stage == WaveHeadOnly &&
+        (!same_transform(&reference_observed[probe->left], &probe->model.bones[probe->left]) ||
+         !same_transform(&reference_observed[probe->right], &probe->model.bones[probe->right])))
+        return false;
+    for (uint32_t i = start; i < captured.count; ++i)
+        for (unsigned axis = 0; axis < 3; ++axis)
+            if (fabsf(captured.vertices[i].position[axis] - probe->low_mesh[i][axis]) > 1) return true;
+    return false;
+}
+
 static bool observe_model(const StudioInterface *studio, WaveModel *probe, WaveStage stage)
 {
     const StudioReference *reference = &probe->model, *held = &probe->held;
@@ -1178,9 +1202,19 @@ static bool observe_model(const StudioInterface *studio, WaveModel *probe, WaveS
     if (!drawn_pair || !player_vertices || captured.count <= player_vertices || memcmp(reference_world, held->bones, held_length) ||
         memcmp(reference_light, held->bones, held_length) || !fixed_rig(reference, reference_observed) ||
         !fixed_rig(held, held_observed)) return false;
-    if (stage == WaveReset)
-        return !memcmp(reference_observed, reference->bones, length) &&
-            !memcmp(held_observed, held->bones, held_length);
+    if (stage == WaveReset) {
+        if (memcmp(reference_observed, reference->bones, length) ||
+            memcmp(held_observed, held->bones, held_length)) return false;
+        if (probe->held_head >= 0 && !probe->low_mesh) {
+            probe->mesh_count = captured.count;
+            probe->low_mesh = malloc(captured.count * sizeof(*probe->low_mesh));
+            if (!probe->low_mesh) return false;
+            for (uint32_t i = 0; i < captured.count; ++i)
+                memcpy(probe->low_mesh[i], captured.vertices[i].position, sizeof(*probe->low_mesh));
+        }
+        return true;
+    }
+    if (probe->held_head >= 0) return observe_head_model(probe, player_vertices, stage);
 
     if (!(joint_distance(&reference_observed[probe->left], &reference->bones[probe->left]) > 1 &&
           joint_distance(&reference_observed[probe->right], &reference->bones[probe->right]) > 1 &&
@@ -1243,7 +1277,15 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         probe->held_left = studio_reference_bone(&probe->held, "Bip01 L Hand");
         probe->held_right = studio_reference_bone(&probe->held, "Bip01 R Hand");
         if (probe->held_right < 0) probe->held_right = studio_reference_bone(&probe->held, "Bip01 R Arm2");
-        if (probe->held_right < 0) goto done;
+        probe->held_head = -1;
+        if (probe->held_right < 0) {
+            probe->head = studio_reference_bone(&probe->model, "Bip01 Head");
+            probe->held_head = studio_reference_bone(&probe->held, "Bip01 Head");
+            if (probe->head < 0 || probe->held_head < 0 || !observe_model(studio, probe, WaveReset)) {
+                fprintf(stderr, "%s with %s could not establish its stock head attachment\n", paths[2*m], paths[2*m+1]);
+                goto done;
+            }
+        }
     }
     /* Fixture for a held rig such as the Egon, with no named wrist attachment. */
     attached_model = model;
@@ -1445,6 +1487,13 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         for (unsigned arm = 0; arm < 6; arm += 3)
             if (fabsf(length_between(arm, arm+1) - 12) >= .01f ||
                 fabsf(length_between(arm+1, arm+2) - 10) >= .01f) goto done;
+        if (mask == 0) {
+            for (unsigned m = 0; m < model_count; ++m) {
+                if (models[m].held_head < 0 || observe_model(studio, &models[m], WaveHeadOnly)) continue;
+                fprintf(stderr, "%s with %s failed head-only tracking\n", paths[2*m], paths[2*m+1]);
+                goto done;
+            }
+        }
     }
     /* A pre-teleport packet that was newer than the last displayed sample
        still loses to the reliable reset. The next fresh sample moves the rig. */

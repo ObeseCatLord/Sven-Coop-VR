@@ -1134,3 +1134,8 @@
 - A crossbow or sniper approach during a conflicting input no longer consumes the gesture. If the player stays braced inside the release distance, the adapter requests one stock zoom command when input allows it. Moving away, releasing the brace, losing tracking, leaving gameplay or using manual zoom cancels the pending request.
 - The scope regression reproduced the missed approach and verifies that a brief gate preserves a single request within the 28–33 cm hysteresis band. It also checks cancellation after manual input, grip release and tracking loss.
 - The full scope regression passed on Linux and on Win32 under Wine after replacing exact magnification comparisons with a tolerance for i386 floating-point rounding. The installed `svencoop1` map submitted the aim-following scope and both eyes at 4× MSAA under software Vulkan.
+
+## Verify fixed-length head attachments and clean up build storage
+
+- The stock Linux and Windows relay fixtures passed against 101 player rigs, 35 arm-attached models and both head-attached headcrab models. The head-only sample moves the attached mesh and preserves both stock arm poses. The replay checks rigid transforms and joint lengths, then verifies stock animation returns on death.
+- The Steam Linux build removes intermediates and any SDK image it downloaded for that run. A preinstalled image is reused, and `SVENVR_KEEP_STEAM_SDK=1` explicitly retains a fresh download for repeat builds.
