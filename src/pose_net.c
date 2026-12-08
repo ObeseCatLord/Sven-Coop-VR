@@ -68,7 +68,7 @@ static bool throw_opt_in, throw_probed, throw_confirmed;
 static uint32_t throw_probe_at, throw_confirmed_at;
 static bool ladder_opt_in, ladder_probed, ladder_confirmed;
 static uint32_t ladder_probe_at, ladder_confirmed_at;
-static enum { PoseIdle, PoseLive, PoseStopRetry } pose_state;
+static enum { PoseIdle, PoseLive, PoseStopPending, PoseStopRetry } pose_state;
 enum { PoseCapabilityMs = 2500, PoseVisibleMs = 650, PoseSendIntervalMs = 85, PoseStopRetryMs = 125 };
 
 void vr_pose_net_reset(void)
@@ -338,10 +338,13 @@ void vr_pose_net_suspend(uint32_t now_ms)
         pose_state = PoseIdle;
         return;
     }
-    if (pose_state == PoseStopRetry && now_ms - last_stop < PoseStopRetryMs) return;
-    api.send_unreliable(".svenvrpose stop");
+    if (pose_state != PoseLive && now_ms - last_stop < PoseStopRetryMs) return;
     last_send = last_stop = now_ms;
-    pose_state = pose_state == PoseLive ? PoseStopRetry : PoseIdle;
+    /* Only a queued stop spends one of the two network attempts. */
+    if (api.send_unreliable(".svenvrpose stop") > 0)
+        pose_state = pose_state == PoseStopRetry ? PoseIdle : PoseStopRetry;
+    else if (pose_state == PoseLive)
+        pose_state = PoseStopPending;
 }
 
 bool vr_pose_hand_offset(const float point[3], int hand[3])

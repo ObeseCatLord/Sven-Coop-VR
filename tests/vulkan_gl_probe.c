@@ -486,7 +486,7 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, V
 static FILE *pose_wave_output;
 static uint32_t pose_wave_time;
 static unsigned pose_wave_attempts, pose_wave_samples;
-static bool pose_wave_probed;
+static bool pose_wave_probed, reject_wave_stop;
 
 static void monado_connection_status(TestStatus *out)
 {
@@ -497,6 +497,10 @@ static int capture_pose_command(const char *command)
 {
     ++pose_wave_attempts;
     if (!strcmp(command, ".svenvrpose 0 4")) pose_wave_probed = true;
+    if (reject_wave_stop && !strcmp(command, ".svenvrpose stop")) {
+        reject_wave_stop = false;
+        return 0;
+    }
     if (!pose_wave_output ||
         (strncmp(command, ".svenvrpose 4 ", 14) && strcmp(command, ".svenvrpose stop"))) return 1;
     if (fprintf(pose_wave_output, "%s\n", command) < 0) return 0;
@@ -551,11 +555,16 @@ static bool record_remote_pose(const VrSession *vr, const char *path, unsigned s
     if (written && stage == RemoteAwaitRelease) written = write_remote_pose(file, vr, NULL, 0, false);
     if (written && stage == RemoteInputComplete) {
         unsigned prior = pose_wave_samples;
+        uint32_t paused_at = pose_wave_time + 150;
         pose_wave_output = file;
-        vr_pose_net_suspend(pose_wave_time + 150);
+        reject_wave_stop = true;
+        vr_pose_net_suspend(paused_at);
+        written = !reject_wave_stop && pose_wave_samples == prior &&
+            !vr_pose_net_status(paused_at).recent_pose;
+        vr_pose_net_suspend(paused_at + 125);
         pose_wave_output = NULL;
-        written = pose_wave_samples == prior + 1 && !vr_pose_net_status(pose_wave_time + 150).recent_pose;
-        if (written) puts("OpenXR remote input: captured wave and stop through the opted-in SvenVR pose sender");
+        written = written && pose_wave_samples == prior + 1;
+        if (written) puts("OpenXR remote input: captured the wave and a stop retried after queue refusal");
     }
     return fclose(file) == 0 && written;
 }

@@ -11,8 +11,8 @@
 static TestStatus current;
 static unsigned sends, probes, head_probes, wrist_probes, suspends, throw_probes, ladder_probes;
 static char last_command[112];
-static bool reject_pose;
-static unsigned rejected_poses;
+static bool reject_pose, reject_stop;
+static unsigned rejected_poses, rejected_stops;
 
 static void status(TestStatus *out)
 {
@@ -42,6 +42,10 @@ static int send_command(const char *command)
         return 1;
     }
     if (!strcmp(command, ".svenvrpose stop")) {
+        if (reject_stop) {
+            ++rejected_stops;
+            return 0;
+        }
         ++suspends;
         return 1;
     }
@@ -52,6 +56,43 @@ static int send_command(const char *command)
     ++sends;
     strcpy(last_command, command);
     return 1;
+}
+
+static bool check_stop_queue_pressure(void)
+{
+    const int hands[2][3] = {{15, 6, 14}, {19, -8, 35}};
+    const int twist[2] = {0}, head[2] = {0}, wrists[2][2] = {{0}};
+    unsigned queued = suspends;
+    vr_pose_net_reset();
+    vr_pose_net_accept_capability(7000, 4);
+    vr_pose_net_send(7000, 3, 35, hands, twist, head, wrists);
+
+    reject_stop = true;
+    vr_pose_net_suspend(7001);
+    vr_pose_net_suspend(7125);
+    if (rejected_stops != 1 || suspends != queued || vr_pose_net_status(7125).recent_pose) return false;
+    reject_stop = false;
+    vr_pose_net_suspend(7126);
+    if (suspends != queued + 1) return false;
+
+    /* A refusal of the retry also leaves it pending, at the same rate limit. */
+    reject_stop = true;
+    vr_pose_net_suspend(7251);
+    vr_pose_net_suspend(7375);
+    if (rejected_stops != 2 || suspends != queued + 1) return false;
+    reject_stop = false;
+    vr_pose_net_suspend(7376);
+    vr_pose_net_suspend(7501);
+    if (suspends != queued + 2) return false;
+
+    /* Refusals can spend the entire window, but cannot extend it. */
+    vr_pose_net_send(8000, 3, 35, hands, twist, head, wrists);
+    reject_stop = true;
+    vr_pose_net_suspend(8001);
+    vr_pose_net_suspend(8626);
+    reject_stop = false;
+    vr_pose_net_suspend(8751);
+    return rejected_stops == 4 && suspends == queued + 2;
 }
 
 int main(int argc, char **argv)
@@ -253,6 +294,7 @@ int main(int argc, char **argv)
     vr_pose_net_suspend(6336);
     if (suspends != stops + 2) return 70;
     reject_pose = false;
+    if (!check_stop_queue_pressure()) return 77;
 
     const char *const invalid_endpoints[] = {"localhost", ":27015", "localhost:0",
         "localhost:65536", "localhost:+27015", "localhost:27015x", "[::1]:27015"};
