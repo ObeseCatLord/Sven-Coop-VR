@@ -574,3 +574,9 @@
 - The observer accepts the full positive integer range of Sven’s connection user IDs. The per-field checks still bound wrist offsets, angles, sequence numbers, and subscription nonces. The client tests cover a maximum-length user ID and rejection of late packets after it disconnects. [Sven engine user IDs](https://wiki.svencoop.com/CEngineFuncs#GetPlayerUserId)
 - The stock-server fixtures now pass commands tokenized by Sven through the production submission parser. They verify acceptance with a real bot connection ID, rejection of an out-of-range wrist and immediate retry, and full-wrist submission after plugin reload. Both platforms then relay the wave for UDP replay against the installed player and weapon rigs.
 - Linux, both Windows configurations and all 21 isolated tests passed. The fixture exercises the parser with stock server bots. The engine’s connected-client command dispatch for the latest build still needs an authenticated session.
+
+## Pose boundary and shipped model roster
+
+- A hand just inside the supported pose radius can round to an integer offset beyond the server’s limit. The client now rounds toward the origin in this case so the observer keeps tracking the wrist. The server’s range checks and the observer’s fixed arm lengths still apply.
+- The stock-server fixture accepts `--full-roster`. Both installed Sven 5.26 versions passed the replay with 101 player rigs and 35 arm-attached models. The fixture checks skinned vertex motion, rigid transforms, every parent-to-child length, and exact return to stock animation. It pairs each player with the crowbar and each weapon with Gordon. The two head-attached headcrab models are outside this arm test.
+- Linux and both Windows configurations built. All 21 isolated tests passed. Both server rehearsals used private loopback and GPU isolation. The replay uses installed reference poses and still needs live animation and headset verification.

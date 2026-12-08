@@ -168,7 +168,15 @@ bool vr_pose_hand_offset(const float point[3], int hand[3])
         fabsf(point[0]) > 80 || fabsf(point[1]) > 80 || point[2] < -55 || point[2] > 80)
         return false;
     int x = (int)lroundf(point[0]), y = (int)lroundf(point[1]), z = (int)lroundf(point[2]);
-    if (x*x + y*y + z*z > 85*85) return false;
+    if (x*x + y*y + z*z > 85*85) {
+        float radius_squared = point[0]*point[0] + point[1]*point[1] + point[2]*point[2];
+        if (radius_squared > 85*85) return false;
+        /* Rounding can move a valid point outside the server's sphere.
+         * Round toward the origin only at that boundary. */
+        x = (int)point[0];
+        y = (int)point[1];
+        z = (int)point[2];
+    }
     hand[0] = x;
     hand[1] = y;
     hand[2] = z;

@@ -6,18 +6,25 @@ if [[ -z ${SVENVR_TEST_ROOT:-} || $PWD != "${SVENVR_TEST_OUTPUT:-}" || -e /dev/d
     exit 2
 fi
 windows=false
+full_roster=false
 executable=svends_i686
-if [[ ${1:-} == --windows ]]; then
+while (( $# )); do
+    case $1 in
+        --windows)
+            windows=true
+            executable=svends.exe
+            ;;
+        --full-roster) full_roster=true ;;
+        *) break ;;
+    esac
     shift
-    windows=true
-    executable=svends.exe
-    if [[ -z ${DISPLAY:-} ]] || ! command -v wine >/dev/null; then
-        printf 'The Windows server fixture requires Wine and the runner’s private X11 display.\n' >&2
-        exit 2
-    fi
+done
+if $windows && { [[ -z ${DISPLAY:-} ]] || ! command -v wine >/dev/null; }; then
+    printf 'The Windows server fixture requires Wine and the runner’s private X11 display.\n' >&2
+    exit 2
 fi
 if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -x $1/$executable ]]; then
-    printf 'Usage: %s [--windows] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
+    printf 'Usage: %s [--windows] [--full-roster] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
     exit 2
 fi
 if [[ $# == 2 && ( $2 != /* || ! -d $2 ) ]]; then
@@ -122,7 +129,38 @@ if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" "$log" &&
             svencoop/models/player/barney/barney.mdl svencoop/models/p_2uzis.mdl
             svencoop/models/player/gina/gina.mdl svencoop/models/p_crossbow.mdl
         )
-        LD_LIBRARY_PATH="$PWD${2:+:$2}" "$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test" --stock-relay ../server-pose-messages.txt "${models[@]}"
+        export LD_LIBRARY_PATH="$PWD${2:+:$2}"
+        replay=("$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test" --stock-relay ../server-pose-messages.txt)
+        "${replay[@]}" "${models[@]}"
+        if $full_roster; then
+            shopt -s nullglob
+            player_count=0
+            for player in svencoop/models/player/*/*.mdl; do
+                directory=${player%/*}
+                name=${directory##*/}.mdl
+                filename=${player##*/}
+                [[ ${filename,,} == "${name,,}" ]] || continue
+                if ! "${replay[@]}" "$player" svencoop/models/p_crowbar.mdl > ../roster.log 2>&1; then
+                    printf 'Player rig failed: %s\n' "$player" >&2
+                    cat ../roster.log >&2
+                    exit 1
+                fi
+                ((++player_count))
+            done
+            weapon_count=0
+            for weapon in svencoop/models/p_*.mdl; do
+                # These attach at the head. The wave fixture expects an arm attachment.
+                [[ $weapon == */p_headcrab_* ]] && continue
+                if ! "${replay[@]}" svencoop/models/player/gordon/gordon.mdl "$weapon" > ../roster.log 2>&1; then
+                    printf 'Held rig failed: %s\n' "$weapon" >&2
+                    cat ../roster.log >&2
+                    exit 1
+                fi
+                ((++weapon_count))
+            done
+            (( player_count && weapon_count ))
+            printf 'Full roster: %d player rigs and %d arm-attached models passed the fixed-length wave.\n'                 "$player_count" "$weapon_count"
+        fi
         exit 0
     fi
 fi

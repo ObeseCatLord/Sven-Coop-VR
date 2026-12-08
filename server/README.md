@@ -27,7 +27,7 @@ Update both the plugin and client to recover model viewing after a live plugin r
 
 Update both the plugin and the observing client to use player-relative hand poses. The observer anchors the hands to the player’s current rendered position, so they follow the body between network updates. If a legacy world-space wrist is far from the rendered player after a teleport, that limb uses stock animation until a nearby pose is available. Older servers and observers continue using the world-space format. Existing senders work with either relay format.
 
-Updated stereo senders include physical leaning and crouching in their hand offsets. If one controller loses tracking while the other keeps sending, the observer blends that arm back to the stock animation over 110 ms. If no pose packets arrive, the pose expires after 350 ms. A wrist that resumes tracking blends back in over 85 ms. A second tracking loss during that blend starts from the wrist’s current blend weight, with the original arm lengths preserved.
+Updated stereo senders include physical leaning and crouching in their hand offsets. In-range positions at the edge of the server’s pose radius are rounded inward when ordinary rounding would put them outside the radius. If one controller loses tracking while the other keeps sending, the observer blends that arm back to the stock animation over 110 ms. If no pose packets arrive, the pose expires after 350 ms. A wrist that resumes tracking blends back in over 85 ms. A second tracking loss during that blend starts from the wrist’s current blend weight, with the original arm lengths preserved.
 
 Update the sender, server plugin, and observer to see full wrist rotation from both grip poses. Pitch, yaw and roll turn the hand and its attached bones around the solved wrist. The forearm and upper arm retain their lengths. Older versions continue to use their supported pose format, including the earlier wrist-twist format. While the current format is confirmed, the sender refreshes only that capability. An updated plugin replies reliably over the game connection. If replies expire, the client resumes probing the earlier formats so it can recover after the server changes plugin versions.
 
@@ -62,6 +62,8 @@ The same relay fixture passes with the stock Windows Sven 5.26 dedicated server 
 ```
 
 The initial wave is also replayed against Gordon with the Egon, Barney with dual Uzis, and Gina with the crossbow. The fixture starts from the installed player and weapon reference poses and reproduces the stock renderer’s bone merge. It checks that the player and weapon geometry moves, every bone transform stays rigid, and every parent-to-child length is preserved. The server’s death reset restores the original player and weapon matrices exactly. The fixture reads the models from the local game installation.
+
+Pass `--full-roster` to also replay the wave against every installed base-game player rig and every arm-attached `p_*.mdl`. Each player is paired with the crowbar, and each weapon is paired with Gordon. The test checks each rig’s own joint lengths, vertex motion and stock-pose restoration. The headcrab models use a head attachment, so this arm-wave fixture skips them.
 
 Server frame time, traffic overhead, and delivery to an authenticated client
 still need a full live match.

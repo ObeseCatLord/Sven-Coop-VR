@@ -126,6 +126,13 @@ int main(int argc, char **argv)
     if (vr_pose_hand_offset(too_far, offset) ||
         vr_pose_hand_offset(out_of_range, offset) ||
         vr_pose_hand_offset(invalid, offset)) return 8;
+    /* A tracked point just inside the sphere must survive wire quantization. */
+    const float edge[] = {68.7f, -50, 0};
+    if (!vr_pose_hand_offset(edge, offset) || offset[0] != 68 || offset[1] != -50 || offset[2] != 0)
+        return 29;
+    const float outside[] = {69, -50, 0};
+    if (vr_pose_hand_offset(outside, offset)) return 30;
+
     setenv("SVENVR_POSE_SERVER", "localhost:27015", 1);
     vr_pose_net_bind(&engine);
     uint32_t first = vr_pose_net_connection();
