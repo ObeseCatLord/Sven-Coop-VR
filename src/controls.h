@@ -105,7 +105,7 @@ typedef struct {
     bool ready, stepped;
 } VrInventoryStick;
 const char *vr_controls_inventory_step(VrInventoryStick *input, const VrHand *hand,
-    uint32_t now, uint32_t hold_ms);
+    uint32_t now, uint32_t hold_ms, bool up_next);
 
 typedef struct {
     uint32_t last_step;

@@ -727,7 +727,7 @@ VrWeaponActions vr_controls_weapon(VrWeaponInput *input, const VrHand *hand,
 enum { InventoryIdleMs = 4000 };
 
 const char *vr_controls_inventory_step(VrInventoryStick *input, const VrHand *hand,
-    uint32_t now, uint32_t hold_ms)
+    uint32_t now, uint32_t hold_ms, bool up_next)
 {
     if (!hand || !hand->aim_valid || !hand->stick_active ||
         !isfinite(hand->stick.x) || !isfinite(hand->stick.y)) {
@@ -751,7 +751,8 @@ const char *vr_controls_inventory_step(VrInventoryStick *input, const VrHand *ha
     input->last_step = now;
     input->ready = false;
     input->stepped = true;
-    return direction > 0 ? "invprev" : "invnext";
+    bool next = (direction > 0) == up_next;
+    return next ? "invnext" : "invprev";
 }
 
 bool vr_controls_inventory_confirm(VrInventorySelection *selection, float trigger, uint32_t now)
@@ -800,7 +801,7 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
         if (pressed & Face2) input->running = !input->running;
         action.use = (buttons & Stick) != 0;
         if (!action.use)
-            action.inventory = vr_controls_inventory_step(&input->inventory, hand, now, 0);
+            action.inventory = vr_controls_inventory_step(&input->inventory, hand, now, 0, false);
         else input->inventory = (VrInventoryStick){0};
         /* Horizontal shifted stick gestures provide the support controls on
            controllers without a bumper. Leave Vive pad clicks authoritative. */

@@ -884,3 +884,8 @@
 
 - The native renderer waits for its eye and scope draws and the previous sky upload before replacing the sky. A timeout defers the change and preserves the current image for the next frame.
 - On the installed `svencoop1` map, isolated Monado and Lavapipe submitted both eyes and the scope after changing `2desert` to `alien1` and after restoring the map's baked `morning` sky. The probe verified that an unsignaled scope fence defers the change. The old build failed that check. All 28 isolated tests passed, both Windows configurations built, and the Steam Linux payload built.
+
+## Reuse Lambda1VR-PC's weapon-stick direction option
+
+- Default and Alt2 users can set `SVENVR_WEAPON_STICK_UP_NEXT=1` to reverse the inventory cycle. The adapter uses Lambda1VR-PC's direction rule with Sven's stock inventory commands and the existing hold and confirmation logic. [Lambda1VR-PC input policy](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/engine/client/vr/vr_client.c#L1280-L1285)
+- The controller fixture passed both directions through the hold, subsequent step, and idle reset. All 28 isolated tests passed. The Windows OpenGL and Vulkan builds and the Steam Linux payload built.

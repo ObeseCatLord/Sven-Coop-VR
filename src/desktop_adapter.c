@@ -204,6 +204,7 @@ static uint32_t weapon_confirm_at;
 static VrInventoryStick inventory_stick;
 static VrInventorySelection inventory_selection;
 static uint32_t inventory_hold_ms = 150;
+static bool inventory_up_next;
 static VrBackpack backpack;
 static int backpack_weapon = SVENVR_WEAPON_CROWBAR;
 static uint32_t weapon_bits;
@@ -1022,7 +1023,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     bool can_cycle = client_command && weapon_confirm == ConfirmIdle && !grab.consume_grip && !grab.command;
     const char *inventory = one_hand ? solo.inventory : control_layout == VR_LAYOUT_ALT ?
         select.inventory : vr_controls_inventory_step(&inventory_stick, can_cycle ? turn_hand : NULL,
-                                                      now, inventory_hold_ms);
+                                                      now, inventory_hold_ms, inventory_up_next);
     if (inventory && can_cycle) {
         client_command(inventory);
         if (manual_switch && control_layout != VR_LAYOUT_ALT) {
@@ -1726,6 +1727,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         gesture_use = reach && !strcmp(reach, "1");
         gesture_boundary = float_setting("SVENVR_GESTURE_USE_DISTANCE", .35f, .20f, .70f);
         inventory_hold_ms = (uint32_t)float_setting("SVENVR_WEAPON_STICK_HOLD_MS", 150, 0, 1000);
+        const char *stick_up_next = getenv("SVENVR_WEAPON_STICK_UP_NEXT");
+        inventory_up_next = stick_up_next && !strcmp(stick_up_next, "1");
         const char *sight = getenv("SVENVR_AIM_SIGHT"), *dot = getenv("SVENVR_AIM_DOT");
         if (sight && !strcmp(sight, "beam")) aim_sight = AimSightBeam;
         else if ((sight && !strcmp(sight, "dot")) || (!sight && dot && !strcmp(dot, "1")))
