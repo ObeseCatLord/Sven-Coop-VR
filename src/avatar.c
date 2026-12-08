@@ -279,7 +279,7 @@ void vr_avatar_format_pose_status(char *out, size_t size)
         "Left wrist samples %u, right wrist samples %u, max arm length delta %.5f units\n"
         "Physical grenade server support %s\n"
         "Independent ladder server support %s\n", peer,
-        net.capability, net.recent_pose ? "recent pose attempt" : "idle", viewer, fresh_players,
+        net.capability, net.recent_pose ? "recent queued pose" : "idle", viewer, fresh_players,
         received_samples, applied_wrist_samples,
         applied_hand_samples[0], applied_hand_samples[1], max_arm_length_delta, throws, ladder);
 }

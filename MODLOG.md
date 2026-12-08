@@ -1391,3 +1391,8 @@
 
 - The desktop adapter records how much of an accepted external keyboard reply SDL has queued. If the event queue temporarily refuses text, the adapter resumes from the first unsent UTF-8 character on a later focused frame. A chat submission retries Enter separately. Changing the game window or disconnecting discards any pending reply. [SDL event queue](https://wiki.libsdl.org/SDL2/SDL_PushEvent)
 - The adapter fixture rejects the second text event at the SDL queue boundary, then checks that the accepted UTF-8 reply arrives exactly once. It also checks that a replacement window discards the remainder and that a failed chat Return can be retried without resending the text. All 32 isolated tests passed.
+
+## Preserve tracking-stop retries when the engine rejects a pose
+
+- The client records a live pose only after Sven's unreliable command callback accepts it. Rejected pose attempts remain rate-limited and use a separate timestamp from the tracking-stop retry. The console status now reports when the client last queued a pose.
+- The regression drops the first stop packet and rejects a new pose when tracking briefly returns. The observer receives the stop retry over UDP and restores the stock arm animation. This passed on Linux and with the Windows observer in isolated Wine. All 32 isolated tests passed.

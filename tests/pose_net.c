@@ -24,6 +24,8 @@ typedef struct {
 static TestStatus current;
 static unsigned sends, probes, head_probes, wrist_probes, suspends, throw_probes, ladder_probes;
 static char last_command[112];
+static bool reject_pose;
+static unsigned rejected_poses;
 
 static void status(TestStatus *out)
 {
@@ -55,6 +57,10 @@ static int send_command(const char *command)
     if (!strcmp(command, ".svenvrpose stop")) {
         ++suspends;
         return 1;
+    }
+    if (reject_pose) {
+        ++rejected_poses;
+        return 0;
     }
     ++sends;
     strcpy(last_command, command);
@@ -241,6 +247,33 @@ int main(int argc, char **argv)
     vr_pose_net_accept_capability(5627, 4);
     vr_pose_net_suspend(5627);
     if (suspends != 9) return 61;
+
+    /* The engine may decline a new sample before it reaches the network. */
+    vr_pose_net_reset();
+    vr_pose_net_accept_capability(6000, 4);
+    unsigned accepted = sends, stops = suspends;
+    reject_pose = true;
+    vr_pose_net_send(6000, 3, 35, hands, twist, head, wrist);
+    vr_pose_net_send(6084, 3, 35, hands, twist, head, wrist);
+    if (rejected_poses != 1 || sends != accepted || vr_pose_net_status(6084).recent_pose) return 64;
+    vr_pose_net_suspend(6084);
+    if (suspends != stops) return 65;
+
+    reject_pose = false;
+    vr_pose_net_send(6085, 3, 35, hands, twist, head, wrist);
+    if (sends != accepted + 1 || !vr_pose_net_status(6085).recent_pose) return 66;
+    vr_pose_net_suspend(6086);
+    if (suspends != stops + 1) return 67;
+
+    reject_pose = true;
+    vr_pose_net_send(6171, 3, 35, hands, twist, head, wrist);
+    if (rejected_poses != 2 || sends != accepted + 1 || vr_pose_net_status(6171).recent_pose) return 68;
+    vr_pose_net_suspend(6210);
+    if (suspends != stops + 1) return 69;
+    vr_pose_net_suspend(6211);
+    vr_pose_net_suspend(6336);
+    if (suspends != stops + 2) return 70;
+    reject_pose = false;
 
     const char *const invalid_endpoints[] = {"localhost", ":27015", "localhost:0",
         "localhost:65536", "localhost:+27015", "localhost:27015x", "[::1]:27015"};

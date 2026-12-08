@@ -196,6 +196,7 @@ typedef struct {
 
 static uint16_t connection_port;
 static TestSocket sender_socket = TestInvalidSocket;
+static bool reject_next_pose;
 
 static void connection_status(NetStatus *out)
 {
@@ -208,6 +209,10 @@ static void connection_status(NetStatus *out)
 
 static int send_unreliable(const char *command)
 {
+    if (reject_next_pose && !strncmp(command, ".svenvrpose 4 ", 14)) {
+        reject_next_pose = false;
+        return 0;
+    }
     if (sender_socket == TestInvalidSocket) return 1;
     int length = (int)strlen(command) + 1;
     return send(sender_socket, command, length, 0) == length;
@@ -857,7 +862,7 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     vr_avatar_format_pose_status(status, sizeof(status));
     const char *length_status = strstr(status, "max arm length delta ");
     float max_delta;
-    if (!strstr(status, "endpoint matched, relay capability 3, sender recent pose attempt") ||
+    if (!strstr(status, "endpoint matched, relay capability 3, sender recent queued pose") ||
         !strstr(status, "Viewer confirmed, fresh players 1, samples received 3, wrist samples applied 3") ||
         !strstr(status, "Left wrist samples 3, right wrist samples 3") || !length_status ||
         sscanf(length_status, "max arm length delta %f units", &max_delta) != 1 ||
@@ -1085,8 +1090,8 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - wrist) >= .01f) goto done;
 
-    /* Drop the first stop. A brief resume before a new pose can be sent must
-       leave the retry armed while the observer's pose is still fresh. */
+    /* Drop the first stop. A throttled resume and a rejected pose must leave
+       the retry armed while the observer's pose is still fresh. */
     if (!deliver_datagram(relay, &observer_address, observer, "\002SVCP4")) goto done;
     const int wrist_angles[2][2] = {{0, 0}, {0, 0}};
     ticks += 85;
@@ -1098,8 +1103,13 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     vr_pose_net_suspend(++ticks);
     if (receive_datagram(relay, command, sizeof(command)) < 0 || strcmp(command, ".svenvrpose stop"))
         goto done;
+    uint32_t paused_at = ticks;
     vr_pose_net_send(++ticks, 3, 0, hands, twist, head, wrist_angles);
-    ticks += 124;
+    ticks = paused_at + 85;
+    reject_next_pose = true;
+    vr_pose_net_send(ticks, 3, 0, hands, twist, head, wrist_angles);
+    if (reject_next_pose || vr_pose_net_status(ticks).recent_pose) goto done;
+    ticks = paused_at + 125;
     vr_pose_net_suspend(ticks);
     if (receive_datagram(relay, command, sizeof(command)) < 0 || strcmp(command, ".svenvrpose stop"))
         goto done;
@@ -1109,7 +1119,7 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     if (!deliver_datagram(relay, &observer_address, observer, reset)) goto done;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) goto done;
-    puts("The stop retry restored stock animation over UDP after a dropped stop and brief resume.");
+    puts("The stop retry restored stock animation over UDP after a dropped stop and a rejected pose.");
 
     /* A head-only stream can expire before the first wrist is tracked. */
     snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 11 1 0 60 0 0 0 0 0 0 0 0 30 0", nonce);

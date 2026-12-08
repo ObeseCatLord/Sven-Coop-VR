@@ -57,7 +57,7 @@ static size_t host_count;
 static uint16_t port;
 static NetAddress selected_peer;
 static uint64_t steam_peer, active_peer;
-static uint32_t last_send, last_pose;
+static uint32_t last_send, last_pose, last_stop;
 static uint32_t connection;
 static bool connected, loopback_only;
 static bool confirmed[3];
@@ -338,9 +338,9 @@ void vr_pose_net_suspend(uint32_t now_ms)
         pose_state = PoseIdle;
         return;
     }
-    if (pose_state == PoseStopRetry && now_ms - last_send < PoseStopRetryMs) return;
+    if (pose_state == PoseStopRetry && now_ms - last_stop < PoseStopRetryMs) return;
     api.send_unreliable(".svenvrpose stop");
-    last_send = now_ms;
+    last_send = last_stop = now_ms;
     pose_state = pose_state == PoseLive ? PoseStopRetry : PoseIdle;
 }
 
@@ -423,8 +423,8 @@ void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3],
     char command[112];
     if (!vr_pose_format_command(command, sizeof(command), version, mask, yaw, hands, twist, head_tilt, wrist))
         return;
-    api.send_unreliable(command);
-    /* A new pose replaces the pending stop only after reaching the engine. */
+    /* A rejected attempt still counts toward the send rate, but cannot replace a pending stop. */
+    if (api.send_unreliable(command) <= 0) return;
     pose_state = PoseLive;
     last_pose = now_ms;
 }
