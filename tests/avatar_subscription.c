@@ -1792,6 +1792,9 @@ int main(int argc, char **argv)
     configured_peer = false;
     if (vr_pose_net_connection()) return 65;
     configured_peer = true;
+    /* The first Studio draw can precede both the next viewer poll and any pose message. */
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock))) return 102;
     deliver_pose('2', packet);
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) return 66;

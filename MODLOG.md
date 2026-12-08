@@ -913,3 +913,9 @@
 - A failed BSP read keeps Sven’s stock OpenGL eye capture available. The native renderer checks the failed file at most once per second and tries again after its file metadata changes. Successful maps stay cached without filesystem polling.
 - The isolated probe submitted both OpenGL eyes with an incomplete BSP, then replaced that file at the same path. The new renderer resumed native Vulkan with the installed map’s textures, lightmaps, and sky. The old renderer kept rejecting the path. The probe also checked the retry interval across clock wraparound.
 - All 28 isolated CTests passed. Both Windows adapters and the Steam Linux payload built. Physical Steam Frame and authenticated two-headset co-op remain open.
+
+## Clear old avatar poses before the first draw after reconnecting
+
+- The Studio hook validates the active pose connection before applying a cached wrist or head pose. A connection change clears the subscription and restores stock animation on that draw, even when reconnecting to the same address.
+- The regression reproduced a stale raised wrist in the previous build when Studio drew between an observed disconnect and the next viewer poll or pose message. It now checks stock animation on that draw, rejection of the delayed old sample, and recovery on a fresh subscription.
+- All 28 isolated tests passed. The Linux and Windows stock servers passed the relay and UDP replay. The Linux replay preserved joint lengths on 101 player rigs and 35 held models. Both Windows adapters and the Steam Linux payload built. Authenticated two-headset co-op and standalone Steam Frame gameplay remain open.

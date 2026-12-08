@@ -1028,7 +1028,8 @@ static void draw_points(void)
 
     RemotePose *pose = &poses[player->slot];
     uint32_t now = SDL_GetTicks();
-    if (!pose->active || now-pose->received >= PoseTimeoutMs || !avatar_level_current() || !subscription) {
+    /* The first draw after a peer change can precede both the poll and the next message. */
+    if (!pose->active || now-pose->received >= PoseTimeoutMs || !avatar_peer() || !subscription) {
         render_studio_points();
         return;
     }
