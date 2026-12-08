@@ -94,6 +94,17 @@ On PipeWire systems where FMOD crashes while enumerating audio devices, install 
 
 Set `SVENVR_TRACE=1` for renderer diagnostics. Set `SVENVR_STEREO=1` only when testing the experimental two-view path locally. If the game does not complete both passes, the adapter uses the panel.
 
+### Alternate layouts
+
+Set `SVENVR_CONTROLS=alt` or `SVENVR_CONTROLS=alt2` on Linux or Windows.
+Both layouts work with either dominant hand and keep grip-tap reload and
+grip-modified secondary fire. The off-hand trigger slows movement.
+
+| Layout | What changes |
+| --- | --- |
+| Alt | Jump and crouch use the weapon hand’s second and first face buttons. The off hand’s first face button controls flashlight and voice. Hold the off hand’s second face button to open the stock weapon chooser, then move the weapon-hand stick left or right to cycle. Release to confirm when fast switch is disabled. Turning stays paused until the stick centers. |
+| Alt2 | The weapon-hand stick moves. The off-hand stick turns and cycles weapons. The off hand’s second and first face buttons jump and crouch. The weapon hand’s first face button controls flashlight and voice, and its second opens the scoreboard. |
+
 ### One-controller mode
 
 Set `SVENVR_CONTROLS=one-hand` on Linux or Windows. Use `SVENVR_HANDEDNESS=left`

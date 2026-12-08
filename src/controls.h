@@ -39,6 +39,18 @@ typedef struct {
     bool stick_click, primary, secondary, menu, bumper, pad_left;
 } VrHand;
 
+typedef enum { VR_LAYOUT_DEFAULT, VR_LAYOUT_ALT, VR_LAYOUT_ALT2, VR_LAYOUT_ONE_HAND } VrControlLayout;
+typedef struct {
+    unsigned walk, turn, jump, duck, light;
+    bool jump_second, light_first;
+} VrHandRoles;
+VrControlLayout vr_controls_layout(const char *name);
+VrHandRoles vr_controls_roles(VrControlLayout layout, unsigned dominant);
+
+typedef struct { bool armed, choosing, stick_ready; } VrWeaponChooser;
+typedef struct { const char *inventory; bool confirm, blocks_turn; } VrChooserActions;
+VrChooserActions vr_controls_chooser(VrWeaponChooser *state, bool available, bool held, float horizontal);
+
 typedef struct { bool grip_down, engaged; } VrAimBrace;
 XrVector3f vr_tracking_rotate(XrQuaternionf orientation, XrVector3f vector);
 bool vr_controls_aim_angles(XrQuaternionf aim, const XrVector3f *brace,

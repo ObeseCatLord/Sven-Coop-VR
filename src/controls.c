@@ -307,6 +307,59 @@ void vr_controls_pulse(const VrControls *controls, XrSession session, unsigned h
     xrApplyHapticFeedback(session, &action, (const XrHapticBaseHeader *)&pulse);
 }
 
+VrControlLayout vr_controls_layout(const char *name)
+{
+    if (name && !strcmp(name, "alt")) return VR_LAYOUT_ALT;
+    if (name && !strcmp(name, "alt2")) return VR_LAYOUT_ALT2;
+    if (name && !strcmp(name, "one-hand")) return VR_LAYOUT_ONE_HAND;
+    return VR_LAYOUT_DEFAULT;
+}
+
+VrHandRoles vr_controls_roles(VrControlLayout layout, unsigned dominant)
+{
+    unsigned support = 1 - dominant;
+    switch (layout) {
+        case VR_LAYOUT_ALT: return (VrHandRoles){support, dominant, dominant, dominant, support, true, true};
+        case VR_LAYOUT_ALT2: return (VrHandRoles){dominant, support, support, support, dominant, true, true};
+        case VR_LAYOUT_ONE_HAND: return (VrHandRoles){dominant, dominant, dominant, dominant, dominant, false, false};
+        default: return (VrHandRoles){support, dominant, dominant, support, support, false, false};
+    }
+}
+
+VrChooserActions vr_controls_chooser(VrWeaponChooser *state, bool available, bool held, float horizontal)
+{
+    VrChooserActions action = {.blocks_turn = true};
+    bool neutral = fabsf(horizontal) < .25f;
+    if (!available) {
+        bool ready = !state->choosing && (state->stick_ready || neutral);
+        *state = (VrWeaponChooser){.stick_ready = ready};
+        action.blocks_turn = !ready;
+        return action;
+    }
+
+    if (!held) {
+        action.confirm = state->choosing;
+        if (state->choosing) state->stick_ready = false;
+        state->armed = true;
+        state->choosing = false;
+        if (neutral) state->stick_ready = true;
+        action.blocks_turn = !state->stick_ready;
+        return action;
+    }
+    if (!state->armed) return action;
+    if (!state->choosing) {
+        state->choosing = true;
+        state->stick_ready = neutral;
+        action.inventory = "invprev";
+    } else if (neutral) {
+        state->stick_ready = true;
+    } else if (state->stick_ready && fabsf(horizontal) > .55f) {
+        state->stick_ready = false;
+        action.inventory = horizontal > 0 ? "invprev" : "invnext";
+    }
+    return action;
+}
+
 XrVector3f vr_tracking_rotate(XrQuaternionf q, XrVector3f p)
 {
     XrVector3f t = {2*(q.y*p.z-q.z*p.y), 2*(q.z*p.x-q.x*p.z), 2*(q.x*p.y-q.y*p.x)};

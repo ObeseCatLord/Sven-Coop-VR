@@ -111,6 +111,12 @@ static VrAimBrace aim_brace;
 static VrWeaponInput weapon_input;
 static VrOneHandInput one_hand_input;
 static bool one_hand;
+static VrControlLayout control_layout;
+static VrHandRoles roles;
+static VrWeaponChooser chooser;
+typedef enum { ConfirmIdle, ConfirmPressed, ConfirmReleasing } WeaponConfirm;
+static WeaponConfirm weapon_confirm;
+static uint32_t weapon_confirm_at;
 static bool inventory_ready;
 static VrBackpack backpack;
 static uint32_t weapon_bits;
@@ -162,8 +168,24 @@ static void update_support_button(const VrHand *hand)
     }
 }
 
+/* Give the stock HUD a short input pulse to select its highlighted weapon.
+ * The command adapter strips the pulse from server-bound usercmds. */
+static void update_weapon_confirm(uint32_t now, bool gameplay)
+{
+    if (!client_command) weapon_confirm = ConfirmIdle;
+    if (weapon_confirm == ConfirmPressed && (!gameplay || now - weapon_confirm_at >= 80)) {
+        client_command("-attack -3");
+        weapon_confirm = ConfirmReleasing;
+        weapon_confirm_at = now;
+    } else if (weapon_confirm == ConfirmReleasing && now - weapon_confirm_at >= 80) {
+        weapon_confirm = ConfirmIdle;
+    }
+}
+
 static void reset_controller_gestures(void)
 {
+    vr_controls_chooser(&chooser, false, false, 0);
+    update_weapon_confirm(SDL_GetTicks(), false);
     vr_quick_jump(&jump, false, false, 0);
     vr_controls_weapon(&weapon_input, NULL, false, 0);
     vr_controls_one_hand(&one_hand_input, NULL, false, 0);
@@ -176,6 +198,7 @@ static void reset_controller_gestures(void)
 static bool scoreboard_pressed(void)
 {
     const VrHand *hand = &vr.hands[one_hand ? dominant_hand : 1-dominant_hand];
+    if (control_layout == VR_LAYOUT_ALT2) return vr.hands[dominant_hand].secondary || hand->stick_click;
     if (!one_hand) return hand->stick_click;
     return hand->grip_valid && hand->squeeze > .75f &&
         ((hand->stick_click && hand->secondary) || hand->pad_left);
@@ -273,15 +296,15 @@ static void world_axis(float out[3], XrVector3f vector, float body)
 static void prepare_native_light(float light[4])
 {
     if (!vr_avatar_flashlight_on() || !trace_line) return;
-    const VrHand *support = &vr.hands[1-dominant_hand];
+    const VrHand *light_hand = &vr.hands[roles.light];
     float eye[3], hand[3], direction[3];
     for (unsigned i = 0; i < 3; ++i) eye[i] = (eye_origins[0][i] + eye_origins[1][i]) * .5f;
     memcpy(hand, eye, sizeof(hand));
     const float body = base.angles[1] * pi / 180 + turn_yaw - center_yaw;
     XrQuaternionf aim = vr.views[0].pose.orientation;
-    if (!head_flashlight && vr.position_tracked && support->aim_valid && support->grip_valid) {
-        aim = support->aim.orientation;
-        tracking_origin(hand, support->grip.position, body);
+    if (!head_flashlight && vr.position_tracked && light_hand->aim_valid && light_hand->grip_valid) {
+        aim = light_hand->aim.orientation;
+        tracking_origin(hand, light_hand->grip.position, body);
     }
     world_axis(direction, vr_tracking_rotate(aim, (XrVector3f){0, 0, -1}), body);
     vr_world_flashlight(light, eye, hand, direction, trace_head);
@@ -594,12 +617,14 @@ static bool keyboard_chord_pressed(void)
 
 static void move(float frametime, UserCmd *cmd, int active)
 {
-    real_move(frametime, cmd, active);
     comfort_moving = false;
     bool gameplay = active && vr.focused && world_input && vr.running && vr.render &&
         !menu_down && !controller_menu_pressed() && !scoreboard.visible &&
         !vr.keyboard.visible && !keyboard_chord_pressed() && !(one_hand && scoreboard_pressed());
     uint32_t now = SDL_GetTicks();
+    update_weapon_confirm(now, gameplay);
+    real_move(frametime, cmd, active);
+    if (weapon_confirm != ConfirmIdle) cmd->buttons &= ~1u;
     int weapon_id = vr_avatar_active_weapon();
     bool crowbar_owned = (weapon_bits & (UINT32_C(1) << SVEN_CROWBAR_WEAPON)) != 0;
     bool crowbar_active = weapon_id == SVEN_CROWBAR_WEAPON;
@@ -614,8 +639,13 @@ static void move(float frametime, UserCmd *cmd, int active)
     if (!seen_stereo) return;
     const VrHand *support = &vr.hands[1-dominant_hand];
     const VrHand *dominant = &vr.hands[dominant_hand];
+    const VrHand *jump_hand = &vr.hands[roles.jump];
+    const VrHand *turn_hand = &vr.hands[roles.turn];
+    const VrHand *walk_hand = &vr.hands[roles.walk];
+    const VrHand *duck_hand = &vr.hands[roles.duck];
+    bool jump_pressed = roles.jump_second ? jump_hand->secondary : jump_hand->primary;
     VrJumpAction jump_action = !one_hand && quick_crouch_jump ?
-        vr_quick_jump(&jump, dominant->aim_valid, dominant->primary, now) : VR_JUMP_NONE;
+        vr_quick_jump(&jump, jump_hand->aim_valid, jump_pressed, now) : VR_JUMP_NONE;
     XrVector3f head = head_position();
     XrVector3f forward = vr_tracking_rotate(vr.views[0].pose.orientation, (XrVector3f){0, 0, -1});
     bool over_shoulder = vr.position_tracked && dominant->grip_valid &&
@@ -626,10 +656,25 @@ static void move(float frametime, UserCmd *cmd, int active)
     if (grab.pulse) vr_controls_pulse(&vr.controls, vr.session, dominant_hand);
     VrHand weapon_hand = *dominant;
     if (grab.consume_grip || (one_hand && dominant->bumper)) weapon_hand.grip_valid = false;
-    VrWeaponActions weapon = vr_controls_weapon(&weapon_input, &weapon_hand, trigger_consumed, now);
+    VrChooserActions select = {0};
+    if (control_layout == VR_LAYOUT_ALT) {
+        select = vr_controls_chooser(&chooser, support->grip_valid && dominant->aim_valid && client_command,
+            support->secondary, dominant->stick_active ? dominant->stick.x : NAN);
+        if (select.confirm && client_command && get_cvar_float && get_cvar_float("hud_fastswitch") == 0 &&
+            weapon_confirm == ConfirmIdle) {
+            weapon_confirm = ConfirmPressed;
+            weapon_confirm_at = now;
+            client_command("+attack -3");
+        }
+    }
+    bool selection_active = chooser.choosing || select.confirm || weapon_confirm != ConfirmIdle;
+    if (selection_active) cmd->buttons &= ~1u;
+    VrWeaponActions weapon = vr_controls_weapon(&weapon_input, &weapon_hand,
+        trigger_consumed || selection_active, now);
     VrOneHandActions solo = {0};
     if (one_hand) solo = vr_controls_one_hand(&one_hand_input, dominant, weapon.shifted, now);
-    const char *inventory = one_hand ? solo.inventory : vr_controls_inventory_step(&inventory_ready, dominant);
+    const char *inventory = one_hand ? solo.inventory : control_layout == VR_LAYOUT_ALT ?
+        select.inventory : vr_controls_inventory_step(&inventory_ready, turn_hand);
     if (inventory && client_command && !grab.consume_grip && !grab.command) client_command(inventory);
     XrVector3f braced_aim;
     bool braced = vr_controls_brace_aim(&aim_brace, dominant, support, &braced_aim);
@@ -638,7 +683,8 @@ static void move(float frametime, UserCmd *cmd, int active)
     if (dominant->aim_valid) {
         bool aim_valid = false;
         if (centered) {
-            float turn = one_hand ? 0 : vr_turn_delta(dominant->stick.x, frametime, smooth_turn, &snap_held);
+            float turn = one_hand || select.blocks_turn ? 0 :
+                vr_turn_delta(turn_hand->stick.x, frametime, smooth_turn, &snap_held);
             if (turn) {
                 vr_turn_pivot(head.x, head.z, turn, &center_position.x, &center_position.z);
                 turn_yaw = remainderf(turn_yaw + turn, 2*pi);
@@ -654,9 +700,10 @@ static void move(float frametime, UserCmd *cmd, int active)
             }
         }
         bool primary = weapon.fire == VR_FIRE_PRIMARY || (one_hand && weapon.fire != VR_FIRE_NONE);
-        bool secondary = one_hand ? solo.secondary : weapon.fire == VR_FIRE_SECONDARY || dominant->secondary;
+        bool secondary = one_hand ? solo.secondary : weapon.fire == VR_FIRE_SECONDARY ||
+            (control_layout == VR_LAYOUT_DEFAULT && dominant->secondary);
         if (aim_valid && primary) cmd->buttons |= 1u; /* attack */
-        if (one_hand ? solo.jump : jump_action == VR_JUMP_NORMAL || (!quick_crouch_jump && dominant->primary))
+        if (one_hand ? solo.jump : jump_action == VR_JUMP_NORMAL || (!quick_crouch_jump && jump_hand->aim_valid && jump_pressed))
             cmd->buttons |= 1u << 1; /* jump */
         if (solo.duck || jump_action == VR_JUMP_DUCK) cmd->buttons |= 1u << 2; /* duck */
         if (aim_valid && secondary) cmd->buttons |= 1u << 11; /* attack2 */
@@ -668,15 +715,14 @@ static void move(float frametime, UserCmd *cmd, int active)
     VrMoveAxes desktop = vr_move_to_command((VrMoveAxes){cmd->forward, cmd->side}, stock_yaw, command_yaw);
     cmd->forward = desktop.forward;
     cmd->side = desktop.side;
-    VrHand extra_button = *dominant;
-    extra_button.secondary = dominant->bumper;
-    update_support_button(one_hand ? &extra_button : support);
+    VrHand extra_button = vr.hands[roles.light];
+    extra_button.secondary = one_hand ? dominant->bumper : roles.light_first ? extra_button.primary : extra_button.secondary;
+    update_support_button(&extra_button);
     if (flashlight_pending && cmd->impulse == 0) {
         cmd->impulse = SVEN_FLASHLIGHT_IMPULSE;
         flashlight_pending = false;
     }
-    const VrHand *walk_hand = one_hand ? dominant : support;
-    if (one_hand ? walk_hand->aim_valid && walk_hand->stick_active : support->grip_valid) {
+    if (walk_hand->stick_active && (roles.walk == dominant_hand ? walk_hand->aim_valid : walk_hand->grip_valid)) {
         float reference_yaw = stock_yaw;
         if (centered) {
             float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
@@ -689,12 +735,18 @@ static void move(float frametime, UserCmd *cmd, int active)
         VrMoveAxes stick = vr_move_stick(walk_hand->stick.y, walk_hand->stick.x);
         VrMoveAxes walk = vr_move_to_command(stick, reference_yaw, command_yaw);
         float speed = one_hand ? solo.speed : 240;
+        if ((control_layout == VR_LAYOUT_ALT || control_layout == VR_LAYOUT_ALT2) && support->trigger > .55f) {
+            float scale = get_cvar_float ? get_cvar_float("cl_movespeedkey") : 0;
+            speed *= scale > 0 && scale <= 1 ? scale : .3f;
+        }
         cmd->forward += walk.forward * speed;
         cmd->side += walk.side * speed;
-        if (!one_hand) {
-            if (support->primary) cmd->buttons |= 1u << 2; /* duck */
-            if (support->bumper || support->trigger > .55f) cmd->buttons |= SVEN_USE_BUTTON;
-        }
+    }
+    if (!one_hand) {
+        if (duck_hand->grip_valid && duck_hand->primary) cmd->buttons |= 1u << 2; /* duck */
+        if (support->grip_valid &&
+            (support->bumper || (control_layout == VR_LAYOUT_DEFAULT && support->trigger > .55f)))
+            cmd->buttons |= SVEN_USE_BUTTON;
     }
     if (gesture_use) {
         bool available = vr.position_tracked && dominant->aim_valid && !braced;
@@ -718,7 +770,8 @@ static void move(float frametime, UserCmd *cmd, int active)
                 head_crouched ? "pressed" : "released", head_position().y - center_position.y);
     }
     comfort_moving = fabsf(cmd->forward) + fabsf(cmd->side) > 2.4f ||
-        (!one_hand && smooth_turn && centered && dominant->aim_valid && fabsf(dominant->stick.x) > .6f);
+        (!one_hand && !select.blocks_turn && smooth_turn && centered &&
+            turn_hand->aim_valid && fabsf(turn_hand->stick.x) > .6f);
 }
 
 void vr_desktop_projection(double *left, double *right, double *bottom, double *top, double near)
@@ -1048,11 +1101,12 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         quick_crouch_jump = !quick_jump || strcmp(quick_jump, "0");
         standing_view_height = NAN;
         const char *handedness = getenv("SVENVR_HANDEDNESS");
-        const char *controls = getenv("SVENVR_CONTROLS");
-        one_hand = controls && !strcmp(controls, "one-hand");
+        control_layout = vr_controls_layout(getenv("SVENVR_CONTROLS"));
+        one_hand = control_layout == VR_LAYOUT_ONE_HAND;
         const char *turn = getenv("SVENVR_TURN");
         const char *direction = getenv("SVENVR_MOVE_DIRECTION");
         dominant_hand = handedness && !strcmp(handedness, "left") ? 0u : 1u;
+        roles = vr_controls_roles(control_layout, dominant_hand);
         smooth_turn = turn && !strcmp(turn, "smooth");
         move_direction = direction && !strcmp(direction, "head") ? VR_MOVE_HEAD :
             (direction && !strcmp(direction, "hand") ? VR_MOVE_HAND :
@@ -1087,6 +1141,6 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             }
         }
         if (!active || scoreboard.visible || vr.keyboard.visible || keyboard_chord ||
-            !vr.hands[one_hand ? dominant_hand : 1-dominant_hand].grip_valid) update_support_button(NULL);
+            !vr.hands[roles.light].grip_valid) update_support_button(NULL);
     }
 }

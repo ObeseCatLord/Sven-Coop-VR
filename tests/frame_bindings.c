@@ -495,6 +495,43 @@ static bool one_hand_controls(void)
     return vr_controls_one_hand(&input, &hand, false, 710).secondary;
 }
 
+static bool alternate_layouts(void)
+{
+    for (unsigned weapon = 0; weapon < 2; ++weapon) {
+        unsigned support = 1 - weapon;
+        VrHandRoles alt = vr_controls_roles(vr_controls_layout("alt"), weapon);
+        if (alt.walk != support || alt.turn != weapon || alt.jump != weapon || !alt.jump_second ||
+            alt.duck != weapon || alt.light != support || !alt.light_first) return false;
+        VrHandRoles alt2 = vr_controls_roles(vr_controls_layout("alt2"), weapon);
+        if (alt2.walk != weapon || alt2.turn != support || alt2.jump != support || !alt2.jump_second ||
+            alt2.duck != support || alt2.light != weapon || !alt2.light_first) return false;
+        VrHandRoles stock = vr_controls_roles(vr_controls_layout(NULL), weapon);
+        if (stock.walk != support || stock.turn != weapon || stock.jump != weapon || stock.jump_second ||
+            stock.duck != support || stock.light != support || stock.light_first) return false;
+    }
+
+    VrWeaponChooser chooser = {0};
+    VrChooserActions result = vr_controls_chooser(&chooser, true, true, 0);
+    if (result.inventory || result.confirm) return false;
+    result = vr_controls_chooser(&chooser, true, false, 0);
+    if (result.blocks_turn) return false;
+    result = vr_controls_chooser(&chooser, true, true, 0);
+    if (!result.inventory || strcmp(result.inventory, "invprev") || !result.blocks_turn) return false;
+    result = vr_controls_chooser(&chooser, true, true, -.9f);
+    if (!result.inventory || strcmp(result.inventory, "invnext") || !result.blocks_turn) return false;
+    if (vr_controls_chooser(&chooser, true, true, -.9f).inventory) return false;
+    result = vr_controls_chooser(&chooser, true, false, -.9f);
+    if (!result.confirm || !result.blocks_turn) return false;
+    result = vr_controls_chooser(&chooser, true, false, 0);
+    if (result.confirm || result.blocks_turn) return false;
+    vr_controls_chooser(&chooser, true, true, 0);
+    if (!vr_controls_chooser(&chooser, false, true, -.9f).blocks_turn) return false;
+    if (vr_controls_chooser(&chooser, false, false, 0).blocks_turn) return false;
+    if (vr_controls_chooser(&chooser, false, false, .9f).blocks_turn) return false;
+    result = vr_controls_chooser(&chooser, true, false, 0);
+    return !result.confirm && !result.blocks_turn;
+}
+
 int main(void)
 {
     VrControls controls = {0};
@@ -563,6 +600,7 @@ int main(void)
     if (!backpack_gestures()) return 17;
     if (!reach_use_gestures()) return 18;
     if (!one_hand_controls()) return 19;
+    if (!alternate_layouts()) return 29;
 
     if (XR_FAILED(vr_controls_attach(&controls, XR_NULL_HANDLE))) return 20;
     sample_pose = tracked_position = true;
