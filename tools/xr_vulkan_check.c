@@ -8,6 +8,7 @@
 #ifdef SVENVR_HAVE_WORLD
 #include "vulkan_depth.h"
 #include "vulkan_upload.h"
+#include "xr_probe_bindings.h"
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -224,63 +225,13 @@ static void print_controllers(FILE *out, const ControllerSample *sample)
     }
 }
 
-typedef struct {
-    const char *name;
-    XrActionType type;
-    bool frame_required;
-} ProbeBinding;
-
-static const ProbeBinding probe_bindings[VR_ACTION_COUNT] = {
-    [VR_GRIP] = {"Grip pose", XR_ACTION_TYPE_POSE_INPUT},
-    [VR_AIM] = {"Aim pose", XR_ACTION_TYPE_POSE_INPUT},
-    [VR_TRIGGER] = {"Trigger", XR_ACTION_TYPE_FLOAT_INPUT, true},
-    [VR_SQUEEZE] = {"Squeeze", XR_ACTION_TYPE_FLOAT_INPUT, true},
-    [VR_STICK] = {"Movement axis", XR_ACTION_TYPE_VECTOR2F_INPUT, true},
-    [VR_STICK_CLICK] = {"Stick click", XR_ACTION_TYPE_BOOLEAN_INPUT, true},
-    [VR_PRIMARY] = {"First button", XR_ACTION_TYPE_BOOLEAN_INPUT, true},
-    [VR_SECONDARY] = {"Second button", XR_ACTION_TYPE_BOOLEAN_INPUT, true},
-    [VR_MENU] = {"Menu", XR_ACTION_TYPE_BOOLEAN_INPUT},
-    [VR_BUMPER] = {"Bumper", XR_ACTION_TYPE_BOOLEAN_INPUT, true},
-    [VR_HAPTIC] = {"Haptics", XR_ACTION_TYPE_VIBRATION_OUTPUT},
-    [VR_SQUEEZE_CLICK] = {"Grip click", XR_ACTION_TYPE_BOOLEAN_INPUT},
-    [VR_TRIGGER_CLICK] = {"Trigger click", XR_ACTION_TYPE_BOOLEAN_INPUT},
-    [VR_TRACKPAD_TOUCH] = {"Trackpad touch", XR_ACTION_TYPE_BOOLEAN_INPUT},
-    [VR_PAD_POSITION] = {"Separate trackpad", XR_ACTION_TYPE_VECTOR2F_INPUT},
-    [VR_PAD_CLICK] = {"Trackpad click", XR_ACTION_TYPE_BOOLEAN_INPUT},
-    [VR_KEYBOARD] = {"Keyboard", XR_ACTION_TYPE_BOOLEAN_INPUT, true},
-    [VR_SCOREBOARD] = {"Scoreboard", XR_ACTION_TYPE_BOOLEAN_INPUT, true},
-};
-
-static bool frame_input_active(XrSession session, const XrActionStateGetInfo *action, XrActionType type)
+static void print_missing_bindings(const uint32_t missing[2])
 {
-    if (type == XR_ACTION_TYPE_FLOAT_INPUT) {
-        XrActionStateFloat state = {.type = XR_TYPE_ACTION_STATE_FLOAT};
-        return xrGetActionStateFloat(session, action, &state) == XR_SUCCESS && state.isActive;
-    }
-    if (type == XR_ACTION_TYPE_VECTOR2F_INPUT) {
-        XrActionStateVector2f state = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
-        return xrGetActionStateVector2f(session, action, &state) == XR_SUCCESS && state.isActive;
-    }
-    XrActionStateBoolean state = {.type = XR_TYPE_ACTION_STATE_BOOLEAN};
-    return xrGetActionStateBoolean(session, action, &state) == XR_SUCCESS && state.isActive;
-}
-
-static bool check_frame_bindings(XrSession session, const VrControls *controls)
-{
-    bool ready = true;
-    for (unsigned i = 0; i < VR_ACTION_COUNT; ++i) {
-        const ProbeBinding *binding = &probe_bindings[i];
-        if (!binding->frame_required) continue;
-        for (unsigned hand = 0; hand < 2; ++hand) {
-            XrActionStateGetInfo action = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
-                .action = controls->actions[i], .subactionPath = controls->hands[hand]};
-            if (frame_input_active(session, &action, binding->type)) continue;
-            fprintf(stderr, "%s controller has no active %s binding.\n",
-                hand ? "Right" : "Left", binding->name);
-            ready = false;
-        }
-    }
-    return ready;
+    for (unsigned hand = 0; hand < 2; ++hand)
+        for (unsigned i = 0; i < VR_ACTION_COUNT; ++i)
+            if (missing[hand] & (1u << i))
+                fprintf(stderr, "%s controller has no active %s binding.\n",
+                    hand ? "Right" : "Left", probe_bindings[i].name);
 }
 
 static void print_bound_sources(XrSession session, const VrControls *controls)
@@ -330,6 +281,8 @@ static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace 
     bool running = false, focused = false, submitted_stereo = false, submitted_menu = false;
     bool submitted_eye_tracking = false, submitted_hud = false;
     ControllerSample sample = {0};
+    uint32_t missing[2] = {0};
+    bool sampled_bindings = false;
     if (controls) puts("Wake the headset and hold both controllers where they can be tracked.");
     if (require_eye_tracking) puts("Wear the headset and look into the display while the probe waits for valid gaze.");
     /* The headset can need time to wake up before the runtime asks us to render. */
@@ -407,6 +360,11 @@ static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace 
 
         bool controls_ready = !controls || (focused &&
             sample_controllers(&sample, controls, instance, session, local, frame.predictedDisplayTime, profile != NULL));
+        if (controls && controls_ready && profile) {
+            sample.result = probe_frame_bindings(session, controls, missing);
+            sampled_bindings = true;
+            controls_ready = sample.result == XR_SUCCESS && !(missing[0] | missing[1]);
+        }
         if (vr_xr_session_lost(sample.result)) {
             fprintf(stderr, "Probe controller input stopped (OpenXR %d)\n", (int)sample.result);
             xrEndFrame(session, &end);
@@ -479,15 +437,16 @@ static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace 
             if (!controls) return true;
             print_controllers(stdout, &sample);
             print_bound_sources(session, controls);
-            return !profile || check_frame_bindings(session, controls);
+            return true;
         }
     }
     if (require_eye_tracking && submitted_stereo && !submitted_eye_tracking) {
         fputs("Fixed foveation submitted, but no frame with valid gaze and eye-tracked foveation completed.\n", stderr);
     } else if (controls && submitted_menu) {
-        fputs(profile ? "Both hands must track on the native Steam Frame controller profile.\n" :
+        fputs(profile ? "Both hands must report tracked poses and all required Steam Frame bindings in the same frame.\n" :
             "Both controllers must report aim and grip tracking in the same frame.\n", stderr);
         print_controllers(stderr, &sample);
+        if (sampled_bindings) print_missing_bindings(missing);
     } else if (submitted_stereo && !submitted_hud) {
         fputs("No renderable stereo frame arrived for the alpha HUD check.\n", stderr);
     } else if (submitted_stereo) {

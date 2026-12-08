@@ -1,4 +1,5 @@
 #include "controls.h"
+#include "../tools/xr_probe_bindings.h"
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -13,6 +14,8 @@ static unsigned fallback_bindings;
 static bool touch_active, touched, selected, pad_active, pad_pressed, sample_pose, tracked_position, invalid_pose;
 static bool squeeze_pressed, keyboard_pressed, scoreboard_pressed;
 static bool keyboard_active = true;
+static bool strict_probe, probe_session_loss;
+static unsigned probe_action_queries;
 static XrPath runtime_profiles[2];
 static XrResult sync_result = XR_SUCCESS, profile_result = XR_SUCCESS;
 static bool click_active = true, pad_click_active = true, analog_active;
@@ -302,6 +305,11 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateBoolean(XrSession session,
 {
     (void)session;
     const char *name = action_names[(uintptr_t)info->action - 1];
+    if (strict_probe) {
+        ++probe_action_queries;
+        state->isActive = strcmp(name, "secondary") || info->subactionPath != inactive_secondary_hand;
+        return XR_SUCCESS;
+    }
     if (!strcmp(name, "trackpad_touch")) {
         state->isActive = touch_active && info->subactionPath != inactive_touch_hand;
         state->currentState = touched;
@@ -337,6 +345,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateVector2f(XrSession session,
     const XrActionStateGetInfo *info, XrActionStateVector2f *state)
 {
     (void)session;
+    if (strict_probe) ++probe_action_queries;
     bool pad = !strcmp(action_names[(uintptr_t)info->action - 1], "pad_position");
     state->isActive = pad ? pad_active : info->subactionPath != inactive_stick_hand;
     state->currentState = pad ? pad_position : stick_position;
@@ -347,9 +356,35 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateFloat(XrSession session,
     const XrActionStateGetInfo *info, XrActionStateFloat *state)
 {
     (void)session;
+    if (strict_probe) {
+        ++probe_action_queries;
+        if (probe_session_loss) return XR_SESSION_LOSS_PENDING;
+    }
     state->isActive = analog_active && info->subactionPath != inactive_analog_hand;
     state->currentState = analog_value;
     return XR_SUCCESS;
+}
+
+static bool preflight_binding_recovery(const VrControls *controls)
+{
+    strict_probe = analog_active = true;
+    uint32_t missing[2] = {0};
+    inactive_secondary_hand = controls->hands[1];
+    if (probe_frame_bindings(XR_NULL_HANDLE, controls, missing) != XR_SUCCESS ||
+        missing[0] || missing[1] != (1u << VR_SECONDARY)) return false;
+    inactive_secondary_hand = 0;
+    inactive_stick_hand = controls->hands[0];
+    if (probe_frame_bindings(XR_NULL_HANDLE, controls, missing) != XR_SUCCESS ||
+        missing[0] != (1u << VR_STICK) || missing[1]) return false;
+    inactive_stick_hand = 0;
+    if (probe_frame_bindings(XR_NULL_HANDLE, controls, missing) != XR_SUCCESS ||
+        missing[0] || missing[1]) return false;
+    probe_action_queries = 0;
+    probe_session_loss = true;
+    bool stopped = probe_frame_bindings(XR_NULL_HANDLE, controls, missing) == XR_SESSION_LOSS_PENDING &&
+        probe_action_queries == 1;
+    strict_probe = probe_session_loss = analog_active = false;
+    return stopped;
 }
 
 static bool weapon_gestures(void)
@@ -1478,6 +1513,7 @@ int main(void)
         hands[0].stick.x != .5f || hands[1].stick.y != -.5f ||
         hands[0].trigger || hands[1].trigger)
         return 12;
+    if (!preflight_binding_recovery(&controls)) return 72;
     if (!weapon_gestures()) return 13;
     if (!support_face_button()) return 14;
     if (!viewmodel_orientation() || !heading_at_vertical()) return 15;
