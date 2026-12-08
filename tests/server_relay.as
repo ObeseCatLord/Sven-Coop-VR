@@ -159,15 +159,14 @@ void SvenVRLabCheckDeath()
     CBasePlayer@ viewer = cast<CBasePlayer@>(g_labViewer.GetEntity());
     if (viewer is null)
         return;
-    uint audience = viewer.entindex();
-    SvenVRCheckViewer(viewer, audience, 11800);
+    SvenVRSetModelViewer(viewer, 9, 11800);
     if (g_labInvalidSubscriptions != 0)
     {
         g_Game.AlertMessage(at_logged, "SvenVR subscription check lab FAIL: active viewer was invalidated\n");
         return;
     }
     SvenVRInitializeRelay();
-    SvenVRCheckViewer(viewer, audience, 11800);
+    SvenVRSetModelViewer(viewer, 9, 11800);
     if (g_labInvalidSubscriptions == 1)
         g_Scheduler.SetTimeout("SvenVRLabCheckResetStable", 0.5f);
 }

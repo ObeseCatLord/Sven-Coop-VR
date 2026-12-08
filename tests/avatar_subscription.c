@@ -15,6 +15,7 @@
 static void (*toggle)(void);
 static bool configured_peer;
 static Uint32 ticks;
+static Uint64 performance_counter_override;
 static unsigned commands;
 static char last_command[40];
 static char previous_command[40];
@@ -139,7 +140,7 @@ static bool has_hand_cvar;
 static unsigned hand_regs;
 
 Uint32 SDLCALL SDL_GetTicks(void) { return ticks; }
-Uint64 SDLCALL SDL_GetPerformanceCounter(void) { return ticks; }
+Uint64 SDLCALL SDL_GetPerformanceCounter(void) { return performance_counter_override ? performance_counter_override : ticks; }
 typedef struct {
     int type;
     unsigned char ip[4], unused[26];
@@ -799,12 +800,34 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         goto done;
     if (!deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     simulate_render(studio);
-    ok = !memcmp(drawn, stock, sizeof(stock)) && !memcmp(attached_drawn, attached_stock, sizeof(attached_drawn)) &&
-        fgetc(file) == EOF && !ferror(file);
+    if (memcmp(drawn, stock, sizeof(stock)) || memcmp(attached_drawn, attached_stock, sizeof(attached_drawn)))
+        goto done;
+
+    ticks += 4100;
+    vr_avatar_poll(true);
+    if (strcmp(last_command, ".svenvrwatch 9 11800") || !read_stock_payload(file, reset) ||
+        strcmp(reset, "\002SVIS 11800") || !deliver_datagram(relay, &observer_address, observer, reset))
+        goto done;
+    ticks += 300;
+    performance_counter_override = 1900;
+    vr_avatar_poll(true);
+    performance_counter_override = 0;
+    if (strcmp(last_command, ".svenvrwatch 8 11900") ||
+        !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock)) || !read_stock_payload(file, reset) ||
+        !stock_wave_sample(reset, 11900, remote.index, 1) ||
+        !deliver_datagram(relay, &observer_address, observer, reset)) goto done;
+    ticks += 85;
+    simulate_render(studio);
+    ok = fabsf(drawn[2].row[2][3] - 26) < .01f && fabsf(drawn[2].row[2][2] - .42261826f) < .001f &&
+        fabsf(length_between(0, 1) - 12) < .01f && fabsf(length_between(1, 2) - 10) < .01f &&
+        fabsf(length_between(3, 4) - 12) < .01f && fabsf(length_between(4, 5) - 10) < .01f &&
+        attachment_restored && fgetc(file) == EOF && !ferror(file);
 done:
     render_attachment = false;
     if (!ok) fputs("Stock-server payload failed the client wave or death reset check\n", stderr);
-    else puts("Stock Sven relay payloads drove a fixed-length Studio wave with full wrist rotation and held-model motion over UDP. Death restored stock animation.");
+    else puts("Stock Sven relay payloads drove a fixed-length Studio wave over UDP. Death restored stock animation, and the real plugin reload resumed full wrist IK.");
     vr_studio_frame_destroy(&captured);
     if (observer >= 0) close(observer);
     if (relay >= 0) close(relay);

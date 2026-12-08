@@ -79,9 +79,24 @@ if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" ../server.
    rg 'SvenVR death reset lab PASS' ../server.log &&
    rg 'SvenVR subscription check lab PASS' ../server.log &&
    kill -0 "$server" 2>/dev/null; then
-    sed -n 's/^.* SvenVR test TextMsg: //p' ../server.log > ../server-pose-messages.txt
-    "$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test" --stock-relay ../server-pose-messages.txt
-    exit 0
+    cat "$SVENVR_TEST_ROOT/server/poses.as" "$SVENVR_TEST_ROOT/tests/server_reload.as" > "$plugin.next"
+    sed -i '/RegisterHook(Hooks::Player::PlayerSpawn/a\    g_Scheduler.SetTimeout("SvenVRLabReloaded", 0.5f);' "$plugin.next"
+    sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRLabCaptureReload(recipient, payload);
+}' "$plugin.next"
+    mv -- "$plugin.next" "$plugin"
+    printf 'as_reloadplugin SvenVR\n' >&7
+    for ((attempt = 1; attempt <= 80; ++attempt)); do
+        if rg -q 'SvenVR live reload lab (PASS|FAIL)|Failed to compile|Failed to load plugin' ../server.log; then
+            break
+        fi
+        kill -0 "$server" 2>/dev/null || break
+        sleep .2
+    done
+    if rg 'SvenVR live reload lab PASS' ../server.log && kill -0 "$server" 2>/dev/null; then
+        sed -n 's/^.* SvenVR test TextMsg: //p' ../server.log > ../server-pose-messages.txt
+        "$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test" --stock-relay ../server-pose-messages.txt
+        exit 0
+    fi
 fi
 tail -n 100 ../server.log >&2
 exit 1

@@ -98,35 +98,44 @@ void SvenVRResetViewer(uint viewer)
     g_svenVrNextSender[viewer] = 1;
 }
 
-void SvenVRWatch(const CCommand@ args)
+void SvenVRSetModelViewer(CBasePlayer@ player, int mode, int nonce)
 {
-    CBasePlayer@ player = g_ConCommandSystem.GetCurrentPlayer();
-    if (player is null || args.ArgC() < 2)
-        return;
     if (g_svenVrViewers.length() == 0)
         SvenVRInitializeRelay();
     int slot = player.entindex();
     if (slot <= 0 || uint(slot) >= g_svenVrViewers.length())
         return;
+    bool alreadyViewing = g_svenVrViewers[slot].GetEntity() is player && g_svenVrNonce[slot] == nonce;
+    if (mode == 9)
+    {
+        if (!alreadyViewing) SvenVRText(player, "SVIS " + nonce);
+        return;
+    }
+    if (!alreadyViewing || g_svenVrMode[slot] != mode)
+        SvenVRResetViewer(slot);
+    g_svenVrViewers[slot] = EHandle(player);
+    g_svenVrNonce[slot] = nonce;
+    g_svenVrMode[slot] = mode;
+    if (!alreadyViewing)
+        g_EngineFuncs.ClientPrintf(player, print_console, "SvenVR model IK viewing enabled\n");
+}
+
+void SvenVRWatch(const CCommand@ args)
+{
+    CBasePlayer@ player = g_ConCommandSystem.GetCurrentPlayer();
+    if (player is null || args.ArgC() < 2)
+        return;
     int mode, nonce;
     if (args.ArgC() == 3 && SvenVRInt(args[1], 2, 9, mode) &&
         SvenVRInt(args[2], 10000, 99999, nonce))
     {
-        if (mode == 9)
-        {
-            SvenVRCheckViewer(player, slot, nonce);
-            return;
-        }
-        bool alreadyViewing = g_svenVrViewers[slot].GetEntity() is player && g_svenVrNonce[slot] == nonce;
-        if (!alreadyViewing || g_svenVrMode[slot] != mode)
-            SvenVRResetViewer(slot);
-        g_svenVrViewers[slot] = EHandle(player);
-        g_svenVrNonce[slot] = nonce;
-        g_svenVrMode[slot] = mode;
-        if (!alreadyViewing)
-            g_EngineFuncs.ClientPrintf(player, print_console, "SvenVR model IK viewing enabled\n");
+        SvenVRSetModelViewer(player, mode, nonce);
+        return;
     }
-    else if (args.ArgC() == 2 && args[1] == "1")
+    int slot = player.entindex();
+    if (slot <= 0 || uint(slot) >= g_svenVrViewers.length())
+        return;
+    if (args.ArgC() == 2 && args[1] == "1")
     {
         SvenVRResetViewer(slot);
         g_svenVrViewers[slot] = EHandle(player);
@@ -136,12 +145,6 @@ void SvenVRWatch(const CCommand@ args)
     }
     else if (args[1] == "0")
         g_svenVrViewers[slot] = EHandle();
-}
-
-void SvenVRCheckViewer(CBasePlayer@ player, uint slot, int nonce)
-{
-    if (g_svenVrViewers[slot].GetEntity() !is player || g_svenVrNonce[slot] != nonce)
-        SvenVRText(player, "SVIS " + nonce);
 }
 
 bool SvenVRInt(const string& in value, int low, int high, int& out number)
