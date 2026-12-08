@@ -1358,6 +1358,37 @@ static bool controller_profile_query_retry(VrControls *controls)
         hands[0].trigger == 1 && hands[0].keyboard && hands[0].stick_active && hands[0].stick.y == .8f;
 }
 
+static bool controller_profile_haptics(VrControls *controls)
+{
+    const VrHand hands[2] = {{.grip_valid = true}, {.grip_valid = true}};
+    const float origin[3] = {0};
+    const VrGameplayFeedback cue = {.shot = VrShotShotgun};
+    unsigned stop_left = stop_count[0], stop_right = stop_count[1], pulses = pulse_count;
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 0, true, &cue, origin, 0, 2000);
+    if (pulse_count != pulses + 2) return false;
+
+    runtime_profiles[0] = 206;
+    unsigned changed;
+    if (vr_controls_update_profiles(controls, XR_NULL_HANDLE, &changed) != XR_SUCCESS || changed != 1 ||
+        stop_count[0] != stop_left + 1 || stop_count[1] != stop_right ||
+        controls->haptics[0].duration || controls->haptics[1].duration != 120)
+        return false;
+    vr_controls_pulse(controls, XR_NULL_HANDLE, 0, 2001);
+    if (pulse_count != pulses + 3 || vibration[0].duration != 18000000) return false;
+
+    profile_failed_hand = controls->hands[0];
+    if (vr_controls_update_profiles(controls, XR_NULL_HANDLE, &changed) != XR_SUCCESS || changed ||
+        stop_count[0] != stop_left + 2 || stop_count[1] != stop_right)
+        return false;
+    vr_controls_pulse(controls, XR_NULL_HANDLE, 0, 2002);
+    if (pulse_count != pulses + 3) return false;
+    profile_failed_hand = XR_NULL_PATH;
+    VrHand recovered[2];
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, recovered)) return false;
+    vr_controls_pulse(controls, XR_NULL_HANDLE, 0, 2003);
+    return pulse_count == pulses + 4 && stop_count[0] == stop_left + 2 && stop_count[1] == stop_right;
+}
+
 static bool pad_position_dropout(VrControls controls)
 {
     VrHand hands[2];
@@ -1704,6 +1735,7 @@ int main(void)
         !hands[0].pad_left || hands[0].pad_gripped || hands[0].pad_right) return 33;
     if (!controller_profile_handoff(&controls)) return 46;
     if (!controller_profile_query_retry(&controls)) return 73;
+    if (!controller_profile_haptics(&controls)) return 74;
     profile_result = XR_ERROR_INSTANCE_LOST;
     unsigned changed;
     if (vr_controls_update_profiles(&controls, XR_NULL_HANDLE, &changed) != XR_ERROR_INSTANCE_LOST ||

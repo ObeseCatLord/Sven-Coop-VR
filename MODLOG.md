@@ -1381,3 +1381,8 @@
 
 - A failed interaction-profile query now schedules a retry for that hand after the next action sync. Sven holds that hand's button and axis input while the mapping is unknown, but continues reading its tracked pose for rendering and co-op. The other hand keeps its input active. After a profile resolves, a held button or off-center axis still needs a neutral sample before it can act. [OpenXR interaction profile queries](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrGetCurrentInteractionProfile.html)
 - The controller regression replaces a Vive profile with a thumbstick profile, injects a transient query failure for only the changing hand, and verifies recovery without another profile-change event. The simulated Monado fixture injects one failure into the first usable runtime profile query and confirms that both profiles return. All 31 isolated tests passed.
+
+## Stop stale haptics when a controller profile changes
+
+- Sven now stops and clears the active vibration for the affected hand when its OpenXR profile changes or a profile query fails. This also prevents an old high-amplitude pulse from suppressing new feedback on the replacement controller. While the mapping is unresolved, Sven skips new pulses for that hand and leaves the other controller's feedback active. [OpenXR haptic stop](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrStopHapticFeedback.html)
+- The regression starts a two-hand weapon pulse, replaces one profile, verifies that only the affected hand receives a stop, then checks that a shorter pulse can start immediately. It also covers a failed profile query, no new pulses while that hand is unresolved, and a new pulse after recovery.

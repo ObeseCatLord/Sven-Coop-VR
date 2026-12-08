@@ -331,6 +331,20 @@ void vr_controls_clear_input(VrControls *controls)
     for (unsigned hand = 0; hand < 2; ++hand) clear_hand(controls, hand);
 }
 
+static XrHapticActionInfo haptic_action(const VrControls *controls, unsigned hand)
+{
+    return (XrHapticActionInfo){.type = XR_TYPE_HAPTIC_ACTION_INFO,
+        .action = controls->actions[VR_HAPTIC], .subactionPath = controls->hands[hand]};
+}
+
+static XrResult stop_haptic(VrControls *controls, XrSession session, unsigned hand)
+{
+    if (!controls->haptics[hand].duration) return XR_SUCCESS;
+    controls->haptics[hand] = (VrActiveHaptic){0};
+    XrHapticActionInfo action = haptic_action(controls, hand);
+    return xrStopHapticFeedback(session, &action);
+}
+
 static XrResult refresh_profiles(VrControls *controls, XrSession session, unsigned pending, unsigned *changed)
 {
     *changed = 0;
@@ -345,14 +359,19 @@ static XrResult refresh_profiles(VrControls *controls, XrSession session, unsign
         }
         if (result != XR_SUCCESS) {
             controls->profile_pending |= bit;
-            clear_hand(controls, hand);
-            continue;
+        } else {
+            controls->profile_pending &= ~bit;
+            if (state.interactionProfile == controls->profiles[hand]) continue;
+            controls->profiles[hand] = state.interactionProfile;
+            *changed |= bit;
         }
-        controls->profile_pending &= ~bit;
-        if (state.interactionProfile == controls->profiles[hand]) continue;
-        controls->profiles[hand] = state.interactionProfile;
+        /* The active pulse belongs to the previous mapping, even when poses remain tracked. */
         clear_hand(controls, hand);
-        *changed |= bit;
+        result = stop_haptic(controls, session, hand);
+        if (vr_xr_session_lost(result)) {
+            vr_controls_clear_input(controls);
+            return result;
+        }
     }
     return XR_SUCCESS;
 }
@@ -474,12 +493,6 @@ XrResult vr_controls_read(VrControls *controls, XrSession session, XrSpace space
 
 typedef struct { unsigned ms; float amplitude; } HapticPulse;
 
-static XrHapticActionInfo haptic_action(const VrControls *controls, unsigned hand)
-{
-    return (XrHapticActionInfo){.type = XR_TYPE_HAPTIC_ACTION_INFO,
-        .action = controls->actions[VR_HAPTIC], .subactionPath = controls->hands[hand]};
-}
-
 void vr_controls_update_haptics(VrControls *controls, XrSession session, const VrHand hands[2],
     bool focused, bool gameplay, uint32_t now)
 {
@@ -491,9 +504,7 @@ void vr_controls_update_haptics(VrControls *controls, XrSession session, const V
             *active = (VrActiveHaptic){0};
         } else if ((!hands[hand].aim_valid && !hands[hand].grip_valid) ||
                    (active->kind != VrHapticUi && !gameplay)) {
-            XrHapticActionInfo action = haptic_action(controls, hand);
-            xrStopHapticFeedback(session, &action);
-            *active = (VrActiveHaptic){0};
+            stop_haptic(controls, session, hand);
         }
     }
 }
@@ -523,7 +534,8 @@ static HapticPulse geiger_haptics(VrControls *controls, VrHand hand, unsigned ra
 static void apply_haptic(VrControls *controls, XrSession session, unsigned hand, HapticPulse cue,
     VrHapticKind kind, uint32_t now)
 {
-    if (!controls->actions[VR_HAPTIC] || !controls->hands[hand] || !cue.ms || cue.amplitude <= 0)
+    if (!controls->actions[VR_HAPTIC] || !controls->hands[hand] ||
+        (controls->profile_pending & (1u << hand)) || !cue.ms || cue.amplitude <= 0)
         return;
     VrActiveHaptic *active = &controls->haptics[hand];
     unsigned elapsed = now - active->started;
@@ -588,15 +600,13 @@ void vr_controls_gameplay_haptics(VrControls *controls, XrSession session, const
                 (intensity[hand] == pulse[hand].amplitude && ms > pulse[hand].ms))
                 pulse[hand] = (HapticPulse){ms, intensity[hand]};
     }
-    HapticPulse geiger = geiger_haptics(controls, hands[dominant], feedback->geiger_range, now);
+    unsigned range = controls->profile_pending & (1u << dominant) ? 0 : feedback->geiger_range;
+    HapticPulse geiger = geiger_haptics(controls, hands[dominant], range, now);
     if (!pulse[dominant].ms) pulse[dominant] = geiger;
     for (unsigned hand = 0; hand < 2; ++hand) {
         bool charge = hand == dominant && feedback->gauss_charging;
-        if (!charge && controls->haptics[hand].kind == VrHapticGaussCharge) {
-            XrHapticActionInfo action = haptic_action(controls, hand);
-            xrStopHapticFeedback(session, &action);
-            controls->haptics[hand] = (VrActiveHaptic){0};
-        }
+        if (!charge && controls->haptics[hand].kind == VrHapticGaussCharge)
+            stop_haptic(controls, session, hand);
         if (!hands[hand].aim_valid && !hands[hand].grip_valid) continue;
         VrHapticKind kind = VrHapticGameplay;
         if (charge && pulse[hand].amplitude < .5f) {
