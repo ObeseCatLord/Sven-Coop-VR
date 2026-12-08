@@ -1121,9 +1121,10 @@ static void move(float frametime, UserCmd *cmd, int active)
     } else {
         scope_aim.valid = false;
     }
+    bool backpack_melee = backpack.held && backpack.equipped && weapon_id == backpack_weapon;
     bool swing_ready = physical_melee && aim_valid && vr.position_tracked && dominant->grip_valid &&
         !selection_active && !inventory_selection.pending && !inventory &&
-        !grab.command && !grab.consume_grip && !over_shoulder &&
+        !grab.command && (!grab.consume_grip || backpack_melee) && !over_shoulder &&
         !trigger_consumed && !weapon.shifted && !(cmd->buttons & (1u | (1u << 11)));
     if (vr_controls_melee(&melee_swing, swing_ready ? weapon_id : 0, head, dominant->grip.position, vr.time))
         cmd->buttons |= 1u;
