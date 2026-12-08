@@ -173,7 +173,7 @@ static bool update_studio_atlas(VrSession *vr, struct VrVulkanScene *scene, cons
     return true;
 }
 
-static bool wait_world_views(VrSession *vr, bool include_scope, uint64_t timeout)
+static VkResult wait_world_views(VrSession *vr, bool include_scope, uint64_t timeout)
 {
     VrVulkanUpload *uploads[] = {&vr->eyes[0].vk_upload, &vr->eyes[1].vk_upload, &vr->scope.vk_upload};
     for (unsigned i = 0; i < (include_scope ? 3u : 2u); ++i) {
@@ -183,9 +183,9 @@ static bool wait_world_views(VrSession *vr, bool include_scope, uint64_t timeout
             vr_log("SvenVR: Vulkan device lost waiting for a world render fence\n");
             vr->stopping = true;
         }
-        if (status != VK_SUCCESS) return false;
+        if (status != VK_SUCCESS) return status;
     }
-    return true;
+    return VK_SUCCESS;
 }
 
 static void update_studio(VrSession *vr, struct VrVulkanScene *scene, const VrStudioFrame *studio)
@@ -204,7 +204,7 @@ static void update_studio(VrSession *vr, struct VrVulkanScene *scene, const VrSt
             return;
         }
     }
-    if (!wait_world_views(vr, true, VrVulkanUploadWaitNs)) return;
+    if (wait_world_views(vr, true, VrVulkanUploadWaitNs) != VK_SUCCESS) return;
     memcpy(scene->studio_mapped, studio->vertices, studio->count * sizeof(*studio->vertices));
     scene->studio_textured = update_studio_atlas(vr, scene, studio);
     if (!scene->studio_textured) {
@@ -785,7 +785,7 @@ static VkResult prepare_targets(VrSession *vr, struct VrVulkanScene *scene, bool
 bool vr_vulkan_scene_rebuild_ordinary_eyes(VrSession *vr)
 {
     struct VrVulkanScene *scene = vr->native_scene;
-    if (!scene || !scene->models || vr->stopping || !wait_world_views(vr, false, 0)) return false;
+    if (!scene || !scene->models || vr->stopping || wait_world_views(vr, false, 0) != VK_SUCCESS) return false;
     free_target(scene, 0);
     free_target(scene, 1);
     vr_session_release_foveation(vr);
@@ -964,7 +964,7 @@ bool vr_vulkan_scene_set_sky(VrSession *vr, const char *name)
     if (!strcmp(scene->attempted_sky, name)) return false;
     /* Only the world views sample this binding. Finish their reads and any
      * old sky upload before modifying the descriptor or freeing the image. */
-    if (!wait_world_views(vr, true, VrVulkanUploadWaitNs)) return false;
+    if (wait_world_views(vr, true, VrVulkanUploadWaitNs) != VK_SUCCESS) return false;
     if (scene->sky_atlas.staging.pending) {
         VkResult status = vr_vulkan_upload_begin(&scene->sky_atlas.staging, VrVulkanUploadWaitNs);
         if (status != VK_SUCCESS) {
@@ -1058,7 +1058,7 @@ static bool update_lighting(VrSession *vr, struct VrVulkanScene *scene, const in
             vr_brush_world_rows(lighting.brush_rows[i], &brushes->instances[i]);
     if (!memcmp(scene->light_mapped, &lighting, sizeof(lighting))) return true;
     /* All three views share this uniform, so finish any outstanding reads before changing it. */
-    if (!wait_world_views(vr, true, VrVulkanUploadWaitNs)) return false;
+    if (wait_world_views(vr, true, VrVulkanUploadWaitNs) != VK_SUCCESS) return false;
     memcpy(scene->light_mapped, &lighting, sizeof(lighting));
     return true;
 }
@@ -1074,7 +1074,7 @@ static void prepare_sprites(VrSession *vr, struct VrVulkanScene *scene, SpriteBa
     if (!rgba) return;
     VrVulkanAtlas *atlas = &scene->sprite_atlas;
     if (scene->sprite_revision != revision) {
-        if (atlas->device && !wait_world_views(vr, true, VrVulkanUploadWaitNs)) return;
+        if (atlas->device && wait_world_views(vr, true, VrVulkanUploadWaitNs) != VK_SUCCESS) return;
         VkResult status = atlas->device ? vr_vulkan_atlas_refresh(atlas, rgba, rows) :
             vr_vulkan_atlas_create(atlas, &vr->vulkan, VrSpriteAtlasSize, VrSpriteAtlasSize, rgba, scene->lighting);
         if (status != VK_SUCCESS) {
@@ -1096,7 +1096,11 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
         return false;
     /* Defer the stereo pair before acquiring either eye or changing its density
        map while the previous frame is still using it. */
-    if (!wait_world_views(vr, false, 0)) return false;
+    VkResult fence = wait_world_views(vr, false, 0);
+    if (fence != VK_SUCCESS) {
+        if (fence == VK_TIMEOUT) vr->stereo_wait_deferred = true;
+        return false;
+    }
     vr_vulkan_atlas_retire_upload(&scene->atlas);
     if (scene->sky_atlas.device) vr_vulkan_atlas_retire_upload(&scene->sky_atlas);
     if (!update_lighting(vr, scene, light_styles, dynamic, brushes, sprites)) return false;
@@ -1110,6 +1114,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
         DrawResult result = begin_view_commands(&vr->eyes[i].vk_upload);
         if (result != DrawSuccess) {
             if (result == DrawFatal) vr->stopping = true;
+            if (result == DrawDeferred) vr->stereo_wait_deferred = true;
             return false;
         }
     }

@@ -1421,3 +1421,8 @@
 
 - When the runtime advertises `XR_BD_controller_interaction`, Sven VR now suggests bindings for PICO's vendor-specific 4 Ultra profile. It uses the same aim, grip, analog and click controls, thumbsticks, face buttons, and haptics as the standardized profile. Menu is suggested for the left hand. [PICO Unity OpenXR SDK](https://github.com/Pico-Developer/PICO-Unity-SDK/blob/main/XR/Runtime/Scripts/OpenXRFeatures/Interactions/PICO4UltraControllerProfile.cs) · [Khronos Ultra profile](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XR_BD_ultra_controller_interaction.html)
 - The OpenXR mock checks the vendor-specific profile on an OpenXR 1.0 runtime with only the original PICO extension enabled. It also checks both Ultra profiles on the newer extension set and checks that their right-hand bindings exclude Menu. All 34 isolated tests passed, and both Windows configurations built.
+
+## Keep native Vulkan gameplay active while an eye fence is busy
+
+- A nonblocking check of a busy eye fence now defers both eyes without switching gameplay to the floating panel. The adapter keeps gameplay input active through the same path used for a late OpenXR image. An actual command-buffer setup failure can still show the panel. [Vulkan fence waits](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForFences.html)
+- On the installed `svencoop1` map, software-rendered Monado injected a busy right-eye fence. Neither eye took a new image on the deferred frame. The compositor received an empty frame, and both eyes and the native scope recovered on the next frame. Separate checks confirmed panel fallback for setup failure and recovery from a late image without a second acquire. All 34 isolated tests passed, and both Windows configurations built.

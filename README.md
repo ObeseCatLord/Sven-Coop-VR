@@ -415,7 +415,7 @@ Set `SVENVR_PROBE_HUD_FENCE_DEFERRAL=1` to verify that a busy Vulkan HUD upload 
 
 Set `SVENVR_PROBE_SCOPE_MAGNIFICATION=1` with `SVENVR_PROBE_NATIVE_SCOPE=1` to measure magnification from rendered pixels in the lens and both stereo eyes. Pass the installed `svencoop1.bsp` and set `SVENVR_PROBE_CAMERA="-2504 776 -247 180"` to reproduce the test.
 
-With a BSP map passed to the probe, set `SVENVR_PROBE_EYE_FENCE_DEFERRAL=1` to simulate unfinished work for the right eye or `SVENVR_PROBE_EYE_SETUP_RECOVERY=1` to simulate a command buffer setup failure. The probe checks that neither eye acquires a new swapchain image. The session submits the floating panel and then resumes native stereo and the scope.
+With a BSP map passed to the probe, set `SVENVR_PROBE_EYE_FENCE_DEFERRAL=1` to simulate unfinished work for the right eye. The probe checks that neither eye acquires a new swapchain image, skips the projection while staying in gameplay, and then resumes native stereo and the scope. Set `SVENVR_PROBE_EYE_SETUP_RECOVERY=1` to test the floating-panel fallback for a command buffer setup failure.
 
 The capture path resolves multisampled OpenGL frames at their source size before scaling them into the OpenXR eye, menu or scope targets. Set `SVENVR_PROBE_MSAA=1` for the transport probe to verify a four-sample source framebuffer, or set it to `srgb` to use an sRGB source attachment.
 

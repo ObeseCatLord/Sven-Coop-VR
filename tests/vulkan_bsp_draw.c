@@ -730,13 +730,15 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
         probe_fail_view_begin = VK_NULL_HANDLE;
         bool fault_reached = setup_recovery ? probe_view_begin_failures == 1 :
             probe_eye_deferrals == 1 && vr->eyes[1].vk_upload.pending;
-        if (!deferred || vr->stopping || !fault_reached || probe_eye_acquires) {
+        if (!deferred || vr->stopping || !fault_reached || probe_eye_acquires ||
+            vr->stereo_wait_deferred == setup_recovery) {
             fputs("A right-eye preparation failure should defer both eyes before any acquisition.\n", stderr);
             vr_studio_frame_destroy(&studio);
             return false;
         }
-        bool panel = vr_capture(vr, &vr->panel, 0, width, drawable_height);
-        if (!vr_end_frame(vr, false, panel) || !panel || !vr_begin_frame(vr)) return false;
+        bool panel = setup_recovery && vr_capture(vr, &vr->panel, 0, width, drawable_height);
+        if (vr_end_frame(vr, false, panel) != setup_recovery || vr->stereo_wait_deferred ||
+            !vr_begin_frame(vr)) return false;
         drawn = vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
             scoped ? zoom_matrix : NULL, scope_origin, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
         if (scoped && !vr->scope_ready) drawn = false;
@@ -745,7 +747,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
         probe_monitored_eyes[0] = probe_monitored_eyes[1] = XR_NULL_HANDLE;
         puts(setup_recovery ?
             "Deferred both native eyes after right-eye setup failed, submitted the panel, and recovered stereo" :
-            "Deferred both native eyes for a busy right-eye fence, submitted the panel, and recovered stereo");
+            "Deferred both native eyes for a busy right-eye fence, kept the gameplay view, and recovered stereo");
     }
     if (drawn && complete && getenv("SVENVR_PROBE_NATIVE_EYE_WAIT_RECOVERY")) {
         for (unsigned i = 0; i < 2; ++i) {
