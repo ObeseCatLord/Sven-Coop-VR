@@ -135,7 +135,7 @@ static UserMessage stock_text_message, stock_weapon_message, stock_flashlight_me
 static int active_weapon;
 static bool watch_gameplay, flashlight_on;
 static int subscription, last_subscription;
-static uint32_t subscription_checked_at;
+static uint32_t subscription_checked_at, avatar_connection;
 static PlayerDraw *active_player;
 static bool enabled, viewing_requested, traced_pose, traced_mesh;
 static unsigned char *tracked_weapon;
@@ -161,6 +161,16 @@ void vr_avatar_reset(void)
     traced_pose = traced_mesh = false;
 }
 
+static bool avatar_peer(void)
+{
+    uint32_t connection = vr_pose_net_connection();
+    if (connection != avatar_connection) {
+        vr_avatar_reset();
+        avatar_connection = connection;
+    }
+    return connection != 0;
+}
+
 static void subscribe_avatar(void)
 {
     subscription = (int)(SDL_GetPerformanceCounter() % 90000) + 10000;
@@ -182,9 +192,7 @@ void vr_avatar_poll(bool in_world)
     uint32_t now = SDL_GetTicks();
     if (!viewing_requested || now-last_check < 250) return;
     last_check = now;
-    if (!vr_pose_net_peer()) {
-        if (subscription) vr_avatar_reset();
-    } else if (in_world) {
+    if (avatar_peer() && in_world) {
         if (!subscription) {
             subscribe_avatar();
         } else if (now-subscription_checked_at >= 4000) {
@@ -283,14 +291,14 @@ static int text_message(const char *name, int length, void *message)
     }
     if (text && length == 12 && !memcmp(text, "\002SVIS ", 6) && text[11] == '\0') {
         int nonce;
-        if (subscription && vr_pose_net_peer() && parse(text+5, &nonce, 1) && nonce == subscription)
+        if (avatar_peer() && subscription && parse(text+5, &nonce, 1) && nonce == subscription)
             vr_avatar_reset();
         return 1;
     }
     if (text && length >= 8 && length <= 128 && !memcmp(text, "\002SVIR ", 6) &&
         memchr(text+1, '\0', (size_t)length-1) == text+length-1) {
         int v[3];
-        if (subscription && vr_pose_net_peer() && parse(text+5, v, 3) &&
+        if (avatar_peer() && subscription && parse(text+5, v, 3) &&
             v[0] == subscription && v[1] >= 1 && v[1] <= PlayerSlots && v[2] >= 1 &&
             poses[v[1]].generation <= v[2])
             poses[v[1]] = (RemotePose){.generation = v[2], .retired = true};
@@ -300,7 +308,7 @@ static int text_message(const char *name, int length, void *message)
         memchr(text+1, '\0', (size_t)length-1) == text+length-1) {
         int v[4];
         uint32_t now = SDL_GetTicks();
-        if (subscription && vr_pose_net_peer() && parse(text+5, v, 4) &&
+        if (avatar_peer() && subscription && parse(text+5, v, 4) &&
             v[0] == subscription && v[1] >= 1 && v[1] <= PlayerSlots && v[2] >= 1 &&
             v[3] >= 0 && v[3] <= 32767 && pose_newer(&poses[v[1]], now, v[2], v[3]))
             poses[v[1]] = (RemotePose){.generation = v[2], .sequence = v[3], .received = now};
@@ -313,7 +321,7 @@ static int text_message(const char *name, int length, void *message)
         bool wrists = text[5] == '5';
         int v[20] = {0};
         int fields = wrists ? 20 : head_tracking ? 16 : extended ? 14 : 12;
-        if (!subscription || !vr_pose_net_peer() || !parse(text + 6, v, fields) ||
+        if (!avatar_peer() || !subscription || !parse(text + 6, v, fields) ||
             v[0] != subscription || v[1] < 1 || v[1] > PlayerSlots ||
             v[2] < 1 || v[3] < 0 || v[3] > 32767 || v[4] < (head_tracking ? 0 : 1) || v[4] > 3 ||
             v[5] < -180 || v[5] > 180 || v[12] < -180 || v[12] > 180 ||
@@ -482,12 +490,12 @@ static void toggle_avatar(void)
 {
     if (viewing_requested) {
         viewing_requested = false;
-        if (subscription && vr_pose_net_peer())
+        if (avatar_peer() && subscription)
             game_engine.server_command(".svenvrwatch 0");
         vr_avatar_reset();
         return;
     }
-    if (!vr_pose_net_peer()) {
+    if (!avatar_peer()) {
         vr_log("SvenVR: connect to SVENVR_POSE_SERVER before subscribing to model IK\n");
         return;
     }

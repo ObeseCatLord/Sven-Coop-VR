@@ -5,7 +5,8 @@
 
 void vr_pose_net_bind(const void *engine_table);
 void vr_pose_net_reset(void);
-bool vr_pose_net_peer(void);
+/* Zero unless connected to the configured endpoint. Changes when the peer changes. */
+uint32_t vr_pose_net_connection(void);
 void vr_pose_net_accept_capability(uint32_t now_ms, unsigned version);
 bool vr_pose_hand_offset(const float point[3], int hand[3]);
 void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3], const int twist[2], const int head_tilt[2],

@@ -4,7 +4,7 @@ This optional Sven Co-op 5.26 AngelScript plugin receives opt-in tracked hand po
 
 Copy `poses.as` into `svencoop/scripts/plugins/SvenVR/` on the server. Add the inner plugin entry in `svenvr_plugins.txt` to the server’s active plugin list, usually `svencoop/default_plugins.txt`. Keep the existing entries. Restart or reload plugins and change maps so the stock beam sprite is precached. [Sven plugin installation](https://wiki.svencoop.com/Running_Scripts#Plugins)
 
-Run the Linux VR client with experimental stereo and the server’s IPv4 address and game port. For example, for a local test server:
+Run the VR client with experimental stereo and set `SVENVR_POSE_SERVER` to the server’s hostname or IPv4 address followed by its game port. The client resolves hostnames when it starts. It sends pose messages only while connected to one of the resolved IPv4 addresses on that exact port. Restart the game to pick up changes to the hostname’s addresses. For a local test server, use the following launch command.
 
 ```sh
 SVENVR_STEREO=1 SVENVR_POSE_SERVER=127.0.0.1:27037 \

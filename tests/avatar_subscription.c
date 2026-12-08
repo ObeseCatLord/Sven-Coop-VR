@@ -586,10 +586,10 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
         connect(sender_socket, (const struct sockaddr *)&relay_address, sizeof(relay_address))) goto done;
     connection_port = relay_address.sin_port;
     char endpoint[24];
-    snprintf(endpoint, sizeof(endpoint), "127.0.0.1:%u", (unsigned)ntohs(connection_port));
+    snprintf(endpoint, sizeof(endpoint), "localhost:%u", (unsigned)ntohs(connection_port));
     if (setenv("SVENVR_POSE_SERVER", endpoint, 1)) goto done;
     vr_pose_net_bind(api);
-    if (!vr_pose_net_peer()) goto done;
+    if (!vr_pose_net_connection()) goto done;
     vr_avatar_reset();
     ticks += 300;
     vr_avatar_poll(true);
@@ -1061,7 +1061,7 @@ int main(int argc, char **argv)
         int (*send)(const char *);
         void *remaining[36];
     } api = {.net = &net, .send = send_unreliable, .register_var = register_cvar, .find_var = find_cvar, .add_command = add_command, .hook_message = hook_message, .server_command = server_command};
-    if (setenv("SVENVR_POSE_SERVER", "127.0.0.1:27137", 1) != 0) return 1;
+    if (setenv("SVENVR_POSE_SERVER", "localhost:27137", 1) != 0) return 1;
     connection_port = htons(27137);
     vr_pose_net_bind(&api);
     const void *wrapped_engine = vr_avatar_prepare_engine(&api, 7, true);
@@ -1277,6 +1277,26 @@ int main(int argc, char **argv)
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - 26) > .01f ||
         fabsf(length_between(0, 1)-12) > .01f || fabsf(length_between(1, 2)-10) > .01f) return 64;
+    /* The sender can observe a disconnect between two viewer polls. Rejoining the same
+     * address must still discard the old observer subscription and its cached pose. */
+    configured_peer = false;
+    if (vr_pose_net_connection()) return 65;
+    configured_peer = true;
+    deliver_pose('2', packet);
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock))) return 66;
+    poll_avatar(true);
+    int rejoin_nonce;
+    if (commands != 44 || sscanf(last_command, ".svenvrwatch 8 %d", &rejoin_nonce) != 1 ||
+        rejoin_nonce == fresh_nonce) return 67;
+    deliver_pose('2', packet);
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock))) return 68;
+    snprintf(packet, sizeof(packet), "%d 2 7 1 2 0 0 0 0 8 8 26", rejoin_nonce);
+    deliver_pose('2', packet);
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 26) > .01f) return 69;
+
     unsetenv("SVENVR_AVATAR");
     unsetenv("SVENVR_POSE_SERVER");
     vr_avatar_prepare_engine(&api, 7, true);

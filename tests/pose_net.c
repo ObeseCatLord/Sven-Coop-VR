@@ -45,7 +45,7 @@ static int send_command(const char *command)
     return 1;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     struct {
         void (*init)(void);
@@ -126,5 +126,44 @@ int main(void)
     if (vr_pose_hand_offset(too_far, offset) ||
         vr_pose_hand_offset(out_of_range, offset) ||
         vr_pose_hand_offset(invalid, offset)) return 8;
+    setenv("SVENVR_POSE_SERVER", "localhost:27015", 1);
+    vr_pose_net_bind(&engine);
+    uint32_t first = vr_pose_net_connection();
+    if (!first || vr_pose_net_connection() != first) return 18;
+    vr_pose_net_accept_capability(8000, 4);
+    current.remote.ip[3] = 2;
+    unsigned prior = sends;
+    vr_pose_net_send(8100, 3, 35, hands, twist, head, wrist);
+    if (vr_pose_net_connection() || sends != prior) return 19;
+    current.remote.ip[3] = 1;
+    uint32_t rejoined = vr_pose_net_connection();
+    vr_pose_net_send(8101, 3, 35, hands, twist, head, wrist);
+    if (!rejoined || first == rejoined || sends != prior + 1 ||
+        strcmp(last_command, ".svenvrpose 1 3 35 15 6 14 19 -8 35")) return 20;
+
+    const char *const invalid_endpoints[] = {"localhost", ":27015", "localhost:0",
+        "localhost:65536", "localhost:+27015", "localhost:27015x", "[::1]:27015"};
+    for (unsigned i = 0; i < sizeof(invalid_endpoints)/sizeof(*invalid_endpoints); ++i) {
+        setenv("SVENVR_POSE_SERVER", invalid_endpoints[i], 1);
+        vr_pose_net_bind(&engine);
+        if (vr_pose_net_connection()) return 21;
+    }
+
+    if (argc == 2 && !strcmp(argv[1], "--multi-host")) {
+        /* The isolated host fixture resolves this name to both 127.0.0.2 and 127.0.0.3. */
+        setenv("SVENVR_POSE_SERVER", "svenvr.test:27015", 1);
+        vr_pose_net_bind(&engine);
+        if (vr_pose_net_connection()) return 22;
+        current.remote.ip[3] = 2;
+        first = vr_pose_net_connection();
+        if (!first) return 23;
+        vr_pose_net_accept_capability(9000, 4);
+        current.remote.ip[3] = 3;
+        rejoined = vr_pose_net_connection();
+        prior = sends;
+        vr_pose_net_send(9001, 3, 35, hands, twist, head, wrist);
+        if (!rejoined || first == rejoined || sends != prior + 1 ||
+            strcmp(last_command, ".svenvrpose 1 3 35 15 6 14 19 -8 35")) return 24;
+    }
     return 0;
 }

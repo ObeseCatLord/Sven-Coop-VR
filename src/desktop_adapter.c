@@ -671,7 +671,7 @@ static int initialize(const void *engine, int version)
     bool vr_gameplay = stereo && !strcmp(stereo, "1") && (!openxr || strcmp(openxr, "0"));
     int result = real_initialize(vr_avatar_prepare_engine(engine, version, vr_gameplay), version);
     if (result) {
-        vr_pose_net_bind(engine);
+        vr_pose_net_bind(version == 7 ? engine : NULL);
         vr_avatar_init();
         get_viewmodel = NULL;
         const char *track_model = getenv("SVENVR_TRACKED_VIEWMODEL");

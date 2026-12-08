@@ -1,9 +1,11 @@
 #include "pose_net.h"
+#include "diagnostics.h"
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
+#include <netdb.h>
 #endif
 #include <stdbool.h>
 #include <math.h>
@@ -44,10 +46,12 @@ _Static_assert(offsetof(NetStatus, remote) == 40, "Sven 5.26 network status ABI"
 _Static_assert(offsetof(NetAddress, port) == 34, "Sven 5.26 network port ABI");
 
 static EnginePoseApi api;
-static struct in_addr host;
+static struct in_addr *hosts, active_host;
+static size_t host_count;
 static uint16_t port;
 static uint32_t last_send;
-static bool enabled;
+static uint32_t connection;
+static bool connected;
 static bool confirmed[3];
 static uint32_t confirmed_at[3];
 static uint32_t last_probe;
@@ -55,46 +59,102 @@ static bool probed;
 
 void vr_pose_net_reset(void)
 {
+    connected = false;
     last_send = 0;
     memset(confirmed, 0, sizeof(confirmed));
     probed = false;
 }
 
+/* Resolve only during client initialization. Pose sends use the engine's existing connection. */
+static bool resolve_hosts(const char *name)
+{
+#ifdef _WIN32
+    WSADATA sockets;
+    if (WSAStartup(MAKEWORD(2, 2), &sockets) != 0) return false;
+#endif
+    struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_DGRAM};
+    struct addrinfo *result = NULL;
+    if (getaddrinfo(name, NULL, &hints, &result) == 0 && result) {
+        size_t count = 0;
+        for (const struct addrinfo *entry = result; entry; entry = entry->ai_next)
+            ++count;
+        hosts = calloc(count, sizeof(*hosts));
+        if (hosts)
+            for (const struct addrinfo *entry = result; entry; entry = entry->ai_next) {
+                if (entry->ai_family != AF_INET || entry->ai_addrlen < sizeof(struct sockaddr_in)) continue;
+                const struct sockaddr_in *address = (const void *)entry->ai_addr;
+                hosts[host_count++] = address->sin_addr;
+            }
+        freeaddrinfo(result);
+    }
+#ifdef _WIN32
+    WSACleanup();
+#endif
+    return host_count != 0;
+}
+
 void vr_pose_net_bind(const void *engine_table)
 {
-    enabled = false;
+    free(hosts);
+    hosts = NULL;
+    host_count = 0;
     vr_pose_net_reset();
     const char *endpoint = getenv("SVENVR_POSE_SERVER");
-    char address[16], extra;
-    unsigned port_number;
-    if (!engine_table || !endpoint ||
-        sscanf(endpoint, "%15[0-9.]:%u%c", address, &port_number, &extra) != 2 ||
-        port_number == 0 || port_number > 65535 || inet_pton(AF_INET, address, &host) != 1)
-        return;
+    if (!engine_table || !endpoint || !*endpoint) return;
+
+    char name[254];
+    const char *separator = strchr(endpoint, ':');
+    if (!separator || separator == endpoint || (size_t)(separator - endpoint) >= sizeof(name)) goto invalid;
+    const char *port_text = separator+1;
+    if (!*port_text || port_text[strspn(port_text, "0123456789")]) goto invalid;
+    unsigned long port_number = strtoul(port_text, NULL, 10);
+    if (port_number == 0 || port_number > UINT16_MAX) goto invalid;
+
+    size_t length = (size_t)(separator - endpoint);
+    memcpy(name, endpoint, length);
+    name[length] = '\0';
     /* Copy the two relevant entries while the engine initializes the client. */
     const unsigned char *table = engine_table;
     memcpy(&api.net, table + offsetof(EnginePoseApi, net), sizeof(api.net));
     memcpy(&api.send_unreliable, table + offsetof(EnginePoseApi, send_unreliable),
         sizeof(api.send_unreliable));
+    if (!api.net || !api.net->status || !api.send_unreliable) return;
+    if (!resolve_hosts(name)) {
+        vr_log("SvenVR: could not resolve an IPv4 address for SVENVR_POSE_SERVER\n");
+        return;
+    }
     port = htons((uint16_t)port_number);
-    enabled = api.net && api.net->status && api.send_unreliable;
+    return;
+
+invalid:
+    vr_log("SvenVR: use hostname:port or IPv4:port for SVENVR_POSE_SERVER\n");
 }
 
-bool vr_pose_net_peer(void)
+uint32_t vr_pose_net_connection(void)
 {
-    if (!enabled) return false;
+    if (!host_count) return 0;
     NetStatus status = {0};
     api.net->status(&status);
     const int address_type_ipv4 = 3;
-    bool matching = status.connected && status.remote.type == address_type_ipv4 &&
-        status.remote.port == port && !memcmp(status.remote.ip, &host, sizeof(host));
-    if (!matching) memset(confirmed, 0, sizeof(confirmed));
-    return matching;
+    if (status.connected && status.remote.type == address_type_ipv4 && status.remote.port == port) {
+        for (size_t i = 0; i < host_count; ++i) {
+            if (memcmp(status.remote.ip, &hosts[i], sizeof(hosts[i]))) continue;
+            if (!connected || active_host.s_addr != hosts[i].s_addr) {
+                vr_pose_net_reset();
+                active_host = hosts[i];
+                connected = true;
+                if (++connection == 0) ++connection;
+            }
+            return connection;
+        }
+    }
+    if (connected) vr_pose_net_reset();
+    return 0;
 }
 
 void vr_pose_net_accept_capability(uint32_t now_ms, unsigned version)
 {
-    if (version < 2 || version > 4 || !vr_pose_net_peer()) return;
+    if (version < 2 || version > 4 || !vr_pose_net_connection()) return;
     confirmed[version-2] = true;
     confirmed_at[version-2] = now_ms;
 }
@@ -116,7 +176,7 @@ void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3],
     const int twist[2], const int head_tilt[2],
     const int wrist[2][2])
 {
-    if (now_ms - last_send < 85u || !vr_pose_net_peer()) return;
+    if (!vr_pose_net_connection() || now_ms - last_send < 85u) return;
     last_send = now_ms;
     char command[112];
     if (!probed || now_ms - last_probe >= 1000u) {

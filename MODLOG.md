@@ -509,3 +509,8 @@
 ## Stock held models in the networked IK fixture
 
 - The stock-server wave now exercises the installed Egon forearm mount, dual Uzis, and crossbow through the observer’s Studio attachment hook. The fixture starts with the stock renderer’s bone-merge behavior on the reference models, then checks that the player and held geometry move, including both hand mounts on the dual Uzis. It checks rigid transforms, fixed joint lengths, and restoration of both sets of matrices on death.
+
+## Named VR servers
+
+- Linux and Windows clients accept a hostname and game port in `SVENVR_POSE_SERVER`. Startup resolves the name to IPv4 addresses. Pose transmission and model viewing stay tied to the configured port and the game’s current endpoint. Moving to another address clears the previous negotiation, subscription, and queued wrist poses.
+- The isolated tests checked localhost resolution, an unmatched peer, malformed endpoints, a hostname with two IPv4 addresses, and a reconnect before the next viewer poll. The stock server’s recorded pose messages traversed the UDP and Studio IK fixture using a hostname.
