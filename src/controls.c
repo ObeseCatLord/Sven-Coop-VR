@@ -1,6 +1,7 @@
 #include "diagnostics.h"
 #include "controls.h"
 #include "view_axes.h"
+#include "xr_proc.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -172,6 +173,7 @@ XrResult vr_controls_create(VrControls *controls, XrInstance instance, unsigned 
         if ((profile->extension && (extensions & profile->extension)) ||
             (profile->core_11 ? core_11 : !profile->extension)) {
             result = suggest(controls, instance, profile);
+            if (vr_xr_session_lost(result)) return result;
             if (XR_FAILED(result))
                 vr_log("SvenVR: controller bindings declined for %s (%d)\n", profile->path, (int)result);
         }
@@ -197,14 +199,22 @@ XrResult vr_controls_attach(VrControls *controls, XrSession session)
     return xrAttachSessionActionSets(session, &attach);
 }
 
-static bool locate_hand(XrSpace source, XrSpace base, XrTime time, XrPosef *out, VrHand *grip_sample)
+/* Unavailable actions only affect their own controls. A lost runtime invalidates the frame. */
+static bool input_ok(XrResult result, XrResult *loss)
+{
+    if (loss && vr_xr_session_lost(result)) *loss = result;
+    return result == XR_SUCCESS;
+}
+
+static bool locate_hand(XrSpace source, XrSpace base, XrTime time, XrPosef *out,
+    VrHand *grip_sample, XrResult *loss)
 {
     XrSpaceVelocity velocity = {.type = XR_TYPE_SPACE_VELOCITY};
     XrSpaceLocation location = {.type = XR_TYPE_SPACE_LOCATION, .next = grip_sample ? &velocity : NULL};
     XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT |
         XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
     if (grip_sample) required |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
-    if (xrLocateSpace(source, base, time, &location) != XR_SUCCESS ||
+    if (!input_ok(xrLocateSpace(source, base, time, &location), loss) ||
         (location.locationFlags & required) != required) return false;
     XrPosef sample = location.pose;
     float norm = hypotf(hypotf(sample.orientation.x, sample.orientation.y),
@@ -228,35 +238,37 @@ static bool locate_hand(XrSpace source, XrSpace base, XrTime time, XrPosef *out,
 
 bool vr_controls_locate_aim(XrSpace aim, XrSpace base, XrTime time, XrPosef *out)
 {
-    return locate_hand(aim, base, time, out, NULL);
+    return locate_hand(aim, base, time, out, NULL, NULL);
 }
 
 static bool pose(const VrControls *controls, XrSession session, unsigned hand, VrAction action,
-    XrSpace base, XrTime time, XrPosef *out, VrHand *grip_sample)
+    XrSpace base, XrTime time, XrPosef *out, VrHand *grip_sample, XrResult *loss)
 {
+    if (*loss != XR_SUCCESS) return false;
     XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
         .action = controls->actions[action], .subactionPath = controls->hands[hand]};
     XrActionStatePose state = {.type = XR_TYPE_ACTION_STATE_POSE};
-    if (xrGetActionStatePose(session, &info, &state) != XR_SUCCESS || !state.isActive)
+    if (!input_ok(xrGetActionStatePose(session, &info, &state), loss) || !state.isActive)
         return false;
-    if (action == VR_GRIP) return locate_hand(controls->grip[hand], base, time, out, grip_sample);
-    return vr_controls_locate_aim(controls->aim[hand], base, time, out);
+    XrSpace source = action == VR_GRIP ? controls->grip[hand] : controls->aim[hand];
+    return locate_hand(source, base, time, out, grip_sample, loss);
 }
 
 static XrActionStateBoolean button_state(const VrControls *controls, XrSession session,
-                                        unsigned hand, VrAction action)
+                                        unsigned hand, VrAction action, XrResult *loss)
 {
+    if (*loss != XR_SUCCESS) return (XrActionStateBoolean){0};
     XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
         .action = controls->actions[action], .subactionPath = controls->hands[hand]};
     XrActionStateBoolean value = {.type = XR_TYPE_ACTION_STATE_BOOLEAN};
-    if (xrGetActionStateBoolean(session, &info, &value) != XR_SUCCESS)
+    if (!input_ok(xrGetActionStateBoolean(session, &info, &value), loss))
         return (XrActionStateBoolean){0};
     return value;
 }
 
-static bool button(VrControls *controls, XrSession session, unsigned hand, VrAction action, VrHand *out)
+static bool button(VrControls *controls, XrSession session, unsigned hand, VrAction action, VrHand *out, XrResult *loss)
 {
-    XrActionStateBoolean state = button_state(controls, session, hand, action);
+    XrActionStateBoolean state = button_state(controls, session, hand, action, loss);
     uint32_t bit = 1u << action;
     if (!state.isActive) {
         controls->release_pending[hand] |= bit;
@@ -270,15 +282,16 @@ static bool button(VrControls *controls, XrSession session, unsigned hand, VrAct
 }
 
 static float analog_or_click(const VrControls *controls, XrSession session, unsigned hand,
-    VrAction analog_action, VrAction click_action)
+    VrAction analog_action, VrAction click_action, XrResult *loss)
 {
+    if (*loss != XR_SUCCESS) return NAN;
     XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
         .action = controls->actions[analog_action], .subactionPath = controls->hands[hand]};
     XrActionStateFloat value = {.type = XR_TYPE_ACTION_STATE_FLOAT};
-    if (xrGetActionStateFloat(session, &info, &value) == XR_SUCCESS && value.isActive)
+    if (input_ok(xrGetActionStateFloat(session, &info, &value), loss) && value.isActive)
         return value.currentState;
     /* Gesture latches require an active input to report a release. */
-    XrActionStateBoolean click = button_state(controls, session, hand, click_action);
+    XrActionStateBoolean click = button_state(controls, session, hand, click_action, loss);
     return click.isActive ? (float)click.currentState : NAN;
 }
 
@@ -308,21 +321,26 @@ void vr_controls_clear_input(VrControls *controls)
     for (unsigned hand = 0; hand < 2; ++hand) clear_hand(controls, hand);
 }
 
-unsigned vr_controls_update_profiles(VrControls *controls, XrSession session)
+XrResult vr_controls_update_profiles(VrControls *controls, XrSession session, unsigned *changed)
 {
-    unsigned changed = 0;
+    *changed = 0;
     for (unsigned hand = 0; hand < 2; ++hand) {
         XrInteractionProfileState state = {.type = XR_TYPE_INTERACTION_PROFILE_STATE};
-        if (xrGetCurrentInteractionProfile(session, controls->hands[hand], &state) != XR_SUCCESS) {
+        XrResult result = xrGetCurrentInteractionProfile(session, controls->hands[hand], &state);
+        if (vr_xr_session_lost(result)) {
+            vr_controls_clear_input(controls);
+            return result;
+        }
+        if (result != XR_SUCCESS) {
             clear_hand(controls, hand);
             continue;
         }
         if (state.interactionProfile == controls->profiles[hand]) continue;
         controls->profiles[hand] = state.interactionProfile;
         clear_hand(controls, hand);
-        changed |= 1u << hand;
+        *changed |= 1u << hand;
     }
-    return changed;
+    return XR_SUCCESS;
 }
 
 static VrPadButton pad_click(XrVector2f position, bool separate_stick)
@@ -333,28 +351,24 @@ static VrPadButton pad_click(XrVector2f position, bool separate_stick)
     return position.y > 0 ? VR_PAD_PRIMARY : VR_PAD_SECONDARY;
 }
 
-bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
+XrResult vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
                       XrTime time, VrHand hands[2])
 {
     XrActiveActionSet active = {controls->set, XR_NULL_PATH};
     XrActionsSyncInfo sync = {.type = XR_TYPE_ACTIONS_SYNC_INFO,
         .countActiveActionSets = 1, .activeActionSets = &active};
     memset(hands, 0, sizeof(*hands) * 2);
-    if (xrSyncActions(session, &sync) != XR_SUCCESS) {
-        vr_controls_clear_input(controls);
-        for (unsigned hand = 0; hand < 2; ++hand)
-            hands[hand].trigger = hands[hand].squeeze = NAN;
-        return false;
-    }
-    for (unsigned hand = 0; hand < 2; ++hand) {
+    XrResult status = xrSyncActions(session, &sync);
+    for (unsigned hand = 0; hand < 2 && status == XR_SUCCESS; ++hand) {
         VrHand *out = &hands[hand];
-        out->grip_valid = pose(controls, session, hand, VR_GRIP, space, time, &out->grip, out);
-        out->aim_valid = pose(controls, session, hand, VR_AIM, space, time, &out->aim, NULL);
+        out->grip_valid = pose(controls, session, hand, VR_GRIP, space, time, &out->grip, out, &status);
+        out->aim_valid = pose(controls, session, hand, VR_AIM, space, time, &out->aim, NULL, &status);
         XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
             .action = controls->actions[VR_STICK], .subactionPath = controls->hands[hand]};
         XrActionStateVector2f stick = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
-        XrActionStateBoolean touch_state = button_state(controls, session, hand, VR_TRACKPAD_TOUCH);
-        bool has_stick = xrGetActionStateVector2f(session, &info, &stick) == XR_SUCCESS &&
+        XrActionStateBoolean touch_state = button_state(controls, session, hand, VR_TRACKPAD_TOUCH, &status);
+        bool has_stick = status == XR_SUCCESS &&
+            input_ok(xrGetActionStateVector2f(session, &info, &stick), &status) &&
             stick.isActive && isfinite(stick.currentState.x) && isfinite(stick.currentState.y);
         out->stick_is_trackpad = touch_state.isActive;
         bool untouched = touch_state.isActive && !touch_state.currentState;
@@ -370,22 +384,22 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
             if (!untouched) out->stick = stick.currentState;
         }
         out->trigger = rearm_analog(controls, hand, VR_TRIGGER,
-            analog_or_click(controls, session, hand, VR_TRIGGER, VR_TRIGGER_CLICK));
+            analog_or_click(controls, session, hand, VR_TRIGGER, VR_TRIGGER_CLICK, &status));
         out->squeeze = rearm_analog(controls, hand, VR_SQUEEZE,
-            analog_or_click(controls, session, hand, VR_SQUEEZE, VR_SQUEEZE_CLICK));
-        out->stick_click = button(controls, session, hand, VR_STICK_CLICK, out);
-        out->primary = button(controls, session, hand, VR_PRIMARY, out);
-        out->secondary = button(controls, session, hand, VR_SECONDARY, out);
-        out->menu = button(controls, session, hand, VR_MENU, out);
-        out->bumper = button(controls, session, hand, VR_BUMPER, out);
-        out->keyboard = button(controls, session, hand, VR_KEYBOARD, out);
-        out->scoreboard = button(controls, session, hand, VR_SCOREBOARD, out);
-        XrActionStateBoolean pad_state = button_state(controls, session, hand, VR_PAD_CLICK);
+            analog_or_click(controls, session, hand, VR_SQUEEZE, VR_SQUEEZE_CLICK, &status));
+        out->stick_click = button(controls, session, hand, VR_STICK_CLICK, out, &status);
+        out->primary = button(controls, session, hand, VR_PRIMARY, out, &status);
+        out->secondary = button(controls, session, hand, VR_SECONDARY, out, &status);
+        out->menu = button(controls, session, hand, VR_MENU, out, &status);
+        out->bumper = button(controls, session, hand, VR_BUMPER, out, &status);
+        out->keyboard = button(controls, session, hand, VR_KEYBOARD, out, &status);
+        out->scoreboard = button(controls, session, hand, VR_SCOREBOARD, out, &status);
+        XrActionStateBoolean pad_state = button_state(controls, session, hand, VR_PAD_CLICK, &status);
         bool pad_down = pad_state.isActive && pad_state.currentState;
         info.action = controls->actions[VR_PAD_POSITION];
         XrActionStateVector2f pad = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
         bool separate = pad_state.isActive &&
-            xrGetActionStateVector2f(session, &info, &pad) == XR_SUCCESS && pad.isActive;
+            input_ok(xrGetActionStateVector2f(session, &info, &pad), &status) && pad.isActive;
         /* Only the Vive bindings share the trackpad and movement axes. A missing
          * separate trackpad position does not turn a thumbstick into a trackpad. */
         bool shared_pad = !separate && out->stick_is_trackpad;
@@ -418,7 +432,13 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
         }
         controls->pad_held[hand] = !pad_state.isActive || pad_down;
     }
-    return true;
+    if (status != XR_SUCCESS) {
+        vr_controls_clear_input(controls);
+        memset(hands, 0, sizeof(*hands) * 2);
+        for (unsigned hand = 0; hand < 2; ++hand)
+            hands[hand].trigger = hands[hand].squeeze = NAN;
+    }
+    return status;
 }
 
 

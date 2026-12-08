@@ -14,6 +14,27 @@
 #endif
 
 static XrResult reject_vulkan;
+static bool inject_sync_loss, sync_loss_seen;
+static unsigned loss_ends, loss_acquires;
+
+XrResult XRAPI_CALL __real_xrSyncActions(XrSession, const XrActionsSyncInfo *);
+XrResult XRAPI_CALL __wrap_xrSyncActions(XrSession session, const XrActionsSyncInfo *info)
+{
+    if (!inject_sync_loss) return __real_xrSyncActions(session, info);
+    sync_loss_seen = true;
+    return XR_SESSION_LOSS_PENDING;
+}
+
+XrResult XRAPI_CALL __real_xrEndFrame(XrSession, const XrFrameEndInfo *);
+XrResult XRAPI_CALL __wrap_xrEndFrame(XrSession session, const XrFrameEndInfo *info)
+{
+    if (sync_loss_seen) {
+        if (info->layerCount || info->layers) return XR_ERROR_VALIDATION_FAILURE;
+        ++loss_ends;
+    }
+    return __real_xrEndFrame(session, info);
+}
+
 static unsigned vulkan_attempts, other_attempts;
 static VkFence defer_scope_fence;
 static XrSwapchain monitored_scope;
@@ -102,6 +123,10 @@ XrResult XRAPI_CALL __real_xrAcquireSwapchainImage(XrSwapchain, const XrSwapchai
 XrResult XRAPI_CALL __wrap_xrAcquireSwapchainImage(XrSwapchain swapchain,
     const XrSwapchainImageAcquireInfo *info, uint32_t *index)
 {
+    if (sync_loss_seen) {
+        ++loss_acquires;
+        return XR_ERROR_SESSION_LOST;
+    }
 #ifdef SVENVR_HAVE_WORLD
     if (swapchain == probe_monitored_eyes[0] || swapchain == probe_monitored_eyes[1])
         ++probe_eye_acquires;
@@ -521,6 +546,24 @@ static bool check_cinema_stereo(VrSession *vr, int width, int height)
         faded_red(vr->eyes[1].vk_upload.pixels, false);
 }
 
+static bool check_input_session_loss(VrSession *vr)
+{
+    inject_sync_loss = true;
+    for (unsigned attempt = 0; attempt < 100; ++attempt) {
+        if (vr_begin_frame(vr)) {
+            bool stopped = vr->stopping && !vr->render && !vr->focused && !vr->position_tracked;
+            vr_end_frame(vr, false, false);
+            if (sync_loss_seen) {
+                if (!stopped || loss_ends != 1 || loss_acquires || vr_begin_frame(vr)) return false;
+                puts("Controller session loss ended an empty frame without acquiring a swapchain image");
+                return true;
+            }
+        }
+        SDL_Delay(20);
+    }
+    return false;
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 2) return 1;
@@ -560,6 +603,7 @@ int main(int argc, char **argv)
     }
 
     int status = 6;
+    bool input_loss_fixture = getenv("SVENVR_PROBE_INPUT_SESSION_LOSS") != NULL;
     VrSession vr = {0};
     GLuint source = 0, source_color = 0;
     if (!vr_session_create(&vr) || !vr.vulkan.binding.device || !vr.scope.swapchain) goto done;
@@ -573,6 +617,10 @@ int main(int argc, char **argv)
     if (!check_deferred_ordinary_eyes(&vr)) goto done;
     VkCommandBuffer left_commands = vr.eyes[0].vk_upload.commands, right_commands = vr.eyes[1].vk_upload.commands;
 #endif
+    if (input_loss_fixture) {
+        status = check_input_session_loss(&vr) ? 0 : 12;
+        goto done;
+    }
     vr.panel_layout = (VrPanelLayout){.width = 1.6f, .height = .9f, .distance = 2};
     unsigned stereo_frames = 0, panel_frames = 0;
     unsigned cinema_frames = 0;
@@ -737,13 +785,13 @@ int main(int argc, char **argv)
 
 done:
 #ifdef SVENVR_HAVE_WORLD
-    if (!status && (!vr.eyes[0].swapchain || !vr.eyes[1].swapchain ||
+    if (!status && !input_loss_fixture && (!vr.eyes[0].swapchain || !vr.eyes[1].swapchain ||
         vr.eyes[0].vk_upload.commands != left_commands || vr.eyes[1].vk_upload.commands != right_commands))
         status = 8;
-    if (!status && wrist_fixture && !vr.reported_wrist_hud) status = 9;
-    if (!status) puts("Ordinary eye swapchains reused both command slots");
+    if (!status && !input_loss_fixture && wrist_fixture && !vr.reported_wrist_hud) status = 9;
+    if (!status && !input_loss_fixture) puts("Ordinary eye swapchains reused both command slots");
 #endif
-    if (!status && getenv("SVENVR_PROBE_RESTART") && !check_runtime_restart(&vr, source, width, height))
+    if (!status && !input_loss_fixture && getenv("SVENVR_PROBE_RESTART") && !check_runtime_restart(&vr, source, width, height))
         status = 10;
     if (source) glDeleteFramebuffers(1, &source);
     if (source_color) glDeleteRenderbuffers(1, &source_color);

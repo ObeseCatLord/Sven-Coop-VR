@@ -44,7 +44,7 @@ The menu and scripted-camera screen open at eye height and stay level in the roo
 
 The default controls are right-handed with 30° snap turning and body-relative movement. In two-handed layouts, small stick movements give finer speed control using Lambda1VR’s squared response curve. Full stick deflection reaches full speed in any direction. Set `SVENVR_HANDEDNESS=left` to swap the dominant hand, `SVENVR_TURN=smooth` for smooth turning, or `SVENVR_MOVE_DIRECTION=head` or `hand` to choose the movement reference. Enter `svenvr_recenter` in the game console to reset the calibrated position and heading.
 
-If the OpenXR runtime closes or the adapter returns to desktop mode, start the runtime and enter `svenvr_restart_openxr` in Sven’s console. This opens a fresh session and recenters tracking while Sven stays connected to the server.
+If the OpenXR runtime closes or the adapter returns to desktop mode, start the runtime and enter `svenvr_restart_openxr` in Sven’s console. This opens a fresh session and recenters tracking while Sven stays connected to the server. If the runtime signals session loss during a controller query, Sven closes the current OpenXR frame without acquiring an image or submitting layers.
 
 Set `SVENVR_TURN_ANGLE` from 0 to 180 to choose the snap angle in degrees. In smooth mode the same setting controls speed, with full stick deflection turning at eight times that value in degrees per second. The smooth default is 120° per second, and small deflections turn more slowly using Lambda1VR’s response curve. Set the angle to 0 to turn physically only.
 
@@ -383,6 +383,8 @@ SVENVR_LAVAPIPE_ICD=/path/to/lvp_icd.json ./scripts/run-isolated-test.sh --x11 -
 The 32-bit probe verified stereo, the scope and floating panels with the CPU renderer. A separate run used the installed `svencoop1` BSP and submitted both native eye views and a native scope layer. These probes use the adapter’s renderer with a simulated headset. Authenticated game-client and Steam Frame tests remain separate.
 
 With an installed map and the native scope enabled, set `SVENVR_PROBE_EYE_STARTUP_RETRY=1` and `SVENVR_PROBE_SCOPE_TARGET_RETRY=1` to inject out-of-memory results for the first eye and scope framebuffer allocations. The probe checks that it can submit the panel and the captured scope, then recover native stereo and the native scope on the same map.
+
+Set `SVENVR_PROBE_INPUT_SESSION_LOSS=1` on `vulkan_gl_probe` to confirm that controller session loss ends an empty frame before any swapchain acquisition. Run it in the isolated software Vulkan environment above.
 
 Set `SVENVR_PROBE_SCOPE_FENCE_DEFERRAL=1` to simulate a busy scope upload and verify that both eyes submit while the lens skips a frame, then recovers.
 

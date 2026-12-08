@@ -11,7 +11,7 @@ static enum {
 static unsigned ended_empty;
 static unsigned swapchains_created, swapchains_counted, swapchains_destroyed;
 static bool focus_cycle;
-static XrResult wait_result = XR_SUCCESS;
+static XrResult wait_result = XR_SUCCESS, sync_result = XR_SUCCESS;
 static XrResult compositor_result = XR_SUCCESS;
 static float trigger;
 
@@ -61,7 +61,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSyncActions(XrSession session, const XrActionsS
 {
     (void)session;
     (void)info;
-    return XR_SUCCESS;
+    return sync_result;
 }
 
 #define INACTIVE_ACTION_STATE(kind) \
@@ -223,6 +223,25 @@ static bool interrupted_input(void)
     return vr_begin_frame(&vr) && vr.hands[1].trigger == 1 && vr_end_frame(&vr, false, true);
 }
 
+static bool lost_controller_session(void)
+{
+    const XrResult errors[] = {XR_SESSION_LOSS_PENDING, XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST};
+    for (unsigned i = 0; i < sizeof(errors)/sizeof(*errors); ++i) {
+        VrSession vr = {.session = (XrSession)(uintptr_t)1, .running = true, .focused = true};
+        sync_result = errors[i];
+        unsigned prior = ended_empty;
+        expected = EMPTY;
+        if (!vr_begin_frame(&vr) || !vr.begun || !vr.stopping || vr.render ||
+            vr.focused || vr.position_tracked || !isnan(vr.hands[0].trigger) ||
+            !isnan(vr.hands[1].squeeze))
+            return false;
+        vr_end_frame(&vr, true, true);
+        if (ended_empty != prior + 1 || vr_begin_frame(&vr) || vr.begun) return false;
+    }
+    sync_result = XR_SUCCESS;
+    return true;
+}
+
 int main(void)
 {
     VrSession vr = {.begun = true, .render = true, .foveated_frame = VrFoveatedEyeTracked};
@@ -349,5 +368,6 @@ int main(void)
         swapchains_created != 1 || swapchains_counted != 1 || swapchains_destroyed != 1)
         return 21;
     if (!interrupted_input()) return 22;
+    if (!lost_controller_session()) return 24;
     return 0;
 }

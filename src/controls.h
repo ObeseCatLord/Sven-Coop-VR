@@ -184,10 +184,10 @@ unsigned vr_controller_extensions(const XrExtensionProperties *properties, uint3
 unsigned vr_controller_request(unsigned enabled, const char **names);
 XrResult vr_controls_create(VrControls *controls, XrInstance instance, unsigned extensions, bool core_11);
 void vr_controls_clear_input(VrControls *controls);
-unsigned vr_controls_update_profiles(VrControls *controls, XrSession session);
+XrResult vr_controls_update_profiles(VrControls *controls, XrSession session, unsigned *changed);
 XrResult vr_controls_attach(VrControls *controls, XrSession session);
 bool vr_controls_locate_aim(XrSpace aim, XrSpace base, XrTime time, XrPosef *out);
-bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
+XrResult vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
                       XrTime time, VrHand hands[2]);
 
 void vr_controls_update_haptics(VrControls *controls, XrSession session, const VrHand hands[2],

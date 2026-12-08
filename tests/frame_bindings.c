@@ -14,7 +14,7 @@ static bool touch_active, touched, selected, pad_active, pad_pressed, sample_pos
 static bool squeeze_pressed, keyboard_pressed, scoreboard_pressed;
 static bool keyboard_active = true;
 static XrPath runtime_profiles[2];
-static XrResult sync_result = XR_SUCCESS;
+static XrResult sync_result = XR_SUCCESS, profile_result = XR_SUCCESS;
 static bool click_active = true, pad_click_active = true, analog_active;
 static unsigned inactive_click_hand, inactive_secondary_hand, pending_pose_source;
 static unsigned inactive_pose_source, located_poses;
@@ -206,6 +206,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetCurrentInteractionProfile(XrSession session,
 {
     (void)session;
     if (hand < 1 || hand > 2) return XR_ERROR_PATH_UNSUPPORTED;
+    if (profile_result != XR_SUCCESS) return profile_result;
     state->interactionProfile = runtime_profiles[hand-1];
     return XR_SUCCESS;
 }
@@ -1134,65 +1135,71 @@ static bool gameplay_haptics(VrControls *controls)
     return pulse_count == 13 && stop_count[0] == 2 && stop_count[1] == 4;
 }
 
+static bool read_controls(VrControls *controls, XrSession session, XrSpace space, XrTime time, VrHand hands[2])
+{
+    return vr_controls_read(controls, session, space, time, hands) == XR_SUCCESS;
+}
+
 static bool controller_profile_handoff(VrControls *controls)
 {
     VrHand hands[2];
+    unsigned changed;
     runtime_profiles[0] = 201;
     runtime_profiles[1] = 202;
     selected = squeeze_pressed = keyboard_pressed = scoreboard_pressed = pad_pressed = false;
     stick_position = (XrVector2f){0};
-    if (vr_controls_update_profiles(controls, XR_NULL_HANDLE) != 3 ||
-        !vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands))
+    if (vr_controls_update_profiles(controls, XR_NULL_HANDLE, &changed) != XR_SUCCESS || changed != 3 ||
+        !read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands))
         return false;
 
     runtime_profiles[0] = 203;
     selected = squeeze_pressed = keyboard_pressed = scoreboard_pressed = true;
     stick_position = (XrVector2f){.7f, -.8f};
-    if (vr_controls_update_profiles(controls, XR_NULL_HANDLE) != 1 ||
-        !vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (vr_controls_update_profiles(controls, XR_NULL_HANDLE, &changed) != XR_SUCCESS || changed != 1 ||
+        !read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !isnan(hands[0].trigger) || !isnan(hands[0].squeeze) || hands[0].keyboard ||
         !hands[0].aim_valid || hands[1].trigger != 1 || hands[1].squeeze != 1 || !hands[1].scoreboard ||
         hands[0].stick_active || !hands[1].stick_active || hands[1].stick.y != -.8f)
         return false;
-    if (vr_controls_update_profiles(controls, XR_NULL_HANDLE)) return false;
+    if (vr_controls_update_profiles(controls, XR_NULL_HANDLE, &changed) != XR_SUCCESS || changed) return false;
 
     keyboard_active = click_active = false;
-    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
     keyboard_active = click_active = true;
-    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].keyboard || !isnan(hands[0].trigger)) return false;
 
     selected = squeeze_pressed = keyboard_pressed = false;
     stick_position = (XrVector2f){0};
-    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
     selected = squeeze_pressed = keyboard_pressed = true;
     stick_position.y = .8f;
-    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].keyboard || hands[0].trigger != 1 || hands[0].squeeze != 1 ||
         !hands[0].stick_active || hands[0].stick.y != .8f)
         return false;
 
     inactive_stick_hand = 2;
-    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) || hands[1].stick_active)
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) || hands[1].stick_active)
         return false;
     inactive_stick_hand = 0;
-    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) || hands[1].stick_active ||
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) || hands[1].stick_active ||
         !hands[0].stick_active || !hands[1].scoreboard) return false;
     touch_active = true;
     touched = false;
-    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[1].stick_is_trackpad || !hands[1].stick_active || hands[1].stick.y != 0) return false;
     touched = true;
-    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[1].stick_active || hands[1].stick.y != .8f) return false;
     touch_active = touched = false;
 
     sync_result = XR_SESSION_NOT_FOCUSED;
-    if (vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !isnan(hands[0].trigger) || !isnan(hands[1].squeeze) || hands[0].aim_valid)
         return false;
     sync_result = XR_SUCCESS;
-    return vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) &&
+    return read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) &&
         isnan(hands[0].trigger) && isnan(hands[1].squeeze) && !hands[0].keyboard && !hands[1].scoreboard &&
         !hands[0].stick_active && !hands[1].stick_active;
 }
@@ -1209,25 +1216,25 @@ static bool pad_position_dropout(VrControls controls)
     stick_position = (XrVector2f){0};
     pad_position = (XrVector2f){.8f, 0};
     vr_controls_clear_input(&controls);
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
     squeeze_pressed = pad_pressed = true;
     stick_position = (XrVector2f){.7f, -.6f};
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].bumper || hands[0].pad_right || hands[0].stick.x != .7f)
         return false;
     pad_active = false;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].bumper || hands[0].pad_right || vr_hand_button_ready(&hands[0], VR_PAD_CLICK) ||
         hands[0].stick.x != .7f)
         return false;
     pad_active = true;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) || hands[0].bumper)
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) || hands[0].bumper)
         return false;
     pad_pressed = false;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
     pad_active = false;
     pad_pressed = true;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].bumper || hands[0].pad_right || hands[0].stick.x != .7f)
         return false;
 
@@ -1235,22 +1242,22 @@ static bool pad_position_dropout(VrControls controls)
     VrWandShortcut wand = {0};
     touch_active = touched = true;
     pad_pressed = false;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
     pad_pressed = true;
     stick_position = (XrVector2f){.8f, 0};
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         vr_controls_wand_shortcut(&wand, &hands[0], 10) != VR_WAND_NO_SHORTCUT || !wand.pending)
         return false;
     touch_active = false;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         vr_controls_wand_shortcut(&wand, &hands[0], 50) != VR_WAND_NO_SHORTCUT || wand.pending)
         return false;
     touch_active = true;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         vr_controls_wand_shortcut(&wand, &hands[0], 60) != VR_WAND_NO_SHORTCUT)
         return false;
     pad_pressed = false;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
     return vr_controls_wand_shortcut(&wand, &hands[0], 100) == VR_WAND_NO_SHORTCUT;
 }
 
@@ -1261,17 +1268,17 @@ static bool controller_action_dropout(VrControls *controls)
     selected = squeeze_pressed = keyboard_pressed = secondary_pressed = false;
     pad_click_active = false;
     vr_controls_clear_input(controls);
-    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !vr_hand_button_ready(&hands[0], VR_SECONDARY)) return false;
     vr_controls_support_button(&support, true, hands[0].secondary, 0);
     selected = squeeze_pressed = keyboard_pressed = secondary_pressed = true;
-    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].keyboard || !hands[0].secondary || hands[0].trigger != 1) return false;
     vr_controls_support_button(&support, true, hands[0].secondary, 0);
 
     keyboard_active = false;
-    inactive_click_hand = inactive_secondary_hand = pending_pose_source = 1;
-    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    inactive_click_hand = inactive_secondary_hand = inactive_pose_source = 1;
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !isnan(hands[0].trigger) || !isnan(hands[0].squeeze) ||
         vr_hand_button_ready(&hands[0], VR_SECONDARY) || hands[0].grip_valid || !hands[0].aim_valid ||
         !hands[1].secondary || hands[1].trigger != 1 || !hands[1].grip_valid)
@@ -1280,17 +1287,17 @@ static bool controller_action_dropout(VrControls *controls)
         hands[0].secondary, 0) != VR_SUPPORT_NONE) return false;
 
     keyboard_active = true;
-    inactive_click_hand = inactive_secondary_hand = pending_pose_source = 0;
-    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    inactive_click_hand = inactive_secondary_hand = inactive_pose_source = 0;
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].keyboard || hands[0].secondary || vr_hand_button_ready(&hands[0], VR_SECONDARY) ||
         !isnan(hands[0].trigger) || !isnan(hands[0].squeeze) || !hands[0].grip_valid ||
         !hands[1].secondary || hands[1].trigger != 1) return false;
 
     selected = squeeze_pressed = keyboard_pressed = secondary_pressed = false;
-    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !vr_hand_button_ready(&hands[0], VR_SECONDARY)) return false;
     selected = squeeze_pressed = keyboard_pressed = secondary_pressed = true;
-    return vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) &&
+    return read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) &&
         hands[0].keyboard && hands[0].secondary && hands[0].trigger == 1 && hands[0].squeeze == 1;
 }
 
@@ -1362,24 +1369,24 @@ int main(void)
     if (fallback_bindings != 0x3f) return 9;
     VrHand hands[2];
     keyboard_pressed = scoreboard_pressed = true;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].keyboard || hands[1].keyboard || hands[0].scoreboard || !hands[1].scoreboard)
         return 38;
     keyboard_pressed = scoreboard_pressed = false;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].keyboard || hands[1].keyboard || hands[0].scoreboard || hands[1].scoreboard)
         return 39;
     touch_active = true;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].stick.x || hands[1].stick.y || hands[0].trigger || hands[1].trigger)
         return 10;
     touched = selected = true;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].stick.x != .5f || hands[1].stick.y != -.5f ||
         hands[0].trigger != 1 || hands[1].trigger != 1)
         return 11;
     touch_active = touched = selected = false;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].stick.x != .5f || hands[1].stick.y != -.5f ||
         hands[0].trigger || hands[1].trigger)
         return 12;
@@ -1398,45 +1405,53 @@ int main(void)
     if (XR_FAILED(vr_controls_attach(&controls, XR_NULL_HANDLE))) return 20;
     sample_pose = tracked_position = true;
     if (!head_relative_pointer(&controls)) return 60;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].grip_valid || !hands[1].grip_valid || !hands[0].aim_valid || !hands[1].aim_valid ||
         hands[0].grip.position.x != 1 || hands[1].grip.position.x != 2 ||
         hands[0].aim.position.x != 3 || hands[1].aim.position.x != 4) return 21;
     sample_grip_velocity = true;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].grip_velocity_valid || !hands[1].grip_velocity_valid ||
         hands[0].grip_velocity.x != 1.f || hands[1].grip_velocity.x != 2.f ||
         hands[0].grip_velocity.z != -2.f || hands[1].grip_velocity.z != -2.f) return 57;
     invalid_grip_velocity = true;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].grip_valid || hands[0].grip_velocity_valid || !hands[1].grip_velocity_valid) return 58;
     tracked_position = false;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].grip_velocity_valid || hands[1].grip_velocity_valid) return 59;
     tracked_position = true;
     sample_grip_velocity = invalid_grip_velocity = false;
     located_poses = 0;
     inactive_pose_source = 3;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) || located_poses != 3 ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) || located_poses != 3 ||
         !hands[0].grip_valid || hands[0].aim_valid || !hands[1].grip_valid || !hands[1].aim_valid)
         return 40;
     inactive_pose_source = 0;
+    /* A lost action space invalidates even the poses already read this frame. */
+    located_poses = 0;
+    pending_pose_source = 3;
+    if (vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) != XR_SESSION_LOSS_PENDING ||
+        located_poses != 2 || hands[0].grip_valid || hands[1].grip_valid || !isnan(hands[1].trigger))
+        return 61;
+    pending_pose_source = 0;
+
 
     VrWeaponInput interrupted = {.grip_down = true, .fire = VR_FIRE_PRIMARY};
     click_active = false;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !isnan(hands[0].trigger) || !isnan(hands[0].squeeze)) return 41;
     VrWeaponActions after_loss = vr_controls_weapon(&interrupted, &hands[0], false, 50, VR_RELOAD_WINDOW_MS);
     if (after_loss.reload || after_loss.fire || !interrupted.trigger_blocked || !interrupted.grip_blocked)
         return 42;
     analog_active = true;
     analog_value = 1;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !isnan(hands[0].trigger) || !isnan(hands[0].squeeze) ||
         vr_controls_weapon(&interrupted, &hands[0], false, 55, VR_RELOAD_WINDOW_MS).fire || interrupted.grip_down)
         return 43;
     analog_value = 0;
-    vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands);
+    read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands);
     if (vr_controls_weapon(&interrupted, &hands[0], false, 60, VR_RELOAD_WINDOW_MS).reload ||
         interrupted.trigger_blocked || interrupted.grip_blocked) return 44;
     analog_active = false;
@@ -1444,65 +1459,71 @@ int main(void)
     selected = squeeze_pressed = true;
     analog_active = true;
     analog_value = .5f;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].trigger != .5f || hands[1].squeeze != .5f) return 47;
     analog_active = false;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].trigger != 1 || hands[1].squeeze != 1) return 48;
     selected = squeeze_pressed = false;
 
     tracked_position = false;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].grip_valid || hands[1].grip_valid || !hands[0].aim_valid || !hands[1].aim_valid) return 22;
 
     invalid_pose = tracked_position = true;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].grip_valid || hands[1].grip_valid || hands[0].aim_valid || hands[1].aim_valid) return 28;
     invalid_pose = false;
 
     touch_active = touched = true;
     stick_position = (XrVector2f){0, .8f};
     pad_pressed = true;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].primary || hands[0].stick.y) return 23;
     stick_position.y = -.8f;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].primary || hands[0].secondary) return 24;
     vr_controls_clear_input(&controls);
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].primary || hands[0].secondary) return 25;
     pad_click_active = false;
-    vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands);
+    read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands);
     pad_click_active = true;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].primary || hands[0].secondary) return 45;
     pad_pressed = false;
     stick_position = (XrVector2f){0};
-    vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands);
+    read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands);
     touch_active = touched = false;
     pad_pressed = pad_active = true;
     stick_position.y = -.8f;
     pad_position.y = -.8f;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].secondary || hands[0].stick.y != -.8f) return 26;
 
     pad_pressed = pad_active = false;
     touch_active = touched = true;
-    vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands);
+    read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands);
     pad_pressed = squeeze_pressed = true;
     stick_position = (XrVector2f){.8f, 0};
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].pad_right || !hands[0].pad_gripped || hands[0].stick.x) return 31;
     squeeze_pressed = false;
     stick_position.x = -.8f;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].pad_right || !hands[0].pad_gripped || hands[0].pad_left) return 32;
     pad_pressed = false;
-    vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands);
+    read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands);
     pad_pressed = true;
-    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].pad_left || hands[0].pad_gripped || hands[0].pad_right) return 33;
     if (!controller_profile_handoff(&controls)) return 46;
+    profile_result = XR_ERROR_INSTANCE_LOST;
+    unsigned changed;
+    if (vr_controls_update_profiles(&controls, XR_NULL_HANDLE, &changed) != XR_ERROR_INSTANCE_LOST ||
+        changed || !controls.release_pending[0] || !controls.release_pending[1])
+        return 62;
+
     if (!controller_action_dropout(&controls)) return 49;
     return pad_position_dropout(controls) ? 0 : 50;
 }

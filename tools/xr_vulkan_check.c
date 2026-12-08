@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "controls.h"
+#include "xr_proc.h"
 #include "vulkan_device.h"
 #include "vulkan_foveation.h"
 #include "xr_view_size.h"
@@ -184,22 +185,28 @@ static bool upload_panel(CheckPanel *panel)
 typedef struct {
     VrHand hands[2];
     char profiles[2][XR_MAX_PATH_LENGTH];
+    XrResult result;
 } ControllerSample;
 
 static bool sample_controllers(ControllerSample *sample, VrControls *controls, XrInstance instance,
     XrSession session, XrSpace local, XrTime time, bool native_frame)
 {
     memset(sample, 0, sizeof(*sample));
-    if (!vr_controls_read(controls, session, local, time, sample->hands)) return false;
+    sample->result = vr_controls_read(controls, session, local, time, sample->hands);
+    if (sample->result != XR_SUCCESS) return false;
     bool ready = true;
     for (unsigned i = 0; i < 2; ++i) {
         XrInteractionProfileState current = {.type = XR_TYPE_INTERACTION_PROFILE_STATE};
         uint32_t written = 0;
-        if (xrGetCurrentInteractionProfile(session, controls->hands[i], &current) == XR_SUCCESS &&
-            current.interactionProfile != XR_NULL_PATH &&
-            xrPathToString(instance, current.interactionProfile, sizeof(sample->profiles[i]),
-                &written, sample->profiles[i]) != XR_SUCCESS)
-            sample->profiles[i][0] = 0;
+        XrResult result = xrGetCurrentInteractionProfile(session, controls->hands[i], &current);
+        if (result == XR_SUCCESS && current.interactionProfile != XR_NULL_PATH)
+            result = xrPathToString(instance, current.interactionProfile, sizeof(sample->profiles[i]),
+                &written, sample->profiles[i]);
+        if (vr_xr_session_lost(result)) {
+            sample->result = result;
+            return false;
+        }
+        if (result != XR_SUCCESS) sample->profiles[i][0] = 0;
         ready = ready && sample->profiles[i][0] && sample->hands[i].aim_valid && sample->hands[i].grip_valid &&
             (!native_frame || !strcmp(sample->profiles[i], SVENVR_FRAME_PROFILE));
     }
@@ -386,6 +393,11 @@ static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace 
 
         bool controls_ready = !controls || (focused &&
             sample_controllers(&sample, controls, instance, session, local, frame.predictedDisplayTime, profile != NULL));
+        if (vr_xr_session_lost(sample.result)) {
+            fprintf(stderr, "Probe controller input stopped (OpenXR %d)\n", (int)sample.result);
+            xrEndFrame(session, &end);
+            return false;
+        }
         bool draw_scope = !submitted_stereo || (require_eye_tracking && !submitted_eye_tracking);
         /* Match gameplay's scope priority at a two-layer limit. Test the
            HUD on its own stereo frame when it cannot accompany the scope. */

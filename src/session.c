@@ -100,8 +100,7 @@ static bool make_d3d_device(VrSession *vr, const XrGraphicsRequirementsD3D11KHR 
 
 static bool ok(VrSession *vr, XrResult result, const char *operation)
 {
-    if (result == XR_ERROR_SESSION_LOST || result == XR_ERROR_INSTANCE_LOST ||
-        result == XR_SESSION_LOSS_PENDING) {
+    if (vr_xr_session_lost(result)) {
         vr->stopping = true;
     } else if (XR_SUCCEEDED(result)) {
         return true;
@@ -658,7 +657,12 @@ bool vr_begin_frame(VrSession *vr)
         if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
             const XrEventDataInteractionProfileChanged *change = (const void *)&event;
             if (change->session == vr->session) {
-                unsigned changed = vr_controls_update_profiles(&vr->controls, vr->session);
+                unsigned changed;
+                XrResult profiles = vr_controls_update_profiles(&vr->controls, vr->session, &changed);
+                if (!ok(vr, profiles, "get controller profiles")) {
+                    vr->focused = false;
+                    break;
+                }
                 if (changed && getenv("SVENVR_TRACE")) {
                     for (unsigned hand = 0; hand < 2; ++hand) {
                         XrPath path = vr->controls.profiles[hand];
@@ -719,8 +723,13 @@ bool vr_begin_frame(VrSession *vr)
     vr->render = ok(vr, xrLocateViews(vr->session, &locate, &view_state, 2, &count, vr->views),
                     "xrLocateViews") && count == 2 && (view_state.viewStateFlags & valid) == valid;
     vr->position_tracked = vr->render && (view_state.viewStateFlags & XR_VIEW_STATE_POSITION_TRACKED_BIT);
-    if (vr->focused && vr->render) vr_controls_read(&vr->controls, vr->session, vr->local, vr->time, vr->hands);
-    else vr_controls_clear_input(&vr->controls);
+    if (vr->focused && vr->render) {
+        result = vr_controls_read(&vr->controls, vr->session, vr->local, vr->time, vr->hands);
+        if (vr_xr_session_lost(result)) {
+            ok(vr, result, "read controller actions");
+            vr->render = vr->position_tracked = vr->focused = false;
+        }
+    } else vr_controls_clear_input(&vr->controls);
     return true;
 
 no_frame:
