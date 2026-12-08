@@ -24,7 +24,7 @@ struct VrVulkanScene {
     uint32_t studio_count;
     bool studio_allocation_failed;
     unsigned studio_revision, studio_generation;
-    bool studio_textured, warned_studio_atlas, reported_studio_refresh;
+    bool studio_textured, warned_studio_atlas, reported_studio_refresh, reported_studio_additive;
     uint32_t model_count;
     uint32_t reticle_first;
     VrWorldMesh *models;
@@ -168,6 +168,43 @@ static bool draw_brush(struct VrVulkanScene *scene, const VrVulkanWorld *rendere
     return true;
 }
 
+static void draw_studio(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
+    const float matrix[16], const VrStudioFrame *studio, float phase, bool additive)
+{
+    if (!scene->studio_count || (additive && !scene->studio_textured)) return;
+    const VrVulkanWorld *renderer = &scene->renderer[eye];
+    uint32_t first = 0, end = 0;
+    bool bound = false;
+    for (uint32_t i = 0; i <= scene->studio_count; i += 3) {
+        if (i < scene->studio_count) {
+            const float *flags = studio->vertices[i].light_uv;
+            bool visible = eye != ScopeView || !flags[VrStudioViewmodel];
+            bool glowing = scene->studio_textured && flags[VrStudioAdditive];
+            if (visible && glowing == additive) {
+                end = i + 3;
+                continue;
+            }
+        }
+        if (end > first) {
+            if (!bound) {
+                const VrBrushBlend blend = additive ? VrBrushAdditive : VrBrushOpaque;
+                VkDescriptorSet atlas = scene->studio_textured ? scene->studio_atlas.descriptor : scene->atlas.descriptor;
+                vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->studio_vertices, atlas, blend);
+                vr_vulkan_world_matrix(renderer, cmd, matrix);
+                const VrBrushInstance material = {.blend = blend, .opacity = 1};
+                vr_vulkan_world_material(renderer, cmd, phase, &material);
+                bound = true;
+            }
+            vkCmdDraw(cmd, end-first, 1, first, 0);
+        }
+        first = end = i + 3;
+    }
+    if (additive && bound && !scene->reported_studio_additive) {
+        vr_log("SvenVR: drew additive Studio textures with depth testing\n");
+        scene->reported_studio_additive = true;
+    }
+}
+
 static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
     const float matrix[16], const float origin[3], const VrBrushFrame *brushes, const VrWorldMesh *spans,
     uint32_t span_count, const VrStudioFrame *studio, float phase, int animation_tick, const float fog[4], const VrFlashlight *light)
@@ -191,25 +228,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
             if (instance->blend == VrBrushOpaque) drawn += draw_brush(scene, renderer, cmd, matrix, origin, instance, light, animation_tick);
         }
     }
-    if (scene->studio_count) {
-        VkDeviceSize offset = 0;
-        vr_vulkan_world_matrix(renderer, cmd, matrix);
-        if (scene->studio_textured)
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, renderer->layout,
-                0, 1, &scene->studio_atlas.descriptor, 0, NULL);
-        vkCmdBindVertexBuffers(cmd, 0, 1, &scene->studio_vertices, &offset);
-        if (eye != ScopeView) vkCmdDraw(cmd, scene->studio_count, 1, 0, 0);
-        else {
-            unsigned first = 0;
-            while (first < scene->studio_count) {
-                while (first < scene->studio_count && studio->vertices[first].light_uv[0]) first += 3;
-                unsigned end = first;
-                while (end < scene->studio_count && !studio->vertices[end].light_uv[0]) end += 3;
-                if (end > first) vkCmdDraw(cmd, end-first, 1, first, 0);
-                first = end;
-            }
-        }
-    }
+    draw_studio(scene, eye, cmd, matrix, studio, phase, false);
     unsigned order[VrWorldMaxBrushInstances];
     unsigned translucent = vr_brush_sort_translucent(order, brushes, matrix, scene->model_centers, scene->model_count);
     if (translucent) {
@@ -234,6 +253,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
             }
         }
     }
+    draw_studio(scene, eye, cmd, matrix, studio, phase, true);
     if (eye == ScopeView) {
         const float identity[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
         vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices, scene->atlas.descriptor, VrBrushOpaque);

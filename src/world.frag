@@ -93,7 +93,8 @@ vec3 surface_color()
         vec4 surface = texture(atlas, uv * texel);
         if (surface.a < 0.5)
             discard;
-        return pow(surface.rgb, vec3(2.2)) * vertex_color;
+        vec3 color = pow(surface.rgb, vec3(2.2));
+        return material.mode_color.x == Additive ? color : color * vertex_color;
     }
     if (material_tile.w < 0) {
         vec2 warped = material_uv + 8.0 * sin(material_uv.yx * 0.125 + material.parameters.x);

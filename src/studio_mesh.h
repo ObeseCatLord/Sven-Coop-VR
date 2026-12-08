@@ -8,6 +8,13 @@ enum { VrStudioMaxFrameVertices = 98304 };
 enum { VrStudioAtlasSize = 2048 };
 typedef struct VrStudioMaterials VrStudioMaterials;
 typedef struct VrStudioSkin VrStudioSkin;
+typedef struct {
+    float tile[4];
+    bool additive;
+} VrStudioTexture;
+
+/* Studio vertices use these light_uv channels as draw flags instead of BSP lightmaps. */
+enum { VrStudioViewmodel, VrStudioAdditive };
 
 typedef struct {
     VrWorldVertex *vertices;
@@ -18,7 +25,7 @@ typedef struct {
 
 const VrStudioSkin *vr_studio_skin_load(VrStudioFrame *frame, const char *path);
 const VrStudioSkin *vr_studio_skin_decode(VrStudioFrame *frame, const void *data, size_t size);
-const float *vr_studio_skin_tile(const VrStudioSkin *skin, unsigned family, unsigned reference);
+const VrStudioTexture *vr_studio_skin_texture(const VrStudioSkin *skin, unsigned family, unsigned reference);
 const unsigned char *vr_studio_atlas(const VrStudioFrame *frame, unsigned *revision, unsigned *rows);
 void vr_studio_clear_materials(VrStudioFrame *frame);
 

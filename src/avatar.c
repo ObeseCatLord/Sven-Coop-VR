@@ -555,7 +555,7 @@ static void capture_studio_points(void)
     /* Studio materials leave lightmap coordinates unused. Mark the viewmodel for the scope pass. */
     if (viewmodel)
         for (uint32_t i = first; i < studio_frame->count; ++i)
-            studio_frame->vertices[i].light_uv[0] = 1;
+            studio_frame->vertices[i].light_uv[VrStudioViewmodel] = 1;
 }
 #endif
 
