@@ -835,3 +835,9 @@
 
 - `svenvr_pose_share` enables sending and viewing on the current connection. The client matches the exact network endpoint, clears the selection on disconnect, and continues to start with pose traffic off unless an endpoint is configured. The console fixture checked command registration, toggling, and disconnect on the same endpoint. The manual-peer UDP wave fixture exercised the sender and Studio observer after selecting a peer without startup configuration.
 - All 27 GPU-isolated tests passed. The Linux and Windows builds, the Windows Vulkan build, and the Steam Linux payload built. Both stock dedicated-server fixtures relayed a simulated wave. The Linux replay preserved bone lengths on 101 player rigs and 35 held models. Physical controllers, authenticated two-headset play and standalone Steam Frame operation remain to be verified.
+
+## Keep stock text handling on other servers
+
+- The pose viewer now checks the connected endpoint before consuming a relay message. The previous build swallowed a matching control marker from another server. The regression checks that Sven receives those messages on an unmatched peer, that ordinary messages reach Sven on the selected peer, and that the selected peer can still confirm the relay.
+- The new console test exercises the built Linux adapter with a simulated engine table. It checks command registration, verifies that enabling pose sharing emits packets, and confirms that disabling it or disconnecting stops them. The stock Linux client launch in the private Xvfb session stopped before connection because Steam authentication was unavailable.
+- All 28 GPU-isolated tests passed. Both stock dedicated-server fixtures relayed the fixed-length wave, and the Linux replay passed on 101 player rigs and 35 held models. Both Windows adapter configurations and the Steam Linux payload built.

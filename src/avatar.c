@@ -401,46 +401,48 @@ static void pose_reset(RemotePose *pose, uint32_t now, int generation, int seque
 
 static int text_message(const char *name, int length, void *message)
 {
-    if (!vr_pose_net_configured()) return stock_text_message ? stock_text_message(name, length, message) : 1;
     const char *text = message;
-    if (text && length == 7 && !memcmp(text, "\002SVCP", 5) && !text[6] &&
+    uint32_t connection = text && length >= 7 && !memcmp(text, "\002SV", 3) ?
+        vr_pose_net_connection() : 0;
+    if (!connection) return stock_text_message ? stock_text_message(name, length, message) : 1;
+    if (length == 7 && !memcmp(text, "\002SVCP", 5) && !text[6] &&
         (text[5] >= '2' && text[5] <= '4')) {
         vr_pose_net_accept_capability(SDL_GetTicks(), (unsigned)(text[5] - '0'));
         return 1;
     }
-    if (text && length == 12 && !memcmp(text, "\002SVIS ", 6) && text[11] == '\0') {
+    if (length == 12 && !memcmp(text, "\002SVIS ", 6) && text[11] == '\0') {
         int nonce;
-        if (avatar_peer() && subscription && parse(text+5, &nonce, 1) && nonce == subscription)
+        if (avatar_check_peer(connection) && subscription && parse(text+5, &nonce, 1) && nonce == subscription)
             vr_avatar_reset();
         return 1;
     }
-    if (text && length >= 8 && length <= 128 && !memcmp(text, "\002SVIR ", 6) &&
+    if (length >= 8 && length <= 128 && !memcmp(text, "\002SVIR ", 6) &&
         memchr(text+1, '\0', (size_t)length-1) == text+length-1) {
         int v[3];
-        if (avatar_peer() && subscription && parse(text+5, v, 3) &&
+        if (avatar_check_peer(connection) && subscription && parse(text+5, v, 3) &&
             v[0] == subscription && v[1] >= 1 && v[1] <= PlayerSlots && v[2] >= 1 &&
             poses[v[1]].generation <= v[2])
             poses[v[1]] = (RemotePose){.generation = v[2], .retired = true};
         return 1;
     }
-    if (text && length >= 8 && length <= 128 && !memcmp(text, "\002SVIZ ", 6) &&
+    if (length >= 8 && length <= 128 && !memcmp(text, "\002SVIZ ", 6) &&
         memchr(text+1, '\0', (size_t)length-1) == text+length-1) {
         int v[4];
         uint32_t now = SDL_GetTicks();
-        if (avatar_peer() && subscription && parse(text+5, v, 4) &&
+        if (avatar_check_peer(connection) && subscription && parse(text+5, v, 4) &&
             v[0] == subscription && v[1] >= 1 && v[1] <= PlayerSlots && v[2] >= 1 &&
             v[3] >= 0 && v[3] <= 32767)
             pose_reset(&poses[v[1]], now, v[2], v[3]);
         return 1;
     }
-    if (text && length >= 8 && length <= 128 && text[0] == 2 &&
+    if (length >= 8 && length <= 128 &&
         memcmp(text + 1, "SVIK", 4) == 0 && text[5] >= '1' && text[5] <= '5' &&
         text[6] == ' ' && memchr(text+1, '\0', (size_t)length-1) == text+length-1) {
         bool relative = text[5] >= '2', extended = text[5] >= '3', head_tracking = text[5] >= '4';
         bool wrists = text[5] == '5';
         int v[20] = {0};
         int fields = wrists ? 20 : head_tracking ? 16 : extended ? 14 : 12;
-        if (!avatar_peer() || !subscription || !parse(text + 6, v, fields) ||
+        if (!avatar_check_peer(connection) || !subscription || !parse(text + 6, v, fields) ||
             v[0] != subscription || v[1] < 1 || v[1] > PlayerSlots ||
             v[2] < 1 || v[3] < 0 || v[3] > 32767 || v[4] < (head_tracking ? 0 : 1) || v[4] > 3 ||
             v[5] < -180 || v[5] > 180 || v[12] < -180 || v[12] > 180 ||

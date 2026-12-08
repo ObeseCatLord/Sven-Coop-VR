@@ -238,6 +238,11 @@ static int hook_message(const char *name, TextMessage callback)
     return 1;
 }
 
+static int stock_text(const char *name, int size, void *data)
+{
+    return !strcmp(name, "TextMsg") && size > 0 && data ? 23 : 0;
+}
+
 static int stock_weapon(const char *name, int size, void *data)
 {
     return !strcmp(name, "CurWeapon") && size >= 0 && data ? 17 : 0;
@@ -1399,10 +1404,21 @@ int main(int argc, char **argv)
     const void *wrapped_engine = vr_avatar_prepare_engine(&api, 7, true);
     int (*hook_text)(const char *, TextMessage);
     memcpy(&hook_text, (const unsigned char *)wrapped_engine + 18 * sizeof(void *), sizeof(hook_text));
-    hook_text("TextMsg", NULL);
+    if (!hook_text("TextMsg", stock_text)) return 97;
     char pose_status[256];
     vr_avatar_format_pose_status(pose_status, sizeof(pose_status));
     if (!strstr(pose_status, "endpoint waiting for match, relay capability 0, sender idle")) return 88;
+    char capability[] = "\002SVCP4";
+    char notification[] = "\002Game notification";
+    configured_peer = true;
+    connection_port = htons(27138);
+    if (receive_pose("TextMsg", sizeof(capability), capability) != 23) return 98;
+    connection_port = htons(27137);
+    if (receive_pose("TextMsg", sizeof(notification), notification) != 23 ||
+        receive_pose("TextMsg", sizeof(capability), capability) != 1)
+        return 99;
+    vr_pose_net_reset();
+    configured_peer = false;
     if (!hook_text("CurWeapon", stock_weapon) || !check_weapon_messages()) return 48;
     if (!hook_text("Flashlight", stock_flashlight) || !check_flashlight_messages()) return 49;
     void (*hook_shot)(const char *, EventCallback);
