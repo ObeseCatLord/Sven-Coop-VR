@@ -245,8 +245,13 @@ void SvenVRLabCheckDeath()
     }
     SvenVRInitializeRelay();
     SvenVRSetModelViewer(viewer, 9, 11800);
-    if (g_labInvalidSubscriptions == 1)
-        g_Scheduler.SetTimeout("SvenVRLabCheckResetStable", 0.5f);
+    SvenVRSetModelViewer(viewer, 9, 11800);
+    if (g_labInvalidSubscriptions != 1)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR subscription check lab FAIL: expected one reliable reset despite duplicate checks\n");
+        return;
+    }
+    g_Scheduler.SetTimeout("SvenVRLabCheckResetStable", 0.5f);
 }
 
 void SvenVRLabCheckResetStable()
@@ -276,7 +281,7 @@ void SvenVRLabCaptureText(CBasePlayer@ recipient, const string& in payload, bool
     if (!reliable && ((viewer !is null && recipient is viewer && payload == "SVIA 11800") ||
         (legacy !is null && recipient is legacy && payload == "SVIA 11801")))
         ++g_labViewerConfirmations;
-    if (viewer !is null && recipient is viewer && payload == "SVIS 11800")
+    if (reliable && viewer !is null && recipient is viewer && payload == "SVIS 11800")
         ++g_labInvalidSubscriptions;
     if (viewer !is null && recipient is viewer && (payload.Find("SVIB ") == 0 || payload.Find("SVIZ ") == 0))
         g_Game.AlertMessage(at_logged, "SvenVR test TextMsg: %1\n", payload);

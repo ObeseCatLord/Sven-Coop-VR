@@ -6,12 +6,14 @@ array<int> g_svenVrSequence;
 array<int> g_svenVrGeneration;
 array<float> g_svenVrNextPose;
 array<float> g_svenVrNextCapability;
+array<float> g_svenVrNextViewerReset;
 array<bool> g_svenVrReported;
 array<bool> g_svenVrAccepted;
 int g_svenVrSprite = 0;
 const float g_svenVrRelayInterval = 0.05f;
 const float g_svenVrQueuedLifetime = 0.30f;
 const float g_svenVrVisibilityInterval = 0.125f;
+const float g_svenVrViewerResetInterval = 0.75f;
 const float g_svenVrVisibleLifetime = 0.65f; // queued lifetime plus the viewer's 350 ms timeout
 const uint g_svenVrViewerBudget = 896;
 const uint g_svenVrBeamBudget = 32; // allowance per beam, including its message header
@@ -75,6 +77,7 @@ void SvenVRInitializeRelay()
     g_svenVrGeneration.resize(0);
     g_svenVrNextPose.resize(0);
     g_svenVrNextCapability.resize(0);
+    g_svenVrNextViewerReset.resize(0);
     g_svenVrReported.resize(0);
     g_svenVrAccepted.resize(0);
     g_svenVrViewers.resize(g_Engine.maxClients + 1);
@@ -84,6 +87,7 @@ void SvenVRInitializeRelay()
     g_svenVrGeneration.resize(g_Engine.maxClients + 1);
     g_svenVrNextPose.resize(g_Engine.maxClients + 1);
     g_svenVrNextCapability.resize((g_Engine.maxClients + 1) * 3);
+    g_svenVrNextViewerReset.resize(g_Engine.maxClients + 1);
     g_svenVrReported.resize(g_Engine.maxClients + 1);
     g_svenVrAccepted.resize(g_Engine.maxClients + 1);
     const uint slots = g_svenVrViewers.length();
@@ -120,7 +124,15 @@ void SvenVRSetModelViewer(CBasePlayer@ player, int mode, int nonce)
     bool alreadyViewing = g_svenVrViewers[slot].GetEntity() is player && g_svenVrNonce[slot] == nonce;
     if (mode == 9)
     {
-        if (!alreadyViewing) SvenVRText(player, "SVIS " + nonce);
+        if (!alreadyViewing)
+        {
+            // A missing subscription stops all pose delivery until the viewer re-enrolls.
+            if (g_Engine.time >= g_svenVrNextViewerReset[slot])
+            {
+                g_svenVrNextViewerReset[slot] = g_Engine.time + g_svenVrViewerResetInterval;
+                SvenVRText(player, "SVIS " + nonce, true);
+            }
+        }
         else if (g_svenVrMode[slot] == g_svenVrConfirmMode) SvenVRText(player, "SVIA " + nonce);
         return;
     }
@@ -323,6 +335,7 @@ HookReturnCode SvenVRDisconnect(CBasePlayer@ player)
     g_svenVrGeneration[slot] = 0;
     g_svenVrSequence[slot] = 0;
     g_svenVrNextPose[slot] = 0;
+    g_svenVrNextViewerReset[slot] = 0;
     for (int i = 0; i < 3; ++i)
         g_svenVrNextCapability[slot * 3 + i] = 0;
     g_svenVrReported[slot] = false;

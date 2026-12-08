@@ -432,9 +432,9 @@ void SvenVRLabCaptureReload(CBasePlayer@ recipient, const string& in payload, bo
     CBasePlayer@ viewer = cast<CBasePlayer@>(g_reloadViewer.GetEntity());
     if (viewer is null || recipient !is viewer)
         return;
-    if (payload == "SVIS 11800")
+    if (reliable && payload == "SVIS 11800")
         ++g_reloadNotices;
-    else if (payload == "SVIS 11900" && g_Engine.mapname == "svencoop2")
+    else if (reliable && payload == "SVIS 11900" && g_Engine.mapname == "svencoop2")
         ++g_nextMapNotices;
     else if (payload.Find("SVIK5 12000 ") == 0 && g_Engine.mapname == "svencoop2")
         ++g_nextMapPoses;
