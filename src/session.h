@@ -61,6 +61,9 @@ typedef struct {
     VrVulkanEye foveated_eyes[2];
     VrFoveatedFrame foveated_frame;
     unsigned reported_foveated_layers;
+    XrCompositionLayerDepthInfoKHR depth_frame[2];
+    float depth_near, depth_far;
+    bool depth_composition, reported_depth;
     struct VrVulkanScene *native_scene;
     VrImage hud;
     unsigned hud_fbo, hud_texture;

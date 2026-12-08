@@ -61,6 +61,7 @@ struct VrVulkanScene {
     bool tried_scope, scope_retry, scope_capture_only;
     uint32_t last_scope_attempt;
     VrVulkanAttachments attachments[SceneViewCount];
+    VrVulkanDepthSwapchain depth[2];
     VrVulkanEyeTargets targets[SceneViewCount];
     VrVulkanWorld renderer[SceneViewCount];
     VrTranslucentDraw translucent[MaxTranslucentDraws];
@@ -601,16 +602,29 @@ static DrawResult draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, VrXrIm
     float comfort_level, float darkness, unsigned *drawn)
 {
     VkCommandBuffer cmd = upload->commands;
+    VrVulkanDepthSwapchain *depth = eye < 2 ? &scene->depth[eye] : NULL;
+    uint32_t depth_index = 0;
+    XrSwapchain depth_swapchain = depth ? depth->handle : XR_NULL_HANDLE;
+    if (depth_swapchain) {
+        XrResult ready = vr_xr_wait_pending_image(depth_swapchain, &depth->image_wait,
+            VrSwapchainFrameWaitNs, &depth_index);
+        if (ready == XR_TIMEOUT_EXPIRED && depth->image_wait.pending) return DrawDeferred;
+        if (ready != XR_SUCCESS) {
+            vr_log("SvenVR: native Vulkan depth acquire or wait failed (OpenXR %d)\n", (int)ready);
+            return DrawFatal;
+        }
+    }
     uint32_t index;
     XrResult status = vr_xr_wait_pending_image(swapchain, image_wait, VrSwapchainFrameWaitNs, &index);
-    if (status == XR_TIMEOUT_EXPIRED && image_wait->pending) return DrawDeferred;
     if (status != XR_SUCCESS) {
+        if (depth_swapchain && vr_xr_release_image(depth_swapchain) != XR_SUCCESS) return DrawFatal;
+        if (status == XR_TIMEOUT_EXPIRED && image_wait->pending) return DrawDeferred;
         vr_log("SvenVR: native Vulkan swapchain acquire or wait failed (OpenXR %d)\n", (int)status);
         return DrawFatal;
     }
     VkClearColorValue clear = {.float32 = {fog[0], fog[1], fog[2], 1}};
     VkResult rendered = VK_ERROR_INITIALIZATION_FAILED;
-    if (vr_vulkan_eye_begin(&scene->targets[eye], index, cmd, clear)) {
+    if (vr_vulkan_eye_begin_depth(&scene->targets[eye], index, depth_index, cmd, clear)) {
         *drawn = draw_world(scene, eye, cmd, matrix, origin, brushes, spans, span_count, studio, sprites, phase, animation_tick, wave_height, fog, light, dot, beam);
         vr_vulkan_eye_mask(cmd, scene->targets[eye].extent, comfort_level);
         if (darkness > 0) {
@@ -634,8 +648,13 @@ static DrawResult draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, VrXrIm
     }
     /* The runtime uses this same queue. Submit all image commands before release. */
     status = vr_xr_release_image(swapchain);
+    XrResult depth_status = depth_swapchain ? vr_xr_release_image(depth_swapchain) : XR_SUCCESS;
     if (status != XR_SUCCESS) {
         vr_log("SvenVR: native Vulkan swapchain release failed (OpenXR %d)\n", (int)status);
+        return DrawFatal;
+    }
+    if (depth_status != XR_SUCCESS) {
+        vr_log("SvenVR: native Vulkan depth release failed (OpenXR %d)\n", (int)depth_status);
         return DrawFatal;
     }
     if (rendered == VK_SUCCESS) return DrawSuccess;
@@ -650,6 +669,7 @@ static void free_target(struct VrVulkanScene *scene, unsigned i)
 {
     vr_vulkan_world_destroy(&scene->renderer[i]);
     vr_vulkan_render_targets_destroy(&scene->targets[i], &scene->attachments[i]);
+    if (i < 2) vr_vulkan_depth_swapchain_destroy(&scene->depth[i]);
 }
 
 static void free_targets(struct VrVulkanScene *scene)
@@ -704,7 +724,7 @@ void vr_vulkan_scene_destroy(VrSession *vr)
 }
 
 static VkResult prepare_eye(VrSession *vr, struct VrVulkanScene *scene, unsigned i, bool foveated,
-    VkSampleCountFlagBits samples)
+    VkSampleCountFlagBits samples, bool with_depth)
 {
     VrVulkanEye eye;
     if (foveated) eye = vr->foveated_eyes[i];
@@ -716,8 +736,20 @@ static VkResult prepare_eye(VrSession *vr, struct VrVulkanScene *scene, unsigned
         if (!eye.images) return VK_ERROR_OUT_OF_HOST_MEMORY;
         for (uint32_t j = 0; j < eye.count; ++j) eye.images[j].color = regular->vk_images[j].image;
     }
-    VkResult result = vr_vulkan_render_targets_create(&scene->targets[i], &scene->attachments[i],
-        &vr->vulkan, &eye, foveated, samples);
+    VkResult result;
+    if (with_depth) {
+        XrResult xr = vr_vulkan_depth_swapchain_create(&scene->depth[i], vr->session, &vr->vulkan, &eye, &result);
+        if (xr == XR_SUCCESS)
+            result = vr_vulkan_render_targets_with_depth(&scene->targets[i], &vr->vulkan, &eye, foveated, &scene->depth[i]);
+        else {
+            vr_log("SvenVR: native depth swapchain setup failed (OpenXR %d, Vulkan %d)\n", (int)xr, (int)result);
+            if (vr_xr_session_lost(xr)) vr->stopping = true;
+            if (result == VK_SUCCESS) result = VK_ERROR_FEATURE_NOT_PRESENT;
+        }
+    } else {
+        result = vr_vulkan_render_targets_create(&scene->targets[i], &scene->attachments[i],
+            &vr->vulkan, &eye, foveated, samples);
+    }
     if (!foveated) free(eye.images);
     if (result != VK_SUCCESS) return result;
     return vr_vulkan_world_create(&scene->renderer[i], &scene->targets[i], scene->atlas.layout);
@@ -744,7 +776,7 @@ bool vr_vulkan_scope_prepare(VrSession *vr, uint32_t now)
         scene->last_scope_attempt = now;
         VkResult result = VK_ERROR_FORMAT_NOT_SUPPORTED;
         for (unsigned samples = scene->targets[0].samples; samples; samples >>= 1) {
-            result = prepare_eye(vr, scene, ScopeView, false, samples);
+            result = prepare_eye(vr, scene, ScopeView, false, samples, false);
             if (result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST) break;
             free_target(scene, ScopeView);
         }
@@ -768,8 +800,16 @@ static VkResult prepare_targets(VrSession *vr, struct VrVulkanScene *scene, bool
     unsigned requested = vr_vulkan_msaa_setting();
     VkResult result = VK_ERROR_FORMAT_NOT_SUPPORTED;
     for (unsigned samples = requested; samples; samples >>= 1) {
-        result = prepare_eye(vr, scene, 0, foveated, samples);
-        if (result == VK_SUCCESS) result = prepare_eye(vr, scene, 1, foveated, samples);
+        bool depth = vr->depth_composition && samples == VK_SAMPLE_COUNT_1_BIT;
+        result = prepare_eye(vr, scene, 0, foveated, samples, depth);
+        if (result == VK_SUCCESS) result = prepare_eye(vr, scene, 1, foveated, samples, depth);
+        if (depth && result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST && !vr->stopping) {
+            free_target(scene, 0);
+            free_target(scene, 1);
+            vr_log("SvenVR: using local depth buffers for Vulkan stereo\n");
+            result = prepare_eye(vr, scene, 0, foveated, samples, false);
+            if (result == VK_SUCCESS) result = prepare_eye(vr, scene, 1, foveated, samples, false);
+        }
         if (result == VK_SUCCESS) {
             scene->foveated = foveated;
             if (requested > 1)
@@ -778,7 +818,7 @@ static VkResult prepare_targets(VrSession *vr, struct VrVulkanScene *scene, bool
         }
         free_target(scene, 0);
         free_target(scene, 1);
-        if (result == VK_ERROR_DEVICE_LOST) break;
+        if (result == VK_ERROR_DEVICE_LOST || vr->stopping) break;
     }
     return result;
 }
@@ -880,6 +920,7 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now)
     VkResult targets = VK_ERROR_FEATURE_NOT_PRESENT;
     if (vr->foveated_eyes[0].handle && vr->foveated_eyes[1].handle) {
         targets = prepare_targets(vr, scene, true);
+        if (vr->stopping) goto fail;
         if (targets != VK_SUCCESS && targets != VK_ERROR_DEVICE_LOST) {
             XrResult retry = vr_vulkan_retry_subsampled_pair(vr->foveated_eyes, &vr->foveation,
                 vr->session, &vr->vulkan, targets);
@@ -890,6 +931,7 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now)
             if (retry == XR_SUCCESS) {
                 vr_log("SvenVR: retrying foveated world targets with subsampled images\n");
                 targets = prepare_targets(vr, scene, true);
+                if (vr->stopping) goto fail;
             }
         }
         if (targets == VK_ERROR_DEVICE_LOST) {
@@ -904,6 +946,7 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now)
     if (targets != VK_SUCCESS) {
         targets = prepare_targets(vr, scene, false);
         if (targets == VK_ERROR_DEVICE_LOST) vr->stopping = true;
+        if (vr->stopping) goto fail;
         if (targets != VK_SUCCESS && !target_allocation_failed(targets)) goto fail;
         if (targets != VK_SUCCESS) {
             scene->eye_retry_started = true;
@@ -1176,7 +1219,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
             vr->aim_dot[i], &vr->aim_beam, vr->comfort_level, vr->world_dark, &drawn);
         if (result != DrawSuccess) {
             if (result == DrawFatal) vr->stopping = true;
-            if (image_wait->pending) vr->stereo_wait_deferred = true;
+            if (image_wait->pending || scene->depth[i].image_wait.pending) vr->stereo_wait_deferred = true;
             return false;
         }
     }
@@ -1226,5 +1269,13 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     }
     vr->foveated_frame = !scene->foveated ? VrFoveatedNone :
         scene->eye_tracked_pattern ? VrFoveatedEyeTracked : VrFoveatedFixed;
+    if (vr->depth_composition && scene->depth[0].handle && scene->depth[1].handle &&
+        vr->depth_near > 0 && vr->depth_far > vr->depth_near && isfinite(vr->depth_far)) {
+        for (unsigned i = 0; i < 2; ++i)
+            vr->depth_frame[i] = (XrCompositionLayerDepthInfoKHR){.type = XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR,
+                .subImage = {.swapchain = scene->depth[i].handle, .imageRect.extent = {
+                    (int32_t)scene->targets[i].extent.width, (int32_t)scene->targets[i].extent.height}},
+                .minDepth = 0, .maxDepth = 1, .nearZ = vr->depth_near, .farZ = vr->depth_far};
+    }
     return true;
 }

@@ -1,7 +1,7 @@
 #include "locomotion.h"
 #include <math.h>
 
-enum { GameUnitsPerMetre = 40, RoomScaleMaxSpeed = 240 };
+enum { RoomScaleMaxSpeed = 240 };
 
 VrMoveAxes vr_room_scale_step(VrRoomScale *state, float x, float z, int64_t time,
     float *center_x, float *center_z)

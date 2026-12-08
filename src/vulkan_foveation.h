@@ -32,8 +32,9 @@ typedef struct {
     VkDevice device;
     VkRenderPass pass;
     VrVulkanEyeFramebuffer *images;
+    VkFramebuffer *depth_framebuffers;
     VkExtent2D extent;
-    uint32_t count;
+    uint32_t count, depth_count;
     bool depth;
     VkSampleCountFlagBits samples;
 } VrVulkanEyeTargets;
@@ -52,6 +53,8 @@ typedef struct {
     /* Depth has one view per swapchain image at 1x, or one shared MSAA view. */
     VkFormat depth_format;
     VkImageView depth_view;
+    const VkImageView *depth_views; /* Independently acquired OpenXR depth images. */
+    uint32_t depth_count;
 } VrVulkanEyeTargetInfo;
 
 static inline bool vr_vulkan_density_covers(VkExtent2D eye, VkExtent2D map, VkExtent2D max_texel)
@@ -90,6 +93,8 @@ void vr_vulkan_eye_targets_destroy(VrVulkanEyeTargets *targets);
  * active pass and end it before submitting work to the OpenXR session queue. */
 bool vr_vulkan_eye_begin(const VrVulkanEyeTargets *targets, uint32_t image_index,
     VkCommandBuffer commands, VkClearColorValue color);
+bool vr_vulkan_eye_begin_depth(const VrVulkanEyeTargets *targets, uint32_t image_index,
+    uint32_t depth_index, VkCommandBuffer commands, VkClearColorValue color);
 
 /* Apply the comfort border inside the active eye render pass, after scene draws. */
 void vr_vulkan_eye_mask(VkCommandBuffer commands, VkExtent2D extent, float level);

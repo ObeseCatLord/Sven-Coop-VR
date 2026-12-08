@@ -6,7 +6,8 @@ static bool use_depth, dynamic_density, fail_second_framebuffer, msaa;
 static unsigned passes, views, framebuffers, begun, masked;
 static VkImageView attached_depth;
 static VkRenderPass active_pass;
-static VkFramebuffer active_framebuffer[2];
+static VkFramebuffer active_framebuffer[4];
+static unsigned external_depth_count, expected_framebuffer = 1;
 static bool attachment_image, attachment_memory, attachment_view, fail_attachment_view;
 static unsigned alloc_attempts, memory_type;
 static VkResult lazy_failure;
@@ -116,7 +117,10 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice device, const VkRende
     if (use_depth) {
         CHECK(info->pAttachments[1].samples == samples);
         CHECK(info->pAttachments[1].loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR);
-        CHECK(info->pAttachments[1].storeOp == VK_ATTACHMENT_STORE_OP_DONT_CARE);
+        CHECK(info->pAttachments[1].storeOp ==
+            (external_depth_count ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE));
+        CHECK(info->pAttachments[1].initialLayout ==
+            (external_depth_count ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED));
     }
     CHECK((info->pSubpasses[0].pResolveAttachments != NULL) == msaa);
     if (msaa) {
@@ -168,14 +172,16 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateFramebuffer(VkDevice device, const VkFram
     (void)device;
     (void)allocator;
     unsigned slot = framebuffers;
-    CHECK(slot < 2 && info->renderPass == active_pass);
+    unsigned color_index = external_depth_count ? slot / external_depth_count : slot;
+    CHECK(color_index < 2 && info->renderPass == active_pass);
     CHECK(info->width == 1280 && info->height == 720 && info->layers == 1);
     CHECK(info->attachmentCount == 2u + use_depth + msaa);
     unsigned color = msaa ? 1u + use_depth : 0;
-    CHECK(info->pAttachments[color] == HANDLE(VkImageView, 11u + 2u * slot));
+    CHECK(info->pAttachments[color] == HANDLE(VkImageView, 11u + 2u * color_index));
     if (msaa) CHECK(info->pAttachments[0] == HANDLE(VkImageView, 30));
-    CHECK(info->pAttachments[info->attachmentCount - 1] == HANDLE(VkImageView, 12u + 2u * slot));
-    if (use_depth) CHECK(info->pAttachments[1] == attached_depth);
+    CHECK(info->pAttachments[info->attachmentCount - 1] == HANDLE(VkImageView, 12u + 2u * color_index));
+    if (use_depth) CHECK(info->pAttachments[1] == (external_depth_count ?
+        HANDLE(VkImageView, 40u + slot % external_depth_count) : attached_depth));
     if (fail_second_framebuffer && slot == 1) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     active_framebuffer[slot] = *framebuffer = HANDLE(VkFramebuffer, slot + 1u);
     ++framebuffers;
@@ -186,7 +192,7 @@ VKAPI_ATTR void VKAPI_CALL vkCmdBeginRenderPass(VkCommandBuffer commands,
     const VkRenderPassBeginInfo *begin, VkSubpassContents contents)
 {
     CHECK(commands == HANDLE(VkCommandBuffer, 1) && contents == VK_SUBPASS_CONTENTS_INLINE);
-    CHECK(begin->framebuffer == active_framebuffer[1] && begin->renderPass == active_pass);
+    CHECK(begin->framebuffer == active_framebuffer[expected_framebuffer] && begin->renderPass == active_pass);
     CHECK(begin->renderArea.extent.width == 1280 && begin->renderArea.extent.height == 720);
     CHECK(begin->clearValueCount == (use_depth ? 2u : 1u));
     if (use_depth) CHECK(begin->pClearValues[1].depthStencil.depth == 1.0f);
@@ -222,7 +228,7 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyFramebuffer(VkDevice device, VkFramebuffer f
     (void)device;
     (void)allocator;
     unsigned slot = (unsigned)(uintptr_t)framebuffer - 1u;
-    CHECK(slot < 2 && active_framebuffer[slot] == framebuffer);
+    CHECK(slot < sizeof(active_framebuffer)/sizeof(*active_framebuffer) && active_framebuffer[slot] == framebuffer);
     active_framebuffer[slot] = VK_NULL_HANDLE;
     --framebuffers;
 }
@@ -353,6 +359,20 @@ int main(void)
     CHECK(vr_vulkan_render_targets_create(&targets, &owned, &renderer, &eye, true, VK_SAMPLE_COUNT_1_BIT) ==
         VK_ERROR_OUT_OF_DEVICE_MEMORY);
     CHECK(alloc_attempts == 1 && !owned.device && !targets.device);
+    CHECK(!attachment_image && !attachment_memory && !attachment_view && !passes && !views && !framebuffers);
+
+    VkImageView depth_views[] = {HANDLE(VkImageView, 40), HANDLE(VkImageView, 41)};
+    VrVulkanDepthSwapchain swapchain = {.format = VK_FORMAT_D32_SFLOAT, .views = depth_views, .count = 2};
+    external_depth_count = 2;
+    CHECK(vr_vulkan_render_targets_with_depth(&targets, &renderer, &eye, true, &swapchain) == VK_SUCCESS);
+    CHECK(framebuffers == 4);
+    CHECK(!vr_vulkan_eye_begin(&targets, 1, HANDLE(VkCommandBuffer, 1), (VkClearColorValue){0}));
+    CHECK(!vr_vulkan_eye_begin_depth(&targets, 1, 2, HANDLE(VkCommandBuffer, 1), (VkClearColorValue){0}));
+    expected_framebuffer = 2;
+    CHECK(vr_vulkan_eye_begin_depth(&targets, 1, 0, HANDLE(VkCommandBuffer, 1), (VkClearColorValue){0}));
+    expected_framebuffer = 1;
+    CHECK(vr_vulkan_eye_begin_depth(&targets, 0, 1, HANDLE(VkCommandBuffer, 1), (VkClearColorValue){0}));
+    vr_vulkan_eye_targets_destroy(&targets);
     CHECK(!attachment_image && !attachment_memory && !attachment_view && !passes && !views && !framebuffers);
     return 0;
 }

@@ -21,6 +21,116 @@ static bool supports_attachment(VkPhysicalDevice physical, const VkImageCreateIn
         (limits.sampleCounts & image->samples);
 }
 
+static const VkFormat depth_formats[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM};
+
+static XrResult choose_depth_format(XrSession session, VkFormat *format)
+{
+    uint32_t count = 0;
+    XrResult result = xrEnumerateSwapchainFormats(session, 0, &count, NULL);
+    if (result != XR_SUCCESS) return result;
+    if (!count) return XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
+    int64_t *formats = calloc(count, sizeof(*formats));
+    if (!formats) return XR_ERROR_OUT_OF_MEMORY;
+    uint32_t written = 0;
+    result = xrEnumerateSwapchainFormats(session, count, &written, formats);
+    if (result == XR_SUCCESS && written > count) result = XR_ERROR_RUNTIME_FAILURE;
+    if (result == XR_SUCCESS) {
+        result = XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
+        for (unsigned i = 0; i < sizeof(depth_formats)/sizeof(*depth_formats) && result != XR_SUCCESS; ++i)
+            for (uint32_t j = 0; j < written; ++j)
+                if (formats[j] == depth_formats[i]) {
+                    *format = depth_formats[i];
+                    result = XR_SUCCESS;
+                    break;
+                }
+    }
+    free(formats);
+    return result;
+}
+
+XrResult vr_vulkan_depth_swapchain_create(VrVulkanDepthSwapchain *depth, XrSession session,
+    const VrVulkanDevice *device, const VrVulkanEye *eye, VkResult *vk)
+{
+    *vk = VK_SUCCESS;
+    VkFormat format;
+    XrResult result = choose_depth_format(session, &format);
+    if (result != XR_SUCCESS) return result;
+    XrVulkanSwapchainCreateInfoMETA subsampled = {.type = XR_TYPE_VULKAN_SWAPCHAIN_CREATE_INFO_META,
+        .additionalCreateFlags = VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT};
+    if (eye->subsampled && !device->allow_subsampled) return XR_ERROR_FEATURE_UNSUPPORTED;
+    XrSwapchainCreateInfo create = {.type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
+        .next = eye->subsampled ? &subsampled : NULL,
+        .usageFlags = XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT,
+        .format = format, .sampleCount = 1, .width = eye->extent.width, .height = eye->extent.height,
+        .faceCount = 1, .arraySize = 1, .mipCount = 1};
+    XrSwapchain handle = XR_NULL_HANDLE;
+    result = xrCreateSwapchain(session, &create, &handle);
+    if (XR_FAILED(result)) return result;
+    depth->handle = handle;
+    depth->device = device->binding.device;
+    depth->format = format;
+    if (result != XR_SUCCESS) goto fail;
+    result = xrEnumerateSwapchainImages(handle, 0, &depth->count, NULL);
+    if (result != XR_SUCCESS) goto fail;
+    if (!depth->count) {
+        result = XR_ERROR_RUNTIME_FAILURE;
+        goto fail;
+    }
+    XrSwapchainImageVulkan2KHR *images = calloc(depth->count, sizeof(*images));
+    depth->views = calloc(depth->count, sizeof(*depth->views));
+    if (!images || !depth->views) {
+        free(images);
+        result = XR_ERROR_OUT_OF_MEMORY;
+        goto fail;
+    }
+    for (uint32_t i = 0; i < depth->count; ++i) images[i].type = XR_TYPE_SWAPCHAIN_IMAGE_VULKAN2_KHR;
+    uint32_t written = 0;
+    result = xrEnumerateSwapchainImages(handle, depth->count, &written, (XrSwapchainImageBaseHeader *)images);
+    if (result == XR_SUCCESS && written != depth->count) result = XR_ERROR_RUNTIME_FAILURE;
+    for (uint32_t i = 0; result == XR_SUCCESS && i < written; ++i) {
+        if (!images[i].image) {
+            result = XR_ERROR_RUNTIME_FAILURE;
+            break;
+        }
+        VkImageViewCreateInfo view = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .image = images[i].image, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = format,
+            .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1}};
+        VkImageView created;
+        *vk = vkCreateImageView(depth->device, &view, NULL, &created);
+        if (*vk == VK_SUCCESS) depth->views[i] = created;
+        else result = XR_ERROR_RUNTIME_FAILURE;
+    }
+    free(images);
+    if (result == XR_SUCCESS) return result;
+fail:
+    vr_vulkan_depth_swapchain_destroy(depth);
+    return result;
+}
+
+void vr_vulkan_depth_swapchain_destroy(VrVulkanDepthSwapchain *depth)
+{
+    if (depth->views) {
+        for (uint32_t i = 0; i < depth->count; ++i)
+            if (depth->views[i]) vkDestroyImageView(depth->device, depth->views[i], NULL);
+        free(depth->views);
+    }
+    if (depth->handle) xrDestroySwapchain(depth->handle);
+    *depth = (VrVulkanDepthSwapchain){0};
+}
+
+VkResult vr_vulkan_render_targets_with_depth(VrVulkanEyeTargets *targets, const VrVulkanDevice *device,
+    const VrVulkanEye *eye, bool density, const VrVulkanDepthSwapchain *depth)
+{
+    const VrVulkanEyeTargetInfo info = {
+        .density_features = device->density, .max_density_texel = device->max_density_texel,
+        .density_format = density ? VR_VULKAN_DENSITY_FORMAT : VK_FORMAT_UNDEFINED,
+        .density_layout = VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT,
+        .samples = VK_SAMPLE_COUNT_1_BIT, .depth_format = depth->format,
+        .depth_views = depth->views, .depth_count = depth->count,
+    };
+    return vr_vulkan_eye_targets_create(targets, device->binding.device, eye, &info);
+}
+
 static void destroy_attachment(VkDevice device, VrVulkanAttachment *attachment)
 {
     if (attachment->view) vkDestroyImageView(device, attachment->view, NULL);
@@ -104,9 +214,8 @@ static VkResult make_depth(VrVulkanAttachment *depth, VkFormat *format, const Vr
         .flags = subsampled ? VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT : 0, .imageType = VK_IMAGE_TYPE_2D,
         .extent = {extent.width, extent.height, 1}, .mipLevels = 1, .arrayLayers = 1,
         .samples = samples, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT};
-    const VkFormat formats[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM};
-    for (unsigned i = 0; i < sizeof(formats)/sizeof(*formats); ++i) {
-        image.format = formats[i];
+    for (unsigned i = 0; i < sizeof(depth_formats)/sizeof(*depth_formats); ++i) {
+        image.format = depth_formats[i];
         image.usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
         if (!supports_attachment(device->binding.physicalDevice, &image)) {
             image.usage &= ~VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;

@@ -3,6 +3,7 @@
 #include "vulkan_scene.h"
 #include "vulkan_scope_pixels.h"
 #include "bsp_world.h"
+#include "locomotion.h"
 #include "world_camera.h"
 #include "studio_reference.h"
 #include <GL/gl.h>
@@ -382,6 +383,8 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
             tanf(view->fov.angleUp), 2, far_plane))
             return false;
     }
+    vr->depth_near = 2.f / GameUnitsPerMetre;
+    vr->depth_far = far_plane / GameUnitsPerMetre;
     if (probe_scope_readback_requested())
         return scoped && probe_scope_magnification(vr, scope_origin, origins, matrices, pitch, yaw, far_plane);
     if (retry_scope) {
@@ -728,6 +731,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
     bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
         scoped ? zoom_matrix : NULL, scope_origin, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
     if ((scoped || captured_scope) && !vr->scope_ready) drawn = false;
+    XrSwapchain right_depth = vr->depth_frame[1].subImage.swapchain;
     if (captured_scope && (vr->eyes[0].vk_upload.pixels || vr->eyes[1].vk_upload.pixels ||
         vr->eyes[0].staging_texture || vr->eyes[1].staging_texture)) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
@@ -763,17 +767,18 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
             "Deferred both native eyes after right-eye setup failed, submitted the panel, and recovered stereo" :
             "Deferred both native eyes for a busy right-eye fence, kept the gameplay view, and recovered stereo");
     }
-    if (drawn && complete && getenv("SVENVR_PROBE_NATIVE_EYE_WAIT_RECOVERY")) {
+    bool wait_depth = right_depth && getenv("SVENVR_PROBE_DEPTH");
+    if (drawn && complete && (wait_depth || getenv("SVENVR_PROBE_NATIVE_EYE_WAIT_RECOVERY"))) {
         for (unsigned i = 0; i < 2; ++i) {
             VrVulkanUpload *upload = &vr->eyes[i].vk_upload;
             if (vkWaitForFences(upload->device, 1, &upload->fence, VK_TRUE, VrVulkanUploadWaitNs) != VK_SUCCESS)
                 return false;
         }
         if (!vr_begin_frame(vr) || !vr->render) return false;
-        probe_late_eye = vr->eyes[1].swapchain;
+        probe_late_eye = wait_depth ? right_depth : vr->eyes[1].swapchain;
         bool deferred = !vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
             NULL, scope_origin, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
-        if (!deferred || vr->stopping || !vr->stereo_wait_deferred || !vr->eyes[1].image_wait.pending ||
+        if (!deferred || vr->stopping || !vr->stereo_wait_deferred || (!wait_depth && !vr->eyes[1].image_wait.pending) ||
             probe_late_eye_acquires != 1 || probe_late_eye_waits != 1 || probe_late_eye_releases ||
             vr_end_frame(vr, false, false) || vr->stereo_wait_deferred || !vr_begin_frame(vr) || !vr->render)
             return false;
@@ -789,7 +794,8 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
             return false;
         complete = vr_end_frame(vr, true, false);
         if (!complete) return false;
-        puts("Native Vulkan recovered stereo after a right-eye wait timeout with no second acquire");
+        puts(wait_depth ? "Recovered stereo after a right-eye depth wait timeout with no second acquire" :
+            "Native Vulkan recovered stereo after a right-eye wait timeout with no second acquire");
     }
     if (vr->world_dark && drawn && complete) puts("Submitted the native stereo fade over the world");
     vr->world_dark = 0;

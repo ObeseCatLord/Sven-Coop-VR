@@ -24,6 +24,8 @@ static XrSwapchain monitored_hud, expected_scope;
 static unsigned hud_waits, hud_acquires;
 static uint64_t hud_timeout;
 static bool check_hud_layers, expect_hud;
+unsigned probe_depth_submissions;
+static unsigned probe_depth_creates;
 #endif
 
 XrResult XRAPI_CALL __real_xrSyncActions(XrSession, const XrActionsSyncInfo *);
@@ -54,6 +56,25 @@ XrResult XRAPI_CALL __wrap_xrEndFrame(XrSession session, const XrFrameEndInfo *i
             scope |= quad->subImage.swapchain == expected_scope;
         }
         if (!scope || hud != expect_hud) return XR_ERROR_VALIDATION_FAILURE;
+    }
+    if (info->layerCount && info->layers[0]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
+        const XrCompositionLayerProjection *layer = (const void *)info->layers[0];
+        if (layer->viewCount == 2 && (layer->views[0].next || layer->views[1].next)) {
+            for (unsigned i = 0; i < 2; ++i) {
+                const XrCompositionLayerDepthInfoKHR *depth = layer->views[i].next;
+                const XrSwapchainSubImage *color = &layer->views[i].subImage;
+                if (!depth || depth->type != XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR ||
+                    !depth->subImage.swapchain || depth->subImage.swapchain == color->swapchain ||
+                    depth->subImage.imageRect.extent.width != color->imageRect.extent.width ||
+                    depth->subImage.imageRect.extent.height != color->imageRect.extent.height ||
+                    depth->minDepth != 0 || depth->maxDepth != 1 || depth->nearZ != .05f ||
+                    !(isfinite(depth->farZ) && depth->farZ > depth->nearZ))
+                    return XR_ERROR_VALIDATION_FAILURE;
+            }
+            XrResult result = __real_xrEndFrame(session, info);
+            if (result == XR_SUCCESS) ++probe_depth_submissions;
+            return result;
+        }
     }
 #endif
     return __real_xrEndFrame(session, info);
@@ -120,6 +141,9 @@ XrResult XRAPI_CALL __real_xrCreateSwapchain(XrSession, const XrSwapchainCreateI
 XrResult XRAPI_CALL __wrap_xrCreateSwapchain(XrSession session, const XrSwapchainCreateInfo *info, XrSwapchain *swapchain)
 {
 #ifdef SVENVR_HAVE_WORLD
+    if ((info->usageFlags & XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) &&
+        ++probe_depth_creates == 2 && getenv("SVENVR_PROBE_REJECT_DEPTH"))
+        return XR_ERROR_FEATURE_UNSUPPORTED;
     if (probe_scope_readback_requested()) {
         XrSwapchainCreateInfo copy = *info;
         copy.usageFlags |= XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT;
@@ -1050,6 +1074,13 @@ int main(int argc, char **argv)
 
 done:
 #ifdef SVENVR_HAVE_WORLD
+    if (!status && getenv("SVENVR_PROBE_DEPTH")) {
+        bool reject = getenv("SVENVR_PROBE_REJECT_DEPTH") != NULL;
+        if (reject ? probe_depth_creates != 2 || probe_depth_submissions : probe_depth_submissions < 2)
+            status = 15;
+        else puts(reject ? "Recovered color-only stereo after the right depth swapchain was refused" :
+            "OpenXR accepted paired native color and depth before and after a depth wait timeout");
+    }
     if (!status && !input_loss_fixture && (!vr.eyes[0].swapchain || !vr.eyes[1].swapchain ||
         vr.eyes[0].vk_upload.commands != left_commands || vr.eyes[1].vk_upload.commands != right_commands))
         status = 8;

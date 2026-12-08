@@ -24,10 +24,11 @@ static VkResult eye_render_pass(VrVulkanEyeTargets *targets, VkFormat color_form
     if (targets->depth)
         attachments[1] = (VkAttachmentDescription){
             .format = info->depth_format, .samples = targets->samples,
-            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp = targets->depth_count ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
             .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
             .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .initialLayout = targets->depth_count ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
             .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
         };
     if (msaa) attachments[resolve_index] = (VkAttachmentDescription){
@@ -90,12 +91,14 @@ VkResult vr_vulkan_eye_targets_create(VrVulkanEyeTargets *targets, VkDevice devi
     if (!targets || targets->device || !device || !eye || !eye->images || !eye->count ||
         !eye->extent.width || !eye->extent.height || eye->color_format == VK_FORMAT_UNDEFINED ||
         !info ||
-        (info->depth_format != VK_FORMAT_UNDEFINED) != (info->depth_view != VK_NULL_HANDLE))
+        (info->depth_format != VK_FORMAT_UNDEFINED) != (info->depth_view || info->depth_count) ||
+        (info->depth_count && (!info->depth_views || info->depth_view || eye->count > SIZE_MAX / info->depth_count)))
         return VK_ERROR_INITIALIZATION_FAILED;
     bool foveated = info->density_format != VK_FORMAT_UNDEFINED;
     VkSampleCountFlagBits samples = info->samples ? info->samples : VK_SAMPLE_COUNT_1_BIT;
     bool msaa = info->multisampled_color != VK_NULL_HANDLE;
-    if (msaa != (samples > VK_SAMPLE_COUNT_1_BIT)) return VK_ERROR_INITIALIZATION_FAILED;
+    if (msaa != (samples > VK_SAMPLE_COUNT_1_BIT) || (msaa && info->depth_count))
+        return VK_ERROR_INITIALIZATION_FAILED;
     if (foveated && info->density_layout != VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT &&
         info->density_layout != VK_IMAGE_LAYOUT_GENERAL)
         return VK_ERROR_INITIALIZATION_FAILED;
@@ -108,14 +111,21 @@ VkResult vr_vulkan_eye_targets_create(VrVulkanEyeTargets *targets, VkDevice devi
         if (!eye->images[i].color || (foveated && (!eye->images[i].density ||
             !vr_vulkan_density_covers(eye->extent, eye->images[i].density_extent, info->max_density_texel))))
             return VK_ERROR_INITIALIZATION_FAILED;
+    for (uint32_t i = 0; i < info->depth_count; ++i)
+        if (!info->depth_views[i]) return VK_ERROR_INITIALIZATION_FAILED;
 
     VrVulkanEyeFramebuffer *images = calloc(eye->count, sizeof(*images));
     if (!images) return VK_ERROR_OUT_OF_HOST_MEMORY;
     *targets = (VrVulkanEyeTargets){
         .device = device, .images = images, .extent = eye->extent, .count = eye->count,
-        .depth = info->depth_view != VK_NULL_HANDLE, .samples = samples,
+        .depth = info->depth_format != VK_FORMAT_UNDEFINED, .samples = samples, .depth_count = info->depth_count,
     };
-    VkResult result = eye_render_pass(targets, eye->color_format, info);
+    VkResult result = VK_ERROR_OUT_OF_HOST_MEMORY;
+    if (info->depth_count) {
+        targets->depth_framebuffers = calloc((size_t)eye->count * info->depth_count, sizeof(VkFramebuffer));
+        if (!targets->depth_framebuffers) goto fail;
+    }
+    result = eye_render_pass(targets, eye->color_format, info);
     if (result != VK_SUCCESS) goto fail;
     VkImageViewCreateFlags density_flags = info->density_features.fragmentDensityMapDynamic ?
         VK_IMAGE_VIEW_CREATE_FRAGMENT_DENSITY_MAP_DYNAMIC_BIT_EXT : 0;
@@ -137,10 +147,15 @@ VkResult vr_vulkan_eye_targets_create(VrVulkanEyeTargets *targets, VkDevice devi
             .attachmentCount = view_count, .pAttachments = views,
             .width = eye->extent.width, .height = eye->extent.height, .layers = 1,
         };
-        VkFramebuffer handle;
-        result = vkCreateFramebuffer(device, &framebuffer, NULL, &handle);
-        if (result != VK_SUCCESS) goto fail;
-        images[i].framebuffer = handle;
+        uint32_t combinations = info->depth_count ? info->depth_count : 1;
+        for (uint32_t j = 0; j < combinations; ++j) {
+            if (info->depth_count) views[1] = info->depth_views[j];
+            VkFramebuffer handle;
+            result = vkCreateFramebuffer(device, &framebuffer, NULL, &handle);
+            if (result != VK_SUCCESS) goto fail;
+            if (info->depth_count) targets->depth_framebuffers[(size_t)i * info->depth_count + j] = handle;
+            else images[i].framebuffer = handle;
+        }
     }
     return VK_SUCCESS;
 
@@ -152,6 +167,13 @@ fail:
 void vr_vulkan_eye_targets_destroy(VrVulkanEyeTargets *targets)
 {
     if (!targets || !targets->device) return;
+    if (targets->depth_framebuffers) {
+        size_t count = (size_t)targets->count * targets->depth_count;
+        for (size_t i = 0; i < count; ++i)
+            if (targets->depth_framebuffers[i])
+                vkDestroyFramebuffer(targets->device, targets->depth_framebuffers[i], NULL);
+        free(targets->depth_framebuffers);
+    }
     for (uint32_t i = 0; i < targets->count; ++i) {
         VrVulkanEyeFramebuffer *image = &targets->images[i];
         if (image->framebuffer) vkDestroyFramebuffer(targets->device, image->framebuffer, NULL);
@@ -166,11 +188,22 @@ void vr_vulkan_eye_targets_destroy(VrVulkanEyeTargets *targets)
 bool vr_vulkan_eye_begin(const VrVulkanEyeTargets *targets, uint32_t image_index,
     VkCommandBuffer commands, VkClearColorValue color)
 {
+    return vr_vulkan_eye_begin_depth(targets, image_index, UINT32_MAX, commands, color);
+}
+
+bool vr_vulkan_eye_begin_depth(const VrVulkanEyeTargets *targets, uint32_t image_index,
+    uint32_t depth_index, VkCommandBuffer commands, VkClearColorValue color)
+{
     if (!targets || !targets->pass || image_index >= targets->count || !commands) return false;
+    VkFramebuffer framebuffer = targets->images[image_index].framebuffer;
+    if (targets->depth_count) {
+        if (depth_index >= targets->depth_count) return false;
+        framebuffer = targets->depth_framebuffers[(size_t)image_index * targets->depth_count + depth_index];
+    }
     const VkClearValue clear[] = {{.color = color}, {.depthStencil = {1.0f, 0}}};
     VkRenderPassBeginInfo begin = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-        .renderPass = targets->pass, .framebuffer = targets->images[image_index].framebuffer,
+        .renderPass = targets->pass, .framebuffer = framebuffer,
         .renderArea = {.extent = targets->extent},
         .clearValueCount = targets->depth ? 2u : 1u, .pClearValues = clear,
     };

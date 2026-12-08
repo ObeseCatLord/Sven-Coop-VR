@@ -382,13 +382,14 @@ static void make_foveated_views(VrSession *vr, XrSystemId system, int64_t format
 #endif
 
 static bool initialize_session(VrSession *vr, const char *graphics, unsigned controller_profiles,
-    VrFoveationExtensions foveation, bool refresh_rate)
+    VrFoveationExtensions foveation, bool refresh_rate, bool depth_layer)
 {
     uint32_t count = 0;
     bool stopping;
-    const char *extensions[2 + VR_PROFILE_EXTENSION_COUNT + 6] = {graphics};
+    const char *extensions[3 + VR_PROFILE_EXTENSION_COUNT + 6] = {graphics};
     unsigned base_count = 1 + vr_controller_request(controller_profiles, extensions + 1);
     if (refresh_rate) extensions[base_count++] = XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME;
+    if (depth_layer) extensions[base_count++] = XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME;
     unsigned extra = vr_foveation_request(foveation, true, extensions + base_count);
     XrInstanceCreateInfo instance = {.type = XR_TYPE_INSTANCE_CREATE_INFO,
         .enabledExtensionCount = base_count + extra, .enabledExtensionNames = extensions};
@@ -480,6 +481,7 @@ static bool initialize_session(VrSession *vr, const char *graphics, unsigned con
 #ifdef SVENVR_HAVE_WORLD
     const char *world = getenv("SVENVR_VULKAN_WORLD");
     bool native_world = vr->vulkan.binding.device && world && !strcmp(world, "1");
+    vr->depth_composition = depth_layer && native_world;
     const char *hud_mode = getenv("SVENVR_HUD");
     vr->hud_wrist = native_world && hud_mode && !strcmp(hud_mode, "wrist");
     if (!native_world && !vr_session_prepare_ordinary_eyes(vr)) goto fail;
@@ -529,7 +531,7 @@ fail:
 
 #ifdef SVENVR_HAVE_VULKAN
 static bool initialize_vulkan_session(VrSession *vr, unsigned controller_profiles,
-    VrFoveationExtensions advertised, bool refresh_rate)
+    VrFoveationExtensions advertised, bool refresh_rate, bool depth_layer)
 {
 #ifdef SVENVR_HAVE_WORLD
     const char *native = getenv("SVENVR_VULKAN_WORLD");
@@ -538,7 +540,8 @@ static bool initialize_vulkan_session(VrSession *vr, unsigned controller_profile
     if (native && !strcmp(native, "1") && stereo && !strcmp(stereo, "1") &&
         vr_foveation_level(getenv("SVENVR_FOVEATION_LEVEL")) != XR_FOVEATION_LEVEL_NONE_FB &&
         vr_foveation_request(advertised, true, extensions)) {
-        if (initialize_session(vr, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, controller_profiles, advertised, refresh_rate))
+        if (initialize_session(vr, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, controller_profiles,
+                advertised, refresh_rate, depth_layer))
             return true;
         if (vr->stopping) return false;
     }
@@ -546,7 +549,7 @@ static bool initialize_vulkan_session(VrSession *vr, unsigned controller_profile
     (void)advertised;
 #endif
     return initialize_session(vr, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, controller_profiles,
-        (VrFoveationExtensions){0}, refresh_rate);
+        (VrFoveationExtensions){0}, refresh_rate, depth_layer);
 }
 #endif
 
@@ -564,6 +567,14 @@ bool vr_session_create(VrSession *vr)
     bool refresh_rate = XR_SUCCEEDED(result) && extension(properties, count, XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
 #ifdef SVENVR_HAVE_VULKAN
     bool vulkan = XR_SUCCEEDED(result) && extension(properties, count, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME);
+    bool depth_layer = false;
+#ifdef SVENVR_HAVE_WORLD
+    const char *depth = getenv("SVENVR_DEPTH_COMPOSITION");
+    depth_layer = vulkan && depth && !strcmp(depth, "1") &&
+        extension(properties, count, XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME);
+    if (depth && !strcmp(depth, "1") && !depth_layer)
+        vr_log("SvenVR: OpenXR Vulkan composition depth unavailable\n");
+#endif
 #endif
 #ifdef _WIN32
     bool d3d = XR_SUCCEEDED(result) && extension(properties, count, XR_KHR_D3D11_ENABLE_EXTENSION_NAME);
@@ -583,21 +594,24 @@ bool vr_session_create(VrSession *vr)
     bool prefer_vulkan = require_vulkan || (graphics && !strcmp(graphics, "prefer-vulkan"));
     if (prefer_vulkan) {
 #ifdef SVENVR_HAVE_VULKAN
-        if (vulkan && initialize_vulkan_session(vr, controller_profiles, advertised, refresh_rate)) return true;
+        if (vulkan && initialize_vulkan_session(vr, controller_profiles, advertised, refresh_rate, depth_layer)) return true;
 #endif
         if (vr->stopping) return false;
         vr_log("SvenVR: Vulkan OpenXR transport unavailable%s\n",
             require_vulkan ? "" : ", trying the platform's other OpenXR bindings");
         if (require_vulkan) return false;
     }
-    if (gl && initialize_session(vr, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME, controller_profiles, ordinary, refresh_rate)) return true;
+    if (gl && initialize_session(vr, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME, controller_profiles, ordinary, refresh_rate, false))
+        return true;
     if (vr->stopping) return false;
 #ifdef _WIN32
-    if (d3d && initialize_session(vr, XR_KHR_D3D11_ENABLE_EXTENSION_NAME, controller_profiles, ordinary, refresh_rate)) return true;
+    if (d3d && initialize_session(vr, XR_KHR_D3D11_ENABLE_EXTENSION_NAME, controller_profiles, ordinary, refresh_rate, false))
+        return true;
     if (vr->stopping) return false;
 #endif
 #ifdef SVENVR_HAVE_VULKAN
-    if (!prefer_vulkan && vulkan) return initialize_vulkan_session(vr, controller_profiles, advertised, refresh_rate);
+    if (!prefer_vulkan && vulkan)
+        return initialize_vulkan_session(vr, controller_profiles, advertised, refresh_rate, depth_layer);
 #endif
     return false;
 }
@@ -1318,6 +1332,10 @@ int vr_capture_hud(VrSession *vr, int width, int height, int (*redraw)(float, in
 bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
 {
     if (!vr->begun) return false;
+#ifdef SVENVR_HAVE_WORLD
+    bool show_depth = stereo && !vr->stopping && vr->depth_composition &&
+        vr->depth_frame[0].subImage.swapchain && vr->depth_frame[1].subImage.swapchain;
+#endif
     XrCompositionLayerProjectionView eyes[2];
     memset(eyes, 0, sizeof(eyes));
     for (unsigned eye = 0; eye < 2; ++eye) {
@@ -1327,6 +1345,7 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
         eyes[eye].subImage.swapchain = vr->eyes[eye].swapchain;
         eyes[eye].subImage.imageRect.extent = (XrExtent2Di){vr->eyes[eye].width, vr->eyes[eye].height};
 #ifdef SVENVR_HAVE_WORLD
+        if (show_depth) eyes[eye].next = &vr->depth_frame[eye];
         if (vr->foveated_frame) {
             const VrVulkanEye *target = &vr->foveated_eyes[eye];
             eyes[eye].subImage.swapchain = target->handle;
@@ -1414,6 +1433,15 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     vr->scope_placement = (VrScopePlacement){0};
     vr->eye_height_adjust = 0;
 #ifdef SVENVR_HAVE_WORLD
+    if (show_depth && submitted && !vr->reported_depth) {
+        vr_log("SvenVR: OpenXR accepted native stereo with composition depth in both eyes\n");
+        vr->reported_depth = true;
+    }
+    if (show_depth && result == XR_ERROR_LAYER_INVALID) {
+        vr_log("SvenVR: OpenXR rejected the layer with depth, using color-only submissions\n");
+        vr->depth_composition = false;
+    }
+    memset(vr->depth_frame, 0, sizeof(vr->depth_frame));
     if (submitted && stereo && vr->foveated_frame != VrFoveatedNone) {
         bool tracked = vr->foveated_frame == VrFoveatedEyeTracked;
         /* Report the first accepted frame for each mode and overlay combination. */

@@ -574,6 +574,8 @@ static bool prepare_native_frame(float far_plane)
                 tanf(view->fov.angleUp), 2, far_plane))
             return false;
     }
+    vr.depth_near = 2.f / GameUnitsPerMetre;
+    vr.depth_far = far_plane / GameUnitsPerMetre;
     return true;
 }
 #endif

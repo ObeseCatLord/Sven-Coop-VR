@@ -55,6 +55,7 @@ void vr_turn_pivot(float x, float z, float radians, float *center_x, float *cent
 /* Move the horizontal tracking origin only by the amount past the lean radius. */
 void vr_lean_limit(float x, float z, float radius, float *center_x, float *center_z);
 void vr_tracking_offset(float out[3], float x, float y, float z, float body_yaw);
+enum { GameUnitsPerMetre = 40 };
 typedef float (*VrViewTrace)(float start[3], float end[3]);
 bool vr_clip_stereo_view(const float stock_origin[3], float eyes[2][3], VrViewTrace trace);
 /* Adjust both eyes equally after leaning has been clipped. Return the actual metres applied. */
