@@ -3,11 +3,12 @@
 
 #include "session.h"
 #include "world_brush.h"
+#include "studio_mesh.h"
 
 /* The caller supplies either a local test path or a validated game map path. */
 bool vr_vulkan_scene_prepare(VrSession *vr, const char *path);
 bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
-    const float origins[2][3], const VrBrushFrame *brushes);
+    const float origins[2][3], const VrBrushFrame *brushes, const VrStudioFrame *studio);
 void vr_vulkan_scene_destroy(VrSession *vr);
 
 #endif

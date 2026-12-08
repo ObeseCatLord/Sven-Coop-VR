@@ -7,6 +7,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,7 +36,9 @@ typedef struct {
     void *before_transforms[9];
     VrBoneMatrix *(*bone_transform)(void);
     VrBoneMatrix *(*light_transform)(void);
-    void *before_points[7];
+    void *before_setup[2];
+    void (*setup_model)(int, void **, void **);
+    void *before_points[4];
     void (*draw_points)(void);
     void *before_header[9];
     void (*set_header)(const void *);
@@ -60,8 +63,13 @@ typedef struct {
         int parent;
         unsigned char remaining[76];
     } bones[8];
+    uint32_t submodel[28], mesh[5];
+    float vertices[3][3], normal[3];
+    uint8_t vertex_bones[3], normal_bone;
+    int16_t commands[14];
 } StudioModel;
 
+#define MODEL_OFFSET(field) offsetof(StudioModel, field)
 static const StudioModel model = {
     .magic = 0x54534449u, .version = 10, .length = sizeof(StudioModel),
     .count = 8, .bones_offset = 244,
@@ -75,7 +83,19 @@ static const StudioModel model = {
         {.name = "Bip01 Head", .parent = 7},
         {.name = "Bip01 Spine", .parent = -1},
     },
+    .submodel = {
+        [18] = 1, [19] = MODEL_OFFSET(mesh), [20] = 3,
+        [21] = MODEL_OFFSET(vertex_bones), [22] = MODEL_OFFSET(vertices),
+        [23] = 1, [24] = MODEL_OFFSET(normal_bone), [25] = MODEL_OFFSET(normal),
+    },
+    .mesh = {1, MODEL_OFFSET(commands)},
+    .vertices = {{0,0,0}, {1,0,0}, {0,1,0}},
+    .normal = {0,0,1},
+    .vertex_bones = {2,2,2},
+    .commands = {3, 0,0,0,0, 1,0,0,0, 2,0,0,0, 0},
 };
+#undef MODEL_OFFSET
+static VrStudioFrame captured;
 static VrBoneMatrix stock[] = {
     {{{1,0,0,0}, {0,1,0,0}, {0,0,1,15}}},
     {{{1,0,0,12}, {0,1,0,0}, {0,0,1,15}}},
@@ -175,6 +195,13 @@ static const Entity *current_entity(void)
 static VrBoneMatrix *bone_transform(void) { return world; }
 static VrBoneMatrix *light_transform(void) { return light; }
 static void set_header(const void *header) { (void)header; }
+static void setup_model(int part, void **bodypart, void **submodel)
+{
+    (void)part;
+    if (bodypart) *bodypart = NULL;
+    if (submodel) *submodel = (void *)model.submodel;
+}
+
 static void draw_points(void)
 {
     memcpy(drawn, world, sizeof(drawn));
@@ -186,6 +213,8 @@ static int draw_player(int flags, Player *state)
     (void)flags;
     (void)state;
     wrapped->set_header(&model);
+    void *submodel = NULL;
+    wrapped->setup_model(0, NULL, &submodel);
     wrapped->draw_points();
     return 1;
 }
@@ -309,7 +338,12 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
         if (n < 0 || (size_t)n >= sizeof(payload) ||
             !deliver_datagram(relay, &observer_address, observer, payload)) goto done;
         ticks += 85;
+        captured.count = 0;
+        vr_avatar_capture_studio(&captured);
         simulate_render(studio);
+        vr_avatar_capture_studio(NULL);
+        if (captured.count != 3 || fabsf(captured.vertices[0].position[2] - wrist_z[i]) > .01f)
+            goto done;
         if (fabsf(drawn[2].row[2][3] - wrist_z[i]) > .01f ||
             fabsf(drawn[5].row[2][3] - 24) > .01f ||
             fabsf(drawn[6].row[2][2] - .5f) > .001f) goto done;
@@ -330,10 +364,11 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
     simulate_render(studio);
     ok = memcmp(drawn, stock, sizeof(stock)) == 0;
 done:
+    vr_studio_frame_destroy(&captured);
     if (sender_socket >= 0) close(sender_socket);
     if (observer >= 0) close(observer);
     if (relay >= 0) close(relay);
-    if (ok) puts("UDP loopback wave reached Studio IK with fixed arm lengths and expired to stock animation");
+    if (ok) puts("UDP loopback wave reached Studio IK and native mesh capture with fixed arm lengths");
     return ok;
 }
 
@@ -346,6 +381,7 @@ static void poll_avatar(bool in_world)
 int main(int argc, char **argv)
 {
     unsetenv("SVENVR_AVATAR");
+    if (setenv("SVENVR_VULKAN_WORLD", "1", 1) != 0) return 1;
     bool loopback = argc == 2 && !strcmp(argv[1], "--loopback");
     if (argc != 1 && !loopback) return 1;
     struct {
@@ -403,7 +439,8 @@ int main(int argc, char **argv)
         strcmp(last_command, ".svenvrwatch 5 11800")) return 9;
 
     StudioApi engine = {.current_entity = current_entity, .bone_transform = bone_transform,
-        .light_transform = light_transform, .set_header = set_header, .draw_points = draw_points};
+        .light_transform = light_transform, .setup_model = setup_model,
+        .set_header = set_header, .draw_points = draw_points};
     void *interface = NULL;
     if (!receive_pose || !vr_avatar_studio_interface(load_studio, 1, &interface, &engine, true))
         return 11;

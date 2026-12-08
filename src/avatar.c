@@ -45,7 +45,9 @@ typedef struct {
     void *before_transforms[9];
     VrBoneMatrix *(*bone_transform)(void);
     VrBoneMatrix *(*light_transform)(void);
-    void *before_points[7];
+    void *before_setup[2];
+    void (*setup_model)(int, void **, void **);
+    void *before_points[4];
     void (*draw_points)(void);
     void *before_header[9];
     void (*set_header)(const void *);
@@ -106,6 +108,10 @@ static VrViewmodelPose weapon_pose;
 static ViewmodelCvar *viewmodel_hand;
 static bool mirror_weapon;
 static const StudioHeader *active_header;
+#ifdef SVENVR_HAVE_WORLD
+static VrStudioFrame *studio_frame;
+static const void *selected_submodel;
+#endif
 static RemotePose poses[PlayerSlots+1];
 
 void vr_avatar_reset(void)
@@ -313,7 +319,10 @@ void vr_avatar_init(void)
 
 static void set_header(const void *header)
 {
-    if (active_slot) active_header = header;
+    active_header = header;
+#ifdef SVENVR_HAVE_WORLD
+    selected_submodel = NULL;
+#endif
     studio_engine.set_header(header);
 }
 
@@ -321,12 +330,58 @@ static int draw_player(int flags, PlayerState *state)
 {
     int saved_slot = active_slot;
     const StudioHeader *saved_header = active_header;
+#ifdef SVENVR_HAVE_WORLD
+    const void *saved_submodel = selected_submodel;
+    selected_submodel = NULL;
+#endif
     active_slot = state && state->number >= 1 && state->number <= PlayerSlots ? state->number : 0;
     active_header = NULL;
     int result = studio_client.draw_player(flags, state);
     active_slot = saved_slot;
     active_header = saved_header;
+#ifdef SVENVR_HAVE_WORLD
+    selected_submodel = saved_submodel;
+#endif
     return result;
+}
+
+#ifdef SVENVR_HAVE_WORLD
+void vr_avatar_capture_studio(VrStudioFrame *frame)
+{
+    studio_frame = frame;
+    active_header = NULL;
+    selected_submodel = NULL;
+}
+
+static void setup_model(int part, void **bodypart, void **model)
+{
+    studio_engine.setup_model(part, bodypart, model);
+    selected_submodel = model ? *model : NULL;
+}
+
+static void capture_studio_points(void)
+{
+    if (!studio_frame || !active_header || !selected_submodel) return;
+    const EntityPrefix *entity = studio_engine.current_entity();
+    /* The first slice draws world-owned opaque models only. */
+    if (!entity || entity->index <= 0 || (const void *)entity == tracked_weapon) return;
+    uint32_t render_mode;
+    memcpy(&render_mode, (const unsigned char *)entity + 0x2f8, sizeof(render_mode));
+    if (render_mode) return;
+    const StudioHeader *header = active_header;
+    enum { MaxStudioFile = 32 * 1024 * 1024 };
+    if (header->length < 244 || header->length > MaxStudioFile) return;
+    vr_studio_append(studio_frame, header, (size_t)header->length, selected_submodel,
+        studio_engine.bone_transform(), (unsigned)header->bones);
+}
+#endif
+
+static void render_studio_points(void)
+{
+#ifdef SVENVR_HAVE_WORLD
+    capture_studio_points();
+#endif
+    studio_engine.draw_points();
 }
 
 static void draw_points(void)
@@ -338,14 +393,14 @@ static void draw_points(void)
         header->bones < 1 || header->bones > VR_STUDIO_BONES ||
         header->bone_offset < 244 || header->length < header->bone_offset ||
         header->bones > (header->length-header->bone_offset) / (int)sizeof(StudioBone)) {
-        studio_engine.draw_points();
+        render_studio_points();
         return;
     }
 
     const RemotePose *pose = &poses[active_slot];
     uint32_t now = SDL_GetTicks();
     if (!pose->generation || now-pose->received >= PoseTimeoutMs) {
-        studio_engine.draw_points();
+        render_studio_points();
         return;
     }
 
@@ -364,7 +419,7 @@ static void draw_points(void)
         if (!strncmp(bones[i].name, "Bip01 R Hand", 32)) arms[1].hand = i;
     }
     VrBoneMatrix *world = studio_engine.bone_transform(), *light = studio_engine.light_transform();
-    if (!world || !light) { studio_engine.draw_points(); return; }
+    if (!world || !light) { render_studio_points(); return; }
 
     VrBoneMatrix original[VR_STUDIO_BONES], original_light[VR_STUDIO_BONES];
     size_t size = (size_t)header->bones * sizeof(*world);
@@ -411,7 +466,7 @@ static void draw_points(void)
         vr_log("SvenVR: applied network pose to Studio mesh for player %d\n", active_slot);
         traced_mesh = true;
     }
-    studio_engine.draw_points();
+    render_studio_points();
     memcpy(world, original, size);
     memcpy(light, original_light, size);
 }
@@ -488,7 +543,12 @@ static int draw_model(int flags)
 int vr_avatar_studio_interface(VrStudioInit original, int version, void **interface,
     const void *engine, bool viewmodel)
 {
-    if ((!enabled && !viewmodel) || version != StudioVersion || !interface || !engine)
+    bool native = false;
+#ifdef SVENVR_HAVE_WORLD
+    const char *world = getenv("SVENVR_VULKAN_WORLD");
+    native = world && !strcmp(world, "1");
+#endif
+    if ((!enabled && !viewmodel && !native) || version != StudioVersion || !interface || !engine)
         return original(version, interface, engine);
 
     memcpy(&studio_engine, engine, sizeof(studio_engine));
@@ -496,13 +556,18 @@ int vr_avatar_studio_interface(VrStudioInit original, int version, void **interf
         return original(version, interface, engine);
     bool ik = enabled && studio_engine.draw_points && studio_engine.set_header &&
         studio_engine.bone_transform && studio_engine.light_transform;
+    bool capture_mesh = native && studio_engine.draw_points && studio_engine.set_header &&
+        studio_engine.setup_model && studio_engine.bone_transform;
     static StudioTable wrapped;
     wrapped = studio_engine;
-    if (ik) {
+#ifdef SVENVR_HAVE_WORLD
+    if (capture_mesh) wrapped.setup_model = setup_model;
+#endif
+    if (ik || capture_mesh) {
         wrapped.set_header = set_header;
         wrapped.draw_points = draw_points;
     }
-    int result = original(version, interface, ik ? &wrapped : engine);
+    int result = original(version, interface, ik || capture_mesh ? &wrapped : engine);
     if (result && *interface) {
         const StudioInterface *loaded = *interface;
         if (loaded->version == StudioVersion) {

@@ -71,6 +71,7 @@ static TraceLine trace_line;
 static const char *(*get_level_name)(void);
 static int (*real_add_entity)(int, void *, const char *);
 static VrBrushFrame brushes;
+static VrStudioFrame studio_frame;
 static bool enable_native_world, native_frame;
 static float native_matrices[2][16];
 #endif
@@ -361,7 +362,9 @@ static void refdef(RefParams *params)
 #ifdef SVENVR_HAVE_WORLD
     native_frame = scope_tangent == 0 && prepare_native_frame();
     if (native_frame) {
-        /* One stock pass is still drawn for the desktop window. */
+        /* Capture animated geometry during the stock desktop pass. */
+        studio_frame.count = 0;
+        vr_avatar_capture_studio(&studio_frame);
         params->next_view = 0;
     }
 #endif
@@ -737,7 +740,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         bool expected_second_view = eye == 0;
 #ifdef SVENVR_HAVE_WORLD
         if (native_frame) {
-            stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes);
+            stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &studio_frame);
             expected_second_view = false;
         }
 #endif
@@ -776,6 +779,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     }
     eye = -1;
 #ifdef SVENVR_HAVE_WORLD
+    vr_avatar_capture_studio(NULL);
     native_frame = false;
     brushes.count = 0;
 #endif
@@ -817,6 +821,9 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         reset_controller_gestures();
         menu_events(win, false);
         vr_log("SvenVR: runtime lost, continuing in desktop mode\n");
+#ifdef SVENVR_HAVE_WORLD
+        vr_studio_frame_destroy(&studio_frame);
+#endif
         vr_session_destroy(&vr);
     } else {
         vr_begin_frame(&vr);

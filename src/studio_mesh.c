@@ -1,0 +1,185 @@
+#include "studio_mesh.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum {
+    HeaderSize = 244, BodyPartSize = 76, ModelSize = 112, MeshSize = 20,
+    MaxBodyParts = 32, MaxSubmodels = 128, MaxMeshes = 256,
+};
+typedef struct { const unsigned char *data; size_t size; } StudioData;
+typedef struct {
+    const unsigned char *vertices, *vertex_bones, *normals, *normal_bones;
+    unsigned vertex_count, normal_count;
+} ModelVertices;
+
+static uint32_t le32(const unsigned char *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1]<<8 | (uint32_t)p[2]<<16 | (uint32_t)p[3]<<24;
+}
+
+static unsigned le16(const unsigned char *p)
+{
+    return (unsigned)p[0] | (unsigned)p[1]<<8;
+}
+
+static float real32(const unsigned char *p)
+{
+    uint32_t bits = le32(p);
+    float value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static bool open_studio(StudioData *studio, const void *data, size_t size)
+{
+    if (!data || size < HeaderSize) return false;
+    const unsigned char *bytes = data;
+    size_t length = le32(bytes+72);
+    if (memcmp(bytes, "IDST", 4) || le32(bytes+4) != 10 || length < HeaderSize || length > size)
+        return false;
+    *studio = (StudioData){bytes, length};
+    return true;
+}
+
+static const unsigned char *section(StudioData studio, size_t offset, unsigned count, unsigned stride)
+{
+    if (offset < HeaderSize || offset >= studio.size || count > (studio.size-offset)/stride) return NULL;
+    return studio.data + offset;
+}
+
+const void *vr_studio_body_model(const void *data, size_t size, unsigned part, unsigned body)
+{
+    StudioData studio;
+    if (!open_studio(&studio, data, size)) return NULL;
+    unsigned parts = le32(studio.data+204);
+    if (part >= parts || parts > MaxBodyParts) return NULL;
+    const unsigned char *table = section(studio, le32(studio.data+208), parts, BodyPartSize);
+    if (!table) return NULL;
+    const unsigned char *entry = table + part*BodyPartSize;
+    unsigned count = le32(entry+64), base = le32(entry+68);
+    if (!count || count > MaxSubmodels || !base) return NULL;
+    const unsigned char *models = section(studio, le32(entry+72), count, ModelSize);
+    return models ? models + (body/base % count)*ModelSize : NULL;
+}
+
+static bool model_vertices(ModelVertices *out, StudioData studio, const unsigned char *model)
+{
+    unsigned verts = le32(model+80), norms = le32(model+92);
+    if (!verts || verts > 32768 || !norms || norms > 32768) return false;
+    *out = (ModelVertices){
+        .vertices = section(studio, le32(model+88), verts, 12),
+        .vertex_bones = section(studio, le32(model+84), verts, 1),
+        .normals = section(studio, le32(model+100), norms, 12),
+        .normal_bones = section(studio, le32(model+96), norms, 1),
+        .vertex_count = verts, .normal_count = norms,
+    };
+    return out->vertices && out->vertex_bones && out->normals && out->normal_bones;
+}
+
+static void transform(float out[3], const unsigned char *source, const VrBoneMatrix *matrix, bool point)
+{
+    const float x = real32(source), y = real32(source+4), z = real32(source+8);
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        const float *row = matrix->row[axis];
+        out[axis] = row[0]*x + row[1]*y + row[2]*z + (point ? row[3] : 0);
+    }
+}
+
+static bool vertex(VrWorldVertex *out, const unsigned char *entry, const ModelVertices *mesh,
+    const VrBoneMatrix *bones, unsigned bone_count)
+{
+    unsigned position = le16(entry), normal = le16(entry+2);
+    if (position >= mesh->vertex_count || normal >= mesh->normal_count) return false;
+    unsigned position_bone = mesh->vertex_bones[position], normal_bone = mesh->normal_bones[normal];
+    if (position_bone >= bone_count || normal_bone >= bone_count) return false;
+    *out = (VrWorldVertex){0};
+    transform(out->position, mesh->vertices + position*12, &bones[position_bone], true);
+    float n[3];
+    transform(n, mesh->normals + normal*12, &bones[normal_bone], false);
+    for (unsigned i = 0; i < 3; ++i)
+        if (!isfinite(out->position[i]) || fabsf(out->position[i]) > 65536 || !isfinite(n[i])) return false;
+    float length = hypotf(hypotf(n[0], n[1]), n[2]);
+    float diffuse = length > .001f && isfinite(length) ?
+        fmaxf(0, (.36f*n[0] - .48f*n[1] + .8f*n[2])/length) : 0;
+    float lighting = .18f + .52f*diffuse;
+    for (unsigned i = 0; i < 3; ++i) out->color[i] = lighting;
+    return true;
+}
+
+static bool reserve(VrStudioFrame *frame, unsigned more)
+{
+    if (frame->count > VrStudioMaxFrameVertices || more > VrStudioMaxFrameVertices-frame->count)
+        return false;
+    unsigned needed = frame->count + more;
+    if (needed <= frame->capacity) return true;
+    unsigned capacity = frame->capacity ? frame->capacity*2 : 2048;
+    if (capacity < needed) capacity = needed;
+    if (capacity > VrStudioMaxFrameVertices) capacity = VrStudioMaxFrameVertices;
+    VrWorldVertex *vertices = realloc(frame->vertices, capacity * sizeof(*vertices));
+    if (!vertices) return false;
+    frame->vertices = vertices;
+    frame->capacity = capacity;
+    return true;
+}
+
+static bool draw_mesh(VrStudioFrame *frame, StudioData studio, size_t offset, const ModelVertices *mesh,
+    const VrBoneMatrix *bones, unsigned bone_count)
+{
+    if (offset < HeaderSize || offset >= studio.size) return false;
+    while (studio.size-offset >= 2) {
+        unsigned command = le16(studio.data+offset);
+        offset += 2;
+        if (!command) return true;
+        bool fan = (command & 0x8000u) != 0;
+        unsigned count = fan ? 65536u-command : command;
+        if (count < 3 || count > (studio.size-offset)/8 || !reserve(frame, 3*(count-2)))
+            return false;
+        VrWorldVertex a, b, c;
+        if (!vertex(&a, studio.data+offset, mesh, bones, bone_count) ||
+            !vertex(&b, studio.data+offset+8, mesh, bones, bone_count)) return false;
+        for (unsigned i = 2; i < count; ++i) {
+            if (!vertex(&c, studio.data+offset+i*8, mesh, bones, bone_count)) return false;
+            bool reverse = !fan && (i & 1);
+            frame->vertices[frame->count++] = reverse ? b : a;
+            frame->vertices[frame->count++] = reverse ? a : b;
+            frame->vertices[frame->count++] = c;
+            if (!fan) a = b;
+            b = c;
+        }
+        offset += count*8;
+    }
+    return false;
+}
+
+bool vr_studio_append(VrStudioFrame *frame, const void *data, size_t size,
+    const void *submodel, const VrBoneMatrix *bones, unsigned bone_count)
+{
+    StudioData studio;
+    if (!frame || !submodel || !bones || !open_studio(&studio, data, size) ||
+        !bone_count || bone_count > VR_STUDIO_BONES || bone_count != le32(studio.data+140))
+        return false;
+    uintptr_t start = (uintptr_t)studio.data, model_address = (uintptr_t)submodel;
+    if (model_address < start) return false;
+    const unsigned char *model = section(studio, model_address-start, 1, ModelSize);
+    if (!model) return false;
+    unsigned mesh_count = le32(model+72);
+    if (!mesh_count) return true; /* Empty selectable body part. */
+    if (mesh_count > MaxMeshes) return false;
+    const unsigned char *meshes = section(studio, le32(model+76), mesh_count, MeshSize);
+    ModelVertices source;
+    if (!meshes || !model_vertices(&source, studio, model)) return false;
+    uint32_t first = frame->count;
+    for (unsigned i = 0; i < mesh_count; ++i) {
+        if (draw_mesh(frame, studio, le32(meshes+i*MeshSize+4), &source, bones, bone_count)) continue;
+        frame->count = first;
+        return false;
+    }
+    return true;
+}
+
+void vr_studio_frame_destroy(VrStudioFrame *frame)
+{
+    free(frame->vertices);
+    *frame = (VrStudioFrame){0};
+}

@@ -12,10 +12,15 @@ struct VrVulkanScene {
     char path[256];
     VkBuffer vertices;
     VkDeviceMemory memory;
+    VkBuffer studio_vertices;
+    VkDeviceMemory studio_memory;
+    void *studio_mapped;
+    uint32_t studio_count;
+    bool studio_allocation_failed;
     uint32_t model_count;
     VrWorldMesh *models;
     VrBspVisibility *visibility;
-    bool foveated, warned_update, reported_brushes, reported_visibility;
+    bool foveated, warned_update, reported_brushes, reported_visibility, reported_studio;
     VrVulkanAtlas atlas;
     VrVulkanDepth depth[2];
     VrVulkanEyeTargets targets[2];
@@ -36,11 +41,10 @@ static bool load_map(VrBspWorld *mesh, const char *path)
     return ok;
 }
 
-static bool make_vertices(const VrVulkanDevice *vulkan, const VrBspWorld *mesh,
-    VkBuffer *vertices, VkDeviceMemory *memory)
+static bool make_vertex_buffer(const VrVulkanDevice *vulkan, size_t size,
+    VkBuffer *vertices, VkDeviceMemory *memory, void **mapped)
 {
     VkDevice device = vulkan->binding.device;
-    size_t size = (size_t)mesh->count * sizeof(*mesh->vertices);
     VkBufferCreateInfo buffer = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size = size, .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT};
     if (vkCreateBuffer(device, &buffer, NULL, vertices) != VK_SUCCESS) return false;
@@ -57,11 +61,25 @@ static bool make_vertices(const VrVulkanDevice *vulkan, const VrBspWorld *mesh,
         .allocationSize = requirements.size, .memoryTypeIndex = index};
     if (vkAllocateMemory(device, &allocation, NULL, memory) != VK_SUCCESS ||
         vkBindBufferMemory(device, *vertices, *memory, 0) != VK_SUCCESS) return false;
-    void *mapped;
-    if (vkMapMemory(device, *memory, 0, size, 0, &mapped) != VK_SUCCESS) return false;
-    memcpy(mapped, mesh->vertices, size);
-    vkUnmapMemory(device, *memory);
-    return true;
+    return vkMapMemory(device, *memory, 0, size, 0, mapped) == VK_SUCCESS;
+}
+
+static void update_studio(VrSession *vr, struct VrVulkanScene *scene, const VrStudioFrame *studio)
+{
+    scene->studio_count = 0;
+    if (!studio || !studio->vertices || !studio->count || studio->count > VrStudioMaxFrameVertices ||
+        scene->studio_allocation_failed) return;
+    if (!scene->studio_mapped && !make_vertex_buffer(&vr->vulkan,
+            VrStudioMaxFrameVertices * sizeof(*studio->vertices), &scene->studio_vertices,
+            &scene->studio_memory, &scene->studio_mapped)) {
+        scene->studio_allocation_failed = true;
+        vr_log("SvenVR: could not allocate dynamic Studio geometry\n");
+        return;
+    }
+    for (unsigned eye = 0; eye < 2; ++eye)
+        if (vr_vulkan_upload_begin(&vr->eyes[eye].vk_upload) != VK_SUCCESS) return;
+    memcpy(scene->studio_mapped, studio->vertices, studio->count * sizeof(*studio->vertices));
+    scene->studio_count = studio->count;
 }
 
 static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
@@ -88,6 +106,12 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
             vkCmdDraw(cmd, mesh->count, 1, mesh->first, 0);
             ++drawn;
         }
+    }
+    if (scene->studio_count) {
+        VkDeviceSize offset = 0;
+        vr_vulkan_world_matrix(renderer, cmd, matrix);
+        vkCmdBindVertexBuffers(cmd, 0, 1, &scene->studio_vertices, &offset);
+        vkCmdDraw(cmd, scene->studio_count, 1, 0, 0);
     }
     return drawn;
 }
@@ -135,6 +159,12 @@ static void free_resources(VkDevice device, struct VrVulkanScene *scene)
 {
     free_targets(scene);
     vr_vulkan_atlas_destroy(&scene->atlas);
+    if (scene->studio_mapped) vkUnmapMemory(device, scene->studio_memory);
+    if (scene->studio_vertices) vkDestroyBuffer(device, scene->studio_vertices, NULL);
+    if (scene->studio_memory) vkFreeMemory(device, scene->studio_memory, NULL);
+    scene->studio_mapped = NULL;
+    scene->studio_vertices = VK_NULL_HANDLE;
+    scene->studio_memory = VK_NULL_HANDLE;
     if (scene->vertices) vkDestroyBuffer(device, scene->vertices, NULL);
     if (scene->memory) vkFreeMemory(device, scene->memory, NULL);
     scene->vertices = VK_NULL_HANDLE;
@@ -207,8 +237,13 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
     strcpy(scene->path, path);
     vr->native_scene = scene;
     VrBspWorld mesh = {0};
-    if (!load_map(&mesh, path) || !make_vertices(&vr->vulkan, &mesh, &scene->vertices, &scene->memory))
+    if (!load_map(&mesh, path)) goto fail;
+    size_t vertex_size = mesh.count * sizeof(*mesh.vertices);
+    void *mapped;
+    if (!make_vertex_buffer(&vr->vulkan, vertex_size, &scene->vertices, &scene->memory, &mapped))
         goto fail;
+    memcpy(mapped, mesh.vertices, vertex_size);
+    vkUnmapMemory(device, scene->memory);
     VkResult atlas = vr_vulkan_atlas_create(&scene->atlas, &vr->vulkan, mesh.atlas_width, mesh.atlas_height, mesh.atlas);
     if (atlas != VK_SUCCESS) {
         vr_log("SvenVR: world atlas upload failed (%d)\n", (int)atlas);
@@ -238,11 +273,12 @@ fail:
 }
 
 bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
-    const float origins[2][3], const VrBrushFrame *brushes)
+    const float origins[2][3], const VrBrushFrame *brushes, const VrStudioFrame *studio)
 {
     struct VrVulkanScene *scene = vr->native_scene;
     if (!scene || !scene->models || !vr->begun || !vr->render) return false;
     vr_vulkan_atlas_retire_upload(&scene->atlas);
+    update_studio(vr, scene, studio);
     if (scene->foveated && vr->foveation.eye_tracked) {
         for (unsigned i = 0; i < 2; ++i) {
             XrResult status = vr_foveation_apply(&vr->foveation, vr->foveated_eyes[i].handle);
@@ -268,6 +304,10 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
         vr_log("SvenVR: BSP visibility submitted %u of %u world triangles per eye in %u draws\n",
             vertices/3, scene->models[0].count/3, span_count);
         scene->reported_visibility = true;
+    }
+    if (scene->studio_count && !scene->reported_studio) {
+        vr_log("SvenVR: submitted %u animated Studio triangles per eye\n", scene->studio_count/3);
+        scene->reported_studio = true;
     }
     if (drawn && !scene->reported_brushes) {
         vr_log("SvenVR: submitted %u inline brush instances per eye\n", drawn);

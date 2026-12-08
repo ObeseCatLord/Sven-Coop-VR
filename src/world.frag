@@ -8,6 +8,10 @@ layout(location = 0) out vec4 pixel;
 
 void main()
 {
+    if (material_tile.z == 0) {
+        pixel = vec4(vertex_color, 1.0);
+        return;
+    }
     vec2 texel = 1.0 / vec2(textureSize(atlas, 0));
     vec2 color_uv = material_tile.xy + fract(material_uv) * material_tile.zw;
     vec4 surface = texture(atlas, color_uv * texel);
