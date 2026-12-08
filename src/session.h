@@ -71,6 +71,7 @@ typedef struct {
     VrPanelHit panel_pointer, aim_dot[2];
     VrAimBeam aim_beam;
     float comfort_level;
+    float eye_height_adjust; /* Applied vertical offset in tracking metres. */
     bool running, focused, begun, render, stopping, position_tracked;
 } VrSession;
 

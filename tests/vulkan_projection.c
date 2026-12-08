@@ -55,7 +55,9 @@ XRAPI_ATTR XrResult XRAPI_CALL xrEndFrame(XrSession session, const XrFrameEndInf
             fabsf(status->size.width - .0015f) > .000001f)
             return XR_ERROR_VALIDATION_FAILURE;
         if (expected == WRIST && (!(status->pose.position.x < 0) || !(ammo->pose.position.x > 0) ||
-            !(status->pose.orientation.y > 0) || !(ammo->pose.orientation.y < 0)))
+            !(status->pose.orientation.y > 0) || !(ammo->pose.orientation.y < 0) ||
+            fabsf(status->pose.position.y - (-.465f)) > .000001f ||
+            fabsf(ammo->pose.position.y - (-.48f)) > .000001f))
             return XR_ERROR_VALIDATION_FAILURE;
         if (expected == WRIST_DOCKED && (!(status->pose.position.x < 0) ||
             status->pose.position.x != ammo->pose.position.x ||
@@ -144,7 +146,8 @@ int main(void)
             .grip = {.position = {i == 0 ? -.27f : .24f, -.3f, -.45f}}, .aim.orientation.w = 1};
     vr.begun = vr.hud_ready = true;
     expected = WRIST;
-    if (!vr_end_frame(&vr, true, false)) return 13;
+    vr.eye_height_adjust = .20f;
+    if (!vr_end_frame(&vr, true, false) || vr.eye_height_adjust != 0) return 13;
     vr.begun = vr.hud_ready = vr.hud_docked = true;
     vr.hud_weapon_hand = 0;
     vr.hands[1].aim_valid = false;

@@ -226,7 +226,7 @@ if(Vulkan_FOUND)
         target_link_libraries(vulkan_gl_probe PRIVATE svenvr_vulkan_foveation
           PkgConfig::SDL_PROBE OpenGL::GL OpenGL::GLX X11::X11 m)
         if(SVENVR_GLSLANG)
-          target_sources(vulkan_gl_probe PRIVATE tests/vulkan_bsp_draw.c src/vulkan_scene.c src/scope_view.c)
+          target_sources(vulkan_gl_probe PRIVATE tests/vulkan_bsp_draw.c src/vulkan_scene.c src/scope_view.c src/locomotion.c)
           target_compile_definitions(vulkan_gl_probe PRIVATE SVENVR_HAVE_WORLD)
 
           add_executable(vulkan_projection_test tests/vulkan_projection.c src/session.c src/controls.c

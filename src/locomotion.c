@@ -237,6 +237,27 @@ bool vr_clip_stereo_view(const float stock_origin[3], float eyes[2][3], VrViewTr
     return true;
 }
 
+float vr_adjust_stereo_height(float eyes[2][3], float metres, VrViewTrace trace)
+{
+    if (!isfinite(metres) || metres == 0) return 0;
+    metres = fmaxf(-1, fminf(1, metres));
+    float shift = GameUnitsPerMetre * metres;
+    if (trace) {
+        float center[3], offsets[2][3];
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            if (!isfinite(eyes[0][axis]) || !isfinite(eyes[1][axis])) return 0;
+            center[axis] = eyes[0][axis] + (eyes[1][axis] - eyes[0][axis])*.5f;
+            offsets[0][axis] = eyes[0][axis] - center[axis];
+            offsets[1][axis] = eyes[1][axis] - center[axis];
+        }
+        const float end[] = {center[0], center[1], center[2] + shift};
+        float fraction = stereo_trace(trace, center, end, offsets);
+        shift *= clip_fraction(fraction, fabsf(shift));
+    }
+    for (unsigned i = 0; i < 2; ++i) eyes[i][2] += shift;
+    return shift / GameUnitsPerMetre;
+}
+
 bool vr_head_crouch(bool crouched, bool tracked, float height_delta)
 {
     return tracked && isfinite(height_delta) && height_delta <= (crouched ? -.23f : -.32f);

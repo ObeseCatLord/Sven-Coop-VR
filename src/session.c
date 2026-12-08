@@ -1170,8 +1170,11 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
         if (vr->hud_wrist && vr->focused && vr->position_tracked)
             count = vr_hud_wrist_quads(wrist, &hud, vr->hud_regions, vr->local, vr->hands,
                 vr->hud_weapon_hand, vr->hud_docked, vr->max_layers - 1u - show_scope);
-        for (unsigned i = 0; i < count; ++i)
+        for (unsigned i = 0; i < count; ++i) {
+            if (wrist[i].space == vr->local)
+                wrist[i].pose.position.y -= vr->eye_height_adjust;
             layers[layer_count++] = (const void *)&wrist[i];
+        }
         if (!count) layers[layer_count++] = (const void *)&hud;
         else if (!vr->reported_wrist_hud) {
             vr->reported_wrist_hud = true;
@@ -1190,6 +1193,7 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     vr->render = false;
     vr->scope_ready = false;
     vr->scope_placement = (VrScopePlacement){0};
+    vr->eye_height_adjust = 0;
 #ifdef SVENVR_HAVE_WORLD
     vr->foveated_frame = false;
     vr->hud_ready = false;

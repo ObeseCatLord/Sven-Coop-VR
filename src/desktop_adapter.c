@@ -195,7 +195,7 @@ static int eye = -1;
 static float center_yaw, network_yaw, turn_yaw, turn_degrees;
 static float eye_origins[2][3];
 static float standing_view_height;
-static float crouch_compensation;
+static float crouch_compensation, eye_height_adjust;
 static XrVector3f center_position;
 static const float pi = 3.14159265358979323846f;
 
@@ -322,7 +322,7 @@ static void recenter(void)
     reset_controller_gestures();
     head_crouched = head_drives_duck_view = false;
     standing_view_height = NAN;
-    crouch_compensation = 0;
+    crouch_compensation = vr.eye_height_adjust = 0;
 }
 
 static void tracking_origin(float origin[3], XrVector3f position, float body)
@@ -359,6 +359,16 @@ static void prepare_eye_origins(void)
         if (clipped && enable_trace && !traced) {
             vr_log("SvenVR: clipped physical headset motion against Sven collision geometry\n");
             traced = true;
+        }
+    }
+    vr.eye_height_adjust = vr.position_tracked ? vr_adjust_stereo_height(eye_origins, eye_height_adjust,
+        clip_head && trace_line ? trace_head : NULL) : 0;
+    if (enable_trace && eye_height_adjust != 0 && vr.position_tracked) {
+        static bool reported;
+        if (!reported) {
+            reported = true;
+            vr_log("SvenVR: applied %.3f m of %.3f m gameplay eye height adjustment\n",
+                vr.eye_height_adjust, eye_height_adjust);
         }
     }
 }
@@ -474,8 +484,11 @@ static double prepare_scope(void)
         !vr_scope_origin(scope_origin, base.sim_origin, base.view_height))
         return 0;
     scope_angles[2] = 0;
-    if (scope_follow_aim && vr.position_tracked && hand->grip_valid)
-        vr.scope_placement = vr_scope_follow(head_position(), hand->grip.position, scope_angles, body);
+    if (scope_follow_aim && vr.position_tracked && hand->grip_valid) {
+        XrVector3f grip = hand->grip.position;
+        grip.y -= vr.eye_height_adjust;
+        vr.scope_placement = vr_scope_follow(head_position(), grip, scope_angles, body);
+    }
     return tangent;
 }
 
@@ -1350,6 +1363,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         panel_distance = float_setting("SVENVR_PANEL_DISTANCE", 2, .75f, 5);
         panel_offset = float_setting("SVENVR_PANEL_OFFSET", 0, -1, 1);
         comfort_strength = float_setting("SVENVR_COMFORT_MASK", 0, 0, 1);
+        eye_height_adjust = float_setting("SVENVR_HEIGHT_ADJUST", 0, -1, 1);
         const char *crouch = getenv("SVENVR_PHYSICAL_CROUCH");
         physical_crouch = crouch && !strcmp(crouch, "1");
         const char *clip = getenv("SVENVR_HEAD_COLLISION");

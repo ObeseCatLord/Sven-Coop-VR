@@ -1,5 +1,6 @@
 #include "locomotion.h"
 #include <math.h>
+#include <stddef.h>
 
 static bool close_to(float actual, float expected)
 {
@@ -7,7 +8,7 @@ static bool close_to(float actual, float expected)
 }
 
 static unsigned traces;
-static float wall, side_wall, ceiling;
+static float wall, side_wall, ceiling, floor_limit = -100;
 
 static float trace_plane(float start, float end, float limit)
 {
@@ -21,7 +22,8 @@ static float trace_walls(float start[3], float end[3])
     float oblique = trace_plane(start[0] + .5f*start[1], end[0] + .5f*end[1], wall);
     float side = trace_plane(start[1], end[1], side_wall);
     float cap = trace_plane(start[2], end[2], ceiling);
-    return fminf(oblique, fminf(side, cap));
+    float floor = trace_plane(-start[2], -end[2], -floor_limit);
+    return fminf(fminf(oblique, side), fminf(cap, floor));
 }
 
 static bool clip_head_views(void)
@@ -82,6 +84,34 @@ static bool clip_head_views(void)
     tight[0][1] = NAN;
     return vr_clip_stereo_view(stock, tight, trace_walls) && traces == before &&
         close_to(tight[0][1], 0) && close_to(tight[1][2], 28);
+}
+
+static bool adjustable_view_height(void)
+{
+    wall = side_wall = 100;
+    ceiling = 34;
+    floor_limit = 16;
+    const float origin[2][3] = {{10, -1.25f, 27.5f}, {10, 1.25f, 28.5f}};
+    float eyes[2][3];
+    for (unsigned side = 0; side < 2; ++side)
+        for (unsigned axis = 0; axis < 3; ++axis)
+            eyes[side][axis] = origin[side][axis];
+
+    if (!close_to(vr_adjust_stereo_height(eyes, .4f, trace_walls), .1125f) ||
+        !close_to(eyes[0][2], 32) || !close_to(eyes[1][2], 33) ||
+        eyes[0][0] != origin[0][0] || eyes[1][1] != origin[1][1])
+        return false;
+    if (!close_to(vr_adjust_stereo_height(eyes, -.5f, trace_walls), -.375f) ||
+        !close_to(eyes[0][2], 17) || !close_to(eyes[1][2], 18))
+        return false;
+    unsigned before = traces;
+    if (vr_adjust_stereo_height(eyes, 0, trace_walls) || vr_adjust_stereo_height(eyes, NAN, trace_walls) ||
+        traces != before || !close_to(vr_adjust_stereo_height(eyes, 2, NULL), 1) ||
+        !close_to(eyes[0][2], 57) || !close_to(eyes[1][2], 58) ||
+        !close_to(vr_adjust_stereo_height(eyes, -.20f, NULL), -.20f))
+        return false;
+    floor_limit = -100;
+    return close_to(eyes[0][2], 49) && close_to(eyes[1][2], 50);
 }
 
 static bool room_scale(void)
@@ -198,6 +228,7 @@ int main(void)
         vr_quick_jump(&jump, true, true, 5) != VR_JUMP_DUCK)
         return 12;
     if (!clip_head_views()) return 13;
+    if (!adjustable_view_height()) return 20;
 
     float at60 = 0, at90 = 0;
     for (unsigned i = 0; i < 10; ++i) at60 = vr_comfort_step(at60, .7f, true, 1.0f/60);
