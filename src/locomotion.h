@@ -35,6 +35,7 @@ VrMoveAxes vr_room_scale_velocity(VrMoveAxes metres, float frame_seconds, float 
     float tracking_yaw, float command_yaw);
 
 VrMoveAxes vr_move_to_command(VrMoveAxes axes, float reference_yaw, float command_yaw);
+void vr_move_limit(float *forward, float *side, float *up, float maxspeed);
 VrMoveAxes vr_move_stick(float forward, float side);
 VrMoveAxes vr_move_fine_control(VrMoveAxes stick);
 /* Pass an unavailable axis to discard the one-controller movement history. */

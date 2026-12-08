@@ -84,6 +84,7 @@ static float camera_punch[3];
 static CreateMove real_move;
 static int (*real_update_client_data)(void *, float);
 static float (*get_cvar_float)(const char *);
+static float (*get_client_maxspeed)(void);
 static int (*client_command)(const char *);
 static double scope_tangent;
 static VrScopeAim scope_aim;
@@ -749,6 +750,7 @@ static int initialize(const void *engine, int version)
         const char *track_model = getenv("SVENVR_TRACKED_VIEWMODEL");
         enable_tracked_viewmodel = !track_model || strcmp(track_model, "0");
         get_cvar_float = NULL;
+        get_client_maxspeed = NULL;
         client_command = NULL;
         trace_line = NULL;
 #ifdef SVENVR_HAVE_WORLD
@@ -768,6 +770,9 @@ static int initialize(const void *engine, int version)
             /* pfnClientCmd queues stock inventory commands on the local client. */
             memcpy(&client_command, (const unsigned char *)engine + 20*sizeof(void *), sizeof(client_command));
             memcpy(&get_cvar_float, (const unsigned char *)engine + 15*sizeof(void *), sizeof(get_cvar_float));
+            /* GetClientMaxspeed returns the current player-specific limit from Sven. */
+            memcpy(&get_client_maxspeed, (const unsigned char *)engine + 46*sizeof(void *),
+                sizeof(get_client_maxspeed));
             memcpy(&trace_line, (const unsigned char *)engine + 59*sizeof(void *), sizeof(trace_line));
 #ifdef SVENVR_HAVE_WORLD
             memcpy(&get_level_name, (const unsigned char *)engine + 74*sizeof(void *), sizeof(get_level_name));
@@ -966,7 +971,9 @@ static void move(float frametime, UserCmd *cmd, int active)
         (!one_hand && duck_hand->grip_valid && duck_hand->primary);
     if (vr_jump) cmd->buttons |= SVENVR_IN_JUMP;
     if (vr_duck) cmd->buttons |= SVENVR_IN_DUCK;
-    cmd->up = vr_swim_upmove(cmd->up, base.water_level, vr_duck, cmd->buttons);
+    float stock_up = cmd->up;
+    cmd->up = vr_swim_upmove(stock_up, base.water_level, vr_duck, cmd->buttons);
+    bool vr_motion = cmd->up != stock_up;
     XrVector3f braced_aim;
     bool braced = vr_controls_brace_aim(&aim_brace, dominant, support, &braced_aim);
     bool turn_available = centered && !one_hand && !select.blocks_turn && turn_hand->stick_active;
@@ -1068,6 +1075,7 @@ static void move(float frametime, UserCmd *cmd, int active)
             speed *= scale > 0 && scale <= 1 ? scale : .3f;
         }
         if (speed > 0) cmd->buttons = vr_move_buttons(cmd->buttons, stick);
+        vr_motion |= speed > 0 && (analog.forward != 0 || analog.side != 0);
         cmd->forward += walk.forward * speed;
         cmd->side += walk.side * speed;
         if (swim_look && base.water_level >= 2) {
@@ -1108,6 +1116,8 @@ static void move(float frametime, UserCmd *cmd, int active)
         tracking_yaw, command_yaw);
     cmd->forward += room.forward;
     cmd->side += room.side;
+    if (get_client_maxspeed && (vr_motion || room.forward != 0 || room.side != 0))
+        vr_move_limit(&cmd->forward, &cmd->side, &cmd->up, get_client_maxspeed());
 }
 
 void vr_desktop_projection(double *left, double *right, double *bottom, double *top, double near)

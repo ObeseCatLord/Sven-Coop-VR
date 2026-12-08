@@ -42,6 +42,18 @@ VrMoveAxes vr_move_to_command(VrMoveAxes axes, float reference_yaw, float comman
                        axes.forward*sine + axes.side*cosine};
 }
 
+void vr_move_limit(float *forward, float *side, float *up, float maxspeed)
+{
+    if (!isfinite(maxspeed) || maxspeed <= 0) return;
+    double f = *forward, s = *side, u = *up;
+    double squared = f*f + s*s + u*u;
+    if (!isfinite(squared) || squared <= (double)maxspeed * maxspeed) return;
+    double scale = maxspeed / sqrt(squared);
+    *forward = (float)(f * scale);
+    *side = (float)(s * scale);
+    *up = (float)(u * scale);
+}
+
 VrMoveAxes vr_move_stick(float forward, float side)
 {
     float distance = hypotf(forward, side);

@@ -315,5 +315,13 @@ int main(void)
         vr_swim_upmove(180, 3, true, SVENVR_IN_DUCK) != 180)
         return 17;
 
+    float cmd_forward = 120, cmd_side = 160, cmd_up = -150;
+    vr_move_limit(&cmd_forward, &cmd_side, &cmd_up, 100);
+    if (!close_to(cmd_forward, 48) || !close_to(cmd_side, 64) || !close_to(cmd_up, -60)) return 21;
+    vr_move_limit(&cmd_forward, &cmd_side, &cmd_up, 120);
+    vr_move_limit(&cmd_forward, &cmd_side, &cmd_up, 0);
+    vr_move_limit(&cmd_forward, &cmd_side, &cmd_up, NAN);
+    if (cmd_forward != 48 || cmd_side != 64 || cmd_up != -60) return 22;
+
     return 0;
 }
