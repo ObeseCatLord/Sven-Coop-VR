@@ -98,6 +98,7 @@ static float weapon_pitch, crowbar_pitch, viewmodel_offset[3];
 static TraceLine trace_line;
 #ifdef SVENVR_HAVE_WORLD
 static const char *(*get_level_name)(void);
+static void *(*entity_by_index)(int);
 static int (*real_add_entity)(int, void *, const char *);
 static int (*real_hud_redraw)(float, int);
 static VrBrushFrame brushes;
@@ -633,6 +634,7 @@ static int initialize(const void *engine, int version)
         trace_line = NULL;
 #ifdef SVENVR_HAVE_WORLD
         get_level_name = NULL;
+        entity_by_index = NULL;
 #endif
         if (engine && version == 7) {
             int (*add_command)(const char *, void (*)(void));
@@ -647,6 +649,7 @@ static int initialize(const void *engine, int version)
             memcpy(&trace_line, (const unsigned char *)engine + 59*sizeof(void *), sizeof(trace_line));
 #ifdef SVENVR_HAVE_WORLD
             memcpy(&get_level_name, (const unsigned char *)engine + 74*sizeof(void *), sizeof(get_level_name));
+            memcpy(&entity_by_index, (const unsigned char *)engine + 53*sizeof(void *), sizeof(entity_by_index));
 #endif
             /* GetViewModel in the stock Sven 5.26 i386 client table. */
             memcpy(&get_viewmodel, (const unsigned char *)engine + 52*sizeof(void *),
@@ -1215,6 +1218,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             if (engine_light_time) memcpy(&time, engine_light_time, sizeof(time));
             VrDynamicLights dynamic;
             vr_world_dynamic_lights(&dynamic, engine_dynamic_lights, VrEngineLightCount, time, base.origin);
+            vr_sprite_resolve_beams(&sprites, entity_by_index);
             stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &sprites, &studio_frame,
                 native_scope ? native_scope_matrix : NULL, scope_origin, base.time, movevars ? movevars->wave_height : 0,
                 engine_light_styles, &light, &dynamic);

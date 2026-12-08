@@ -147,12 +147,18 @@ void vr_vulkan_world_material(const VrVulkanWorld *world, VkCommandBuffer comman
 }
 
 void vr_vulkan_world_sprite(const VrVulkanWorld *world, VkCommandBuffer commands, const float tile[4],
-    float opacity, const float tint[3], VrBrushBlend blend)
+    float opacity, const float tint[3], VrBrushBlend blend, const VrBeamSpan *beam)
 {
-    enum { SpriteMode = 3 };
-    const struct { float time, opacity; uint32_t mode, extra; } material = {
-        .opacity = opacity, .mode = SpriteMode};
-    const struct { float tint[3]; uint32_t blend; } color = {{tint[0], tint[1], tint[2]}, blend};
+    enum { SpriteMode = 3, BeamMode };
+    const struct { float time, opacity; uint32_t mode; float repeat; } material = {
+        .time = beam ? beam->phase : 0, .opacity = opacity, .mode = beam ? BeamMode : SpriteMode,
+        .repeat = beam ? beam->repeat : 0};
+    uint32_t blend_and_shade = blend;
+    if (beam) {
+        blend_and_shade |= (uint32_t)(255*beam->brightness[0] + .5f) << 8;
+        blend_and_shade |= (uint32_t)(255*beam->brightness[1] + .5f) << 16;
+    }
+    const struct { float tint[3]; uint32_t blend; } color = {{tint[0], tint[1], tint[2]}, blend_and_shade};
     vkCmdPushConstants(commands, world->layout, WorldPushStages, 16*sizeof(float), 4*sizeof(float), tile);
     vkCmdPushConstants(commands, world->layout, WorldPushStages, 20*sizeof(float), sizeof(material), &material);
     vkCmdPushConstants(commands, world->layout, WorldPushStages, 28*sizeof(float), sizeof(color), &color);

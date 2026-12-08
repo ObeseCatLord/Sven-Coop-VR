@@ -44,6 +44,65 @@ static bool draw_matches(const VrSpriteAsset *asset, const VrSpriteInstance *ins
         draw.axes[0][0] < 0 && fabsf(hypotf(draw.axes[0][0], draw.axes[0][1]) - 2) < .001f;
 }
 
+static unsigned char endpoint[0xb90];
+
+static void *find_endpoint(int index)
+{
+    return index == 2 ? endpoint : NULL;
+}
+
+static bool beam_matches(const VrSpriteAsset *asset)
+{
+    unsigned char entity[0xb60] = {0};
+    put32(entity, 3);
+    put_real(entity+0x2e0, 1);
+    put_real(entity+0x2f0, 2);
+    put_real(entity+0xb48, 32);
+    put32(entity+0x2f8, 1 | VrBeamShadeIn | VrBeamShadeOut);
+    put32(entity+0x2e8, 2 | (1 << 12));
+    put32(entity+0x2fc, 255);
+    entity[0x301] = 192;
+    put_real(entity+0x30c, .5f);
+    put_real(entity+0x310, 1);
+    put32(endpoint+0x2d8, 1);
+    put_real(endpoint+0xb60, 132);
+
+    VrSpriteFrame entities = {0};
+    if (!vr_sprite_capture(&entities, 3, entity, "sprites/test.spr")) return false;
+    vr_sprite_resolve_beams(&entities, find_endpoint);
+    const VrSpriteInstance *beam = &entities.instances[0];
+    if (beam->beam.target[0] != 132 || beam->tint[0] != 0 || beam->tint[1] != 192/255.f ||
+        vr_beam_span_count(beam) != 2) return false;
+
+    const float eye[3] = {0, 20, 0}, matrix[16] = {0};
+    VrSpriteDraw draw;
+    if (!vr_sprite_draw_info(&draw, asset, beam, eye, matrix, 1.25f) || draw.tile[0] != 0 ||
+        draw.blend != VrBrushAdditive) return false;
+    VrBeamSpan first, second;
+    if (!vr_beam_span(&first, beam, eye, 1, 0, 2) || !vr_beam_span(&second, beam, eye, 1, 1, 2) ||
+        first.origin[0] != 32 || first.origin[2] != -2 || first.axes[0][2] != 4 ||
+        first.axes[1][0] != 50 || second.origin[0] != 82 || first.repeat != .5f ||
+        first.phase != .25f || second.phase != .75f || first.brightness[0] != 0 ||
+        first.brightness[1] != .5f || second.brightness[0] != .5f || second.brightness[1] != 0)
+        return false;
+
+    put32(entity+0x2f8, 2 | VrBeamSolid);
+    put32(entity+0x2dc, 2);
+    put_real(endpoint+0xb48, 32);
+    put32(entity+0x314, 80);
+    if (!vr_sprite_capture(&entities, 3, entity, "sprites/test.spr")) return false;
+    vr_sprite_resolve_beams(&entities, find_endpoint);
+    unsigned spans = vr_beam_span_count(beam);
+    if (spans <= 2 || beam->beam.noise != .8f || beam->blend != VrBrushOpaque ||
+        !vr_beam_span(&first, beam, eye, 1, 0, spans) ||
+        !vr_beam_span(&second, beam, eye, 1, 1, spans)) return false;
+    for (unsigned i = 0; i < 3; ++i)
+        if (fabsf(first.origin[i] + first.axes[1][i] - second.origin[i]) > .0001f) return false;
+
+    vr_sprite_resolve_beams(&entities, NULL);
+    return !vr_beam_span_count(beam);
+}
+
 int main(void)
 {
     unsigned char bytes[900] = {0};
@@ -85,6 +144,7 @@ int main(void)
         return 3;
     put32(entity+0x2ec, 128);
     if (vr_sprite_capture(&frame, 0, entity, "sprites/test.spr")) return 4;
+    if (!beam_matches(asset)) return 5;
     vr_sprite_cache_destroy(cache);
     return 0;
 }

@@ -27,6 +27,7 @@ layout(std430, set = 0, binding = 1) readonly buffer Lighting {
 } lights;
 const uint SolidColor = 2u;
 const uint SpriteMode = 3u;
+const uint BeamMode = 4u;
 layout(push_constant) uniform Camera {
     mat4 view_projection;
     vec4 eye_origin;
@@ -73,9 +74,9 @@ void main()
     bool studio_chrome = tile.z < 0.0 && tile.w < 0.0 && light_styles.w != 0u;
     material_uv = studio_chrome ? studio_chrome_uv() : uv;
     material_tile = tile;
-    if (camera.mode == SpriteMode) {
+    if (camera.mode == SpriteMode || camera.mode == BeamMode) {
         material_tile = camera.eye_origin;
-        material_uv = uv * material_tile.zw;
+        material_uv = camera.mode == BeamMode ? uv : uv * material_tile.zw;
     }
     lightmap_uv = light_uv;
     layer_stride = light_stride;

@@ -13,6 +13,9 @@ enum {
 enum { SpriteNormal, SpriteAdditive, SpriteIndexedAlpha, SpriteAlphaTest };
 enum { FacingUpright = 0, FixedFacingUpright, Facing, Oriented, FacingRolled };
 enum { Single, Group, Angled };
+/* Stock Sven 5.26 i386 cl_entity_t offsets. */
+enum { ModelIndex = 0x2d8, RenderPose = 0xb48, Attachment = 0xb60, AttachmentCount = 4 };
+enum { BeamPoints, BeamEntPoint, BeamEnts };
 
 typedef struct {
     unsigned first, count, kind;
@@ -241,36 +244,69 @@ void vr_sprite_cache_destroy(VrSpriteCache *cache)
     free(cache);
 }
 
+/* Use the same server beam fields as Lambda1VR's R_BeamDrawCustomEntity. */
+static bool capture_beam(VrSpriteInstance *sprite, const unsigned char *state, unsigned mode)
+{
+    enum { Target = 0x2cc, Sequence = 0x2dc, Skin = 0x2e8, AnimTime = 0x30c,
+        FrameRate = 0x310, Body = 0x314 };
+    unsigned shape = mode & 15;
+    VrWorldBeam *beam = &sprite->beam;
+    if (shape > BeamEnts || sprite->scale <= 0) return false;
+    beam->active = true;
+    beam->flags = mode & 0xf0;
+    memcpy(beam->target, state + Target, sizeof(beam->target));
+    memcpy(&beam->scroll, state + AnimTime, sizeof(beam->scroll));
+    memcpy(&beam->frame_rate, state + FrameRate, sizeof(beam->frame_rate));
+    int32_t noise;
+    memcpy(&noise, state + Body, sizeof(noise));
+    beam->noise = fminf(10, fmaxf(0, noise / 100.f));
+    if (shape == BeamEntPoint || shape == BeamEnts) {
+        uint32_t start = 0;
+        uint16_t end;
+        if (shape == BeamEnts) memcpy(&start, state + Sequence, sizeof(start));
+        memcpy(&end, state + Skin, sizeof(end));
+        if (start > UINT16_MAX || (shape == BeamEnts && (!start || !end))) return false;
+        beam->links[0] = start;
+        beam->links[1] = end;
+    }
+    if (!isfinite(beam->scroll) || !isfinite(beam->frame_rate)) return false;
+    for (unsigned i = 0; i < 3; ++i)
+        if (!isfinite(beam->target[i])) return false;
+    sprite->blend = beam->flags & VrBeamSolid ? VrBrushOpaque : VrBrushAdditive;
+    return true;
+}
+
 bool vr_sprite_capture(VrSpriteFrame *frame, int type, const void *entity, const char *name)
 {
-    enum { NormalEntity = 0, NoDraw = 128, Frame = 0x2e0, Effects = 0x2ec, Scale = 0x2f0,
-        RenderMode = 0x2f8, RenderAmount = 0x2fc, RenderColor = 0x300, RenderPose = 0xb48 };
+    enum { NormalEntity = 0, BeamEntity = 3, NoDraw = 128, Frame = 0x2e0, Effects = 0x2ec, Scale = 0x2f0,
+        RenderMode = 0x2f8, RenderAmount = 0x2fc, RenderColor = 0x300 };
     char canonical[128];
-    if (type != NormalEntity || !entity || !sprite_name(name, canonical)) return false;
+    if ((type != NormalEntity && type != BeamEntity) || !entity || !sprite_name(name, canonical)) return false;
     VrSpriteInstance sprite = {.opacity = 1, .tint = {1,1,1}};
     const unsigned char *state = entity;
     uint32_t effects, mode;
     memcpy(&sprite.entity, state, sizeof(sprite.entity));
     memcpy(&effects, state + Effects, sizeof(effects));
     memcpy(&mode, state + RenderMode, sizeof(mode));
-    if (sprite.entity <= 0 || (effects & NoDraw) || mode > 5) return false;
+    if (sprite.entity <= 0 || (effects & NoDraw) || mode > (type == BeamEntity ? 255u : 5u)) return false;
     memcpy(&sprite.frame, state + Frame, sizeof(float));
     memcpy(&sprite.scale, state + Scale, sizeof(float));
     memcpy(sprite.origin, state + RenderPose, sizeof(sprite.origin));
     memcpy(sprite.angles, state + RenderPose + sizeof(sprite.origin), sizeof(sprite.angles));
-    if (!isfinite(sprite.frame) || !isfinite(sprite.scale) || sprite.scale < 0 || sprite.scale > 64)
+    if (!isfinite(sprite.frame) || !isfinite(sprite.scale) || sprite.scale < 0 || sprite.scale > (type == BeamEntity ? 512 : 64))
         return false;
+    if (type == BeamEntity && !capture_beam(&sprite, state, mode)) return false;
     if (sprite.scale == 0) sprite.scale = 1;
     for (unsigned i = 0; i < 3; ++i)
         if (!isfinite(sprite.origin[i]) || !isfinite(sprite.angles[i])) return false;
-    if (mode) {
+    if (mode || sprite.beam.active) {
         int32_t amount;
         memcpy(&amount, state + RenderAmount, sizeof(amount));
         sprite.opacity = fminf(1, fmaxf(0, amount/255.f));
         if (sprite.opacity == 0) return false;
-        sprite.blend = mode == 3 || mode == 5 ? VrBrushAdditive : VrBrushAlpha;
+        if (!sprite.beam.active) sprite.blend = mode == 3 || mode == 5 ? VrBrushAdditive : VrBrushAlpha;
     }
-    if (state[RenderColor] || state[RenderColor+1] || state[RenderColor+2])
+    if (sprite.beam.active || state[RenderColor] || state[RenderColor+1] || state[RenderColor+2])
         for (unsigned i = 0; i < 3; ++i) sprite.tint[i] = state[RenderColor+i]/255.f;
     strcpy(sprite.path, name);
     for (unsigned i = 0; i < frame->count; ++i) {
@@ -281,6 +317,31 @@ bool vr_sprite_capture(VrSpriteFrame *frame, int type, const void *entity, const
     if (frame->count == VrSpriteMaxInstances) return false;
     frame->instances[frame->count++] = sprite;
     return true;
+}
+
+static bool resolve_attachment(float point[3], unsigned link, void *(*entity_by_index)(int))
+{
+    unsigned index = link & 0xfff, attachment = link >> 12;
+    if (!link) return true;
+    if (!entity_by_index || !index || attachment > AttachmentCount) return false;
+    const unsigned char *entity = entity_by_index(index);
+    if (!entity) return false;
+    int model;
+    memcpy(&model, entity + ModelIndex, sizeof(model));
+    if (model <= 0) return false;
+    unsigned offset = attachment ? Attachment + (attachment - 1)*sizeof(float[3]) : RenderPose;
+    memcpy(point, entity + offset, sizeof(float[3]));
+    return isfinite(point[0]) && isfinite(point[1]) && isfinite(point[2]);
+}
+
+void vr_sprite_resolve_beams(VrSpriteFrame *frame, void *(*entity_by_index)(int))
+{
+    for (unsigned i = 0; i < frame->count; ++i) {
+        VrSpriteInstance *sprite = &frame->instances[i];
+        VrWorldBeam *beam = &sprite->beam;
+        if (beam->active && (!resolve_attachment(sprite->origin, beam->links[0], entity_by_index) ||
+            !resolve_attachment(beam->target, beam->links[1], entity_by_index))) sprite->opacity = 0;
+    }
 }
 
 static void cross(float out[3], const float a[3], const float b[3])
@@ -296,6 +357,87 @@ static float normalize(float axis[3])
     if (length > .0001f && isfinite(length))
         for (unsigned i = 0; i < 3; ++i) axis[i] /= length;
     return length;
+}
+
+static float beam_direction(const VrSpriteInstance *sprite, float direction[3])
+{
+    for (unsigned i = 0; i < 3; ++i)
+        direction[i] = sprite->beam.target[i] - sprite->origin[i];
+    return normalize(direction);
+}
+
+unsigned vr_beam_span_count(const VrSpriteInstance *sprite)
+{
+    if (!sprite->beam.active || sprite->opacity <= 0) return 0;
+    float direction[3], length = beam_direction(sprite, direction);
+    if (!isfinite(length) || length < .1f || length > 65536.f) return 0;
+    if (sprite->beam.noise > 0)
+        return (unsigned)fminf(24, fmaxf(2, ceilf(length / fmaxf(8, sprite->scale))));
+    unsigned shade = sprite->beam.flags & (VrBeamShadeIn | VrBeamShadeOut);
+    return shade == (VrBeamShadeIn | VrBeamShadeOut) ? 2 : 1;
+}
+
+static float beam_brightness(unsigned flags, float fraction)
+{
+    float start = flags & VrBeamShadeIn ? fraction : 1;
+    float end = flags & VrBeamShadeOut ? 1 - fraction : 1;
+    return fminf(start, end);
+}
+
+static void beam_point(float point[3], const VrSpriteInstance *sprite, const float side[3],
+    const float up[3], float time, float length, float fraction)
+{
+    const VrWorldBeam *beam = &sprite->beam;
+    float side_offset = 0, up_offset = 0;
+    if (beam->noise > 0 && fraction > 0 && fraction < 1) {
+        float envelope = sinf(fraction*3.14159265f);
+        if (beam->flags & VrBeamSine) {
+            float phase = fraction*6*3.14159265f + (float)fmod((double)time*beam->scroll, 6.28318531);
+            side_offset = envelope*beam->noise*100*cosf(phase);
+            up_offset = envelope*beam->noise*100*sinf(phase);
+        } else {
+            float phase = fraction*22 + (float)fmod((double)time*9 + sprite->entity*.618, 62.8318531);
+            side_offset = envelope*beam->noise*length*.02f*(sinf(phase) + .5f*sinf(2.3f*phase));
+        }
+    }
+    for (unsigned i = 0; i < 3; ++i)
+        point[i] = sprite->origin[i] + fraction*(beam->target[i] - sprite->origin[i]) +
+            side_offset*side[i] + up_offset*up[i];
+}
+
+bool vr_beam_span(VrBeamSpan *span, const VrSpriteInstance *sprite, const float eye[3],
+    float time, unsigned index, unsigned count)
+{
+    if (index >= count) return false;
+    float direction[3], length = beam_direction(sprite, direction);
+    float ray[3], side[3], noise_side[3], noise_up[3];
+    for (unsigned i = 0; i < 3; ++i) ray[i] = eye[i] - sprite->origin[i];
+    cross(noise_side, direction, (float[3]){0, 0, 1});
+    if (!(normalize(noise_side) > .001f)) {
+        cross(noise_side, direction, (float[3]){0, 1, 0});
+        normalize(noise_side);
+    }
+    cross(noise_up, direction, noise_side);
+    cross(side, direction, ray);
+    if (!(normalize(side) > .001f)) memcpy(side, noise_side, sizeof(side));
+    if (!isfinite(time)) time = 0;
+    /* Keep both eyes and the scope on the same centerline. */
+    float first = (float)index/count, last = (float)(index + 1)/count;
+    float start[3], end[3];
+    beam_point(start, sprite, noise_side, noise_up, time, length, first);
+    beam_point(end, sprite, noise_side, noise_up, time, length, last);
+    for (unsigned i = 0; i < 3; ++i) {
+        span->origin[i] = start[i] - sprite->scale*side[i];
+        span->axes[0][i] = 2*sprite->scale*side[i];
+        span->axes[1][i] = end[i] - start[i];
+        span->axes[2][i] = 0;
+    }
+    const double speed = sprite->beam.scroll;
+    span->phase = fmod(time*speed*speed + first*length*.01, 1);
+    span->repeat = length*.01f/count;
+    span->brightness[0] = beam_brightness(sprite->beam.flags, first);
+    span->brightness[1] = beam_brightness(sprite->beam.flags, last);
+    return true;
 }
 
 static bool billboard(float right[3], float up[3], const float to_sprite[3],
@@ -346,6 +488,10 @@ bool vr_sprite_draw_info(VrSpriteDraw *out, const VrSpriteAsset *asset, const Vr
 {
     if (!asset || !asset->groups) return false;
     unsigned index = (unsigned)fminf(fmaxf(sprite->frame, 0), asset->groups-1);
+    if (sprite->beam.active) {
+        double animated = fmod(sprite->frame + (double)sprite->beam.frame_rate*time, asset->groups);
+        if (isfinite(animated)) index = (unsigned)fmin(asset->groups-1, animated < 0 ? animated + asset->groups : animated);
+    }
     const FrameGroup *group = &asset->group[index];
     const SpriteCel *cel = &asset->cel[group->first];
     float delta[3];
@@ -363,9 +509,11 @@ bool vr_sprite_draw_info(VrSpriteDraw *out, const VrSpriteAsset *asset, const Vr
     }
     if (!cel->packed) return false;
 
+    *out = (VrSpriteDraw){.tile = {cel->x, cel->y, cel->width, cel->height}, .blend = sprite->blend};
+    if (sprite->beam.active) return sprite->opacity > 0;
+
     float right[3], up[3];
     if (!billboard(right, up, delta, matrix, asset->orientation, sprite->angles)) return false;
-    *out = (VrSpriteDraw){.tile = {cel->x, cel->y, cel->width, cel->height}, .blend = sprite->blend};
     if (sprite->blend == VrBrushOpaque && asset->format == SpriteIndexedAlpha) out->blend = VrBrushAlpha;
     if (sprite->blend == VrBrushOpaque && asset->format == SpriteAdditive) out->blend = VrBrushAdditive;
     for (unsigned i = 0; i < 3; ++i) {

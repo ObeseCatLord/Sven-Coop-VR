@@ -265,6 +265,28 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         instance->scale = .75f;
         sprites.count = 1;
     }
+    const char *map_beam = getenv("SVENVR_PROBE_BEAM");
+    if (map_beam) {
+        VrSpriteInstance *instance = &sprites.instances[sprites.count++];
+        if (strlen(map_beam) >= sizeof(instance->path)) return false;
+        strcpy(instance->path, map_beam);
+        float forward[3], right[3];
+        world_axis(forward, (XrVector3f){0, 0, -1}, yaw, pitch);
+        world_axis(right, (XrVector3f){1, 0, 0}, yaw, pitch);
+        for (unsigned i = 0; i < 3; ++i) {
+            instance->origin[i] = position[i] + 48*forward[i] - 10*right[i];
+            instance->beam.target[i] = position[i] + 48*forward[i] + 10*right[i];
+        }
+        instance->tint[0] = instance->tint[2] = .25f;
+        instance->tint[1] = 1;
+        instance->opacity = .8f;
+        instance->scale = 2;
+        instance->blend = VrBrushAdditive;
+        instance->beam.active = true;
+        instance->beam.flags = VrBeamShadeOut;
+        instance->beam.scroll = .25f;
+        instance->beam.noise = .8f;
+    }
     bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
         scoped ? zoom_matrix : NULL, position, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
     if (scoped && !vr->scope_ready) drawn = false;

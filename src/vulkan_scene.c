@@ -30,7 +30,7 @@ struct VrVulkanScene {
     VrSpriteCache *sprite_cache;
     VrVulkanAtlas sprite_atlas;
     unsigned sprite_revision;
-    bool reported_sprites;
+    bool reported_sprites, reported_beams;
     VrWorldMesh *models;
     float (*model_centers)[3];
     VrBspLiquidVolume *liquid_volumes;
@@ -261,7 +261,7 @@ typedef struct {
     const VrSpriteAsset *assets[VrSpriteMaxInstances];
 } SpriteBatch;
 
-typedef struct { unsigned index; float depth; VrSpriteDraw info; } SpriteOrder;
+typedef struct { unsigned index, spans; float depth; VrSpriteDraw info; } SpriteOrder;
 
 static int sprite_order(const void *left, const void *right)
 {
@@ -280,12 +280,18 @@ static void draw_sprites(struct VrVulkanScene *scene, unsigned eye, VkCommandBuf
     unsigned count = 0;
     for (unsigned i = 0; i < batch->frame->count; ++i) {
         const VrSpriteInstance *sprite = &batch->frame->instances[i];
-        float depth = matrix[3]*sprite->origin[0] + matrix[7]*sprite->origin[1] +
-            matrix[11]*sprite->origin[2] + matrix[15];
+        unsigned spans = sprite->beam.active ? vr_beam_span_count(sprite) : 1;
+        if (!spans) continue;
+        float depth = matrix[15];
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            float center = sprite->origin[axis];
+            if (sprite->beam.active) center = .5f*(center + sprite->beam.target[axis]);
+            depth += matrix[4*axis+3]*center;
+        }
         VrSpriteDraw info;
         if (isfinite(depth) && vr_sprite_draw_info(&info, batch->assets[i], sprite, origin, matrix, phase) &&
             (info.blend == VrBrushOpaque) == opaque)
-            order[count++] = (SpriteOrder){.index = i, .depth = depth, .info = info};
+            order[count++] = (SpriteOrder){.index = i, .spans = spans, .depth = depth, .info = info};
     }
     if (!count) return;
     if (!opaque) qsort(order, count, sizeof(order[0]), sprite_order);
@@ -300,15 +306,28 @@ static void draw_sprites(struct VrVulkanScene *scene, unsigned eye, VkCommandBuf
             vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices,
                 scene->sprite_atlas.descriptor, bound);
         }
-        float projection[16];
-        vr_model_view_projection(projection, matrix, info->origin, info->axes);
-        vr_vulkan_world_matrix(renderer, cmd, projection);
-        vr_vulkan_world_sprite(renderer, cmd, info->tile, sprite->opacity, sprite->tint, bound);
-        vkCmdDraw(cmd, SpriteQuadVertices, 1, scene->sprite_first, 0);
-    }
-    if (!scene->reported_sprites) {
-        scene->reported_sprites = true;
-        vr_log("SvenVR: drew native world sprites with depth testing\n");
+        for (unsigned j = 0; j < order[i].spans; ++j) {
+            float projection[16];
+            VrBeamSpan beam, *span = NULL;
+            if (sprite->beam.active) {
+                if (!vr_beam_span(&beam, sprite, origin, phase, j, order[i].spans)) continue;
+                span = &beam;
+                vr_model_view_projection(projection, matrix, span->origin, span->axes);
+            } else {
+                vr_model_view_projection(projection, matrix, info->origin, info->axes);
+            }
+            vr_vulkan_world_matrix(renderer, cmd, projection);
+            vr_vulkan_world_sprite(renderer, cmd, info->tile, sprite->opacity, sprite->tint, bound, span);
+            vkCmdDraw(cmd, SpriteQuadVertices, 1, scene->sprite_first, 0);
+        }
+        if (sprite->beam.active && !scene->reported_beams) {
+            scene->reported_beams = true;
+            vr_log("SvenVR: drew native world beams with depth testing\n");
+        }
+        if (!sprite->beam.active && !scene->reported_sprites) {
+            scene->reported_sprites = true;
+            vr_log("SvenVR: drew native world sprites with depth testing\n");
+        }
     }
 }
 

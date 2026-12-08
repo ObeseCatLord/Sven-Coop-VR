@@ -366,5 +366,12 @@
 ## Native Vulkan world sprites
 
 - The stock entity callback now supplies sprite names, render poses, frame numbers, colors, opacity, and scale to the native renderer. The local IDSP loader decodes the installed v2 sprites, including timed groups and angled frames. The asset lookup tries the lowercase filename used on disk when a map spells it with capitals.
-- Reused Lambda1VR’s per-eye billboard orientation. The Vulkan pass uses a cached atlas and the existing depth-tested opaque, alpha and additive pipelines. It draws the sprites in both eyes and the scope. Temporary particles, beams, and effects emitted outside the stock entity callback remain open.
+- Reused Lambda1VR’s per-eye billboard orientation. The Vulkan pass uses a cached atlas and the existing depth-tested opaque, alpha and additive pipelines. It draws the sprites in both eyes and the scope. Temporary particles and effects emitted outside the stock entity callback remain open.
 - Linux and Windows builds and all 19 isolated tests passed. A scan decoded the first frame of all 470 installed sprites with an independent cache per asset. Software Monado submitted native stereo and a scope on `svencoop1` with its installed smoke and teleporter assets. Live gameplay effects and Steam Frame performance still need verification.
+
+
+## Native Vulkan map beams
+
+- Sven 5.26’s Linux engine calls `HUD_AddEntity` before sending type `3` to its own beam list. Its beam renderer reads the source at `0xb48`, target at `0x2cc`, mode at `0x2f8`, scale at `0x2f0`, animation fields at `0x30c` and `0x310`, and noise at `0x314` of the stock client entity. The point-to-entity mode reads the end link from `0x2e8`. Entity-to-entity mode also reads the start link from `0x2dc`.
+- Adapted Lambda1VR’s beam flags, sprite animation and texture scrolling to the existing Vulkan world sprite pass. The path shares the atlas and depth-tested pipelines with the sprite renderer. Both eyes and the scope see the same animated beam centerline. Sven-specific texture effects and temporary beams still need support.
+- Linux and both Windows build configurations passed. All 19 isolated tests passed. Simulated Monado and Lavapipe submitted two native `svencoop1` eyes and a separate scope with a synthetic beam using the installed `laserbeam.spr` asset. In-game map beam capture and physical-headset rendering are pending.

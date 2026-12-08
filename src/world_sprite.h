@@ -8,11 +8,20 @@ enum { VrSpriteAtlasSize = 2048, VrSpriteMaxInstances = 256 };
 typedef struct VrSpriteCache VrSpriteCache;
 typedef struct VrSpriteAsset VrSpriteAsset;
 
+enum { VrBeamSine = 0x10, VrBeamSolid = 0x20, VrBeamShadeIn = 0x40, VrBeamShadeOut = 0x80 };
+
+typedef struct {
+    float target[3], frame_rate, scroll, noise;
+    unsigned links[2], flags;
+    bool active;
+} VrWorldBeam;
+
 typedef struct {
     char path[128];
     int entity;
     float origin[3], angles[3], scale, frame, opacity, tint[3];
     VrBrushBlend blend;
+    VrWorldBeam beam;
 } VrSpriteInstance;
 
 typedef struct {
@@ -26,7 +35,16 @@ typedef struct {
     VrBrushBlend blend;
 } VrSpriteDraw;
 
+typedef struct {
+    float origin[3], axes[3][3];
+    float phase, repeat, brightness[2];
+} VrBeamSpan;
+
 bool vr_sprite_capture(VrSpriteFrame *frame, int type, const void *entity, const char *name);
+void vr_sprite_resolve_beams(VrSpriteFrame *frame, void *(*entity_by_index)(int));
+unsigned vr_beam_span_count(const VrSpriteInstance *sprite);
+bool vr_beam_span(VrBeamSpan *span, const VrSpriteInstance *sprite, const float eye[3],
+    float time, unsigned index, unsigned count);
 const VrSpriteAsset *vr_sprite_load(VrSpriteCache **cache, const char *name);
 const VrSpriteAsset *vr_sprite_decode(VrSpriteCache **cache, const void *bytes, size_t size);
 const unsigned char *vr_sprite_atlas(const VrSpriteCache *cache, unsigned *revision, unsigned *rows);
