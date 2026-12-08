@@ -4,7 +4,7 @@
 
 static bool use_depth, dynamic_density, fail_second_framebuffer, msaa;
 static unsigned passes, views, framebuffers, begun, masked;
-static VkImageView attached_depth[2];
+static VkImageView attached_depth;
 static VkRenderPass active_pass;
 static VkFramebuffer active_framebuffer[2];
 
@@ -26,7 +26,11 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice device, const VkRende
     CHECK(info->pAttachments[0].finalLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     VkSampleCountFlagBits samples = msaa ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
     CHECK(info->pAttachments[0].samples == samples);
-    if (use_depth) CHECK(info->pAttachments[1].samples == samples);
+    if (use_depth) {
+        CHECK(info->pAttachments[1].samples == samples);
+        CHECK(info->pAttachments[1].loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR);
+        CHECK(info->pAttachments[1].storeOp == VK_ATTACHMENT_STORE_OP_DONT_CARE);
+    }
     CHECK((info->pSubpasses[0].pResolveAttachments != NULL) == msaa);
     if (msaa) {
         CHECK(info->pSubpasses[0].pResolveAttachments->attachment == resolve);
@@ -73,7 +77,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateFramebuffer(VkDevice device, const VkFram
     CHECK(info->pAttachments[color] == HANDLE(VkImageView, 11u + 2u * slot));
     if (msaa) CHECK(info->pAttachments[0] == HANDLE(VkImageView, 30));
     CHECK(info->pAttachments[info->attachmentCount - 1] == HANDLE(VkImageView, 12u + 2u * slot));
-    if (use_depth) CHECK(info->pAttachments[1] == attached_depth[msaa ? 0 : slot]);
+    if (use_depth) CHECK(info->pAttachments[1] == attached_depth);
     if (fail_second_framebuffer && slot == 1) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     active_framebuffer[slot] = *framebuffer = HANDLE(VkFramebuffer, slot + 1u);
     ++framebuffers;
@@ -185,9 +189,8 @@ int main(void)
     vr_vulkan_eye_targets_destroy(&targets);
     CHECK(!targets.device && begun == 1 && !passes && !views && !framebuffers);
 
-    attached_depth[0] = HANDLE(VkImageView, 20);
-    attached_depth[1] = HANDLE(VkImageView, 21);
-    info.depth_views = attached_depth;
+    attached_depth = HANDLE(VkImageView, 20);
+    info.depth_view = attached_depth;
     info.depth_format = VK_FORMAT_D32_SFLOAT;
     info.density_features.fragmentDensityMapNonSubsampledImages = VK_FALSE;
     info.density_features.fragmentDensityMapDynamic = VK_TRUE;

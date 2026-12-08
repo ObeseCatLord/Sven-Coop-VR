@@ -48,7 +48,7 @@ typedef struct {
     VkImageView multisampled_color;
     /* Depth has one view per swapchain image at 1x, or one shared MSAA view. */
     VkFormat depth_format;
-    const VkImageView *depth_views;
+    VkImageView depth_view;
 } VrVulkanEyeTargetInfo;
 
 /* The backend must enable fragment density maps on the Vulkan device and use

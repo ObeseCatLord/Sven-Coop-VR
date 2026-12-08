@@ -90,7 +90,7 @@ VkResult vr_vulkan_eye_targets_create(VrVulkanEyeTargets *targets, VkDevice devi
     if (!targets || targets->device || !device || !eye || !eye->images || !eye->count ||
         !eye->extent.width || !eye->extent.height || eye->color_format == VK_FORMAT_UNDEFINED ||
         !info ||
-        (info->depth_format != VK_FORMAT_UNDEFINED) != (info->depth_views != NULL))
+        (info->depth_format != VK_FORMAT_UNDEFINED) != (info->depth_view != VK_NULL_HANDLE))
         return VK_ERROR_INITIALIZATION_FAILED;
     bool foveated = info->density_format != VK_FORMAT_UNDEFINED;
     VkSampleCountFlagBits samples = info->samples ? info->samples : VK_SAMPLE_COUNT_1_BIT;
@@ -113,15 +113,14 @@ VkResult vr_vulkan_eye_targets_create(VrVulkanEyeTargets *targets, VkDevice devi
     for (uint32_t i = 0; i < eye->count; ++i)
         if (!eye->images[i].color || (foveated && (!eye->images[i].density ||
             eye->images[i].density_extent.width < min_density_extent.width ||
-            eye->images[i].density_extent.height < min_density_extent.height)) ||
-            (info->depth_views && !info->depth_views[msaa ? 0 : i]))
+            eye->images[i].density_extent.height < min_density_extent.height)))
             return VK_ERROR_INITIALIZATION_FAILED;
 
     VrVulkanEyeFramebuffer *images = calloc(eye->count, sizeof(*images));
     if (!images) return VK_ERROR_OUT_OF_HOST_MEMORY;
     *targets = (VrVulkanEyeTargets){
         .device = device, .images = images, .extent = eye->extent, .count = eye->count,
-        .depth = info->depth_views != NULL, .samples = samples,
+        .depth = info->depth_view != VK_NULL_HANDLE, .samples = samples,
     };
     VkResult result = eye_render_pass(targets, eye->color_format, info);
     if (result != VK_SUCCESS) goto fail;
@@ -137,7 +136,7 @@ VkResult vr_vulkan_eye_targets_create(VrVulkanEyeTargets *targets, VkDevice devi
         }
         VkImageView views[4] = {msaa ? info->multisampled_color : images[i].color};
         uint32_t view_count = 1;
-        if (targets->depth) views[view_count++] = info->depth_views[msaa ? 0 : i];
+        if (targets->depth) views[view_count++] = info->depth_view;
         if (msaa) views[view_count++] = images[i].color;
         if (foveated) views[view_count++] = images[i].density;
         VkFramebufferCreateInfo framebuffer = {

@@ -11,18 +11,12 @@ typedef struct {
 
 typedef struct {
     VkDevice device;
-    VkFormat format;
-    VrVulkanAttachment *images;
-    VkImageView *views;
-    uint32_t count;
-} VrVulkanDepth;
-
-typedef struct {
-    VrVulkanDepth depth;
+    VrVulkanAttachment depth;
     VrVulkanAttachment color;
 } VrVulkanAttachments;
 
 VkSampleCountFlagBits vr_vulkan_msaa_setting(void);
+/* Wait for the preceding submission to this view before reusing its attachments. */
 VkResult vr_vulkan_render_targets_create(VrVulkanEyeTargets *targets, VrVulkanAttachments *owned,
     const VrVulkanDevice *device, const VrVulkanEye *eye, bool density, VkSampleCountFlagBits samples);
 void vr_vulkan_render_targets_destroy(VrVulkanEyeTargets *targets, VrVulkanAttachments *owned);

@@ -88,54 +88,32 @@ static VkResult make_multisampled_color(VrVulkanAttachment *color, const VrVulka
     return make_attachment(color, device, &image, VK_IMAGE_ASPECT_COLOR_BIT);
 }
 
-static void destroy_depth(VrVulkanDepth *depth)
+static VkResult make_depth(VrVulkanAttachment *depth, VkFormat *format, const VrVulkanDevice *device,
+    VkExtent2D extent, bool subsampled, VkSampleCountFlagBits samples)
 {
-    if (depth->images)
-        for (uint32_t i = 0; i < depth->count; ++i)
-            destroy_attachment(depth->device, &depth->images[i]);
-    free(depth->views);
-    free(depth->images);
-    *depth = (VrVulkanDepth){0};
-}
-
-static VkResult make_depth(VrVulkanDepth *depth, const VrVulkanDevice *device, VkExtent2D extent,
-    uint32_t count, bool subsampled, VkSampleCountFlagBits samples)
-{
-    if (depth->device || !device->binding.device || !count || !extent.width || !extent.height)
-        return VK_ERROR_INITIALIZATION_FAILED;
     VkImageCreateInfo image = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .flags = subsampled ? VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT : 0, .imageType = VK_IMAGE_TYPE_2D,
         .extent = {extent.width, extent.height, 1}, .mipLevels = 1, .arrayLayers = 1,
         .samples = samples, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT};
-    if (samples != VK_SAMPLE_COUNT_1_BIT) image.usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
     const VkFormat formats[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM};
     for (unsigned i = 0; i < sizeof(formats)/sizeof(*formats); ++i) {
         image.format = formats[i];
-        if (supports_attachment(device->binding.physicalDevice, &image)) break;
-        image.format = VK_FORMAT_UNDEFINED;
+        image.usage |= VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+        if (!supports_attachment(device->binding.physicalDevice, &image)) {
+            image.usage &= ~VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+            if (!supports_attachment(device->binding.physicalDevice, &image)) continue;
+        }
+        *format = image.format;
+        return make_attachment(depth, device, &image, VK_IMAGE_ASPECT_DEPTH_BIT);
     }
-    if (image.format == VK_FORMAT_UNDEFINED) return VK_ERROR_FORMAT_NOT_SUPPORTED;
-
-    VrVulkanDepth pending = {.device = device->binding.device, .format = image.format, .count = count,
-        .images = calloc(count, sizeof(*pending.images)), .views = calloc(count, sizeof(*pending.views))};
-    VkResult result = VK_ERROR_OUT_OF_HOST_MEMORY;
-    if (!pending.images || !pending.views) goto fail;
-    for (uint32_t i = 0; i < count; ++i) {
-        result = make_attachment(&pending.images[i], device, &image, VK_IMAGE_ASPECT_DEPTH_BIT);
-        if (result != VK_SUCCESS) goto fail;
-        pending.views[i] = pending.images[i].view;
-    }
-    *depth = pending;
-    return VK_SUCCESS;
-
-fail:
-    destroy_depth(&pending);
-    return result;
+    return VK_ERROR_FORMAT_NOT_SUPPORTED;
 }
 
 VkResult vr_vulkan_render_targets_create(VrVulkanEyeTargets *targets, VrVulkanAttachments *owned,
     const VrVulkanDevice *device, const VrVulkanEye *eye, bool density, VkSampleCountFlagBits samples)
 {
+    if (owned->device || !device->binding.device || !eye->count ||
+        !eye->extent.width || !eye->extent.height) return VK_ERROR_INITIALIZATION_FAILED;
     bool msaa = samples > VK_SAMPLE_COUNT_1_BIT;
     if (msaa) {
         VkPhysicalDeviceProperties properties;
@@ -145,9 +123,10 @@ VkResult vr_vulkan_render_targets_create(VrVulkanEyeTargets *targets, VrVulkanAt
             return VK_ERROR_FORMAT_NOT_SUPPORTED;
     }
     /* Each eye/scope waits on its own submission fence before recording the next pass. */
-    VkResult result = make_depth(&owned->depth, device, eye->extent, msaa ? 1 : eye->count,
-        eye->subsampled, samples);
+    VkFormat depth_format;
+    VkResult result = make_depth(&owned->depth, &depth_format, device, eye->extent, eye->subsampled, samples);
     if (result != VK_SUCCESS) return result;
+    owned->device = device->binding.device;
     if (msaa)
         result = make_multisampled_color(&owned->color, device, eye->color_format,
             eye->extent, eye->subsampled, samples);
@@ -158,7 +137,7 @@ VkResult vr_vulkan_render_targets_create(VrVulkanEyeTargets *targets, VrVulkanAt
             .density_format = density ? VR_VULKAN_DENSITY_FORMAT : VK_FORMAT_UNDEFINED,
             .density_layout = VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT,
             .samples = samples, .multisampled_color = owned->color.view,
-            .depth_format = owned->depth.format, .depth_views = owned->depth.views,
+            .depth_format = depth_format, .depth_view = owned->depth.view,
         };
         result = vr_vulkan_eye_targets_create(targets, device->binding.device, eye, &info);
     }
@@ -169,6 +148,7 @@ VkResult vr_vulkan_render_targets_create(VrVulkanEyeTargets *targets, VrVulkanAt
 void vr_vulkan_render_targets_destroy(VrVulkanEyeTargets *targets, VrVulkanAttachments *owned)
 {
     vr_vulkan_eye_targets_destroy(targets);
-    destroy_attachment(owned->depth.device, &owned->color);
-    destroy_depth(&owned->depth);
+    destroy_attachment(owned->device, &owned->color);
+    destroy_attachment(owned->device, &owned->depth);
+    *owned = (VrVulkanAttachments){0};
 }
