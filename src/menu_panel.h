@@ -44,4 +44,10 @@ typedef struct {
 typedef enum { VR_SCOREBOARD_NONE, VR_SCOREBOARD_SHOW, VR_SCOREBOARD_HIDE } VrScoreboardEvent;
 VrScoreboardEvent vr_scoreboard_input(VrScoreboard *state, bool available, bool pressed, uint32_t now);
 
+typedef struct {
+    uint32_t pressed_at, first_at;
+    bool armed, pressed, pending;
+} VrSightShortcut;
+bool vr_sight_shortcut(VrSightShortcut *state, bool available, bool pressed, uint32_t now);
+
 #endif

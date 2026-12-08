@@ -775,3 +775,8 @@
 
 - Friends joining a listen server through Steam can set `SVENVR_POSE_SERVER` to the host’s `STEAM_1:X:Y` address. Both stock 5.26 engines use address type 7 and store the Steam ID words at offsets 24 and 28. The adapter compares the complete account ID before sending probes or poses. The host continues to use `loopback`. [Sven’s Steam relay syntax](https://wiki.svencoop.com/Change_log/5.19)
 - A GPU-isolated probe invoked the stock Linux parser and checked both public-universe prefixes against the adapter. The endpoint test also covers neighboring accounts, different universes, malformed addresses, and capability reset on reconnect. The simulated Steam-peer wave reached fixed-length Studio IK over the fixture’s UDP bridge. Live authenticated Steam relay play remains unverified.
+
+## Controller aim sight selection
+
+- Adapted Lambda1VR-PC’s off-hand stick double-click to cycle the beam, dot and off modes from the headset. Two short presses within 350 ms complete the cycle on the second release. The existing scoreboard hold and scoped stabilization click use the same button in their respective contexts. Opening a panel or losing tracking cancels a pending pair. [Lambda1VR-PC click handling](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/engine/client/vr/vr_client.c#L1006)
+- The GPU-isolated tests cover quick taps, scoreboard-length holds, interrupted input and timer wraparound. All 25 tests passed. The software Monado smoke test verified simulated Index input and stereo, scope, and panel submission. Both Windows variants, the Linux adapter, and the Steam Linux payload built. The stock client exited during initialization because Steam authentication was unavailable inside the isolated runner.

@@ -51,6 +51,34 @@ static bool scoreboard_hold(void)
         vr_scoreboard_input(&state, true, false, 500) == VR_SCOREBOARD_HIDE && !state.visible;
 }
 
+static bool sight_double_click(void)
+{
+    const struct { uint32_t time; bool available, pressed, cycle; } frames[] = {
+        /* A held stick when entering play cannot start the gesture. */
+        {0, true, true, false}, {40, true, false, false},
+        {50, true, true, false}, {100, true, false, false},
+        {200, true, true, false}, {230, true, false, true}, {240, true, false, false},
+        /* A long second click goes to the scoreboard. */
+        {300, true, true, false}, {330, true, false, false},
+        {395, true, true, false}, {555, true, false, false},
+        /* An interrupted pair cannot complete after the panel closes. */
+        {640, true, true, false}, {680, true, false, false},
+        {730, true, true, false}, {740, false, true, false},
+        {760, true, true, false}, {800, true, false, false},
+        /* Two widely separated taps cannot start a cycle. */
+        {880, true, true, false}, {940, true, false, false},
+        {1240, true, true, false}, {1290, true, false, false},
+        /* Ticks can wrap while the player double-clicks. */
+        {UINT32_MAX - 20, true, true, false}, {20, true, false, false},
+        {120, true, true, false}, {180, true, false, true},
+    };
+    VrSightShortcut state = {0};
+    for (unsigned i = 0; i < sizeof(frames) / sizeof(*frames); ++i)
+        if (vr_sight_shortcut(&state, frames[i].available, frames[i].pressed, frames[i].time) != frames[i].cycle)
+            return false;
+    return true;
+}
+
 static bool keyboard(void)
 {
     VrKeyboard state = {0};
@@ -174,5 +202,6 @@ int main(void)
         vr_scripted_camera(4, 4, false) || vr_scripted_camera(4, 5, true) ||
         !vr_scripted_camera(4, 5, false) || !vr_scripted_camera(1, 2, false)) return 11;
     if (!cinema_fade()) return 12;
+    if (!sight_double_click()) return 13;
     return 0;
 }

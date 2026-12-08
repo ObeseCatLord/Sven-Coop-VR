@@ -108,10 +108,11 @@ void vr_cinema_update(VrCinema *state, bool available, bool camera, uint32_t now
     state->updated = now;
 }
 
+enum { ScoreboardHoldMs = 160, SightDoubleClickMs = 350 };
+
 VrScoreboardEvent vr_scoreboard_input(VrScoreboard *state, bool available, bool pressed, uint32_t now)
 {
     /* Leave time for the two-stick menu chord to resolve. */
-    const uint32_t hold_ms = 160;
     if (!available || !pressed) {
         bool was_visible = state->visible;
         *state = (VrScoreboard){.armed = available};
@@ -122,7 +123,34 @@ VrScoreboardEvent vr_scoreboard_input(VrScoreboard *state, bool available, bool 
         state->pressed = true;
         state->pressed_at = now;
     }
-    if (now - state->pressed_at < hold_ms) return VR_SCOREBOARD_NONE;
+    if (now - state->pressed_at < ScoreboardHoldMs) return VR_SCOREBOARD_NONE;
     state->visible = true;
     return VR_SCOREBOARD_SHOW;
+}
+
+bool vr_sight_shortcut(VrSightShortcut *state, bool available, bool pressed, uint32_t now)
+{
+    if (!available) {
+        *state = (VrSightShortcut){0};
+        return false;
+    }
+    if (state->pending && now - state->first_at > SightDoubleClickMs) state->pending = false;
+    if (pressed) {
+        if (state->armed && !state->pressed) {
+            state->pressed = true;
+            state->pressed_at = now;
+        }
+        return false;
+    }
+    state->armed = true;
+    if (!state->pressed) return false;
+    state->pressed = false;
+    if (now - state->pressed_at >= ScoreboardHoldMs) {
+        state->pending = false;
+        return false;
+    }
+    bool cycle = state->pending;
+    state->pending = !cycle;
+    state->first_at = state->pressed_at;
+    return cycle;
 }

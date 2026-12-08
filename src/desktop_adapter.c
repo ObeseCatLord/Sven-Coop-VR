@@ -90,6 +90,7 @@ static VrScopeAim scope_aim;
 static VrScopeStick scope_stick;
 typedef enum { AimSightOff, AimSightBeam, AimSightDot, AimSightCount } AimSight;
 static AimSight aim_sight;
+static VrSightShortcut sight_shortcut;
 static unsigned beam_drawn;
 static void (*real_transparent_triangles)(void);
 static bool scope_default_stable = true, scope_proximity_enabled = true;
@@ -794,6 +795,7 @@ static void reset_hud(void)
 {
     wand_action = vr_controls_wand_shortcut(&wand_shortcut, NULL, 0);
     update_scoreboard(false);
+    sight_shortcut = (VrSightShortcut){0};
     close_keyboard(window, false);
     vr_avatar_reset();
     vr_pose_net_reset();
@@ -1677,10 +1679,17 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         bool active = frame && enable_stereo && vr.render && vr.focused && world_input &&
             !menu_screen && !menu_down && !controller_menu_pressed();
         bool keyboard_held = keyboard_pressed();
-        vr_scope_select(&scope_aim, scope_zoomed(),
+        bool zoomed = scope_zoomed();
+        vr_scope_select(&scope_aim, zoomed,
             active && vr.hands[dominant_hand].aim_valid && !keyboard_held && !vr.keyboard.visible && !scoreboard.visible,
             !one_hand && vr.hands[1-dominant_hand].stick_click, scope_default_stable);
         update_scoreboard(active && !keyboard_held && !vr.keyboard.visible);
+        const VrHand *support = &vr.hands[1-dominant_hand];
+        if (vr_sight_shortcut(&sight_shortcut,
+                active && !one_hand && !zoomed && !scoreboard.visible && !keyboard_held &&
+                !vr.keyboard.visible && (support->grip_valid || support->aim_valid),
+                support->stick_click, SDL_GetTicks()))
+            cycle_aim_sight();
         bool keyboard_available = frame && vr.render && vr.focused && !scoreboard.visible &&
             ((!scripted_camera && !cinema.panel_light) || menu_screen || vr.keyboard.visible) &&
             !menu_down && !controller_menu_pressed();
