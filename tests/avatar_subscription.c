@@ -395,10 +395,29 @@ static bool deliver_datagram(int relay, const struct sockaddr_in *address, int r
     return bytes > 0 && receive_pose("TextMsg", bytes, received) == 1;
 }
 
+static bool read_stock_payload(FILE *file, char payload[128])
+{
+    payload[0] = '\002';
+    if (!fgets(payload + 1, 127, file)) return false;
+    char *end = strchr(payload + 1, '\n');
+    if (!end) return false;
+    if (end > payload + 1 && end[-1] == '\r') --end;
+    *end = 0;
+    return true;
+}
+
+/* Verify the production relay envelope before applying simulated transport delays. */
+static bool stock_wave_sample(const char *payload, int nonce, int slot, int sequence)
+{
+    int actual_nonce, actual_slot, generation, actual_sequence;
+    return sscanf(payload, "\002SVIK5 %d %d %d %d", &actual_nonce, &actual_slot, &generation, &actual_sequence) == 4 &&
+        actual_nonce == nonce && actual_slot == slot && generation == 7 && actual_sequence == sequence;
+}
+
 /* Model two 50 ms network legs on the fixture clock. UDP still carries
  * every submitted sample to the test relay and each surviving pose to Studio. */
 static bool impaired_wave(const StudioInterface *studio, int relay, int observer,
-    const struct sockaddr_in *observer_address, int nonce)
+    const struct sockaddr_in *observer_address, int nonce, FILE *recording)
 {
     enum {
         Samples = 20, SendIntervalMs = 85, OneWayMs = 50, FrameMs = 5,
@@ -415,34 +434,39 @@ static bool impaired_wave(const StudioInterface *studio, int relay, int observer
     unsigned start = ticks + SendIntervalMs, received = 0, highest = 0;
     unsigned reordered = 0, latency = 0, second_latency = 0;
     float last_wrist = 26;
+    bool wrist_peaks[2] = {false, false};
 
     for (unsigned elapsed = 0; elapsed <= EndMs; elapsed += FrameMs) {
         ticks = start + elapsed;
         unsigned sample = elapsed / SendIntervalMs;
         if (sample < Samples && elapsed % SendIntervalMs == 0) {
-            bool raised = (sample >= FirstRise && sample < FirstFall) ||
-                (sample >= SecondRise && sample < Samples - 1);
-            hands[1][2] = raised ? 26 : 20;
-            vr_pose_net_send(ticks, 3, 0, hands, twist, head, NULL);
-            char command[96];
-            for (;;) {
-                if (receive_datagram(relay, command, sizeof(command)) < 0)
+            char payload[128];
+            if (recording) {
+                if (!read_stock_payload(recording, payload) ||
+                    !stock_wave_sample(payload, nonce, remote.index, (int)sample + 4))
                     return false;
-                if (!strcmp(command, ".svenvrpose 0")) continue;
-                if (strcmp(command, ".svenvrpose 0 3")) break;
-                if (!deliver_datagram(relay, observer_address, observer, "\002SVCP3"))
+            } else {
+                bool raised = (sample >= FirstRise && sample < FirstFall) ||
+                    (sample >= SecondRise && sample < Samples - 1);
+                hands[1][2] = raised ? 26 : 20;
+                vr_pose_net_send(ticks, 3, 0, hands, twist, head, NULL);
+                char command[96];
+                for (;;) {
+                    if (receive_datagram(relay, command, sizeof(command)) < 0) return false;
+                    if (!strcmp(command, ".svenvrpose 0")) continue;
+                    if (strcmp(command, ".svenvrpose 0 3")) break;
+                    if (!deliver_datagram(relay, observer_address, observer, "\002SVCP3")) return false;
+                }
+                if (strncmp(command, ".svenvrpose 3 ", 14)) {
+                    fprintf(stderr, "Expected full pose at %u ms, got %s\n", elapsed, command);
                     return false;
-            }
-            if (strncmp(command, ".svenvrpose 3 ", 14)) {
-                fprintf(stderr, "Expected full pose at %u ms, got %s\n", elapsed, command);
-                return false;
+                }
+                int n = snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 8 %u %s", nonce, sample+2, command+14);
+                if (n < 0 || (size_t)n >= sizeof(payload)) return false;
             }
 
             if (sample != DroppedSample) {
-                int n = snprintf(pending[sample].payload, sizeof(pending[sample].payload),
-                    "\002SVIK4 %d 2 8 %u %s", nonce, sample+2, command+14);
-                if (n < 0 || (size_t)n >= sizeof(pending[sample].payload))
-                    return false;
+                strcpy(pending[sample].payload, payload);
                 pending[sample].due = elapsed + (unsigned)(2 * OneWayMs +
                     jitter[sample % (sizeof(jitter)/sizeof(*jitter))]);
                 if (sample == ReorderedSample) pending[sample].due += 110;
@@ -478,7 +502,19 @@ static bool impaired_wave(const StudioInterface *studio, int relay, int observer
         }
         if (!second_latency && elapsed > SecondRise * SendIntervalMs && wrist >= 22)
             second_latency = elapsed - SecondRise * SendIntervalMs;
+        if (recording) {
+            float x = attached_drawn[2].row[0][3] - attached_drawn[1].row[0][3];
+            float y = attached_drawn[2].row[1][3] - attached_drawn[1].row[1][3];
+            float z = attached_drawn[2].row[2][3] - attached_drawn[1].row[2][3];
+            if (!attachment_restored || fabsf(hypotf(hypotf(x, y), z) - 10) > .01f)
+                return false;
+            if (wrist > 25.99f && fabsf(drawn[2].row[2][2] - .42261826f) < .001f)
+                wrist_peaks[elapsed >= SecondRise * SendIntervalMs] = true;
+        }
     }
+    if (recording && (!wrist_peaks[0] || !wrist_peaks[1] ||
+        memcmp(attached_drawn, attached_stock, sizeof(attached_drawn))))
+        return false;
     if (received != Samples - 1 || reordered != 1 ||
         !latency || latency > 200 || !second_latency || second_latency > 200 ||
         memcmp(drawn, stock, sizeof(stock))) {
@@ -487,8 +523,9 @@ static bool impaired_wave(const StudioInterface *studio, int relay, int observer
         return false;
     }
 
-    printf("Impaired UDP wave reached Studio in %u/%u ms with 1/%d dropped and %u reordered pose; "
-        "arm lengths held and stock animation recovered\n", latency, second_latency, Samples, reordered);
+    printf("%s UDP wave reached Studio in %u/%u ms with 1/%d dropped and %u reordered pose. "
+        "Arm lengths held and stock animation recovered.\n",
+        recording ? "Stock-server impaired" : "Impaired", latency, second_latency, Samples, reordered);
     return true;
 }
 
@@ -676,7 +713,7 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
     simulate_render(studio);
     ok = fabsf(drawn[2].row[2][3] - 22) <= .01f &&
         fabsf(length_between(0, 1) - 12) <= .01f && fabsf(length_between(1, 2) - 10) <= .01f &&
-        impaired_wave(studio, relay, observer, &observer_address, nonce);
+        impaired_wave(studio, relay, observer, &observer_address, nonce, NULL);
 done:
     vr_studio_frame_destroy(&captured);
     if (sender_socket >= 0) close(sender_socket);
@@ -684,17 +721,6 @@ done:
     if (relay >= 0) close(relay);
     if (ok) puts("UDP loopback wave reached Studio IK and native mesh capture with fixed arm lengths");
     return ok;
-}
-
-static bool read_stock_payload(FILE *file, char payload[128])
-{
-    payload[0] = '\002';
-    if (!fgets(payload + 1, 127, file)) return false;
-    char *end = strchr(payload + 1, '\n');
-    if (!end) return false;
-    if (end > payload + 1 && end[-1] == '\r') --end;
-    *end = 0;
-    return true;
 }
 
 static bool stock_relay_wave(const StudioInterface *studio, const char *recording)
@@ -756,15 +782,27 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         ticks += 115;
     }
 
-    render_attachment = false;
-    if (!read_stock_payload(file, reset) || strncmp(reset + 1, "SVIZ ", 5) ||
+    if (!impaired_wave(studio, relay, observer, &observer_address, 11800, file)) goto done;
+    if (!read_stock_payload(file, last_pose) || !stock_wave_sample(last_pose, 11800, remote.index, 24) ||
+        !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
+    ticks += 85;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 26) > .01f || !attachment_restored) goto done;
+
+    int nonce, slot, generation, sequence;
+    if (!read_stock_payload(file, reset) ||
+        sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &generation, &sequence) != 4 ||
+        nonce != 11800 || slot != remote.index || generation != 7 || sequence != 25 ||
         !deliver_datagram(relay, &observer_address, observer, reset)) goto done;
     simulate_render(studio);
-    if (memcmp(drawn, stock, sizeof(stock))) goto done;
+    if (memcmp(drawn, stock, sizeof(stock)) || memcmp(attached_drawn, attached_stock, sizeof(attached_drawn)))
+        goto done;
     if (!deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     simulate_render(studio);
-    ok = !memcmp(drawn, stock, sizeof(stock)) && fgetc(file) == EOF && !ferror(file);
+    ok = !memcmp(drawn, stock, sizeof(stock)) && !memcmp(attached_drawn, attached_stock, sizeof(attached_drawn)) &&
+        fgetc(file) == EOF && !ferror(file);
 done:
+    render_attachment = false;
     if (!ok) fputs("Stock-server payload failed the client wave or death reset check\n", stderr);
     else puts("Stock Sven relay payloads drove a fixed-length Studio wave with full wrist rotation and held-model motion over UDP. Death restored stock animation.");
     vr_studio_frame_destroy(&captured);

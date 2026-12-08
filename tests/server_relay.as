@@ -105,15 +105,19 @@ void SvenVRLabQueueWave()
     sample.received = g_svenVrLastSample = g_Engine.time;
     sample.mask = 3;
     sample.left = Vector(8, -8, 24);
-    sample.right = Vector(8, 8, serial == 2 ? 26 : 20);
+    // The first three samples validate ordered wrist rotations. The next
+    // twenty form the impaired wave, with one final raised pose for death.
+    bool raised = serial == 2 || (serial >= 8 && serial < 13) ||
+        (serial >= 18 && serial < 23) || serial == 24;
+    sample.right = Vector(8, 8, raised ? 26 : 20);
     sample.rightTwist = 30;
     sample.pitch = 30;
     sample.fullHead = true;
     sample.wrists = true;
     sample.leftPitch = -20;
     sample.leftYaw = 35;
-    sample.rightPitch = serial == 1 ? 0 : (serial == 2 ? -25 : 15);
-    sample.rightYaw = serial == 1 ? -45 : (serial == 2 ? 50 : 10);
+    sample.rightPitch = serial == 1 ? 0 : (raised ? -25 : 15);
+    sample.rightYaw = serial == 1 ? -45 : (raised ? 50 : 10);
     g_Scheduler.SetTimeout("SvenVRLabCheckWave", 0.2f);
 }
 
@@ -127,14 +131,14 @@ void SvenVRLabCheckWave()
     uint serial = g_svenVrSamples[slot].serial;
     if (serial == 0 || g_svenVrDelivered[viewer.entindex() * g_svenVrViewers.length() + slot] != serial)
         return;
-    if (serial < 3)
+    if (serial < 24)
     {
         SvenVRLabQueueWave();
         return;
     }
-    if (g_labLegacyPoses != 3)
+    if (g_labLegacyPoses != 24)
     {
-        g_Game.AlertMessage(at_logged, "SvenVR server relay lab FAIL: legacy viewer did not receive three old-format poses\n");
+        g_Game.AlertMessage(at_logged, "SvenVR server relay lab FAIL: legacy viewer did not receive all old-format wave poses\n");
         return;
     }
     g_Game.AlertMessage(at_logged, "SvenVR server relay lab PASS: queued wave sent in both current and legacy formats\n");
@@ -148,7 +152,7 @@ void SvenVRLabCheckDeath()
     if (sender is null || sender.IsAlive())
         return;
     const uint slot = sender.entindex();
-    if (g_svenVrSamples[slot].serial == 0 && g_svenVrSequence[slot] == 4 && g_svenVrGeneration[slot] == 7)
+    if (g_svenVrSamples[slot].serial == 0 && g_svenVrSequence[slot] == 25 && g_svenVrGeneration[slot] == 7)
         g_Game.AlertMessage(at_logged, "SvenVR death reset lab PASS: queued pose cleared and sequence advanced\n");
 }
 

@@ -477,3 +477,9 @@
 - The Windows adapter can start the installed i386 probe in the game’s current Windows environment. It passes only the selected preflight arguments and log handles to the child, checks its exit status without waiting on the game’s render thread, and keeps the game in desktop mode for the diagnostic. The installer validates the probe and stages it beside the adapter.
 - Both Windows builds compiled and all 20 isolated tests passed. A Wine fixture used the installed SDL proxy to start the real probe and capture its missing-runtime diagnostic. A synthetic probe verified argument routing, environment inheritance, paths with spaces, both output streams, one invocation per session and an untouched log during ordinary startup.
 - GE-Proton 11-14 reached the simulated OpenXR runtime from the Windows probe. The separate-process Monado compositor returned `VK_ERROR_INVALID_EXTERNAL_HANDLE` at eye swapchain creation. An in-process i386 Monado runtime submitted stereo and a scope using Lavapipe and reported success. The Steam Frame profile and hardware foveation remain unverified.
+
+## Impaired replay of the stock-server wrist stream
+
+- Extended the stock dedicated-server fixture to emit 24 poses for current and legacy viewers and then report the sender’s death. The observer test uses the existing UDP delay, jitter, loss and reordering fixture with the production server’s full-wrist messages.
+- The two visible rises took 125 and 200 ms on the simulated clock with 50 ms per network leg, jitter, one dropped sample in twenty and one reordered sample. Both arms and the held model retained their joint lengths. The observer returned to stock animation after timeout and after the later death message. It ignored a delayed pre-death pose.
+- All 20 isolated tests passed, and the stock dedicated-server fixture passed on `svencoop1`. This test uses simulated poses and delay. Authenticated headset-to-headset verification remains open.
