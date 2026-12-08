@@ -276,6 +276,11 @@
 - The Linux launcher has a standalone preset for the native Vulkan stereo renderer and an i386 preflight for the same game copy and runtime environment. The preflight creates an OpenXR instance and queries Valve’s native controller profile, the Vulkan foveation extensions and the scope’s two-layer minimum. It also reports eye-tracked foveation when the runtime advertises it. Passing the preflight establishes runtime access and advertised capabilities. A gameplay session is still required to verify them on device. [Valve’s compatibility guidance](https://partner.steamgames.com/doc/steamhardware/steamframe/compatibility)
 - In the GPU-isolated runner both the i386 and x86-64 baseline checks reached simulated Monado. The strict i386 check reported missing Frame capabilities as expected, and the strict x86-64 check rejected the architecture. A launcher fixture with the stock build hashes verified the preset, argument forwarding and environment overrides. All 18 isolated tests and the fixed-length VRIK wave passed.
 
+## Steam Frame preflight frame submission
+
+- The i386 preflight now waits for a renderable frame, acquires both foveated eye images with their density maps, and submits the two eyes and a separate scope quad through the OpenXR compositor. It uses the same Vulkan eye render pass and foveation profile update as gameplay. The log distinguishes a valid eye-tracked frame from a fixed-foveation frame.
+- The software-only Monado and Lavapipe run submitted the ordinary Vulkan equivalent from the i386 tool. The strict check correctly rejected that runtime because it does not advertise the required Steam Frame extensions. The actual density attachments and active eye tracking still need a headset run.
+
 ## VR text entry
 
 - The off-hand grip and stick shortcut opens the controller keyboard on the existing panel. During gameplay, the command opens Sven’s chat first. In menus, users focus the stock text field with the pointer. The adapter sends SDL text and editing events to Sven and keeps keyboard trigger presses off the underlying game UI.

@@ -6,7 +6,8 @@
 
 enum { FrameNeedsLayers = 2 };
 #ifdef SVENVR_HAVE_VULKAN
-bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, VrFoveationExtensions foveation);
+bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bool submit_frame,
+    VrFoveationExtensions foveation);
 #endif
 
 static bool has_extension(const XrExtensionProperties *extensions, uint32_t count, const char *name)
@@ -38,9 +39,10 @@ static XrResult inspect_system(XrInstance instance, bool check_tracking, XrSyste
 int main(int argc, char **argv)
 {
     bool require_frame = argc == 2 && !strcmp(argv[1], "--require-frame");
-    bool require_vulkan = argc == 2 && !strcmp(argv[1], "--check-vulkan");
+    bool submit_frame = require_frame || (argc == 2 && !strcmp(argv[1], "--submit-vulkan-frame"));
+    bool require_vulkan = submit_frame || (argc == 2 && !strcmp(argv[1], "--check-vulkan"));
     if (argc != 1 && !require_frame && !require_vulkan) {
-        fprintf(stderr, "Usage: %s [--require-frame | --check-vulkan]\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--require-frame | --check-vulkan | --submit-vulkan-frame]\n", argv[0]);
         return 2;
     }
     const char *vulkan = "XR_KHR_vulkan_enable2";
@@ -120,7 +122,7 @@ int main(int argc, char **argv)
     }
     if (ready && (require_frame || require_vulkan)) {
 #ifdef SVENVR_HAVE_VULKAN
-        ready = check_vulkan(instance, system, require_frame, foveation);
+        ready = check_vulkan(instance, system, require_frame, submit_frame, foveation);
 #else
         fputs("Rebuild svenvr_xr_info with Vulkan development libraries for the graphics check.\n", stderr);
         ready = false;
