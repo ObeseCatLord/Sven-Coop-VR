@@ -1419,10 +1419,19 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     if (fabsf(drawn[2].row[2][3] - 26) >= .01f || fabsf(drawn[2].row[2][2] - .42261826f) >= .001f)
         goto done;
 
-    /* The second wave sample was queued behind an opaque window. The relay
-       delivered it when the window became transparent with the same serial. */
+    /* Cover resets the observer immediately and fences off a delayed visible pose. */
+    if (!read_stock_payload(file, reset) ||
+        sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &sender_generation, &sequence) != 4 ||
+        nonce != 11900 || slot != remote.index || sender_generation != generation || sequence != 4 ||
+        !deliver_datagram(relay, &observer_address, observer, reset) ||
+        !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock)) || memcmp(attached_drawn, attached_stock, sizeof(attached_drawn)))
+        goto done;
+
+    /* A new pose after uncovering the window restores both arms. */
     if (!read_stock_payload(file, last_pose) ||
-        !stock_wave_sample(last_pose, 11900, remote.index, generation, 4) ||
+        !stock_wave_sample(last_pose, 11900, remote.index, generation, 5) ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     ticks += 85;
     simulate_render(studio);
@@ -1430,6 +1439,12 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     for (unsigned arm = 0; arm < 6; arm += 3)
         if (fabsf(length_between(arm, arm+1) - 12) >= .01f ||
             fabsf(length_between(arm+1, arm+2) - 10) >= .01f) goto done;
+
+    /* The viewer leaves range. Losing that reset must not let an old pose cross maps. */
+    if (!read_stock_payload(file, reset) ||
+        sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &sender_generation, &sequence) != 4 ||
+        nonce != 11900 || slot != remote.index || sender_generation != generation || sequence != 6)
+        goto done;
 
     /* The game connection stays up. A delayed active pose must never cross into the next level. */
     level = "";
@@ -1540,7 +1555,7 @@ done:
     if (!ok) fputs("Stock-server payload failed the wave, reset, slot reuse, visibility, map transition, tracking or teleport check\n", stderr);
     else {
         puts("Stock Sven relay payloads drove a fixed-length Studio wave over UDP. Death restored stock animation, the real plugin reload resumed full wrist IK, and the reused slot rejected the previous player's pose.");
-        puts("The packet captured behind the stock window raised the replacement's wrist without stretching the arms, even when the teleport reset arrived last.");
+        puts("The stock window reset the hidden avatar, blocked a delayed pose and restored fixed-length arms from a fresh visible pose.");
         puts("A level change rejected the old stream and restored fixed-length IK on the same connection.");
         puts("The stock relay preserved one-hand loss, head-only tracking, and both hands recovering with fixed arm lengths.");
         puts("The teleport reset rejected a delayed pose and the next fresh sample restored fixed-length IK.");
@@ -1957,6 +1972,13 @@ int main(int argc, char **argv)
     simulate_render(studio);
     if (fabsf(drawn[6].row[2][2] - .5f) > .001f ||
         fabsf(drawn[6].row[2][3] - stock[6].row[2][3]) > .001f) return 64;
+
+    /* Resubscribing can produce a visibility reset at the current sequence. */
+    char same_sequence_reset[] = "\002SVIZ 11800 2 7 16";
+    if (receive_pose("TextMsg", sizeof(same_sequence_reset), same_sequence_reset) != 1) return 118;
+    deliver_pose('4', "11800 2 7 16 2 60 0 0 0 8 8 26 0 0 30 -30");
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock))) return 119;
 
     toggle();
     vr_avatar_reset();

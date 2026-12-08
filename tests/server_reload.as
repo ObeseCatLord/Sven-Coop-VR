@@ -4,7 +4,7 @@ EHandle g_unseenViewer;
 uint g_reloadNotices = 0, g_reloadPoses = 0;
 int g_retiredSlot = 0, g_retiredGeneration = 0;
 uint g_retireNotices = 0;
-uint g_glassPoses = 0;
+uint g_glassPoses = 0, g_visibilityResets = 0;
 bool g_testingVisibility = false;
 int g_visibilityWindowMode = 0;
 uint g_nextMapNotices = 0, g_nextMapPoses = 0;
@@ -160,6 +160,7 @@ void SvenVRLabCheckVisibility()
     }
 
     g_Scheduler.SetTimeout("SvenVRLabQueueBehindCover", 0.12f);
+    g_visibilityResets = 0;
 }
 
 void SvenVRLabQueueBehindCover()
@@ -176,9 +177,9 @@ void SvenVRLabQueueBehindCover()
     SvenVRRelay();
     window.pev.rendermode = g_visibilityWindowMode;
     SvenVRRelay();
-    if (g_glassPoses != 1)
+    if (g_glassPoses != 1 || g_visibilityResets != 1)
     {
-        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: blocked pose leaked or retried immediately\n");
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: an opaque window must reset the visible pose once\n");
         return;
     }
     g_Scheduler.SetTimeout("SvenVRLabCheckUncovered", 0.14f);
@@ -187,35 +188,52 @@ void SvenVRLabQueueBehindCover()
 void SvenVRLabCheckUncovered()
 {
     SvenVRRelay();
+    if (g_glassPoses != 1 || g_visibilityResets != 1)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: opening the window replayed a discarded pose\n");
+        return;
+    }
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 20 0 30 30 0 -20 35 -25 50");
+    SvenVRRelay();
     SvenVRRelay();
     if (g_glassPoses != 2)
     {
         g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: uncovering a fresh wrist pose did not deliver it once\n");
         return;
     }
-    CBaseEntity@ window = g_EntityFuncs.FindEntityByString(null, "model", "*29");
-    if (window is null)
-    {
-        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: missing stock window before expiry test\n");
-        return;
-    }
-    window.pev.rendermode = kRenderNormal;
-    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 26 0 30 30 0 -20 35 -25 50");
-    SvenVRRelay();
-    g_Scheduler.SetTimeout("SvenVRLabCheckCoverExpiry", 0.35f);
+    g_Scheduler.SetTimeout("SvenVRLabLeaveRange", 0.12f);
 }
 
-void SvenVRLabCheckCoverExpiry()
+void SvenVRLabLeaveRange()
 {
-    CBaseEntity@ window = g_EntityFuncs.FindEntityByString(null, "model", "*29");
-    if (window !is null) window.pev.rendermode = g_visibilityWindowMode;
-    SvenVRRelay();
-    if (window is null || g_glassPoses != 2)
+    CBasePlayer@ viewer = cast<CBasePlayer@>(g_reloadViewer.GetEntity());
+    if (viewer is null)
     {
-        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: opaque or expired wrist pose was delivered\n");
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: missing viewer before range test\n");
         return;
     }
-    g_Game.AlertMessage(at_logged, "SvenVR visibility lab PASS: entering range and uncovering a fresh wrist pose worked once; opaque and expired poses stayed hidden\n");
+    g_EntityFuncs.SetOrigin(viewer, viewer.pev.origin + Vector(-900, 0, 0));
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 26 0 30 30 0 -20 35 -25 50");
+    SvenVRRelay();
+    if (g_glassPoses != 2 || g_visibilityResets != 2)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: leaving range must reset the visible pose once\n");
+        return;
+    }
+    g_Scheduler.SetTimeout("SvenVRLabCheckRangeExpiry", 0.35f);
+}
+
+void SvenVRLabCheckRangeExpiry()
+{
+    CBasePlayer@ viewer = cast<CBasePlayer@>(g_reloadViewer.GetEntity());
+    if (viewer !is null) g_EntityFuncs.SetOrigin(viewer, viewer.pev.origin + Vector(900, 0, 0));
+    SvenVRRelay();
+    if (viewer is null || g_glassPoses != 2 || g_visibilityResets != 2)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: leaving range must reset once and discard the expired pose\n");
+        return;
+    }
+    g_Game.AlertMessage(at_logged, "SvenVR visibility lab PASS: cover and range exit each reset the viewer once; fresh visible tracking resumed\n");
     g_EngineFuncs.ServerCommand("changelevel svencoop2\n");
 }
 
@@ -417,6 +435,7 @@ void SvenVRLabCaptureReload(CBasePlayer@ recipient, const string& in payload, bo
         ++g_retireNotices;
     else if (reliable && g_testingVisibility && payload.Find("SVIZ 11900 ") == 0)
     {
+        ++g_visibilityResets;
         g_Game.AlertMessage(at_logged, "SvenVR test TextMsg: %1\n", payload);
         return;
     }

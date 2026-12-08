@@ -1149,3 +1149,8 @@
 
 - At the relay’s 75 ms cadence, a second sample during the observer’s 85 ms head recovery restarted the blend and left the restored tilt and yaw short of their targets at the original deadline. The receiver now retains the recovery start across fresh samples and still picks up from the current visible weight after a new interruption.
 - The changed Studio regression failed on the previous receiver. It checks the instant a new packet arrives and verifies the original deadline when the remote player’s pose expires and returns.
+
+## Reset a viewer’s avatar when cover or distance interrupts pose delivery
+
+- When a new pose is blocked by opaque cover or outside the relay radius, a viewer who previously received that player’s IK gets one reliable reset. The blocked update is discarded for that viewer. A newer visible pose restores IK. A reset can also clear a previously applied pose with the same sequence if the viewer recently resubscribed.
+- The stock `svencoop1` window reproduced the missing reset. The fixture now switches the window between opaque and transparent, moves the viewer out of range and back, and replays the captured traffic to verify that outdated poses cannot animate the avatar and that the next visible update preserves both arm lengths.

@@ -229,6 +229,21 @@ void SvenVRText(CBasePlayer@ recipient, const string& in payload, bool reliable 
     message.End();
 }
 
+int SvenVRResetDeliveredPose(CBasePlayer@ viewer, uint viewerSlot, uint senderSlot, uint delivery,
+    int remaining = int(g_svenVrViewerBudget))
+{
+    if (g_svenVrMode[viewerSlot] < 7 || (g_svenVrLifecycle[delivery] & g_svenVrResetPending) == 0 ||
+        viewer is null || !viewer.IsConnected())
+        return remaining;
+    string payload = "SVIZ " + g_svenVrNonce[viewerSlot] + " " + senderSlot + " " +
+        g_svenVrGeneration[senderSlot] + " " + g_svenVrSequence[senderSlot];
+    remaining = SvenVRBudgetAfter(remaining, payload.Length() + 4);
+    if (remaining < 0) return remaining;
+    SvenVRText(viewer, payload, true);
+    g_svenVrLifecycle[delivery] = g_svenVrRelayedPose;
+    return remaining;
+}
+
 void SvenVRClearPose(int slot)
 {
     uint slots = g_svenVrViewers.length();
@@ -238,19 +253,12 @@ void SvenVRClearPose(int slot)
     g_svenVrSamples[slot].serial = 0;
     g_svenVrSamples[slot].sender = EHandle();
     g_svenVrNextPose[slot] = 0;
-    int generation = g_svenVrGeneration[slot];
-    int sequence = g_svenVrSequence[slot] = (g_svenVrSequence[slot] + 1) & 32767;
+    g_svenVrSequence[slot] = (g_svenVrSequence[slot] + 1) & 32767;
     for (uint i = 1; i < slots; ++i)
     {
         const uint delivery = i * slots + slot;
-        if (g_svenVrMode[i] < 7 || (g_svenVrLifecycle[delivery] & g_svenVrResetPending) == 0)
-            continue;
-        CBasePlayer@ viewer = cast<CBasePlayer@>(g_svenVrViewers[i].GetEntity());
-        if (viewer !is null && viewer.IsConnected())
-        {
-            SvenVRText(viewer, "SVIZ " + g_svenVrNonce[i] + " " + slot + " " + generation + " " + sequence, true);
-            g_svenVrLifecycle[delivery] = g_svenVrRelayedPose;
-        }
+        if ((g_svenVrLifecycle[delivery] & g_svenVrResetPending) != 0)
+            SvenVRResetDeliveredPose(cast<CBasePlayer@>(g_svenVrViewers[i].GetEntity()), i, uint(slot), delivery);
     }
 }
 
@@ -411,20 +419,26 @@ void SvenVRRelay()
                 continue;
 
             Vector origin = sender.pev.origin;
-            // Keep the sample eligible while fresh in case either player moves into range.
             Vector separation = viewer.pev.origin - origin;
-            if (DotProduct(separation, separation) > 768.0f * 768.0f)
-                continue;
+            bool inRange = DotProduct(separation, separation) <= 768.0f * 768.0f;
             Vector neck = origin + Vector(0, 0, sender.pev.view_ofs.z - 4.0f);
             TraceResult trace;
             IGNORE_GLASS glass = g_svenVrNonce[i] != 0 ? ignore_glass : dont_ignore_glass;
-            g_Utility.TraceLine(viewer.EyePosition(), neck, ignore_monsters, glass, viewer.edict(), trace);
-            if (trace.flFraction < 1.0f || trace.fStartSolid != 0)
+            if (inRange) g_Utility.TraceLine(viewer.EyePosition(), neck, ignore_monsters, glass, viewer.edict(), trace);
+            if (!inRange || trace.flFraction < 1.0f || trace.fStartSolid != 0)
             {
-                // Retry while the sample is fresh, including when the viewer
-                // rounds a corner or a door opens without a new sender update.
-                g_svenVrDelivered[delivered] = sample.serial;
-                g_svenVrRetryVisibilityAt[delivered] = g_Engine.time + 0.075f;
+                // Fence off the hidden sample for a viewer who already saw IK.
+                // A viewer without active IK may still receive an eligible pose
+                // when a door opens or they move into range.
+                int afterReset = SvenVRResetDeliveredPose(viewer, i, slot, delivered, remaining);
+                if (afterReset < 0) break;
+                bool reset = afterReset < remaining;
+                remaining = afterReset;
+                if (reset || inRange)
+                {
+                    g_svenVrDelivered[delivered] = sample.serial;
+                    g_svenVrRetryVisibilityAt[delivered] = reset ? 0.0f : g_Engine.time + 0.075f;
+                }
                 continue;
             }
 

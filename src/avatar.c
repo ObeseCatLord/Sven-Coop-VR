@@ -436,7 +436,10 @@ static void pose_reset(RemotePose *pose, uint32_t now, int generation, int seque
     bool recent_reset = pose->generation == generation && pose->reset_seen &&
         now - pose->reset_received < PoseHalfSequenceMs;
     if (recent_reset && pose->reset_sequence == sequence) return;
-    if (pose_newer(pose, now, generation, sequence)) {
+    /* A viewer-specific visibility reset can fence a sample with the same
+       sequence, for example when visibility is checked again after resubscribing. */
+    bool at_current_pose = pose->active && pose->generation == generation && pose->sequence == sequence;
+    if (at_current_pose || pose_newer(pose, now, generation, sequence)) {
         PoseDrawStats stats = pose->generation == generation ? pose->draw_stats : (PoseDrawStats){0};
         *pose = (RemotePose){.generation = generation, .sequence = sequence, .received = now};
         pose->draw_stats = stats;
