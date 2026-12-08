@@ -68,37 +68,41 @@ static bool check_materials(VrStudioFrame *frame, unsigned char model_data[Lengt
     data[SkinTable+2] = 1;
     for (unsigned i = 0; i < 2; ++i) {
         unsigned char *texture = data+TextureTable+i*80;
+        const char *name = i ? "DM_Base.bmp" : "remap1_001_126_255.bmp";
+        memcpy(texture, name, strlen(name));
         unsigned offset = Pixels+i*TextureBytes;
         write_le(texture+64, 4, i ? 0x60 : 0x22);
         write_le(texture+68, 4, 2);
         write_le(texture+72, 4, 1);
         write_le(texture+76, 4, offset);
-        data[offset] = 1;
+        data[offset] = i ? 160 : 1;
         data[offset+1] = 255;
-        data[offset+2+3] = i ? 125 : 246;
+        data[offset+2+3*data[offset]] = i ? 125 : 246;
     }
     const VrStudioSkin *skin = vr_studio_skin_decode(frame, data, sizeof(data));
     const VrStudioTexture *a = vr_studio_skin_texture(skin, 0, 0);
     const VrStudioTexture *b = vr_studio_skin_texture(skin, 1, 0);
     unsigned revision, rows;
     const unsigned char *atlas = vr_studio_atlas(frame, &revision, &rows);
-    if (!a || !b || !a->additive || !a->chrome || b->additive || b->chrome || a->tile[0] != 0 || b->tile[0] != 2 || b->tile[2] != -2 ||
+    if (!a || !b || !a->remappable || !b->remappable || !a->additive || !a->chrome || b->additive || b->chrome || a->tile[0] != 0 || b->tile[0] != 2 || b->tile[2] != -2 ||
         vr_studio_skin_texture(skin, 2, 0) != a || vr_studio_skin_texture(skin, 0, 1) ||
-        !atlas || revision != 2 || rows != 1 || atlas[0] != 246 || atlas[7] != 255 ||
-        atlas[8] != 125 || atlas[15] != 0) return false;
+        !atlas || revision != 2 || rows != 1 || atlas[0] != 246 || atlas[3] != 64 || atlas[7] != 128 ||
+        atlas[8] != 125 || atlas[11] != 64 || atlas[15] != 0) return false;
     write_le(model_data+Commands+6, 2, 65534);
     write_le(model_data+Commands+8, 2, 3);
     unsigned start = frame->count;
-    if (!vr_studio_append(frame, model_data, Length, model, bones, 2, skin, 1) ||
+    if (!vr_studio_append(frame, model_data, Length, model, bones, 2, skin, 1, 0) ||
         frame->vertices[start].tile[0] != 2 || frame->vertices[start].uv[0] != -2 ||
-        frame->vertices[start].uv[1] != 3 || frame->vertices[start].light_uv[VrStudioAdditive]) return false;
+        frame->vertices[start].uv[1] != 3 || frame->vertices[start].animation != VrStudioRemapTexture ||
+        frame->vertices[start].light_uv[VrStudioAdditive]) return false;
     start = frame->count;
     model_data[NormalBones] = 1;
-    if (!vr_studio_append(frame, model_data, Length, model, bones, 2, skin, 0)) return false;
+    uint32_t colors = VrStudioRemapColors | (170u << 8) | 85u;
+    if (!vr_studio_append(frame, model_data, Length, model, bones, 2, skin, 0, colors)) return false;
     for (unsigned i = start; i < frame->count; ++i) {
         const VrWorldVertex *vertex = &frame->vertices[i];
         if (!vertex->light_uv[VrStudioAdditive] || vertex->light_uv[VrStudioViewmodel] ||
-            vertex->uv[0] != 10 || vertex->uv[1] != 0 || vertex->light_stride != 0 ||
+            vertex->animation != (VrStudioRemapTexture | colors) || vertex->uv[0] != 10 || vertex->uv[1] != 0 || vertex->light_stride != 0 ||
             vertex->light_styles[0] != 128 || vertex->light_styles[1] != 128 ||
             vertex->light_styles[2] != 255 || vertex->light_styles[3] != 1)
             return false;
@@ -132,9 +136,9 @@ int main(void)
 
     VrStudioFrame frame = {0};
     int status = 2;
-    if (!vr_studio_append(&frame, data, sizeof(data), empty, bones, 2, NULL, 0) || frame.count)
+    if (!vr_studio_append(&frame, data, sizeof(data), empty, bones, 2, NULL, 0, 0) || frame.count)
         goto end;
-    if (!vr_studio_append(&frame, data, sizeof(data), model, bones, 2, NULL, 0) || frame.count != 12)
+    if (!vr_studio_append(&frame, data, sizeof(data), model, bones, 2, NULL, 0, 0) || frame.count != 12)
         goto end;
     const float expected[] = {0,11,2,2,11,13,0,11,2,0,2,13};
     for (unsigned i = 0; i < 12; ++i)
@@ -143,7 +147,7 @@ int main(void)
     /* Malformed index in the final triangle must roll back the entire append. */
     data[Commands+60] = 8;
     status = 3;
-    if (vr_studio_append(&frame, data, sizeof(data), model, bones, 2, NULL, 0) || frame.count != 12)
+    if (vr_studio_append(&frame, data, sizeof(data), model, bones, 2, NULL, 0, 0) || frame.count != 12)
         goto end;
     data[Commands+60] = 3;
     status = 5;

@@ -70,5 +70,7 @@ void main()
     surface_position = vertex;
     int tick = int(camera.eye_origin.w);
     uint alternate = tick < 0 ? 0x80000000u : 0u;
-    texture_animation = uvec2(animation == 0u ? 0u : animation ^ alternate, uint(tick < 0 ? -tick - 1 : tick));
+    bool studio = tile.z < 0.0 && tile.w < 0.0;
+    uint address = animation != 0u && !studio ? animation ^ alternate : animation;
+    texture_animation = uvec2(address, uint(tick < 0 ? -tick - 1 : tick));
 }

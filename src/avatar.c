@@ -58,7 +58,9 @@ typedef struct {
     void (*setup_model)(int, void **, void **);
     void *before_points[4];
     void (*draw_points)(void);
-    void *before_header[9];
+    void *before_remap[4];
+    void (*set_remap_colors)(int top, int bottom);
+    void *before_header[4];
     void (*set_header)(const void *);
     void *remaining[11];
 } StudioTable;
@@ -91,6 +93,7 @@ typedef struct {
 } StudioBone;
 
 _Static_assert(sizeof(EngineTable) == 134 * sizeof(void *), "Sven 5.26 client table");
+_Static_assert(offsetof(StudioTable, set_remap_colors) == 30 * sizeof(void *), "GoldSrc Studio remap slot");
 _Static_assert(sizeof(StudioTable) == 47 * sizeof(void *), "Sven 5.26 Studio API");
 _Static_assert(sizeof(StudioHeader) == 148 && sizeof(StudioBone) == 112, "Studio v10 layout");
 
@@ -145,6 +148,7 @@ static const void *studio_viewmodel;
 static const void *selected_submodel;
 static const void *pending_header;
 static const char *pending_model, *studio_model;
+static uint32_t studio_colors;
 #endif
 static RemotePose poses[PlayerSlots+1];
 
@@ -476,6 +480,7 @@ static void set_header(const void *header)
 #ifdef SVENVR_HAVE_WORLD
     selected_submodel = NULL;
     studio_model = header == pending_header ? pending_model : NULL;
+    studio_colors = 0;
 #endif
     studio_engine.set_header(header);
 }
@@ -487,6 +492,8 @@ static int draw_player(int flags, PlayerState *state)
 #ifdef SVENVR_HAVE_WORLD
     const void *saved_submodel = selected_submodel;
     const char *saved_model = studio_model;
+    uint32_t saved_colors = studio_colors;
+    studio_colors = 0;
     selected_submodel = NULL;
     studio_model = NULL;
 #endif
@@ -504,6 +511,7 @@ static int draw_player(int flags, PlayerState *state)
 #ifdef SVENVR_HAVE_WORLD
     selected_submodel = saved_submodel;
     studio_model = saved_model;
+    studio_colors = saved_colors;
 #endif
     return result;
 }
@@ -517,6 +525,18 @@ void vr_avatar_capture_studio(VrStudioFrame *frame, const void *viewmodel)
     selected_submodel = NULL;
     pending_header = NULL;
     pending_model = studio_model = NULL;
+    studio_colors = 0;
+}
+
+static void set_remap_colors(int top, int bottom)
+{
+    if (studio_frame) {
+        /* GoldSrc passes player hue values on the 0–255 palette scale. */
+        unsigned primary = (unsigned)fminf(fmaxf(top, 0), 255);
+        unsigned secondary = (unsigned)fminf(fmaxf(bottom, 0), 255);
+        studio_colors = VrStudioRemapColors | primary | (secondary << 8);
+    }
+    studio_engine.set_remap_colors(top, bottom);
 }
 
 static void setup_model(int part, void **bodypart, void **model)
@@ -551,7 +571,7 @@ static void capture_studio_points(void)
     const VrStudioSkin *material = vr_studio_skin_load(studio_frame, studio_model);
     uint32_t first = studio_frame->count;
     vr_studio_append(studio_frame, header, (size_t)header->length, selected_submodel,
-        bones, (unsigned)header->bones, material, skin);
+        bones, (unsigned)header->bones, material, skin, studio_colors);
     /* Studio materials leave lightmap coordinates unused. Mark the viewmodel for the scope pass. */
     if (viewmodel)
         for (uint32_t i = first; i < studio_frame->count; ++i)
@@ -785,7 +805,10 @@ int vr_avatar_studio_interface(VrStudioInit original, int version, void **interf
     static StudioTable wrapped;
     wrapped = studio_engine;
 #ifdef SVENVR_HAVE_WORLD
-    if (capture_mesh) wrapped.setup_model = setup_model;
+    if (capture_mesh) {
+        wrapped.setup_model = setup_model;
+        if (studio_engine.set_remap_colors) wrapped.set_remap_colors = set_remap_colors;
+    }
 #endif
     if (ik && studio_engine.get_model_by_index && studio_engine.model_extradata)
         wrapped.get_model_by_index = get_model_by_index;

@@ -20,6 +20,8 @@ layout(push_constant) uniform Material {
 layout(location = 0) out vec4 pixel;
 const uint Additive = 1u;
 const uint SolidColor = 2u;
+const uint RemapColors = 1u << 16u;
+const uint RemapTexture = 1u << 17u;
 
 vec3 sky_color(vec2 texel)
 {
@@ -81,6 +83,51 @@ float flashlight_attenuation()
     return cone * extent * falloff * falloff;
 }
 
+vec3 remap_hue(uint value)
+{
+    float hue = float(value) * (6.0 / 255.0);
+    float f = fract(hue);
+    float rise = f / (2.0 - f), fall = (1.0 - f) / (1.0 + f);
+    switch (int(hue) % 6) {
+        case 0: return vec3(1.0, rise, 0.0);
+        case 1: return vec3(fall, 1.0, 0.0);
+        case 2: return vec3(0.0, 1.0, rise);
+        case 3: return vec3(0.0, fall, 1.0);
+        case 4: return vec3(rise, 0.0, 1.0);
+        default: return vec3(1.0, 0.0, fall);
+    }
+}
+
+vec4 remap_texel(ivec2 coord, vec3 top, vec3 bottom, bool use_colors)
+{
+    vec4 texel = texelFetch(atlas, coord, 0);
+    int tag = int(round(texel.a * 255.0));
+    if (use_colors && (tag == 64 || tag == 128)) {
+        float low = min(min(texel.r, texel.g), texel.b);
+        float high = max(max(texel.r, texel.g), texel.b);
+        texel.rgb = mix(vec3(low), vec3(high), tag == 64 ? top : bottom);
+    }
+    return vec4(texel.rgb, tag != 0 ? 1.0 : 0.0);
+}
+
+vec4 studio_surface(vec2 uv, vec2 texel)
+{
+    uint remap = texture_animation.x;
+    if ((remap & RemapTexture) == 0u) return texture(atlas, uv * texel);
+    vec2 sample_pos = uv - vec2(0.5);
+    ivec2 base = ivec2(floor(sample_pos));
+    ivec2 last = ivec2(material_tile.xy - material_tile.zw) - ivec2(1);
+    ivec2 next = min(base + ivec2(1), last);
+    vec2 f = fract(sample_pos);
+    bool use_colors = (remap & RemapColors) != 0u;
+    vec3 top = remap_hue(remap & 255u), bottom = remap_hue((remap >> 8u) & 255u);
+    // Apply palette replacement before filtering to keep sharp range and mask boundaries.
+    return mix(mix(remap_texel(base, top, bottom, use_colors),
+                   remap_texel(ivec2(next.x, base.y), top, bottom, use_colors), f.x),
+               mix(remap_texel(ivec2(base.x, next.y), top, bottom, use_colors),
+                   remap_texel(next, top, bottom, use_colors), f.x), f.y);
+}
+
 vec3 surface_color()
 {
     if (material.mode_color.x == SolidColor)
@@ -90,7 +137,7 @@ vec3 surface_color()
     if (material_tile.z < 0) {
         if (material_tile.w > 0) return sky_color(texel);
         vec2 uv = material_tile.xy + clamp(material_uv, vec2(0.5), -material_tile.zw - 0.5);
-        vec4 surface = texture(atlas, uv * texel);
+        vec4 surface = studio_surface(uv, texel);
         if (surface.a < 0.5)
             discard;
         vec3 color = pow(surface.rgb, vec3(2.2));

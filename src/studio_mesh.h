@@ -10,11 +10,13 @@ typedef struct VrStudioMaterials VrStudioMaterials;
 typedef struct VrStudioSkin VrStudioSkin;
 typedef struct {
     float tile[4];
-    bool additive, chrome;
+    bool additive, chrome, remappable;
 } VrStudioTexture;
 
 /* Studio vertices use these light_uv channels as draw flags instead of BSP lightmaps. */
 enum { VrStudioViewmodel, VrStudioAdditive };
+/* The two low bytes of a Studio vertex's animation field carry the hue values. */
+enum { VrStudioRemapColors = 1u << 16, VrStudioRemapTexture = 1u << 17 };
 
 typedef struct {
     VrWorldVertex *vertices;
@@ -34,7 +36,7 @@ const void *vr_studio_body_model(const void *data, size_t size, unsigned part, u
 /* Append the given body model with its current client-evaluated world-space bones. */
 bool vr_studio_append(VrStudioFrame *frame, const void *data, size_t size,
     const void *submodel, const VrBoneMatrix *bones, unsigned bone_count,
-    const VrStudioSkin *skin, unsigned family);
+    const VrStudioSkin *skin, unsigned family, uint32_t colors);
 /* Mirror an unmirrored pose about the entity's local XZ plane. */
 bool vr_studio_mirror_pose(VrBoneMatrix *out, const VrBoneMatrix *bones, unsigned count,
     const VrBoneMatrix *entity);

@@ -45,7 +45,9 @@ typedef struct {
     void (*setup_model)(int, void **, void **);
     void *before_points[4];
     void (*draw_points)(void);
-    void *before_header[9];
+    void *before_remap[4];
+    void (*set_remap_colors)(int, int);
+    void *before_header[4];
     void (*set_header)(const void *);
     void *remaining[11];
 } StudioApi;
@@ -265,6 +267,13 @@ static const void *get_model_by_index(int index)
 {
     return index == 41 ? attached_name : NULL;
 }
+static int stock_top, stock_bottom;
+static void stock_remap_colors(int top, int bottom)
+{
+    stock_top = top;
+    stock_bottom = bottom;
+}
+
 static void setup_model(int part, void **bodypart, void **submodel)
 {
     (void)part;
@@ -804,10 +813,15 @@ int main(int argc, char **argv)
     StudioApi engine = {.model_extradata = model_extradata, .get_model_by_index = get_model_by_index,
         .current_entity = current_entity, .bone_transform = bone_transform,
         .light_transform = light_transform, .rotation_matrix = rotation_matrix, .setup_model = setup_model,
-        .set_header = set_header, .draw_points = draw_points};
+        .set_header = set_header, .draw_points = draw_points, .set_remap_colors = stock_remap_colors};
     void *interface = NULL;
     if (!receive_pose || !vr_avatar_studio_interface(load_studio, 1, &interface, &engine, true))
         return 11;
+    if (wrapped->set_remap_colors == stock_remap_colors || !wrapped->set_remap_colors) return 55;
+    vr_avatar_capture_studio(&captured, NULL);
+    wrapped->set_remap_colors(85, 170);
+    vr_avatar_capture_studio(NULL, NULL);
+    if (stock_top != 85 || stock_bottom != 170) return 55;
     const StudioInterface *studio = interface;
     if (loopback) return loopback_wave(studio, &api) ? 0 : 40;
     if (stock_relay) return stock_relay_wave(studio, argv[2]) ? 0 : 54;

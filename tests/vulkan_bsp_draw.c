@@ -44,7 +44,7 @@ static VrBoneMatrix compose(VrBoneMatrix parent, VrBoneMatrix local)
 }
 
 static bool append_reference_pose(VrStudioFrame *frame, const unsigned char *data, size_t length,
-    const float position[3], float yaw)
+    const float position[3], float yaw, uint32_t colors)
 {
     enum { HeaderSize = 244, BoneSize = 112 };
     if (length < HeaderSize) return false;
@@ -68,12 +68,12 @@ static bool append_reference_pose(VrStudioFrame *frame, const unsigned char *dat
     const VrStudioSkin *skin = vr_studio_skin_decode(frame, data, length);
     for (unsigned i = 0; i < parts; ++i) {
         const void *model = vr_studio_body_model(data, length, i, 0);
-        if (!model || !vr_studio_append(frame, data, length, model, bones, count, skin, 0)) return false;
+        if (!model || !vr_studio_append(frame, data, length, model, bones, count, skin, 0, colors)) return false;
     }
     return frame->count > 0;
 }
 
-static bool load_studio_pose(VrStudioFrame *frame, const char *path, const float position[3], float yaw)
+static bool load_studio_pose(VrStudioFrame *frame, const char *path, const float position[3], float yaw, uint32_t colors)
 {
     FILE *file = fopen(path, "rb");
     if (!file) return false;
@@ -82,7 +82,7 @@ static bool load_studio_pose(VrStudioFrame *frame, const char *path, const float
     if (length > 0 && length <= 32*1024*1024 && fseek(file, 0, SEEK_SET) == 0)
         data = malloc((size_t)length);
     bool loaded = data && fread(data, 1, (size_t)length, file) == (size_t)length &&
-        append_reference_pose(frame, data, (size_t)length, position, yaw);
+        append_reference_pose(frame, data, (size_t)length, position, yaw, colors);
     fclose(file);
     free(data);
     return loaded;
@@ -90,15 +90,18 @@ static bool load_studio_pose(VrStudioFrame *frame, const char *path, const float
 
 static bool has_textured_pose(const VrStudioFrame *studio)
 {
-    unsigned textured = 0, chrome = 0;
+    unsigned textured = 0, chrome = 0, recolored = 0;
     for (unsigned i = 0; i < studio->count; ++i) {
         const VrWorldVertex *vertex = &studio->vertices[i];
         if (vertex->tile[2] < 0) {
             ++textured;
             chrome += vertex->light_styles[3] != 0;
+            const uint32_t remapped = VrStudioRemapTexture | VrStudioRemapColors;
+            recolored += (vertex->animation & remapped) == remapped;
         }
     }
     if (chrome) printf("Studio reference pose has %u chrome vertices\n", chrome);
+    if (recolored) printf("Studio reference pose has %u player-color vertices\n", recolored);
     return textured != 0;
 }
 
@@ -187,7 +190,14 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
     VrStudioFrame studio = {0};
     const char *model = getenv("SVENVR_PROBE_STUDIO");
     const char *refresh = getenv("SVENVR_PROBE_STUDIO_REFRESH");
-    bool ready = !model || (load_studio_pose(&studio, model, position, yaw) && has_textured_pose(&studio));
+    uint32_t colors = 0;
+    const char *remap = getenv("SVENVR_PROBE_STUDIO_COLORS");
+    if (remap) {
+        unsigned top, bottom;
+        if (sscanf(remap, "%u %u", &top, &bottom) != 2 || top > 255 || bottom > 255) return false;
+        colors = VrStudioRemapColors | top | (bottom << 8);
+    }
+    bool ready = !model || (load_studio_pose(&studio, model, position, yaw, colors) && has_textured_pose(&studio));
     if (!ready) fputs("Could not build the textured Studio model's reference pose.\n", stderr);
     VrFlashlight flashlight = {0};
     const char *test_flashlight = getenv("SVENVR_PROBE_FLASHLIGHT");
@@ -212,7 +222,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         if (vr_begin_frame(vr)) {
             if (refresh) {
                 studio.count = 0;
-                ready = load_studio_pose(&studio, refresh, position, yaw) && has_textured_pose(&studio);
+                ready = load_studio_pose(&studio, refresh, position, yaw, colors) && has_textured_pose(&studio);
             }
             light_styles[32] = 275;
             drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,

@@ -1,4 +1,5 @@
 #include "studio_mesh.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,6 +46,41 @@ static VrStudioSkin *find_skin(VrStudioFrame *frame, const char *name)
     return skin;
 }
 
+static bool texture_prefix(const unsigned char *name, const char *prefix)
+{
+    while (*prefix)
+        if (tolower(*name++) != *prefix++) return false;
+    return true;
+}
+
+static int palette_index(const unsigned char *digits)
+{
+    int index = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        if (digits[i] < '0' || digits[i] > '9') return -1;
+        index = index*10 + digits[i]-'0';
+    }
+    return index <= 255 ? index : -1;
+}
+
+static bool remap_ranges(const unsigned char *name, unsigned range[3])
+{
+    if (texture_prefix(name, "dm_base")) {
+        range[0] = 160;
+        range[1] = 191;
+        range[2] = 223;
+        return true;
+    }
+    if (!texture_prefix(name, "remap") || name[6] != '_' || name[10] != '_' || name[14] != '_')
+        return false;
+    int start = palette_index(name + 7), middle = palette_index(name + 11), end = palette_index(name + 15);
+    if (start < 0 || middle < start || end < middle) return false;
+    range[0] = (unsigned)start;
+    range[1] = (unsigned)middle;
+    range[2] = (unsigned)end;
+    return true;
+}
+
 static void pack_texture(VrStudioMaterials *materials, VrStudioTexture *texture, const unsigned char *entry,
     const unsigned char *data, size_t length, unsigned first_pixel)
 {
@@ -63,13 +99,19 @@ static void pack_texture(VrStudioMaterials *materials, VrStudioTexture *texture,
         materials->atlas = calloc(VrStudioAtlasSize*VrStudioAtlasSize, 4);
         if (!materials->atlas) return;
     }
+    unsigned range[3];
+    bool remappable = remap_ranges(entry, range);
     const unsigned char *indices = data+offset, *palette = indices+(size_t)w*h;
     for (unsigned row = 0; row < h; ++row) {
         unsigned char *rgba = materials->atlas + ((size_t)(y+row)*VrStudioAtlasSize+x)*4;
         for (unsigned col = 0; col < w; ++col) {
             unsigned index = indices[row*w+col];
             memcpy(rgba, palette+index*3, 3);
-            rgba[3] = (flags & Masked) && index == 255 ? 0 : 255;
+            /* Alpha tags preserve the palette ranges without duplicating a skin per player. */
+            rgba[3] = 255;
+            if ((flags & Masked) && index == 255) rgba[3] = 0;
+            else if (remappable && index >= range[0] && index <= range[2])
+                rgba[3] = index <= range[1] ? 64 : 128;
             rgba += 4;
         }
     }
@@ -79,7 +121,8 @@ static void pack_texture(VrStudioMaterials *materials, VrStudioTexture *texture,
     materials->x = x+w;
     ++materials->revision;
     *texture = (VrStudioTexture){.tile = {(float)x, (float)y, -(float)w, -(float)h},
-        .additive = (flags & (Additive | Masked)) == Additive, .chrome = (flags & Chrome) != 0};
+        .additive = (flags & (Additive | Masked)) == Additive, .chrome = (flags & Chrome) != 0,
+        .remappable = remappable};
 }
 
 static void decode(VrStudioMaterials *materials, VrStudioSkin *skin, const unsigned char *data, size_t size)
