@@ -25,5 +25,6 @@ VrBspFog vr_bsp_world_fog(const VrBspVisibility *vis, const float point[3]);
 /* Cache one conservative union for both eyes. Returns NULL for a full world draw. */
 const VrWorldMesh *vr_bsp_visibility_spans(VrBspVisibility *vis,
     const float eyes[2][3], uint32_t *count);
+const VrWorldMesh *vr_bsp_scope_spans(VrBspVisibility *vis, const float origin[3], uint32_t *count);
 
 #endif

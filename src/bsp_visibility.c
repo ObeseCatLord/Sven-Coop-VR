@@ -5,14 +5,19 @@
 
 enum { MaxLeaves = 32767, MaxFaces = 65536, MaxSpans = 256 };
 
+typedef struct {
+    uint32_t count;
+    int leaves[4];
+    VrWorldMesh spans[MaxSpans];
+} VrBspSpanCache;
+
 struct VrBspVisibility {
     VrBspLump lumps[VrVisLumpCount];
     unsigned char *lump_bytes, *rows, *marked;
     VrWorldMesh *faces;
     VrBspFog *face_fog;
-    uint32_t root, vis_leaves, first_face, face_count, span_count;
-    int cached_leaves[4];
-    VrWorldMesh spans[MaxSpans];
+    uint32_t root, vis_leaves, first_face, face_count;
+    VrBspSpanCache stereo, scope;
 };
 
 static uint32_t le32(const unsigned char *p)
@@ -72,7 +77,7 @@ VrBspVisibility *vr_bsp_visibility_create(const VrBspLump lumps[VrVisLumpCount],
     vis->vis_leaves = vis_leaves;
     vis->first_face = first_face;
     vis->face_count = face_count;
-    vis->cached_leaves[0] = -1;
+    vis->stereo.leaves[0] = vis->scope.leaves[0] = -1;
     return vis;
 }
 
@@ -212,35 +217,36 @@ static bool mark_faces(VrBspVisibility *vis, const unsigned char *row)
     return true;
 }
 
-const VrWorldMesh *vr_bsp_visibility_spans(VrBspVisibility *vis,
-    const float eyes[2][3], uint32_t *count)
+static const VrWorldMesh *visible_spans(VrBspVisibility *vis, VrBspSpanCache *cache,
+    const float views[][3], unsigned view_count, uint32_t *count)
 {
     *count = 0;
-    if (!vis || !vis->lumps[VrVisMarks].count || !vis->lumps[VrVisCompressed].count) return NULL;
+    if (!vis->lumps[VrVisMarks].count || !vis->lumps[VrVisCompressed].count) return NULL;
     int leaves[4] = {0};
-    for (unsigned eye = 0; eye < 2; ++eye) {
-        int leaf = find_leaf(vis, vis->root, eyes[eye]);
+    for (unsigned view = 0; view < view_count; ++view) {
+        const float *origin = views[view];
+        int leaf = find_leaf(vis, vis->root, origin);
         if (leaf <= 0 || (unsigned)leaf > vis->vis_leaves || is_solid(vis, leaf))
             return NULL;
-        leaves[eye] = leaf;
+        leaves[view] = leaf;
         /* Match the renderer's secondary sample across a water boundary. */
-        float sample[] = {eyes[eye][0], eyes[eye][1], eyes[eye][2] +
+        float sample[] = {origin[0], origin[1], origin[2] +
             (leaf_contents(vis, leaf) == UINT32_MAX ? -16.f : 16.f)};
         int neighbor = find_leaf(vis, vis->root, sample);
         if (neighbor < 0) return NULL;
         if (neighbor != leaf && !is_solid(vis, neighbor)) {
             if ((unsigned)neighbor > vis->vis_leaves) return NULL;
-            leaves[2+eye] = neighbor;
+            leaves[2+view] = neighbor;
         }
     }
-    if (!memcmp(leaves, vis->cached_leaves, sizeof(leaves))) {
-        *count = vis->span_count;
-        return *count ? vis->spans : NULL;
+    if (!memcmp(leaves, cache->leaves, sizeof(leaves))) {
+        *count = cache->count;
+        return *count ? cache->spans : NULL;
     }
-    memcpy(vis->cached_leaves, leaves, sizeof(leaves));
+    memcpy(cache->leaves, leaves, sizeof(leaves));
     if (leaves[1] == leaves[0]) leaves[1] = 0;
     if (leaves[3] == leaves[2]) leaves[3] = 0;
-    vis->span_count = 0;
+    cache->count = 0;
     unsigned bytes = (vis->vis_leaves + 7)/8;
     memset(vis->rows, 0, bytes);
     for (unsigned i = 0; i < 4; ++i)
@@ -251,16 +257,31 @@ const VrWorldMesh *vr_bsp_visibility_spans(VrBspVisibility *vis,
     for (uint32_t i = 0; i < vis->face_count; ++i) {
         VrWorldMesh mesh = vis->faces[i];
         if (!vis->marked[i] || !mesh.count) continue;
-        VrWorldMesh *last = written ? &vis->spans[written-1] : NULL;
+        VrWorldMesh *last = written ? &cache->spans[written-1] : NULL;
         /* Include up to eight neighboring triangles to avoid another draw call. */
         if (last && mesh.first - (last->first + last->count) <= 24)
             last->count = mesh.first + mesh.count - last->first;
         else {
             if (written == MaxSpans) return NULL;
-            vis->spans[written++] = mesh;
+            cache->spans[written++] = mesh;
         }
     }
-    vis->span_count = written;
+    cache->count = written;
     *count = written;
-    return written ? vis->spans : NULL;
+    return written ? cache->spans : NULL;
+}
+
+const VrWorldMesh *vr_bsp_visibility_spans(VrBspVisibility *vis,
+    const float eyes[2][3], uint32_t *count)
+{
+    *count = 0;
+    return vis ? visible_spans(vis, &vis->stereo, eyes, 2, count) : NULL;
+}
+
+const VrWorldMesh *vr_bsp_scope_spans(VrBspVisibility *vis, const float origin[3], uint32_t *count)
+{
+    *count = 0;
+    if (!vis) return NULL;
+    const float scope[][3] = {{origin[0], origin[1], origin[2]}};
+    return visible_spans(vis, &vis->scope, scope, 1, count);
 }

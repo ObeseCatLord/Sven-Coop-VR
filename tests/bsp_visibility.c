@@ -73,6 +73,13 @@ int main(void)
     const VrWorldMesh *spans = vr_bsp_visibility_spans(vis, dry, &count);
     if (!spans || count != 1 || spans[0].first || spans[0].count != 3) return 2;
     if (vr_bsp_visibility_spans(vis, dry, &count) != spans || count != 1) return 3;
+    const VrWorldMesh *scope = vr_bsp_scope_spans(vis, split[1], &count);
+    if (!scope || count != 2 || scope[0].first != 33 || scope[1].first != 90 ||
+        vr_bsp_visibility_spans(vis, dry, &count) != spans || count != 1 ||
+        !spans || spans[0].first || spans[0].count != 3 ||
+        vr_bsp_scope_spans(vis, split[1], &count) != scope || count != 2)
+        return 11;
+    if (vr_bsp_scope_spans(vis, waterline[0], &count) || count) return 12;
     spans = vr_bsp_visibility_spans(vis, split, &count);
     if (!spans || count != 3 || spans[1].first != 33 || spans[1].count != 3 || spans[2].first != 90) return 4;
     if (vr_bsp_visibility_spans(vis, waterline, &count) || count) return 5;

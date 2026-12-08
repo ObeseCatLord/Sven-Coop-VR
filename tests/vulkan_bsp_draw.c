@@ -75,10 +75,14 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
     if (!vr_vulkan_scene_prepare(vr, path)) return false;
     float matrices[2][16], origins[2][3];
     float yaw = yaw_degrees * .01745329252f, pitch = pitch_degrees * .01745329252f;
-    float zoom_matrix[16];
+    float zoom_matrix[16], scope_origin[3];
+    memcpy(scope_origin, position, sizeof(scope_origin));
+    const char *scope_position = getenv("SVENVR_PROBE_SCOPE_ORIGIN");
+    if (scope_position && sscanf(scope_position, "%f %f %f",
+        &scope_origin[0], &scope_origin[1], &scope_origin[2]) != 3) return false;
     bool scoped = getenv("SVENVR_PROBE_NATIVE_SCOPE") != NULL;
     if (scoped && (!vr_vulkan_scope_prepare(vr) ||
-        !vr_world_scope_projection(zoom_matrix, position, pitch, yaw, .025f))) return false;
+        !vr_world_scope_projection(zoom_matrix, scope_origin, pitch, yaw, .025f))) return false;
     float eye_right[2][3], eye_up[2][3], eye_forward[2][3];
     for (unsigned i = 0; i < 2; ++i) {
         XrQuaternionf q = vr->views[i].pose.orientation;
@@ -379,7 +383,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         if (vr->scope_placement.width <= 0) return false;
     }
     bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
-        scoped ? zoom_matrix : NULL, position, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
+        scoped ? zoom_matrix : NULL, scope_origin, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
     if (scoped && !vr->scope_ready) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
     vr->aim_beam.valid = false;
@@ -402,7 +406,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
             vr_world_dynamic_lights(&lights, &engine_light, 1, 2.5, position);
             if (test_dlight && lights.count[0] != 0) ready = false;
             drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
-                scoped ? zoom_matrix : NULL, position, 2.5f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
+                scoped ? zoom_matrix : NULL, scope_origin, 2.5f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
             if (scoped && !vr->scope_ready) drawn = false;
             complete = vr_end_frame(vr, drawn, false);
         } else complete = false;

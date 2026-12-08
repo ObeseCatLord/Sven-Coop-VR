@@ -601,3 +601,8 @@
 
 - Grip and aim spaces now require an active OpenXR pose action as well as valid tracking. An inactive trigger or grip now reports an unavailable input. This cancels the weapon gesture without sending a shot or reload and requires a genuine release before rearming it. Trackpad gestures use the same release rule after an inactive action. [Khronos pose actions](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrGetActionStatePose.html) · [Khronos action synchronization](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrSyncActions.html)
 - All 23 isolated tests passed. The software Monado probe disabled a simulated Index controller with the trigger and grip still held, restored its tracking, and verified that both inputs stayed blocked until release. It then submitted stereo, scope, and floating panel frames through the CPU renderer. Both Windows configurations and the Steam Sniper payload built.
+
+## Scope camera visibility and water fog
+
+- Native Vulkan calculates a separate BSP visibility set and underwater fog for the scope’s camera. Independent visibility caches keep the stereo union and scope results available while the two cameras occupy different map leaves.
+- All 23 isolated tests passed. The software OpenXR probe submitted 365 world triangles per eye and 376 in the scope on `svencoop1` with two camera positions. On `svencoop2`, the probe placed the scope camera inside a water brush and the eye cameras above it. The separate scope layer received fog while the peripheral view stayed clear. Linux, both Windows configurations, and the Steam Sniper payload built.

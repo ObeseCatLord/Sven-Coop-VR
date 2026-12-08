@@ -43,7 +43,7 @@ struct VrVulkanScene {
     bool reported_fog, reported_flashlight;
     VrBspVisibility *visibility;
     bool foveated, reported_eye_tracking, reported_fixed_fallback;
-    bool reported_brushes, reported_visibility, reported_studio;
+    bool reported_brushes, reported_visibility, reported_scope_visibility, reported_studio;
     VrVulkanAtlas atlas, studio_atlas, sky_atlas;
     char map_sky[VrSkyNameSize], attempted_sky[VrSkyNameSize], active_sky[VrSkyNameSize];
     uint32_t sky_width, sky_height;
@@ -776,6 +776,14 @@ static VrBspFog scene_fog(const struct VrVulkanScene *scene, const VrBrushFrame 
     return vr_bsp_world_fog(scene->visibility, center);
 }
 
+static bool pack_fog(float fog[4], VrBspFog liquid)
+{
+    if (!liquid.available || !liquid.density) return false;
+    for (unsigned axis = 0; axis < 3; ++axis) fog[axis] = powf(liquid.rgb[axis]/255.0f, 2.2f);
+    fog[3] = liquid.density * .000025f;
+    return true;
+}
+
 static void prepare_particles(struct VrVulkanScene *scene, VrWorldLighting *lighting, const VrSpriteFrame *effects)
 {
     scene->particle_count = 0;
@@ -914,14 +922,10 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     float center[3], fog[4] = {0};
     for (unsigned axis = 0; axis < 3; ++axis) center[axis] = (origins[0][axis] + origins[1][axis]) * .5f;
     VrBspFog liquid = scene_fog(scene, brushes, center);
-    if (liquid.available && liquid.density) {
-        for (unsigned axis = 0; axis < 3; ++axis) fog[axis] = powf(liquid.rgb[axis]/255.0f, 2.2f);
-        fog[3] = liquid.density * .000025f;
-        if (!scene->reported_fog) {
-            vr_log("SvenVR: using underwater fog (%u %u %u, density %u)\n",
-                liquid.rgb[0], liquid.rgb[1], liquid.rgb[2], liquid.density);
-            scene->reported_fog = true;
-        }
+    if (pack_fog(fog, liquid) && !scene->reported_fog) {
+        vr_log("SvenVR: using underwater fog (%u %u %u, density %u)\n",
+            liquid.rgb[0], liquid.rgb[1], liquid.rgb[2], liquid.density);
+        scene->reported_fog = true;
     }
     if (light && light->range > 0 && !scene->reported_flashlight) {
         vr_log("SvenVR: drawing a tracked flashlight beam from %.1f %.1f %.1f (range %.1f)\n",
@@ -938,10 +942,21 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
         }
     }
     if (scope_matrix && scene->renderer[ScopeView].pipelines[VrBrushOpaque]) {
+        uint32_t scope_count;
+        const VrWorldMesh *scope_spans = vr_bsp_scope_spans(scene->visibility, scope_origin, &scope_count);
+        float scope_fog[4] = {0};
+        pack_fog(scope_fog, scene_fog(scene, brushes, scope_origin));
         unsigned scope_brushes;
         vr->scope_ready = draw_eye(&vr->scope.vk_upload, vr->scope.swapchain, scene, ScopeView,
-            scope_matrix, scope_origin, brushes, spans, span_count, studio, &sprite_batch, phase, animation_tick, wave_height, fog, light,
-            (VrPanelHit){0}, NULL, 0, &scope_brushes);
+            scope_matrix, scope_origin, brushes, scope_spans, scope_count, studio, &sprite_batch, phase, animation_tick, wave_height,
+            scope_fog, light, (VrPanelHit){0}, NULL, 0, &scope_brushes);
+        if (vr->scope_ready && !scene->reported_scope_visibility) {
+            uint32_t vertices = scope_spans ? 0 : scene->models[0].count;
+            for (uint32_t i = 0; i < scope_count; ++i) vertices += scope_spans[i].count;
+            vr_log("SvenVR: scope BSP visibility submitted %u of %u world triangles (fog %.4f)\n",
+                vertices/3, scene->models[0].count/3, scope_fog[3]);
+            scene->reported_scope_visibility = true;
+        }
         if (!vr->scope_ready) {
             vr->stopping = true;
             return false;
