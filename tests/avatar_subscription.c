@@ -351,6 +351,103 @@ static bool deliver_datagram(int relay, const struct sockaddr_in *address, int r
     return bytes > 0 && receive_pose("TextMsg", bytes, received) == 1;
 }
 
+/* Model two 50 ms network legs on the fixture clock. UDP still carries
+ * every submitted sample to the test relay and each surviving pose to Studio. */
+static bool impaired_wave(const StudioInterface *studio, int relay, int observer,
+    const struct sockaddr_in *observer_address, int nonce)
+{
+    enum {
+        Samples = 20, SendIntervalMs = 85, OneWayMs = 50, FrameMs = 5,
+        FirstRise = 4, ReorderedSample = 8, FirstFall = 9, SecondRise = 14,
+        DroppedSample = SecondRise, EndMs = Samples * SendIntervalMs + 700,
+    };
+    struct PendingPose {
+        char payload[128];
+        unsigned due;
+    } pending[Samples] = {0};
+    static const int jitter[] = {-15, 0, 15, 5, -5};
+    const int twist[2] = {0, 30}, head[2] = {30, 0};
+    int hands[2][3] = {{8, -8, 24}, {8, 8, 20}};
+    unsigned start = ticks + SendIntervalMs, received = 0, highest = 0;
+    unsigned reordered = 0, latency = 0, second_latency = 0;
+    float last_wrist = 26;
+
+    for (unsigned elapsed = 0; elapsed <= EndMs; elapsed += FrameMs) {
+        ticks = start + elapsed;
+        unsigned sample = elapsed / SendIntervalMs;
+        if (sample < Samples && elapsed % SendIntervalMs == 0) {
+            bool raised = (sample >= FirstRise && sample < FirstFall) ||
+                (sample >= SecondRise && sample < Samples - 1);
+            hands[1][2] = raised ? 26 : 20;
+            vr_pose_net_send(ticks, 3, 0, hands, twist, head);
+            char command[96];
+            for (;;) {
+                if (receive_datagram(relay, command, sizeof(command)) < 0)
+                    return false;
+                if (!strcmp(command, ".svenvrpose 0")) continue;
+                if (strcmp(command, ".svenvrpose 0 3")) break;
+                if (!deliver_datagram(relay, observer_address, observer, "\002SVCP3"))
+                    return false;
+            }
+            if (strncmp(command, ".svenvrpose 3 ", 14)) {
+                fprintf(stderr, "Expected full pose at %u ms, got %s\n", elapsed, command);
+                return false;
+            }
+
+            if (sample != DroppedSample) {
+                int n = snprintf(pending[sample].payload, sizeof(pending[sample].payload),
+                    "\002SVIK4 %d 2 8 %u %s", nonce, sample+2, command+14);
+                if (n < 0 || (size_t)n >= sizeof(pending[sample].payload))
+                    return false;
+                pending[sample].due = elapsed + (unsigned)(2 * OneWayMs +
+                    jitter[sample % (sizeof(jitter)/sizeof(*jitter))]);
+                if (sample == ReorderedSample) pending[sample].due += 110;
+            }
+        }
+
+        for (unsigned i = 0; i < Samples; ++i) {
+            if (!pending[i].due || pending[i].due != elapsed)
+                continue;
+            if (!deliver_datagram(relay, observer_address, observer, pending[i].payload))
+                return false;
+            ++received;
+            if (i < highest) ++reordered;
+            else highest = i;
+        }
+
+        simulate_render(studio);
+        float wrist = drawn[2].row[2][3];
+        for (unsigned arm = 0; arm < 6; arm += 3)
+            if (!(fabsf(length_between(arm, arm+1) - 12) < .01f) ||
+                !(fabsf(length_between(arm+1, arm+2) - 10) < .01f))
+                return false;
+
+        if (!latency && elapsed > FirstRise * SendIntervalMs && wrist >= 22)
+            latency = elapsed - FirstRise * SendIntervalMs;
+        if (highest >= FirstFall && elapsed < SecondRise * SendIntervalMs) {
+            /* The held-back high pose must not reverse the falling wrist. */
+            if (wrist > last_wrist + .01f) {
+                fprintf(stderr, "Reordered pose reversed the falling wrist at %u ms\n", elapsed);
+                return false;
+            }
+            last_wrist = wrist;
+        }
+        if (!second_latency && elapsed > SecondRise * SendIntervalMs && wrist >= 22)
+            second_latency = elapsed - SecondRise * SendIntervalMs;
+    }
+    if (received != Samples - 1 || reordered != 1 ||
+        !latency || latency > 200 || !second_latency || second_latency > 200 ||
+        memcmp(drawn, stock, sizeof(stock))) {
+        fprintf(stderr, "Impaired wave failed: %u poses, %u reordered, %u/%u ms, stock=%d\n",
+            received, reordered, latency, second_latency, !memcmp(drawn, stock, sizeof(stock)));
+        return false;
+    }
+
+    printf("Impaired UDP wave reached Studio in %u/%u ms with 1/%d dropped and %u reordered pose; "
+        "arm lengths held and stock animation recovered\n", latency, second_latency, Samples, reordered);
+    return true;
+}
+
 /* The fixture bridges the game callbacks over UDP. Production client code handles
  * the endpoints, capability, serialization, observer parsing and Studio IK. */
 static bool loopback_wave(const StudioInterface *studio, const void *api)
@@ -475,7 +572,8 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
     ticks += 85;
     simulate_render(studio);
     ok = fabsf(drawn[2].row[2][3] - 22) <= .01f &&
-        fabsf(length_between(0, 1) - 12) <= .01f && fabsf(length_between(1, 2) - 10) <= .01f;
+        fabsf(length_between(0, 1) - 12) <= .01f && fabsf(length_between(1, 2) - 10) <= .01f &&
+        impaired_wave(studio, relay, observer, &observer_address, nonce);
 done:
     vr_studio_frame_destroy(&captured);
     if (sender_socket >= 0) close(sender_socket);

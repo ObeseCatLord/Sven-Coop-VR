@@ -39,4 +39,6 @@ The `avatar_loopback` test runs the current client sender and observer over real
 ./scripts/run-isolated-test.sh -- "$PWD/build-linux/avatar_subscription_test" --loopback
 ```
 
+The same test applies a 50 ms delay on each network leg with jitter, delays one pose so it arrives out of order, and drops the first sample of the second wave. Under that fixture clock, the wrist visibly rose after 125 ms and 200 ms, respectively. Both arms kept their stock lengths throughout and returned to stock animation after the stream stopped. These timings characterize the client path under controlled input.
+
 The loopback fixture verifies the client pose path. Live two-client verification of the latest protocol on an authenticated Steam session remains open.
