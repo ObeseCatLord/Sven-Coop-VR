@@ -52,15 +52,24 @@ typedef struct {
     VkImageView depth_view;
 } VrVulkanEyeTargetInfo;
 
+static inline bool vr_vulkan_density_covers(VkExtent2D eye, VkExtent2D map, VkExtent2D max_texel)
+{
+    /* Include partial texels without overflowing at large extents. */
+    return eye.width && eye.height && max_texel.width && max_texel.height &&
+        map.width >= 1 + (eye.width - 1) / max_texel.width &&
+        map.height >= 1 + (eye.height - 1) / max_texel.height;
+}
+
 /* The backend must enable fragment density maps on the Vulkan device and use
  * the returned density image as an attachment. Pass subsampled only when the
  * runtime supports subsampled swapchain images, the META swapchain extension
  * is enabled, and the renderer can use subsampled attachments. */
 XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
-    XrSession session, int64_t format, uint32_t width, uint32_t height, bool subsampled);
+    XrSession session, int64_t format, VkExtent2D extent, VkExtent2D max_texel, bool subsampled);
 /* Provision or roll back both eyes as a unit, trying supported image layouts. */
 XrResult vr_vulkan_eye_pair_create(VrVulkanEye eyes[2], const VrFoveation *profile,
-    XrSession session, int64_t format, const VkExtent2D extents[2], bool non_subsampled, bool subsampled);
+    XrSession session, int64_t format, const VkExtent2D extents[2], VkExtent2D max_texel,
+    bool non_subsampled, bool subsampled);
 /* Open a profile and both eyes using the layouts enabled for this device. */
 XrResult vr_vulkan_foveated_pair_open(VrVulkanEye eyes[2], VrFoveation *profile,
     XrInstance instance, XrSystemId system, XrSession session, int64_t format,

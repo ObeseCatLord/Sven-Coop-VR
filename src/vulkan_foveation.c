@@ -2,10 +2,11 @@
 #include <stdlib.h>
 
 XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
-    XrSession session, int64_t format, uint32_t width, uint32_t height, bool subsampled)
+    XrSession session, int64_t format, VkExtent2D extent, VkExtent2D max_texel, bool subsampled)
 {
     if (eye->handle || eye->images) return XR_ERROR_CALL_ORDER_INVALID;
-    if (!width || !height || !profile->profile) return XR_ERROR_VALIDATION_FAILURE;
+    if (!extent.width || !extent.height || !profile->profile) return XR_ERROR_VALIDATION_FAILURE;
+    if (!max_texel.width || !max_texel.height) return XR_ERROR_FEATURE_UNSUPPORTED;
 
     XrVulkanSwapchainCreateInfoMETA vulkan = {
         .type = XR_TYPE_VULKAN_SWAPCHAIN_CREATE_INFO_META,
@@ -18,7 +19,7 @@ XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
     };
     XrSwapchainCreateInfo info = {.type = XR_TYPE_SWAPCHAIN_CREATE_INFO, .next = &foveation,
         .usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT,
-        .format = format, .sampleCount = 1, .width = width, .height = height,
+        .format = format, .sampleCount = 1, .width = extent.width, .height = extent.height,
         .faceCount = 1, .arraySize = 1, .mipCount = 1};
     XrSwapchain handle = XR_NULL_HANDLE;
     XrResult result = xrCreateSwapchain(session, &info, &handle);
@@ -55,14 +56,18 @@ XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
             result = XR_ERROR_RUNTIME_FAILURE;
             goto done;
         }
-        eye->images[i] = (VrVulkanEyeImage){colors[i].image, maps[i].image,
-            {maps[i].width, maps[i].height}};
+        VkExtent2D density = {maps[i].width, maps[i].height};
+        if (!vr_vulkan_density_covers(extent, density, max_texel)) {
+            result = XR_ERROR_FEATURE_UNSUPPORTED;
+            goto done;
+        }
+        eye->images[i] = (VrVulkanEyeImage){colors[i].image, maps[i].image, density};
     }
     result = vr_foveation_apply_initial(profile, eye->handle);
     if (result == XR_SUCCESS) {
         eye->count = count;
         eye->color_format = (VkFormat)format;
-        eye->extent = (VkExtent2D){width, height};
+        eye->extent = extent;
         eye->subsampled = subsampled;
     }
 
@@ -74,30 +79,32 @@ done:
 }
 
 static XrResult create_eye_pair(VrVulkanEye eyes[2], const VrFoveation *profile,
-    XrSession session, int64_t format, const VkExtent2D extents[2], bool subsampled)
+    XrSession session, int64_t format, const VkExtent2D extents[2], VkExtent2D max_texel, bool subsampled)
 {
     if (eyes[0].handle || eyes[0].images || eyes[1].handle || eyes[1].images)
         return XR_ERROR_CALL_ORDER_INVALID;
     XrResult result = vr_vulkan_eye_create(&eyes[0], profile, session, format,
-        extents[0].width, extents[0].height, subsampled);
+        extents[0], max_texel, subsampled);
     if (result != XR_SUCCESS) return result;
     result = vr_vulkan_eye_create(&eyes[1], profile, session, format,
-        extents[1].width, extents[1].height, subsampled);
+        extents[1], max_texel, subsampled);
     if (result != XR_SUCCESS) vr_vulkan_eye_destroy(&eyes[0]);
     return result;
 }
 
 XrResult vr_vulkan_eye_pair_create(VrVulkanEye eyes[2], const VrFoveation *profile,
-    XrSession session, int64_t format, const VkExtent2D extents[2], bool non_subsampled, bool subsampled)
+    XrSession session, int64_t format, const VkExtent2D extents[2], VkExtent2D max_texel,
+    bool non_subsampled, bool subsampled)
 {
+    if (!max_texel.width || !max_texel.height) return XR_ERROR_FEATURE_UNSUPPORTED;
     if (non_subsampled) {
-        XrResult status = create_eye_pair(eyes, profile, session, format, extents, false);
+        XrResult status = create_eye_pair(eyes, profile, session, format, extents, max_texel, false);
         if (!subsampled || (status != XR_ERROR_FEATURE_UNSUPPORTED &&
             status != XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED))
             return status;
     }
     if (!subsampled) return XR_ERROR_FEATURE_UNSUPPORTED;
-    return create_eye_pair(eyes, profile, session, format, extents, true);
+    return create_eye_pair(eyes, profile, session, format, extents, max_texel, true);
 }
 
 XrResult vr_vulkan_foveated_pair_open(VrVulkanEye eyes[2], VrFoveation *profile,
@@ -106,7 +113,7 @@ XrResult vr_vulkan_foveated_pair_open(VrVulkanEye eyes[2], VrFoveation *profile,
 {
     XrResult status = vr_foveation_create(profile, instance, system, session, eye_tracked, strength);
     if (status != XR_SUCCESS) return status;
-    return vr_vulkan_eye_pair_create(eyes, profile, session, format, extents,
+    return vr_vulkan_eye_pair_create(eyes, profile, session, format, extents, device->max_density_texel,
         device->density.fragmentDensityMapNonSubsampledImages, device->allow_subsampled);
 }
 
