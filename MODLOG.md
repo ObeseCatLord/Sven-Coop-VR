@@ -1254,3 +1254,8 @@
 
 - The client clears the previous avatar subscription and sender state when it receives the stock zero-length `InitHUD` message. It then forwards the original message to Sven. This catches a new sign-on even if the game still reports the same map and server address. [GoldSrc sign-on HUD message](https://github.com/ValveSoftware/halflife/blob/master/dlls/player.cpp)
 - The stock Linux server restarted `svencoop1`. The UDP observer simulated the new `InitHUD` on the same connection and map, rejected the previous pose, and resumed fixed-length IK on a fresh subscription. The full roster preserved joint lengths across 101 player rigs and 37 attached models. The separate Windows map-transition replay and all 29 isolated tests passed.
+
+## End physical crouch compensation under a low ceiling
+
+- Keep the camera compensation through Sven’s stock unduck transition, up to 250 ms, following Lambda1VR-PC. If the player stays ducked past that window, the camera follows the stock crouched height. The lift also clears when positional tracking or gameplay input is lost. [Lambda1VR-PC crouch view](https://github.com/ObeseCatLord/xash3d-fwgs/blob/5ffb9ccd9228d5f10c44dae0f808c3793abc67f5/engine/client/vr/vr_client.c#L1971-L1999)
+- The isolated movement test verifies a normal unduck, early standing, a held ducked view through the deadline, tracking loss, and the tick counter wrapping during the transition. All 29 tests passed.

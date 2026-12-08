@@ -356,6 +356,32 @@ float vr_crouch_view_compensation(float head_delta, float standing_height, float
     return fminf(-GameUnitsPerMetre * head_delta, standing_height - view_height);
 }
 
+float vr_crouch_view_step(VrCrouchView *lift, bool crouched, bool tracked, uint32_t now,
+    float head_delta, float standing_height, float view_height)
+{
+    const uint32_t unduck_grace_ms = 250;
+    if (!lift->active) return 0;
+    if (!tracked || !isfinite(head_delta) || !isfinite(standing_height) || !isfinite(view_height)) {
+        *lift = (VrCrouchView){0};
+        return 0;
+    }
+    if (crouched) {
+        lift->releasing = false;
+    } else {
+        if (!lift->releasing) {
+            lift->releasing = true;
+            lift->released_at = now;
+        }
+        /* Preserve compensation while stock prediction unducks, unless a ceiling or
+           held crouch button leaves the player ducked past that transition. */
+        if (view_height >= standing_height - .01f || now - lift->released_at >= unduck_grace_ms) {
+            *lift = (VrCrouchView){0};
+            return 0;
+        }
+    }
+    return vr_crouch_view_compensation(head_delta, standing_height, view_height);
+}
+
 VrJumpAction vr_quick_jump(VrQuickJump *jump, bool available, bool pressed, uint32_t now)
 {
     if (!available) {

@@ -285,6 +285,25 @@ int main(void)
         vr_crouch_view_compensation(-.4f, NAN, 12))
         return 9;
 
+    VrCrouchView crouch_lift = {.active = true};
+    const uint32_t crouch_release = UINT32_MAX - 100;
+    if (!close_to(vr_crouch_view_step(&crouch_lift, true, true, crouch_release - 200, -.4f, 28, 12), 16) ||
+        !close_to(vr_crouch_view_step(&crouch_lift, false, true, crouch_release, -.2f, 28, 12), 8) ||
+        !close_to(vr_crouch_view_step(&crouch_lift, false, true, crouch_release + 249, -.2f, 28, 12), 8) ||
+        vr_crouch_view_step(&crouch_lift, false, true, crouch_release + 250, -.2f, 28, 12) ||
+        crouch_lift.active ||
+        vr_crouch_view_step(&crouch_lift, false, true, crouch_release + 251, -.22f, 28, 12))
+        return 22;
+
+    crouch_lift = (VrCrouchView){.active = true};
+    if (!close_to(vr_crouch_view_step(&crouch_lift, false, true, 100, -.2f, 28, 12), 8) ||
+        vr_crouch_view_step(&crouch_lift, false, true, 110, -.2f, 28, 28) || crouch_lift.active)
+        return 23;
+
+    crouch_lift = (VrCrouchView){.active = true};
+    if (vr_crouch_view_step(&crouch_lift, true, false, 200, -.4f, 28, 12) || crouch_lift.active)
+        return 24;
+
     VrQuickJump jump = {0};
     if (vr_quick_jump(&jump, true, true, 0) != VR_JUMP_NORMAL ||
         vr_quick_jump(&jump, true, true, 100) != VR_JUMP_NORMAL ||

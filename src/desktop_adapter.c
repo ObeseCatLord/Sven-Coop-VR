@@ -193,7 +193,8 @@ static bool panel_follow_head;
 static bool smooth_turn;
 static bool comfort_moving;
 static float comfort_strength;
-static bool physical_crouch, head_crouched, head_drives_duck_view;
+static bool physical_crouch, head_crouched;
+static VrCrouchView crouch_view;
 static float physical_crouch_drop;
 static bool clip_head = true;
 static bool quick_crouch_jump = true;
@@ -407,7 +408,8 @@ static void recenter(void)
     turn_yaw = 0;
     aim_brace = (VrAimBrace){.grip_down = true};
     reset_controller_gestures();
-    head_crouched = head_drives_duck_view = false;
+    head_crouched = false;
+    crouch_view = (VrCrouchView){0};
     standing_view_height = NAN;
     crouch_compensation = vr.eye_height_adjust = 0;
 }
@@ -762,16 +764,12 @@ static void refdef(RefParams *params)
     base = *params;
     vr_controls_camera_punch(camera_punch, weapon_recoil, base.punch_angles, event_punch);
     crouch_compensation = 0;
-    if (physical_crouch && vr.position_tracked) {
+    if (physical_crouch) {
         float game_height = base.view_height[2];
-        if (head_drives_duck_view) {
-            crouch_compensation = vr_crouch_view_compensation(head_position().y - center_position.y,
-                standing_view_height, game_height);
-            if (!head_crouched && game_height >= standing_view_height - .01f)
-                head_drives_duck_view = false;
-        } else if (!head_crouched && isfinite(game_height) && game_height > 20) {
+        if (!crouch_view.active && vr.position_tracked && !head_crouched && isfinite(game_height) && game_height > 20)
             standing_view_height = game_height;
-        }
+        crouch_compensation = vr_crouch_view_step(&crouch_view, head_crouched, vr.position_tracked,
+            SDL_GetTicks(), head_position().y - center_position.y, standing_view_height, game_height);
     }
     eye = 0;
     vr_avatar_begin_stereo_frame();
@@ -1025,6 +1023,7 @@ static void move(float frametime, UserCmd *cmd, int active)
         vr_scope_stick(&scope_stick, weapon_id, scope_zoomed(), false, (VrMoveAxes){NAN, NAN});
         vr_controls_backpack(&backpack, NULL, false, weapon_bits, weapon_id, backpack_weapon, now);
         head_crouched = false;
+        crouch_view = (VrCrouchView){0};
         aim_brace = (VrAimBrace){.grip_down = true};
         reset_controller_gestures();
         return;
@@ -1275,7 +1274,7 @@ static void move(float frametime, UserCmd *cmd, int active)
         head_crouched = vr_head_crouch(before, vr.position_tracked && centered,
             head_position().y - center_position.y, physical_crouch_drop);
         if (head_crouched && !before && !(cmd->buttons & SVENVR_IN_DUCK) && isfinite(standing_view_height))
-            head_drives_duck_view = true;
+            crouch_view = (VrCrouchView){.active = true};
         if (head_crouched) cmd->buttons |= SVENVR_IN_DUCK;
         if (enable_trace && before != head_crouched)
             vr_log("SvenVR: physical crouch %s, head offset %.2f m\n",

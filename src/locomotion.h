@@ -58,7 +58,10 @@ bool vr_clip_stereo_view(const float stock_origin[3], float eyes[2][3], VrViewTr
 /* Adjust both eyes equally after leaning has been clipped. Return the actual metres applied. */
 float vr_adjust_stereo_height(float eyes[2][3], float metres, VrViewTrace trace);
 bool vr_head_crouch(bool crouched, bool tracked, float height_delta, float drop_metres);
+typedef struct { bool active, releasing; uint32_t released_at; } VrCrouchView;
 float vr_crouch_view_compensation(float head_delta, float standing_height, float view_height);
+float vr_crouch_view_step(VrCrouchView *lift, bool crouched, bool tracked, uint32_t now,
+    float head_delta, float standing_height, float view_height);
 VrJumpAction vr_quick_jump(VrQuickJump *jump, bool available, bool pressed, uint32_t now);
 
 #endif
