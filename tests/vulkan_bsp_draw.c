@@ -72,6 +72,25 @@ static bool capture_test_lens(VrSession *vr, int width, int height)
     return !pixels[3] && pixels[center+3] == 255;
 }
 
+static bool defer_sky_for_scope(VrSession *vr, const char *sky)
+{
+    VkDevice device = vr->vulkan.binding.device;
+    VkFence blocker;
+    VkFenceCreateInfo create = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    if (vkCreateFence(device, &create, NULL, &blocker) != VK_SUCCESS) return false;
+    VrVulkanUpload *scope = &vr->scope.vk_upload;
+    VrVulkanUpload original = *scope;
+    /* An unsubmitted fence safely simulates a scope draw still sampling the sky. */
+    scope->fence = blocker;
+    scope->pending = true;
+    bool deferred = !vr_vulkan_scene_set_sky(vr, sky) && !vr->stopping;
+    *scope = original;
+    vkDestroyFence(device, blocker, NULL);
+    if (deferred) puts("Sky switch deferred while the scope draw fence was unsignaled");
+    else fputs("Sky switch did not respect the scope draw fence.\n", stderr);
+    return deferred;
+}
+
 bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_height)
 {
     const char *camera = getenv("SVENVR_PROBE_CAMERA");
@@ -440,7 +459,10 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
             if (sky && (vr_vulkan_scene_set_sky(vr, "../invalid-sky") ||
                         vr_vulkan_scene_set_sky(vr, "svenvr_missing_test_sky"))) ready = false;
             if (sky && !vr_vulkan_scene_set_sky(vr, sky)) ready = false;
-            if (next_sky && !vr_vulkan_scene_set_sky(vr, next_sky)) ready = false;
+            if (next_sky) {
+                if (getenv("SVENVR_PROBE_DEFER_SKY") && !defer_sky_for_scope(vr, next_sky)) ready = false;
+                if (ready && !vr_vulkan_scene_set_sky(vr, next_sky)) ready = false;
+            }
             light_styles[32] = 275;
             vr_world_dynamic_lights(&lights, &engine_light, 1, 2.5, position);
             if (test_dlight && lights.count[0] != 0) ready = false;

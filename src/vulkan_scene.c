@@ -860,19 +860,22 @@ bool vr_vulkan_scene_set_sky(VrSession *vr, const char *name)
         return true;
     }
     if (!strcmp(scene->attempted_sky, name)) return false;
+    /* Only the world views sample this binding. Finish their reads and any
+     * old sky upload before modifying the descriptor or freeing the image. */
+    if (!wait_world_views(vr, true)) return false;
+    if (scene->sky_atlas.staging.pending) {
+        VkResult status = vr_vulkan_upload_begin(&scene->sky_atlas.staging);
+        if (status != VK_SUCCESS) {
+            if (status == VK_ERROR_DEVICE_LOST) vr->stopping = true;
+            return false;
+        }
+    }
     strcpy(scene->attempted_sky, name);
     bool use_map = scene->has_map_sky && !strcmp(scene->map_sky, name);
     VrVulkanAtlas next = {0};
     uint32_t size[2] = {0};
     if (!use_map && !load_sky_atlas(vr, scene, name, &next, size)) return false;
 
-    /* The world descriptors and the old sky may still be in use by either eye or the scope. */
-    VkResult status = vkDeviceWaitIdle(vr->vulkan.binding.device);
-    if (status != VK_SUCCESS) {
-        if (status == VK_ERROR_DEVICE_LOST) vr->stopping = true;
-        vr_vulkan_atlas_destroy(&next);
-        return false;
-    }
     vr_vulkan_atlas_set_sky(&scene->atlas, use_map ? NULL : &next);
     vr_vulkan_atlas_destroy(&scene->sky_atlas);
     scene->sky_atlas = next;

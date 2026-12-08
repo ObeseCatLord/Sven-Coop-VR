@@ -879,3 +879,8 @@
 
 - The adapter records a VR mouse-down only when SDL queues it. Releases use the last drag coordinates and retry if SDL declines the event, including during desktop frames after OpenXR stops providing frames. A filtered mouse-down does not leave an outstanding drag. [SDL event queue](https://wiki.libsdl.org/SDL2/SDL_PushEvent)
 - The private X11 fixture filtered a mouse-up after pointer tracking loss. The old adapter left the drag outstanding. The updated adapter delivered the release on the next desktop swap, emitted no duplicate mouse-up, and ignored a filtered mouse-down. All 28 isolated tests passed, and both Windows variants built.
+
+## Wait for the eye and scope draws before changing the native sky
+
+- The native renderer waits for its eye and scope draws and the previous sky upload before replacing the sky. A timeout defers the change and preserves the current image for the next frame.
+- On the installed `svencoop1` map, isolated Monado and Lavapipe submitted both eyes and the scope after changing `2desert` to `alien1` and after restoring the map's baked `morning` sky. The probe verified that an unsignaled scope fence defers the change. The old build failed that check. All 28 isolated tests passed, both Windows configurations built, and the Steam Linux payload built.
