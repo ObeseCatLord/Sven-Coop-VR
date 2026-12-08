@@ -176,7 +176,7 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, u
     uint32_t now = SDL_GetTicks();
 
     if (stage == RemoteAwaitDropout) {
-        if (right->aim_valid || right->grip_valid || right->stick_active ||
+        if (right->aim_valid || right->grip_valid || right->grip_velocity_valid || right->stick_active ||
             !isnan(right->trigger) || !isnan(right->squeeze))
             return stage;
         VrWeaponActions action = vr_controls_weapon(weapon, right, false, now);
@@ -197,6 +197,8 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, u
     }
     if (stage == RemoteAwaitPress && right->trigger > .8f && right->squeeze > .8f && left->stick.y > .6f &&
         right->stick_active && right->stick.x > .6f &&
+        right->grip_velocity_valid && fabsf(right->grip_velocity.x + 1.f) < .05f &&
+        fabsf(right->grip_velocity.y - .5f) < .05f && fabsf(right->grip_velocity.z + 2.f) < .05f &&
         right->grip.position.y > left->grip.position.y + .15f) {
         XrPath index = XR_NULL_PATH;
         if (XR_FAILED(xrStringToPath(vr->instance, "/interaction_profiles/valve/index_controller", &index)))
@@ -207,7 +209,7 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, u
                 state.interactionProfile != index) return stage;
         }
         if (vr_controls_weapon(weapon, right, false, now).fire != VR_FIRE_PRIMARY) return stage;
-        puts("OpenXR remote input: detected a raised hand, trigger, grip and stick on the Index profile");
+        puts("OpenXR remote input: detected a raised hand, grip velocity, trigger and stick on the Index profile");
         fflush(stdout);
         return RemoteAwaitDropout;
     }

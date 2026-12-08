@@ -1129,11 +1129,12 @@ static void move(float frametime, UserCmd *cmd, int active)
         !selection_active && !inventory_selection.pending && !inventory && !grab.command &&
         !grab.consume_grip && !trigger_consumed && !weapon.shifted && !desktop_attack &&
         !(cmd->buttons & (1u << 11)) && (primary || dominant->trigger <= .45f);
-    XrVector3f throw_direction;
+    XrVector3f throw_velocity;
+    const XrVector3f *tracked_velocity = dominant->grip_velocity_valid ? &dominant->grip_velocity : NULL;
     float throw_angles[3];
     if (vr_controls_grenade_throw(&grenade_throw, can_throw, primary, head, dominant->grip.position,
-            vr.time, &throw_direction) &&
-        vr_controls_aim_angles(dominant->aim.orientation, &throw_direction, body_yaw(), throw_angles)) {
+            tracked_velocity, vr.time, &throw_velocity) &&
+        vr_controls_aim_angles(dominant->aim.orientation, &throw_velocity, body_yaw(), throw_angles)) {
         /* Undo the built-in launch pitch offset and scaling. Sven still launches the grenade. */
         float pitch = (throw_angles[0] + 10.f) * (throw_angles[0] < -10.f ? 90.f / 80.f : 90.f / 100.f);
         cmd->angles[0] = fminf(89.f, fmaxf(-89.f, pitch));

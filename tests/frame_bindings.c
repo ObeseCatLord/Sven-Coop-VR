@@ -18,6 +18,7 @@ static XrResult sync_result = XR_SUCCESS;
 static bool click_active = true, pad_click_active = true, analog_active;
 static unsigned inactive_click_hand, inactive_secondary_hand, pending_pose_source;
 static unsigned inactive_pose_source, located_poses;
+static bool sample_grip_velocity, invalid_grip_velocity;
 static bool secondary_pressed;
 static unsigned inactive_stick_hand;
 static float analog_value;
@@ -252,6 +253,14 @@ XRAPI_ATTR XrResult XRAPI_CALL xrLocateSpace(XrSpace source, XrSpace base, XrTim
         if (tracked_position) location->locationFlags |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
         location->pose = (XrPosef){.orientation = {.w = invalid_pose ? NAN : 1},
             .position = {.x = (float)(uintptr_t)source}};
+        if (sample_grip_velocity && location->next) {
+            XrSpaceVelocity *velocity = location->next;
+            if (velocity->type != XR_TYPE_SPACE_VELOCITY || (uintptr_t)source > 2)
+                return XR_ERROR_VALIDATION_FAILURE;
+            velocity->velocityFlags = XR_SPACE_VELOCITY_LINEAR_VALID_BIT;
+            velocity->linearVelocity = (XrVector3f){.x = (float)(uintptr_t)source, .z = -2.f};
+            if (invalid_grip_velocity && (uintptr_t)source == 1) velocity->linearVelocity.y = NAN;
+        }
     }
     return (uintptr_t)source == pending_pose_source ? XR_SESSION_LOSS_PENDING : XR_SUCCESS;
 }
@@ -808,51 +817,66 @@ static bool grenade_throw(void)
     VrGrenadeThrow state = {0};
     XrVector3f head = {0, 1.6f, 0};
     XrVector3f grip = {.12f, 1.3f, -.15f};
-    XrVector3f direction;
+    XrVector3f velocity;
     XrTime time = 1000000000;
     const XrDuration frame = 20000000;
     for (int sample = 0; sample < 30; ++sample) {
-        if (vr_controls_grenade_throw(&state, true, true, head, grip, time, &direction))
+        if (vr_controls_grenade_throw(&state, true, true, head, grip, NULL, time, &velocity))
             return false;
         time += frame;
     }
     grip.z -= .06f;
-    if (vr_controls_grenade_throw(&state, true, true, head, grip, time, &direction) ||
-        !vr_controls_grenade_throw(&state, true, false, head, grip, time, &direction) ||
-        fabsf(direction.z + .06f) > .0001f ||
-        vr_controls_grenade_throw(&state, true, false, head, grip, time, &direction))
+    if (vr_controls_grenade_throw(&state, true, true, head, grip, NULL, time, &velocity) ||
+        !vr_controls_grenade_throw(&state, true, false, head, grip, NULL, time, &velocity) ||
+        fabsf(velocity.z + 3.f) > .0001f ||
+        vr_controls_grenade_throw(&state, true, false, head, grip, NULL, time, &velocity))
         return false;
+
+    /* Use runtime velocity when it agrees, and fall back for impossible or opposing motion. */
+    const XrVector3f reports[] = {{0, 2, -4}, {0, 2, -14}, {0, 0, 3}, {NAN, 0, 3}};
+    for (unsigned report = 0; report < sizeof(reports) / sizeof(*reports); ++report) {
+        for (int sample = 0; sample < 30; ++sample) {
+            time += frame;
+            if (vr_controls_grenade_throw(&state, true, true, head, grip, NULL, time, &velocity))
+                return false;
+        }
+        time += frame;
+        grip.z -= .06f;
+        if (!vr_controls_grenade_throw(&state, true, false, head, grip, &reports[report], time, &velocity) ||
+            fabsf(velocity.z - (report ? -3.f : -4.f)) > .0001f || velocity.y != (report ? 0.f : 2.f))
+            return false;
+    }
 
     /* A release during the pin animation leaves normal controller aim intact. */
     time += frame;
-    if (vr_controls_grenade_throw(&state, true, true, head, grip, time, &direction))
+    if (vr_controls_grenade_throw(&state, true, true, head, grip, NULL, time, &velocity))
         return false;
     time += frame;
     grip.z -= .06f;
-    if (vr_controls_grenade_throw(&state, true, false, head, grip, time, &direction))
+    if (vr_controls_grenade_throw(&state, true, false, head, grip, NULL, time, &velocity))
         return false;
 
     for (int sample = 0; sample < 30; ++sample) {
         time += frame;
         head.x += .03f;
         grip.x += .03f;
-        if (vr_controls_grenade_throw(&state, true, true, head, grip, time, &direction))
+        if (vr_controls_grenade_throw(&state, true, true, head, grip, NULL, time, &velocity))
             return false;
     }
     time += frame;
-    if (vr_controls_grenade_throw(&state, true, false, head, grip, time, &direction))
+    if (vr_controls_grenade_throw(&state, true, false, head, grip, NULL, time, &velocity))
         return false;
 
     for (int sample = 0; sample < 30; ++sample) {
         time += frame;
-        if (vr_controls_grenade_throw(&state, true, true, head, grip, time, &direction))
+        if (vr_controls_grenade_throw(&state, true, true, head, grip, NULL, time, &velocity))
             return false;
     }
     time += frame;
     grip.z -= .06f;
-    if (vr_controls_grenade_throw(&state, true, true, head, grip, time, &direction) ||
-        vr_controls_grenade_throw(&state, false, false, head, grip, time, &direction) ||
-        vr_controls_grenade_throw(&state, true, false, head, grip, time + frame, &direction))
+    if (vr_controls_grenade_throw(&state, true, true, head, grip, NULL, time, &velocity) ||
+        vr_controls_grenade_throw(&state, false, false, head, grip, NULL, time, &velocity) ||
+        vr_controls_grenade_throw(&state, true, false, head, grip, NULL, time + frame, &velocity))
         return false;
     return !state.pressed;
 }
@@ -1180,7 +1204,7 @@ int main(void)
     if (!camera_recoil()) return 34;
     if (!weapon_calibration()) return 35;
     if (!melee_swing()) return 36;
-    if (!grenade_throw()) return 51;
+    if (!grenade_throw()) return 56;
     VrControls controls = {0};
     if (XR_FAILED(vr_controls_create(&controls, XR_NULL_HANDLE, 0, false)) || frame_profiles ||
         !profile_valid || profiles_seen != 0x1fu)
@@ -1282,6 +1306,19 @@ int main(void)
         !hands[0].grip_valid || !hands[1].grip_valid || !hands[0].aim_valid || !hands[1].aim_valid ||
         hands[0].grip.position.x != 1 || hands[1].grip.position.x != 2 ||
         hands[0].aim.position.x != 3 || hands[1].aim.position.x != 4) return 21;
+    sample_grip_velocity = true;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !hands[0].grip_velocity_valid || !hands[1].grip_velocity_valid ||
+        hands[0].grip_velocity.x != 1.f || hands[1].grip_velocity.x != 2.f ||
+        hands[0].grip_velocity.z != -2.f || hands[1].grip_velocity.z != -2.f) return 57;
+    invalid_grip_velocity = true;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !hands[0].grip_valid || hands[0].grip_velocity_valid || !hands[1].grip_velocity_valid) return 58;
+    tracked_position = false;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].grip_velocity_valid || hands[1].grip_velocity_valid) return 59;
+    tracked_position = true;
+    sample_grip_velocity = invalid_grip_velocity = false;
     located_poses = 0;
     inactive_pose_source = 3;
     if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) || located_poses != 3 ||

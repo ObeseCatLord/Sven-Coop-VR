@@ -31,7 +31,7 @@ wait_for_input() {
 }
 
 if ! { wait_for_input 'initial controls released' &&
-    printf '%s\n' '{"left":{"thumbstick":[0,0.8]},"right":{"thumbstick":[0.8,0],"trigger_value":1,"squeeze_value":1,"pose":[0,0,0,1,0.2,1.65,-0.5]}}' >&7 &&
+    printf '%s\n' '{"left":{"thumbstick":[0,0.8]},"right":{"thumbstick":[0.8,0],"trigger_value":1,"squeeze_value":1,"linear_velocity":[-1,0.5,-2],"pose":[0,0,0,1,0.2,1.65,-0.5]}}' >&7 &&
     wait_for_input 'detected a raised hand' &&
     printf '%s\n' '{"right":{"active":false}}' >&7 &&
     wait_for_input 'detected inactive right hand' &&

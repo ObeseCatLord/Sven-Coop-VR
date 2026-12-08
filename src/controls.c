@@ -198,7 +198,7 @@ XrResult vr_controls_attach(VrControls *controls, XrSession session)
 }
 
 static bool pose(const VrControls *controls, XrSession session, unsigned hand, VrAction action,
-    XrSpace base, XrTime time, XrPosef *out)
+    XrSpace base, XrTime time, XrPosef *out, VrHand *grip_sample)
 {
     XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
         .action = controls->actions[action], .subactionPath = controls->hands[hand]};
@@ -207,7 +207,8 @@ static bool pose(const VrControls *controls, XrSession session, unsigned hand, V
         return false;
     bool grip = action == VR_GRIP;
     XrSpace source = grip ? controls->grip[hand] : controls->aim[hand];
-    XrSpaceLocation location = {.type = XR_TYPE_SPACE_LOCATION};
+    XrSpaceVelocity velocity = {.type = XR_TYPE_SPACE_VELOCITY};
+    XrSpaceLocation location = {.type = XR_TYPE_SPACE_LOCATION, .next = grip_sample ? &velocity : NULL};
     XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT |
         XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
     if (grip) required |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
@@ -219,6 +220,12 @@ static bool pose(const VrControls *controls, XrSession session, unsigned hand, V
     if (!isfinite(norm) || fabsf(norm - 1) > .01f || !isfinite(sample.position.x) ||
         !isfinite(sample.position.y) || !isfinite(sample.position.z))
         return false;
+    if (grip_sample && (velocity.velocityFlags & XR_SPACE_VELOCITY_LINEAR_VALID_BIT) &&
+        isfinite(velocity.linearVelocity.x) && isfinite(velocity.linearVelocity.y) &&
+        isfinite(velocity.linearVelocity.z)) {
+        grip_sample->grip_velocity = velocity.linearVelocity;
+        grip_sample->grip_velocity_valid = true;
+    }
     *out = sample;
     return true;
 }
@@ -328,8 +335,8 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
     }
     for (unsigned hand = 0; hand < 2; ++hand) {
         VrHand *out = &hands[hand];
-        out->grip_valid = pose(controls, session, hand, VR_GRIP, space, time, &out->grip);
-        out->aim_valid = pose(controls, session, hand, VR_AIM, space, time, &out->aim);
+        out->grip_valid = pose(controls, session, hand, VR_GRIP, space, time, &out->grip, out);
+        out->aim_valid = pose(controls, session, hand, VR_AIM, space, time, &out->aim, NULL);
         XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
             .action = controls->actions[VR_STICK], .subactionPath = controls->hands[hand]};
         XrActionStateVector2f stick = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
@@ -1017,7 +1024,7 @@ bool vr_controls_melee(VrMeleeSwing *state, int weapon, XrVector3f head, XrVecto
 }
 
 bool vr_controls_grenade_throw(VrGrenadeThrow *state, bool available, bool held,
-    XrVector3f head, XrVector3f grip, XrTime time, XrVector3f *direction)
+    XrVector3f head, XrVector3f grip, const XrVector3f *tracked_velocity, XrTime time, XrVector3f *velocity)
 {
     const XrDuration sample_gap = 100000000, pin_delay = 500000000;
     XrVector3f position = {grip.x - head.x, grip.y - head.y, grip.z - head.z};
@@ -1036,11 +1043,20 @@ bool vr_controls_grenade_throw(VrGrenadeThrow *state, bool available, bool held,
         XrVector3f delta = {position.x - state->position.x, position.y - state->position.y,
                             position.z - state->position.z};
         float distance = hypotf(hypotf(delta.x, delta.y), delta.z);
-        float speed = distance / (elapsed * 1e-9f);
+        float seconds = elapsed * 1e-9f;
+        float speed = distance / seconds;
         if (elapsed > sample_gap || distance > .35f || speed > 12.f)
             state->swung = 0;
         else if (speed >= .75f) {
-            state->direction = delta;
+            state->velocity = (XrVector3f){delta.x / seconds, delta.y / seconds, delta.z / seconds};
+            if (tracked_velocity) {
+                XrVector3f v = *tracked_velocity;
+                float tracked_speed = hypotf(hypotf(v.x, v.y), v.z);
+                float dot = v.x * delta.x + v.y * delta.y + v.z * delta.z;
+                /* Require agreement with head-relative motion to reject walking and tracking jumps. */
+                if (tracked_speed >= .75f && tracked_speed <= 12.f && dot >= .5f * tracked_speed * distance)
+                    state->velocity = v;
+            }
             state->swung = time;
         }
         state->position = position;
@@ -1049,7 +1065,7 @@ bool vr_controls_grenade_throw(VrGrenadeThrow *state, bool available, bool held,
     if (held) return false;
     bool released = time - state->pressed >= pin_delay && state->swung &&
         time - state->swung <= sample_gap;
-    if (released) *direction = state->direction;
+    if (released) *velocity = state->velocity;
     *state = (VrGrenadeThrow){0};
     return released;
 }

@@ -49,6 +49,8 @@ typedef struct {
 
 typedef struct {
     XrPosef grip, aim;
+    XrVector3f grip_velocity;
+    bool grip_velocity_valid;
     bool grip_valid, aim_valid, stick_active, stick_is_trackpad;
     XrVector2f stick;
     float trigger, squeeze;
@@ -159,11 +161,11 @@ typedef struct {
 bool vr_controls_melee(VrMeleeSwing *state, int weapon, XrVector3f head, XrVector3f grip, XrTime time);
 
 typedef struct {
-    XrVector3f position, direction;
+    XrVector3f position, velocity;
     XrTime pressed, sampled, swung;
 } VrGrenadeThrow;
 bool vr_controls_grenade_throw(VrGrenadeThrow *state, bool available, bool held,
-    XrVector3f head, XrVector3f grip, XrTime time, XrVector3f *direction);
+    XrVector3f head, XrVector3f grip, const XrVector3f *tracked_velocity, XrTime time, XrVector3f *velocity);
 
 typedef enum {
     VR_SUPPORT_WAIT_RELEASE, VR_SUPPORT_READY, VR_SUPPORT_FLASHLIGHT, VR_SUPPORT_RECORDING,
