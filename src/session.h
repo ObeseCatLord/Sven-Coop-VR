@@ -42,6 +42,8 @@ typedef struct {
     VrScopePlacement scope_placement;
     uint32_t max_layers;
     unsigned blit_fbo, keyboard_fbo, keyboard_texture;
+    unsigned resolve_fbo, resolve_texture, resolve_format;
+    int resolve_width, resolve_height;
     int keyboard_hover;
     bool keyboard_shifted;
     VrKeyboard keyboard;
@@ -77,7 +79,7 @@ bool vr_session_prepare_ordinary_eyes(VrSession *vr);
 void vr_session_release_foveation(VrSession *vr);
 #endif
 bool vr_begin_frame(VrSession *vr);
-bool vr_capture(VrSession *vr, VrImage *image, int width, int height);
+bool vr_capture(VrSession *vr, VrImage *image, unsigned source, int width, int height);
 #ifdef SVENVR_HAVE_WORLD
 int vr_capture_hud(VrSession *vr, int width, int height, int (*redraw)(float, int),
     float time, int intermission);

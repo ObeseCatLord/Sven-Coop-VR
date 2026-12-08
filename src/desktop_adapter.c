@@ -521,7 +521,7 @@ static void refdef(RefParams *params)
     if (eye == 0 && params->next_view == 1) {
         int width, height;
         drawable(&width, &height);
-        capture_left = !projection_pending && vr_capture(&vr, &vr.eyes[0], width, height);
+        capture_left = !projection_pending && vr_capture(&vr, &vr.eyes[0], 0, width, height);
         *params = base;
         eye = 1;
         projection_pending = capture_left;
@@ -534,7 +534,7 @@ static void refdef(RefParams *params)
     if (eye == 1 && scope_tangent > 0 && params->next_view == 1) {
         int width, height;
         drawable(&width, &height);
-        capture_right = !projection_pending && vr_capture(&vr, &vr.eyes[1], width, height);
+        capture_right = !projection_pending && vr_capture(&vr, &vr.eyes[1], 0, width, height);
         *params = base;
         eye = ScopePass;
         projection_pending = capture_right;
@@ -1231,10 +1231,10 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         int width, height;
         drawable(&width, &height);
         bool stereo = eye == 1 && capture_left && !projection_pending &&
-            vr_capture(&vr, &vr.eyes[1], width, height);
+            vr_capture(&vr, &vr.eyes[1], 0, width, height);
         if (eye == ScopePass) {
             stereo = capture_left && capture_right;
-            vr.scope_ready = stereo && !projection_pending && vr_capture(&vr, &vr.scope, width, height);
+            vr.scope_ready = stereo && !projection_pending && vr_capture(&vr, &vr.scope, 0, width, height);
         }
         bool expected_second_view = eye == 0;
 #ifdef SVENVR_HAVE_WORLD
@@ -1302,7 +1302,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         }
         vr.panel_pointer = stereo || scoreboard.visible || vr.keyboard.external ?
             (VrPanelHit){0} : menu_hit(vr.panel_layout);
-        bool panel = !stereo && vr_capture(&vr, &vr.panel, width, height);
+        bool panel = !stereo && vr_capture(&vr, &vr.panel, 0, width, height);
         menu_events(win, panel);
         if (!stereo || !vr.focused || menu_down)
             reset_controller_gestures();

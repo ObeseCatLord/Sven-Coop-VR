@@ -36,6 +36,7 @@ static PFNGLBINDFRAMEBUFFERPROC glBindFramebuffer;
 static PFNGLFRAMEBUFFERTEXTURE2DPROC glFramebufferTexture2D;
 static PFNGLCHECKFRAMEBUFFERSTATUSPROC glCheckFramebufferStatus;
 static PFNGLBLITFRAMEBUFFERPROC glBlitFramebuffer;
+static PFNGLGETFRAMEBUFFERATTACHMENTPARAMETERIVPROC glGetFramebufferAttachmentParameteriv;
 static PFNGLBINDBUFFERPROC glBindBuffer;
 static PFNGLACTIVETEXTUREPROC glActiveTexture;
 static PFNGLUSEPROGRAMPROC glUseProgram;
@@ -55,11 +56,14 @@ static bool load_gl(void)
     glFramebufferTexture2D = (PFNGLFRAMEBUFFERTEXTURE2DPROC)wgl_proc("glFramebufferTexture2D");
     glCheckFramebufferStatus = (PFNGLCHECKFRAMEBUFFERSTATUSPROC)wgl_proc("glCheckFramebufferStatus");
     glBlitFramebuffer = (PFNGLBLITFRAMEBUFFERPROC)wgl_proc("glBlitFramebuffer");
+    glGetFramebufferAttachmentParameteriv = (PFNGLGETFRAMEBUFFERATTACHMENTPARAMETERIVPROC)
+        wgl_proc("glGetFramebufferAttachmentParameteriv");
     glBindBuffer = (PFNGLBINDBUFFERPROC)wgl_proc("glBindBuffer");
     glActiveTexture = (PFNGLACTIVETEXTUREPROC)wgl_proc("glActiveTexture");
     glUseProgram = (PFNGLUSEPROGRAMPROC)wgl_proc("glUseProgram");
     return glGenFramebuffers && glDeleteFramebuffers && glBindFramebuffer &&
-        glFramebufferTexture2D && glCheckFramebufferStatus && glBlitFramebuffer && glBindBuffer;
+        glFramebufferTexture2D && glCheckFramebufferStatus && glBlitFramebuffer &&
+        glGetFramebufferAttachmentParameteriv && glBindBuffer;
 }
 
 static bool make_d3d_device(VrSession *vr, const XrGraphicsRequirementsD3D11KHR *requirements)
@@ -565,6 +569,8 @@ void vr_session_destroy(VrSession *vr)
     if (vr->vulkan.binding.device) vkDeviceWaitIdle(vr->vulkan.binding.device);
 #endif
     if (vr->blit_fbo) glDeleteFramebuffers(1, &vr->blit_fbo);
+    if (vr->resolve_fbo) glDeleteFramebuffers(1, &vr->resolve_fbo);
+    if (vr->resolve_texture) glDeleteTextures(1, &vr->resolve_texture);
     if (vr->keyboard_fbo) glDeleteFramebuffers(1, &vr->keyboard_fbo);
     if (vr->keyboard_texture) glDeleteTextures(1, &vr->keyboard_texture);
     for (unsigned eye = 0; eye < 2; ++eye) destroy_image(&vr->eyes[eye]);
@@ -896,6 +902,64 @@ static bool stage_vulkan_capture(VrSession *vr, VrImage *image)
 }
 #endif
 
+/* The caller owns the draw FBO binding. Preserve the game's texture and unpack state. */
+static bool allocate_color_attachment(unsigned texture, GLenum format, int width, int height)
+{
+    GLint limit;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
+    if (width > limit || height > limit) return false;
+    GLint previous_texture, unpack, actual_width, actual_height, actual_format;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpack);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &actual_width);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &actual_height);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &actual_format);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack);
+    glBindTexture(GL_TEXTURE_2D, previous_texture);
+    if (actual_width != width || actual_height != height || (GLenum)actual_format != format) return false;
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    return glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+}
+
+static bool resolve_capture_source(VrSession *vr, unsigned source, int width, int height)
+{
+    /* Sample buffer queries use the draw binding, even though the source is read below. */
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, source);
+    GLint multisampled = 0;
+    glGetIntegerv(GL_SAMPLE_BUFFERS, &multisampled);
+    if (!multisampled) return true;
+    if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
+
+    GLint attachment, encoding = GL_LINEAR;
+    glGetIntegerv(GL_READ_BUFFER, &attachment);
+    if (attachment == GL_NONE) return false;
+    if (!source && attachment == GL_BACK) attachment = GL_BACK_LEFT;
+    if (!source && (attachment == GL_FRONT || attachment == GL_LEFT)) attachment = GL_FRONT_LEFT;
+    if (!source && attachment == GL_RIGHT) attachment = GL_FRONT_RIGHT;
+    glGetFramebufferAttachmentParameteriv(GL_READ_FRAMEBUFFER, attachment,
+        GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING, &encoding);
+    GLenum format = encoding == GL_SRGB ? GL_SRGB8_ALPHA8 : GL_RGBA8;
+
+    if (!vr->resolve_fbo) glGenFramebuffers(1, &vr->resolve_fbo);
+    if (!vr->resolve_texture) glGenTextures(1, &vr->resolve_texture);
+    if (!vr->resolve_fbo || !vr->resolve_texture) return false;
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vr->resolve_fbo);
+    if (width != vr->resolve_width || height != vr->resolve_height || format != vr->resolve_format) {
+        vr->resolve_width = vr->resolve_height = 0;
+        if (!allocate_color_attachment(vr->resolve_texture, format, width, height)) return false;
+        vr->resolve_width = width;
+        vr->resolve_height = height;
+        vr->resolve_format = format;
+    }
+    /* Resolve at the source size. The second blit can scale and flip the single-sample image. */
+    glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, vr->resolve_fbo);
+    return true;
+}
+
 static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, int width, int height)
 {
     if (!vr->begun || !vr->render || !image->swapchain || width <= 0 || height <= 0) return false;
@@ -918,6 +982,8 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
     GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
+    bool source_ready = (width == image->width && height == image->height) ||
+        resolve_capture_source(vr, source, width, height);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vr->blit_fbo);
     GLuint texture = 0;
     bool flip = image->staging_texture != 0;
@@ -926,7 +992,8 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
     }
     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                            texture, 0);
-    bool complete = texture && glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    bool complete = source_ready && texture &&
+        glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     if (complete) {
         glBlitFramebuffer(0, 0, width, height, 0, flip ? image->height : 0,
                           image->width, flip ? 0 : image->height,
@@ -980,12 +1047,12 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
     return copied;
 }
 
-bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
+bool vr_capture(VrSession *vr, VrImage *image, unsigned source, int width, int height)
 {
     if (vr->begun && vr->render && width > 0 && height > 0 && !image->swapchain &&
         (image == &vr->eyes[0] || image == &vr->eyes[1]) && !vr_session_prepare_ordinary_eyes(vr))
         return false;
-    return capture_framebuffer(vr, image, 0, width, height);
+    return capture_framebuffer(vr, image, source, width, height);
 }
 
 #ifdef SVENVR_HAVE_WORLD
@@ -997,24 +1064,8 @@ static bool bind_hud_framebuffer(VrSession *vr, int width, int height)
     if (!vr->hud_fbo || !vr->hud_texture) return false;
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vr->hud_fbo);
     if (width == vr->hud_width && height == vr->hud_height) return true;
-    GLint texture_limit;
-    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &texture_limit);
-    if (width > texture_limit || height > texture_limit) return false;
     vr->hud_width = vr->hud_height = 0;
-    GLint texture, unpack;
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
-    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpack);
-    glBindTexture(GL_TEXTURE_2D, vr->hud_texture);
-    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    GLint actual_width, actual_height;
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &actual_width);
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &actual_height);
-    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, vr->hud_texture, 0);
-    if (actual_width != width || actual_height != height ||
-        glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
+    if (!allocate_color_attachment(vr->hud_texture, GL_RGBA8, width, height)) return false;
     vr->hud_width = width;
     vr->hud_height = height;
     return true;
@@ -1047,7 +1098,7 @@ int vr_capture_hud(VrSession *vr, int width, int height, int (*redraw)(float, in
     int result = redraw(time, intermission);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
-    vr->hud_ready = result && capture_framebuffer(vr, &vr->hud, vr->hud_fbo, width, height);
+    vr->hud_ready = result && vr_capture(vr, &vr->hud, vr->hud_fbo, width, height);
     return result;
 }
 #endif

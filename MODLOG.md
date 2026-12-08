@@ -444,3 +444,8 @@
 
 - Adapted Lambda1VR-PC’s eye scale range for Sven’s OpenGL, D3D11 and Vulkan paths. Both eyes share a scale capped by the runtime’s per-view and swapchain limits. Foveated swapchains and the ordinary fallback use those same extents, and the preflight runs the same calculation.
 - Linux and both Windows build configurations compiled. All 20 isolated tests passed. Simulated Monado with Lavapipe used 320×240 per eye by default and 240×180 at a 0.75 scale. The scaled preflight submitted both eyes and a scope, and the native map probe submitted both eyes and its aim-following scope. Physical Steam Frame foveation still needs testing.
+
+## Multisampled OpenGL capture
+
+- Fixed the OpenGL capture path for scaled targets when Sven’s source framebuffer uses MSAA. OpenGL rejects a scaled multisample resolve. The adapter resolves at the source dimensions into a reusable texture that matches the source’s color encoding, then scales into the swapchain. This covers the eye, menu and scope capture paths. The native Vulkan world renderer still uses single-sample attachments.
+- The scaled Vulkan transport probe reproduced the defect with a four-sample OpenGL framebuffer. The corrected probe passed with linear and sRGB four-sample attachments, and with a single-sample source. It verified both eyes, the scope lens and reticle, menu and keyboard pixels, HUD capture, and framebuffer and scissor restoration. Linux and both Windows builds compiled, and all 20 isolated tests passed.

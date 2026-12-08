@@ -1,3 +1,4 @@
+#define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
 #include <SDL.h>
 #include <math.h>
@@ -110,9 +111,9 @@ static bool check_native_capture_fallback(VrSession *vr, int width, int height)
     if (vr->scope.vk_upload.pixels || vr->scope.staging_texture) return false;
     if (!vr_begin_frame(vr)) return false;
     paint(width, height);
-    bool copied = vr_capture(vr, &vr->eyes[0], width, height) &&
-        vr_capture(vr, &vr->eyes[1], width, height);
-    vr->scope_ready = copied && vr_capture(vr, &vr->scope, width, height);
+    bool copied = vr_capture(vr, &vr->eyes[0], 0, width, height) &&
+        vr_capture(vr, &vr->eyes[1], 0, width, height);
+    vr->scope_ready = copied && vr_capture(vr, &vr->scope, 0, width, height);
     bool scoped = vr->scope_ready && vr->scope.vk_upload.pixels && vr->scope.staging_texture;
     if (!vr_end_frame(vr, copied, false) || !scoped ||
         !top_down_pixels(&vr->eyes[0]) || !top_down_pixels(&vr->eyes[1]))
@@ -167,6 +168,8 @@ int main(int argc, char **argv)
     }
     if (SDL_Init(SDL_INIT_VIDEO) < 0) return 2;
     if (SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8) != 0) return 2;
+    const char *msaa = getenv("SVENVR_PROBE_MSAA");
+    bool multisample = msaa != NULL;
     SDL_Window *window = SDL_CreateWindow("SvenVR Vulkan transport probe", 0, 0, 96, 80, SDL_WINDOW_OPENGL);
     SDL_GLContext context = window ? SDL_GL_CreateContext(window) : NULL;
     if (!context) return 3;
@@ -179,6 +182,7 @@ int main(int argc, char **argv)
 
     int status = 6;
     VrSession vr = {0};
+    GLuint source = 0, source_color = 0;
     if (!vr_session_create(&vr) || !vr.vulkan.binding.device || !vr.scope.swapchain) goto done;
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(vr.vulkan.binding.physicalDevice, &properties);
@@ -193,6 +197,19 @@ int main(int argc, char **argv)
     unsigned input_stage = remote ? 0 : 2, attempts = remote ? 500 : 40;
     int width, height;
     SDL_GL_GetDrawableSize(window, &width, &height);
+    if (multisample) {
+        glGenRenderbuffers(1, &source_color);
+        glBindRenderbuffer(GL_RENDERBUFFER, source_color);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4,
+            !strcmp(msaa, "srgb") ? GL_SRGB8_ALPHA8 : GL_RGBA8, width, height);
+        glGenFramebuffers(1, &source);
+        glBindFramebuffer(GL_FRAMEBUFFER, source);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, source_color);
+        GLint samples = 0;
+        glGetIntegerv(GL_SAMPLES, &samples);
+        if (samples != 4 || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) goto done;
+        printf("OpenGL capture source uses %d samples\n", samples);
+    }
     for (unsigned attempt = 0; attempt < attempts && panel_frames < 2 && !vr.stopping; ++attempt) {
         if (!vr_begin_frame(&vr)) {
             SDL_Delay(20);
@@ -218,8 +235,19 @@ int main(int argc, char **argv)
         paint(width, height);
         if (stereo_frames < 2) {
             vr.aim_dot[0] = (VrPanelHit){.u = .40f, .v = .75f, .inside = stereo_frames == 0};
-            bool eyes = vr_capture(&vr, &vr.eyes[0], width, height) &&
-                vr_capture(&vr, &vr.eyes[1], width, height);
+            if (multisample) {
+                glEnable(GL_SCISSOR_TEST);
+                glScissor(0, 0, 1, 1);
+            }
+            bool eyes = vr_capture(&vr, &vr.eyes[0], source, width, height) &&
+                vr_capture(&vr, &vr.eyes[1], source, width, height);
+            if (multisample) {
+                GLint read, draw;
+                glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+                glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+                if (!glIsEnabled(GL_SCISSOR_TEST) || (GLuint)read != source || (GLuint)draw != source) goto done;
+                glDisable(GL_SCISSOR_TEST);
+            }
             if (!eyes || !aim_dot_pixel(&vr.eyes[0], stereo_frames == 0) || !aim_dot_pixel(&vr.eyes[1], false)) {
                 fputs("Captured aim dot did not match the expected eye and position.\n", stderr);
                 goto done;
@@ -231,10 +259,13 @@ int main(int argc, char **argv)
             if (stereo_frames == 1) {
                 glClearColor(0, 1, 0, 0);
                 glClear(GL_COLOR_BUFFER_BIT);
-                unsigned char source[4];
-                glReadPixels(width/2, height/2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, source);
-                vr.scope_ready = vr_capture(&vr, &vr.scope, width, height);
-                if (source[3] != 0 || !vr.scope_ready) goto done;
+                if (!multisample) {
+                    unsigned char pixel[4];
+                    glReadPixels(width/2, height/2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+                    if (pixel[3] != 0) goto done;
+                }
+                vr.scope_ready = vr_capture(&vr, &vr.scope, source, width, height);
+                if (!vr.scope_ready) goto done;
 
                 const unsigned char *pixels = vr.scope.vk_upload.pixels;
                 const unsigned char *center = pixels + ((size_t)(vr.scope.height/2)*vr.scope.width + vr.scope.width/2)*4;
@@ -257,7 +288,7 @@ int main(int argc, char **argv)
             ++stereo_frames;
         } else {
             vr.keyboard.visible = panel_frames == 1;
-            bool panel = vr_capture(&vr, &vr.panel, width, height);
+            bool panel = vr_capture(&vr, &vr.panel, source, width, height);
             if (!vr_end_frame(&vr, false, panel) ||
                 !(vr.keyboard.visible ? keyboard_panel_pixels(&vr.panel) : top_down_pixels(&vr.panel))) goto done;
             ++panel_frames;
@@ -280,6 +311,8 @@ done:
         status = 8;
     if (!status) puts("Ordinary eye swapchains reused both command slots");
 #endif
+    if (source) glDeleteFramebuffers(1, &source);
+    if (source_color) glDeleteRenderbuffers(1, &source_color);
     vr_session_destroy(&vr);
     SDL_GL_DeleteContext(context);
     SDL_DestroyWindow(window);
