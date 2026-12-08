@@ -186,6 +186,7 @@ static struct {
     int x, y;
 } menu_click;
 static SDL_Event keyboard_release;
+static uint32_t keyboard_window;
 static VrScoreboard scoreboard;
 static float panel_width, panel_distance, panel_offset;
 static bool panel_follow_head;
@@ -383,9 +384,11 @@ static bool push_key(SDL_Window *win, SDL_Keycode key, SDL_Scancode scan)
 
 static void close_keyboard(SDL_Window *win, bool cancel_chat)
 {
-    if (vr.keyboard.chat && cancel_chat) push_key(win, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+    if (vr.keyboard.chat && cancel_chat && win && SDL_GetWindowID(win) == keyboard_window)
+        push_key(win, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
     if (vr.keyboard.external) vr_external_keyboard_close();
     vr.keyboard.visible = vr.keyboard.chat = vr.keyboard.ready = vr.keyboard.external = false;
+    keyboard_window = 0;
 }
 
 static void recenter(void)
@@ -952,6 +955,7 @@ static void reset_hud(void)
 
 static void client_disconnect(void)
 {
+    close_keyboard(NULL, false);
     inventory_selection.pending = false;
     update_weapon_confirm(SDL_GetTicks(), false);
     vr_pose_net_disconnect();
@@ -1652,8 +1656,10 @@ static void stop_openxr_input(SDL_Window *win)
 void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
 {
     window = win;
+    uint32_t window_id = win ? SDL_GetWindowID(win) : 0;
     release_keyboard_key();
-    poll_keyboard(win);
+    if (vr.keyboard.visible && window_id != keyboard_window)
+        close_keyboard(NULL, false);
     /* Spectators and scripted cameras can draw teammates without gameplay input. */
     vr_avatar_poll(saw_refdef);
     if (saw_refdef && !world_input) vr_pose_net_suspend(SDL_GetTicks());
@@ -1928,6 +1934,9 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         vr_session_destroy(&vr);
     } else {
         bool frame = vr_begin_frame(&vr);
+        /* Overlay keyboards may take OpenXR focus while open. Leave their result queued until focus returns.
+           An inactive provider can still finish cleaning up its helper process. */
+        if (!vr.keyboard.external || (frame && vr.focused && !vr.stopping)) poll_keyboard(win);
         if (!vr.focused) vr_pose_net_suspend(SDL_GetTicks());
         if (!frame)
             vr_controls_update_haptics(&vr.controls, vr.session, (VrHand[2]){0},
@@ -1949,12 +1958,13 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
                 vr_hand_button_ready(support, VR_STICK_CLICK),
                 support->stick_click, SDL_GetTicks()))
             cycle_aim_sight();
-        bool keyboard_available = frame && vr.render && vr.focused && !scoreboard.visible &&
+        bool keyboard_available = window_id && frame && vr.render && vr.focused && !scoreboard.visible &&
             ((!scripted_camera && !cinema.panel_light) || menu_screen || vr.keyboard.visible) &&
             !menu_down && !controller_menu_pressed();
         if (vr_keyboard_toggle(&vr.keyboard, keyboard_available, keyboard_held)) {
             if (!vr.keyboard.visible) close_keyboard(win, true);
             else {
+                keyboard_window = window_id;
                 if (world_input && !menu_screen && client_command)
                     vr.keyboard.chat = client_command("messagemode") != 0;
                 vr.keyboard.external = vr_external_keyboard_open(getenv("SVENVR_KEYBOARD"), !vr.keyboard.chat);

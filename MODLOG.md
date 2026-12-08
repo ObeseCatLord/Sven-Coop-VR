@@ -1228,3 +1228,8 @@
 
 - The preflight ends an empty frame if the runtime reports pending loss from `xrBeginFrame` or loses the session during `xrLocateViews`. It reports the failing call and exits before drawing. [OpenXR frame submission](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrBeginFrame.html)
 - With simulated Monado and Lavapipe, the previous Linux package left the begun frame open or began another frame after loss. The updated probe ended exactly one empty frame in both injected cases and acquired no swapchain images. The normal preflight still submitted stereo, scope, alpha HUD, and the floating menu. All 28 isolated tests passed.
+
+## Return external keyboard text to its original Sven window
+
+- Like Lambda1VR, the adapter checks the input context before passing provider text to the game. SteamVR can take OpenXR focus while its keyboard is open. The result stays queued until focus returns, and a window replacement or client disconnect closes the provider without injecting its text.
+- The previous Linux build failed the focus regression. The updated Linux adapter fixture verifies one text event after focus returns, and no text after a window change or disconnect. The SteamVR and WayVR provider mocks and all 29 isolated tests passed. Simulated Monado verified Index input and the floating built-in keyboard with CPU-only rendering.
