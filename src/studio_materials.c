@@ -19,6 +19,9 @@ struct VrStudioSkin {
 
 struct VrStudioMaterials {
     unsigned char *atlas;
+    unsigned char *flashlight;
+    size_t flashlight_size;
+    bool flashlight_checked;
     unsigned count, revision, x, y, row_height;
     VrStudioSkin models[MaxModels];
 };
@@ -195,6 +198,57 @@ const VrStudioSkin *vr_studio_skin_load(VrStudioFrame *frame, const char *name)
     return skin;
 }
 
+bool vr_studio_append_flashlight(VrStudioFrame *frame, const float grip[3],
+    const float forward[3], const float up[3], float lens[3])
+{
+    const char *name = "models/w_flashlight.mdl";
+    VrStudioSkin *skin = find_skin(frame, name);
+    if (!skin) return false;
+    VrStudioMaterials *materials = frame->materials;
+    if (!materials->flashlight_checked) {
+        materials->flashlight_checked = true;
+        size_t size;
+        unsigned char *data = load_model(name, &size);
+        if (data) {
+            unsigned bone = le32(data+144);
+            /* The stock model has one root and its lens points along local -Y. */
+            if (le32(data+140) == 1 && bone >= HeaderSize && bone <= size - 112 &&
+                !memcmp(data+bone, "world_flashlight", sizeof("world_flashlight")) &&
+                le32(data+bone+32) == UINT32_MAX) {
+                materials->flashlight = data;
+                materials->flashlight_size = size;
+                if (!skin->loaded) {
+                    skin->loaded = true;
+                    decode(materials, skin, data, size);
+                }
+            } else free(data);
+        }
+    }
+    const unsigned char *model = materials->flashlight;
+    size_t size = materials->flashlight_size;
+    const void *body = vr_studio_body_model(model, size, 0, 0);
+    if (!body || !skin->texture_count) return false;
+
+    const float side[] = {up[1]*forward[2] - up[2]*forward[1],
+                          up[2]*forward[0] - up[0]*forward[2],
+                          up[0]*forward[1] - up[1]*forward[0]};
+    VrBoneMatrix transform;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        transform.row[axis][0] = side[axis];
+        transform.row[axis][1] = -forward[axis];
+        transform.row[axis][2] = up[axis];
+        /* Anchor the middle of the handle at the grip. */
+        transform.row[axis][3] = grip[axis] + 2.5f*forward[axis] - 1.4f*up[axis];
+    }
+    unsigned first = frame->count;
+    if (!vr_studio_append(frame, model, size, body, &transform, 1, skin, 0, 0) ||
+        frame->count == first) return false;
+    vr_studio_mark_entity(frame, first, 0, 255, true);
+    for (unsigned axis = 0; axis < 3; ++axis)
+        lens[axis] = transform.row[axis][3] + 7.9f*forward[axis] + 2.2f*up[axis];
+    return true;
+}
+
 const VrStudioTexture *vr_studio_skin_texture(const VrStudioSkin *skin, unsigned family, unsigned reference)
 {
     if (!skin || !skin->families || reference >= skin->references) return NULL;
@@ -220,6 +274,7 @@ void vr_studio_clear_materials(VrStudioFrame *frame)
         free(materials->models[i].textures);
     }
     free(materials->atlas);
+    free(materials->flashlight);
     free(materials);
     frame->materials = NULL;
     ++frame->atlas_generation;

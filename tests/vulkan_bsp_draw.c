@@ -290,6 +290,35 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
         &flashlight.origin[0], &flashlight.origin[1], &flashlight.origin[2],
         &flashlight.direction[0], &flashlight.direction[1], &flashlight.direction[2],
         &flashlight.range) != 7 || !vr_world_flashlight_pack(&flashlight))) return false;
+    const char *held_flashlight = getenv("SVENVR_PROBE_HELD_FLASHLIGHT");
+    if (held_flashlight) {
+        float grip[3], forward[3];
+        bool reverse = !strcmp(held_flashlight, "reverse");
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            grip[axis] = position[axis] + 32*eye_forward[0][axis] -
+                10*eye_right[0][axis] - 8*eye_up[0][axis];
+            forward[axis] = reverse ? -eye_forward[0][axis] : eye_forward[0][axis];
+            flashlight.direction[axis] = forward[axis];
+        }
+        uint32_t first = studio.count;
+        flashlight.range = 640;
+        if (!vr_studio_append_flashlight(&studio, grip, forward, eye_up[0], flashlight.origin) ||
+            !vr_world_flashlight_pack(&flashlight)) {
+            vr_studio_frame_destroy(&studio);
+            return false;
+        }
+        float near = INFINITY, far = -INFINITY;
+        for (uint32_t i = first; i < studio.count; ++i) {
+            const VrWorldVertex *vertex = &studio.vertices[i];
+            float axial = 0;
+            for (unsigned axis = 0; axis < 3; ++axis)
+                axial += (vertex->position[axis] - flashlight.origin[axis]) * forward[axis];
+            near = fminf(near, axial);
+            far = fmaxf(far, axial);
+            if (!vertex->tile[2] || vertex->light_uv[VrStudioDrawGroup] >= 0) ready = false;
+        }
+        if (!(far >= -.2f && far <= .2f && far - near > 15)) ready = false;
+    }
     int32_t light_styles[VrLightStyleCount];
     const char *test_light_styles = getenv("SVENVR_PROBE_LIGHT_STYLES");
     for (unsigned i = 0; i < VrLightStyleCount; ++i) light_styles[i] = i ? 0 : 256;
@@ -551,6 +580,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
     vr_studio_frame_destroy(&studio);
     if (drawn && complete && next_sky) puts("Submitted frames across a native sky change");
     if (drawn && complete && test_dlight) puts("Submitted frames before and after dynamic light expiry");
+    if (drawn && complete && held_flashlight) puts("Submitted Sven's flashlight model with the beam at its lens");
     if (drawn && complete && captured_scope) puts("Submitted native Vulkan eyes with an OpenGL-captured scope");
     else if (drawn && complete) puts(scoped ?
         "Submitted a native Vulkan BSP scene with both eye projections and a separate scope layer" :

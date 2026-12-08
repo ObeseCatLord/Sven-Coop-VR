@@ -41,6 +41,9 @@ const void *vr_studio_body_model(const void *data, size_t size, unsigned part, u
 bool vr_studio_append(VrStudioFrame *frame, const void *data, size_t size,
     const void *submodel, const VrBoneMatrix *bones, unsigned bone_count,
     const VrStudioSkin *skin, unsigned family, uint32_t colors);
+/* Draw Sven's installed single-bone flashlight as a first-person prop. */
+bool vr_studio_append_flashlight(VrStudioFrame *frame, const float grip[3],
+    const float forward[3], const float up[3], float lens[3]);
 void vr_studio_mark_entity(VrStudioFrame *frame, uint32_t first, unsigned mode, int amount, bool viewmodel);
 VrBrushBlend vr_studio_vertex_blend(const VrWorldVertex *vertex, bool textured, float *opacity);
 /* Mirror an unmirrored pose about the entity's local XZ plane. */
