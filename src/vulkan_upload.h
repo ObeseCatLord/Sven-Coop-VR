@@ -18,7 +18,9 @@ typedef struct {
 
 VkResult vr_vulkan_upload_create(VrVulkanUpload *upload, const VrVulkanDevice *device,
     uint32_t width, uint32_t height);
-/* Wait before writing tightly packed, top-down, four-byte color pixels. */
+/* Allocate mapped pixel storage only when this command slot needs a transfer. */
+VkResult vr_vulkan_upload_stage(VrVulkanUpload *upload, VkPhysicalDevice physical);
+/* Wait before reusing the command slot or writing mapped pixels. */
 VkResult vr_vulkan_upload_begin(VrVulkanUpload *upload);
 /* Submit after xrWaitSwapchainImage, then release the image on this thread. */
 VkResult vr_vulkan_upload_submit(VrVulkanUpload *upload, VkImage image);

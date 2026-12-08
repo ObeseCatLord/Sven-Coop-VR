@@ -26,31 +26,10 @@ VkResult vr_vulkan_upload_create(VrVulkanUpload *upload, const VrVulkanDevice *d
     VrVulkanUpload pending = {.device = device->binding.device, .queue = device->queue,
         .extent = {width, height}};
     VkDevice logical = pending.device;
-    VkBufferCreateInfo buffer = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size = (VkDeviceSize)width * height * 4, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-        .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
-    VkResult result = vkCreateBuffer(logical, &buffer, NULL, &pending.buffer);
-    if (result != VK_SUCCESS) goto fail;
-    VkMemoryRequirements requirements;
-    vkGetBufferMemoryRequirements(logical, pending.buffer, &requirements);
-    uint32_t index = memory_type(device->binding.physicalDevice, requirements.memoryTypeBits, &pending.coherent);
-    if (index == UINT32_MAX) {
-        result = VK_ERROR_FEATURE_NOT_PRESENT;
-        goto fail;
-    }
-    VkMemoryAllocateInfo allocate = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-        .allocationSize = requirements.size, .memoryTypeIndex = index};
-    result = vkAllocateMemory(logical, &allocate, NULL, &pending.memory);
-    if (result != VK_SUCCESS) goto fail;
-    result = vkBindBufferMemory(logical, pending.buffer, pending.memory, 0);
-    if (result != VK_SUCCESS) goto fail;
-    result = vkMapMemory(logical, pending.memory, 0, VK_WHOLE_SIZE, 0, &pending.pixels);
-    if (result != VK_SUCCESS) goto fail;
-
     VkCommandPoolCreateInfo pool = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
         .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
         .queueFamilyIndex = device->binding.queueFamilyIndex};
-    result = vkCreateCommandPool(logical, &pool, NULL, &pending.pool);
+    VkResult result = vkCreateCommandPool(logical, &pool, NULL, &pending.pool);
     if (result != VK_SUCCESS) goto fail;
     VkCommandBufferAllocateInfo commands = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
         .commandPool = pending.pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
@@ -67,9 +46,51 @@ fail:
     return result;
 }
 
+VkResult vr_vulkan_upload_stage(VrVulkanUpload *upload, VkPhysicalDevice physical)
+{
+    if (!upload->device || !physical) return VK_ERROR_INITIALIZATION_FAILED;
+    if (upload->pixels) return VK_SUCCESS;
+
+    VkDevice device = upload->device;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    bool coherent = false;
+    void *pixels;
+    VkBufferCreateInfo info = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = (VkDeviceSize)upload->extent.width * upload->extent.height * 4,
+        .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+    VkResult result = vkCreateBuffer(device, &info, NULL, &buffer);
+    if (result != VK_SUCCESS) return result;
+    VkMemoryRequirements requirements;
+    vkGetBufferMemoryRequirements(device, buffer, &requirements);
+    uint32_t index = memory_type(physical, requirements.memoryTypeBits, &coherent);
+    if (index == UINT32_MAX) {
+        result = VK_ERROR_FEATURE_NOT_PRESENT;
+        goto fail;
+    }
+    VkMemoryAllocateInfo allocate = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize = requirements.size, .memoryTypeIndex = index};
+    result = vkAllocateMemory(device, &allocate, NULL, &memory);
+    if (result != VK_SUCCESS) goto fail;
+    result = vkBindBufferMemory(device, buffer, memory, 0);
+    if (result != VK_SUCCESS) goto fail;
+    result = vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &pixels);
+    if (result != VK_SUCCESS) goto fail;
+
+    upload->buffer = buffer;
+    upload->memory = memory;
+    upload->coherent = coherent;
+    upload->pixels = pixels;
+    return VK_SUCCESS;
+fail:
+    vkDestroyBuffer(device, buffer, NULL);
+    if (memory) vkFreeMemory(device, memory, NULL);
+    return result;
+}
+
 VkResult vr_vulkan_upload_begin(VrVulkanUpload *upload)
 {
-    if (!upload->pixels) return VK_ERROR_INITIALIZATION_FAILED;
+    if (!upload->fence) return VK_ERROR_INITIALIZATION_FAILED;
     if (!upload->pending) return VK_SUCCESS;
     VkResult result = vkWaitForFences(upload->device, 1, &upload->fence, VK_TRUE, 250000000);
     if (result == VK_SUCCESS) upload->pending = false;

@@ -93,6 +93,7 @@ VkResult vr_vulkan_atlas_create(VrVulkanAtlas *atlas, const VrVulkanDevice *devi
     VkResult result = make_image(&pending, device->binding.physicalDevice, (VkExtent2D){width, height});
     if (result == VK_SUCCESS) result = make_descriptor(&pending, light_styles);
     if (result == VK_SUCCESS) result = vr_vulkan_upload_create(&pending.staging, device, width, height);
+    if (result == VK_SUCCESS) result = vr_vulkan_upload_stage(&pending.staging, device->binding.physicalDevice);
     if (result == VK_SUCCESS) {
         memcpy(pending.staging.pixels, rgba, (size_t)width*height*4);
         result = vr_vulkan_upload_texture(&pending.staging, pending.image);

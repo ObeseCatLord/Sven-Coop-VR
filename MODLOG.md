@@ -253,3 +253,8 @@
 
 - Hold the off-hand grip and then press the second face button to run Sven’s stock voice chat command. Releasing either input stops recording. Menu, scoreboard, focus and tracking changes also release the controller command. A plain press and release continues to toggle the flashlight.
 - The stock Linux and Windows binaries both contain the voice command pair. All 18 isolated tests passed, including the mocked control sequence for start and stop, grip release before button release, and tracking loss with the button still held. The fixed-length UDP VRIK check passed again. Linux and both Windows configurations built. The tests exercised controller state without opening a microphone. Live voice transmission still needs verification.
+
+## Native Vulkan pixel staging
+
+- Vulkan swapchains create command buffers and fences when the session starts. Native eye and scope passes draw into their swapchain images directly. The full-size OpenGL textures and mapped Vulkan transfer buffers are allocated only when those views need framebuffer capture. Floating menus and HUD capture still allocate staging on first use.
+- The isolated Monado and Lavapipe probe submitted `svencoop1` to both eyes and the separate scope with no staging allocated for those views. In the same session it switched to OpenGL capture, verified both eye images’ orientation and submitted the scope. All 18 tests passed, Linux and both Windows builds compiled, and the UDP wave check preserved arm lengths. Memory use and foveated performance on physical Steam Frame remain unmeasured.

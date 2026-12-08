@@ -64,6 +64,24 @@ static bool capture_hud_sample(VrSession *vr, int width, int height)
     return pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0 &&
         center[vr->hud.staging_read_format == GL_BGRA ? 2 : 0] == 255 && center[3] == 255;
 }
+static bool check_native_capture_fallback(VrSession *vr, int width, int height)
+{
+    for (unsigned eye = 0; eye < 2; ++eye)
+        if (vr->eyes[eye].vk_upload.pixels || vr->eyes[eye].staging_texture) return false;
+    if (vr->scope.vk_upload.pixels || vr->scope.staging_texture) return false;
+    if (!vr_begin_frame(vr)) return false;
+    paint(width, height);
+    bool copied = vr_capture(vr, &vr->eyes[0], width, height) &&
+        vr_capture(vr, &vr->eyes[1], width, height);
+    vr->scope_ready = copied && vr_capture(vr, &vr->scope, width, height);
+    bool scoped = vr->scope_ready && vr->scope.vk_upload.pixels && vr->scope.staging_texture;
+    if (!vr_end_frame(vr, copied, false) || !scoped ||
+        !top_down_pixels(&vr->eyes[0]) || !top_down_pixels(&vr->eyes[1]))
+        return false;
+    puts("Native eyes and scope used no pixel staging until the OpenGL fallback frame");
+    return true;
+}
+
 #endif
 
 int main(int argc, char **argv)
@@ -113,7 +131,7 @@ int main(int argc, char **argv)
 #ifdef SVENVR_HAVE_WORLD
         if (argc == 2) {
             if (vr.max_layers >= 3 && !capture_hud_sample(&vr, width, height)) goto done;
-            status = probe_bsp_draw(&vr, argv[1]) ? 0 : 7;
+            status = probe_bsp_draw(&vr, argv[1]) && check_native_capture_fallback(&vr, width, height) ? 0 : 7;
             goto done;
         }
 #endif

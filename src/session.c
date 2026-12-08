@@ -164,12 +164,10 @@ static bool make_image(VrSession *vr, VrImage *image, int width, int height, int
             return false;
         VkResult result = vr_vulkan_upload_create(&image->vk_upload, &vr->vulkan, width, height);
         if (result != VK_SUCCESS) {
-            vr_log("SvenVR: Vulkan upload buffer creation failed (%d)\n", (int)result);
+            vr_log("SvenVR: Vulkan swapchain command setup failed (%d)\n", (int)result);
             return false;
         }
-        bool srgb = format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_B8G8R8A8_SRGB;
-        bool bgra = format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_B8G8R8A8_SRGB;
-        return make_staging_texture(image, srgb, bgra);
+        return true;
     }
 #endif
     XrSwapchainImageOpenGLKHR *typed = calloc(image->count, sizeof(*typed));
@@ -696,9 +694,29 @@ static bool normalize_hud_alpha(unsigned char *pixels, size_t count)
 }
 #endif
 
+#ifdef SVENVR_HAVE_VULKAN
+static bool stage_vulkan_capture(VrSession *vr, VrImage *image)
+{
+    if (image->staging_texture) return true;
+    VkResult result = vr_vulkan_upload_stage(&image->vk_upload, vr->vulkan.binding.physicalDevice);
+    if (result != VK_SUCCESS) {
+        vr_log("SvenVR: Vulkan pixel storage allocation failed (%d)\n", (int)result);
+        if (result == VK_ERROR_DEVICE_LOST) vr->stopping = true;
+        return false;
+    }
+    VkFormat format = image->vk_format;
+    bool srgb = format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_B8G8R8A8_SRGB;
+    bool bgra = format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_B8G8R8A8_SRGB;
+    return make_staging_texture(image, srgb, bgra);
+}
+#endif
+
 static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, int width, int height)
 {
     if (!vr->begun || !vr->render || !image->swapchain || width <= 0 || height <= 0) return false;
+#ifdef SVENVR_HAVE_VULKAN
+    if (vr->vulkan.binding.device && !stage_vulkan_capture(vr, image)) return false;
+#endif
     XrSwapchainImageAcquireInfo acquire = {.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
     XrSwapchainImageWaitInfo wait = {.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, .timeout = XR_INFINITE_DURATION};
     XrSwapchainImageReleaseInfo release = {.type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
