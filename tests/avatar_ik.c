@@ -1,5 +1,6 @@
 #include "avatar_ik.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 static VrBoneMatrix at(float x, float y, float z)
@@ -78,6 +79,37 @@ static bool recovery_around_shoulder(void)
                 (step == 100 && distance(&expected, &bones[2]) > .0005f))
                 return false;
             previous = bones[1];
+        }
+    }
+    return true;
+}
+
+static bool recovery_against_animated_bend(void)
+{
+    const int parents[] = {-1, 0, 1, 2};
+    for (int degrees = -24; degrees <= 24; ++degrees) {
+        if (abs(degrees) < 14) continue;
+        float side = degrees < 0 ? -1.f : 1.f;
+        const VrBoneMatrix stock[] = {at(0,0,0), at(4,3*side,0), at(8,0,0), at(9,0,0)};
+        const VrVec3 outward = {0,-side,-.8f};
+        float angle = degrees * .01745329252f;
+        VrVec3 target = {-8*cosf(angle), -8*sinf(angle), 0};
+        VrBoneMatrix expected = at(target.x, target.y, target.z);
+        VrBoneMatrix previous = stock[2], previous_elbow = stock[1];
+        for (unsigned step = 1; step <= 200; ++step) {
+            VrBoneMatrix bones[4];
+            memcpy(bones, stock, sizeof(bones));
+            if (!vr_arm_apply(bones, NULL, parents, 4, (VrArmChain){0,1,2}, target, outward, step/200.f, 0) ||
+                distance(&bones[0], &bones[2]) < 1.6f ||
+                distance(&previous, &bones[2]) > .2f ||
+                distance(&previous_elbow, &bones[1]) > .3f ||
+                fabsf(distance(&bones[0], &bones[1]) - 5) > .0001f ||
+                fabsf(distance(&bones[1], &bones[2]) - 5) > .0001f ||
+                fabsf(distance(&bones[2], &bones[3]) - 1) > .0001f ||
+                (step == 200 && distance(&expected, &bones[2]) > .0001f))
+                return false;
+            previous = bones[2];
+            previous_elbow = bones[1];
         }
     }
     return true;
@@ -233,6 +265,7 @@ int main(void)
 {
     if (!opposing_elbows_blend()) return 22;
     if (!arm_crosses_elbow_pole()) return 23;
+    if (!recovery_against_animated_bend()) return 25;
     if (!recovery_around_shoulder()) return 24;
     const int parents[] = {-1, 0, 1, 2, 3, 0};
     VrBoneMatrix bones[] = {at(0,0,0), at(0,0,15), at(12,0,15),

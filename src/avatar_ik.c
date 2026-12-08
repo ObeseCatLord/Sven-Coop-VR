@@ -110,6 +110,19 @@ static bool classify_branches(int branches[], const int parents[], int count,
     return true;
 }
 
+static VrVec3 turn_pole(VrVec3 direction, VrVec3 from, VrVec3 to, float blend)
+{
+    if (blend == 1) return to;
+    if (blend == 0) return from;
+    /* Rotate about the wrist line. At a half turn, prefer lowering the elbow. */
+    VrVec3 tangent = cross(direction, from);
+    float sine = dot(tangent, to), cosine = dot(from, to);
+    float angle = cosine < 0 && fabsf(sine) <= .000001f ?
+        copysignf(3.14159265359f, -tangent.z) : atan2f(sine, cosine);
+    angle *= blend;
+    return add(scale(from, cosf(angle)), scale(tangent, sinf(angle)));
+}
+
 static VrVec3 elbow_pole(VrVec3 direction, VrVec3 upper, VrVec3 outward, float blend)
 {
     VrVec3 stock = subtract(upper, scale(direction, dot(upper, direction)));
@@ -120,8 +133,8 @@ static VrVec3 elbow_pole(VrVec3 direction, VrVec3 upper, VrVec3 outward, float b
     float outward_length = length(outward);
     float confidence = isfinite(tracked_length) && outward_length > .001f ?
         fmaxf(0, fminf(1, (tracked_length / outward_length - .10f) / .25f)) : 0;
+    float stock_confidence = fminf(1, stock_length / (.20f * length(upper)));
     if (stock_length <= .01f) {
-        if (confidence == 1) return scale(tracked, 1/tracked_length);
         /* Prefer a lowered elbow if the animation supplies no bend direction. */
         stock = subtract((VrVec3){0,0,-1}, scale(direction, -direction.z));
         stock_length = length(stock);
@@ -133,17 +146,14 @@ static VrVec3 elbow_pole(VrVec3 direction, VrVec3 upper, VrVec3 outward, float b
     stock = scale(stock, 1/stock_length);
     if (confidence == 0) return stock;
     blend *= confidence*confidence*(3 - 2*confidence);
-    tracked = scale(tracked, 1/tracked_length);
-    if (blend == 1) return tracked;
-
-    /* Opposite elbow poles cancel under a linear blend and snap across the wrist line.
-     * Rotate about that line instead. At exactly half a turn, prefer lowering the elbow. */
-    VrVec3 tangent = cross(direction, stock);
-    float sine = dot(tangent, tracked), cosine = dot(stock, tracked);
-    float angle = cosine < 0 && fabsf(sine) <= .000001f ?
-        copysignf(3.14159265359f, -tangent.z) : atan2f(sine, cosine);
-    angle *= blend;
-    return add(scale(stock, cosf(angle)), scale(tangent, sinf(angle)));
+    if (blend > 0) {
+        /* De-emphasize the animated pole before its projection passes through
+         * zero, where it can reverse even as the tracked wrist moves smoothly. */
+        float stable_stock = stock_confidence*stock_confidence*(3 - 2*stock_confidence);
+        float animated_weight = 1 - confidence * (1 - stable_stock);
+        blend /= blend + (1 - blend)*animated_weight;
+    }
+    return turn_pole(direction, stock, scale(tracked, 1/tracked_length), blend);
 }
 
 bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
@@ -172,7 +182,8 @@ bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents
     float recovery_weight = 0;
     if (blend < 1 && reach > .01f && old_reach > .01f) {
         VrVec3 stock_direction = scale(old_aim, 1/old_reach);
-        float opposition = -dot(stock_direction, scale(aimed, 1/target_reach));
+        VrVec3 tracked_direction = scale(aimed, 1/target_reach);
+        float opposition = -dot(stock_direction, tracked_direction);
         if (opposition > .90f) {
             /* A straight recovery between opposite wrists crosses the shoulder
              * and briefly leaves the bend direction undefined. Curve around
@@ -181,6 +192,16 @@ bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents
             recovery_weight = confidence*confidence*(3 - 2*confidence);
             float curve = 2 * blend * (1 - blend) * recovery_weight * fminf(old_reach, target_reach);
             VrVec3 bend = elbow_pole(stock_direction, upper, outward, 0);
+            /* Use the stock side when the wrists are nearly collinear. As the
+             * target moves clearly to one side, bend with that movement so
+             * the correction cannot cancel the wrist's lateral travel. */
+            VrVec3 side = add(tracked_direction, scale(stock_direction, opposition));
+            float lateral = length(side);
+            if (lateral > .08f) {
+                float steer = fminf(1, (lateral - .08f) / .14f);
+                bend = turn_pole(stock_direction, bend, scale(side, 1/lateral),
+                    steer*steer*(3 - 2*steer));
+            }
             aim = add(aim, scale(bend, curve));
         }
     }
