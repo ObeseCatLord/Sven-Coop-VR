@@ -150,11 +150,30 @@ int vr_keyboard_press(VrKeyboard *keyboard, int index, float trigger, uint32_t n
     return action->code;
 }
 
-static void rectangle(uint8_t *pixels, unsigned x, unsigned y, unsigned w, unsigned h, const uint8_t color[4])
+void vr_panel_pixels_rect(uint8_t *pixels, unsigned stride, unsigned x, unsigned y,
+    unsigned width, unsigned height, const uint8_t color[4])
 {
-    for (unsigned row = y; row < y+h; ++row)
-        for (unsigned col = x; col < x+w; ++col)
-            memcpy(pixels+4*(row*VrKeyboardWidth+col), color, 4);
+    for (unsigned row = y; row < y+height; ++row)
+        for (unsigned col = x; col < x+width; ++col)
+            memcpy(pixels+4*(row*stride+col), color, 4);
+}
+
+void vr_panel_pixels_label(uint8_t *pixels, unsigned stride, unsigned x, unsigned y,
+    unsigned width, unsigned height, const char *label, const uint8_t color[4])
+{
+    unsigned length = (unsigned)strlen(label), glyph_width = length ? 6*length-1 : 0;
+    if (!length || glyph_width > width || height < 7) return;
+    unsigned scale = glyph_width*2 <= width && height >= 14 ? 2 : 1;
+    unsigned start = x + (width-glyph_width*scale)/2;
+    for (unsigned i = 0; i < length; ++i) {
+        unsigned char letter = (unsigned char)label[i];
+        if (letter >= 128) letter = '?';
+        for (unsigned col = 0; col < 5; ++col)
+            for (unsigned row = 0; row < 7; ++row)
+                if (glyphs[letter][col] & (1u << row))
+                    vr_panel_pixels_rect(pixels, stride, start + (i*6+col)*scale,
+                        y + (height-7*scale)/2 + row*scale, scale, scale, color);
+    }
 }
 
 static void key_pixels(uint8_t *pixels, unsigned x, unsigned y, unsigned width,
@@ -162,21 +181,15 @@ static void key_pixels(uint8_t *pixels, unsigned x, unsigned y, unsigned width,
 {
     const uint8_t regular[] = {40, 54, 76, 255}, highlighted[] = {40, 101, 152, 255};
     const uint8_t active[] = {64, 89, 135, 255}, text[] = {242, 248, 255, 255};
-    rectangle(pixels, x+1, y+1, width-2, KeyHeight-2, hover ? highlighted : selected ? active : regular);
-    unsigned length = (unsigned)strlen(label), glyph_width = 6*length-1;
-    unsigned scale = glyph_width*2 <= width-2 ? 2 : 1;
-    unsigned start = x + (width-glyph_width*scale)/2;
-    for (unsigned i = 0; i < length; ++i)
-        for (unsigned col = 0; col < 5; ++col)
-            for (unsigned row = 0; row < 7; ++row)
-                if (glyphs[(unsigned char)label[i]][col] & (1u << row))
-                    rectangle(pixels, start + (i*6+col)*scale, y + (KeyHeight-7*scale)/2 + row*scale, scale, scale, text);
+    vr_panel_pixels_rect(pixels, VrKeyboardWidth, x+1, y+1, width-2, KeyHeight-2,
+        hover ? highlighted : selected ? active : regular);
+    vr_panel_pixels_label(pixels, VrKeyboardWidth, x+1, y, width-2, KeyHeight, label, text);
 }
 
 void vr_keyboard_pixels(uint8_t *pixels, bool shift, int hover)
 {
     const uint8_t background[] = {12, 18, 28, 255};
-    rectangle(pixels, 0, 0, VrKeyboardWidth, VrKeyboardHeight, background);
+    vr_panel_pixels_rect(pixels, VrKeyboardWidth, 0, 0, VrKeyboardWidth, VrKeyboardHeight, background);
     for (unsigned row = 0; row < TextRows; ++row) {
         const char *keys = (shift ? upper : lower)[row];
         for (unsigned col = 0; keys[col]; ++col)

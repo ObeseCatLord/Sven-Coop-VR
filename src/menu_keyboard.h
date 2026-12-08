@@ -20,5 +20,9 @@ bool vr_keyboard_toggle(VrKeyboard *keyboard, bool available, bool pressed);
 int vr_keyboard_hit(VrPanelHit hit);
 int vr_keyboard_press(VrKeyboard *keyboard, int index, float trigger, uint32_t now);
 void vr_keyboard_pixels(uint8_t *pixels, bool shift, int hover);
+void vr_panel_pixels_rect(uint8_t *pixels, unsigned stride, unsigned x, unsigned y,
+    unsigned width, unsigned height, const uint8_t color[4]);
+void vr_panel_pixels_label(uint8_t *pixels, unsigned stride, unsigned x, unsigned y,
+    unsigned width, unsigned height, const char *label, const uint8_t color[4]);
 
 #endif

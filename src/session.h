@@ -4,6 +4,7 @@
 #include "controls.h"
 #include "menu_keyboard.h"
 #include "scope_view.h"
+#include "weapon_grid.h"
 #include "xr_swapchain.h"
 #ifdef SVENVR_HAVE_VULKAN
 #include "vulkan_upload.h"
@@ -40,10 +41,14 @@ typedef struct {
     XrTime time;
     VrControls controls;
     VrHand hands[2];
-    VrImage eyes[2], panel, scope;
+    VrImage eyes[2], panel, scope, weapon_grid;
     int64_t eye_format;
     bool scope_ready, stereo_wait_deferred;
     VrScopePlacement scope_placement;
+    XrPosef weapon_grid_pose;
+    unsigned weapon_grid_fbo, weapon_grid_texture;
+    uint32_t weapon_grid_revision, weapon_grid_texture_revision;
+    bool weapon_grid_ready, weapon_grid_cached, weapon_grid_submitted, weapon_grid_unavailable;
     uint32_t max_layers;
     unsigned blit_fbo, keyboard_fbo, keyboard_texture;
     unsigned resolve_fbo, resolve_texture, resolve_format;
@@ -99,6 +104,7 @@ void vr_session_release_foveation(VrSession *vr);
 #endif
 bool vr_begin_frame(VrSession *vr);
 bool vr_capture(VrSession *vr, VrImage *image, unsigned source, int width, int height);
+bool vr_capture_weapon_grid(VrSession *vr, const VrWeaponGrid *grid, XrPosef pose);
 #ifdef SVENVR_HAVE_WORLD
 int vr_capture_hud(VrSession *vr, int width, int height, int (*redraw)(float, int),
     float time, int intermission);

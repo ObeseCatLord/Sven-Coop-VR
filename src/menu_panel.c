@@ -4,7 +4,7 @@
 VrPanelHit vr_panel_hit(VrPanelLayout panel, const float origin[3], const float ray[3])
 {
     VrPanelHit hit = {0};
-    if (!(panel.width > 0 && panel.height > 0 && panel.distance > 0 && ray[2] < -.001f))
+    if (!(panel.width > 0 && panel.height > 0 && panel.distance >= 0 && ray[2] < -.001f))
         return hit;
     float distance = (-panel.distance - origin[2]) / ray[2];
     float u = (origin[0] + ray[0] * distance) / panel.width + .5f;

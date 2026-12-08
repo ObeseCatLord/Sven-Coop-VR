@@ -11,7 +11,13 @@ enum {
     SvenWeaponPositions = 26,
 };
 
+typedef struct {
+    char name[SvenWeaponNameLength];
+    unsigned id;
+} VrWeaponEntry;
+
 bool vr_weapon_command_name(const char *name);
 int vr_weapon_inventory_find(const void *slots, const char *name);
+unsigned vr_weapon_inventory_snapshot(const void *slots, VrWeaponEntry entries[SvenWeaponRecords]);
 
 #endif

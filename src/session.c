@@ -639,9 +639,12 @@ void vr_session_destroy(VrSession *vr)
     if (vr->cinema_texture) glDeleteTextures(1, &vr->cinema_texture);
     if (vr->keyboard_fbo) glDeleteFramebuffers(1, &vr->keyboard_fbo);
     if (vr->keyboard_texture) glDeleteTextures(1, &vr->keyboard_texture);
+    if (vr->weapon_grid_fbo) glDeleteFramebuffers(1, &vr->weapon_grid_fbo);
+    if (vr->weapon_grid_texture) glDeleteTextures(1, &vr->weapon_grid_texture);
     for (unsigned eye = 0; eye < 2; ++eye) destroy_image(&vr->eyes[eye]);
     destroy_image(&vr->panel);
     destroy_image(&vr->scope);
+    destroy_image(&vr->weapon_grid);
 #ifdef SVENVR_HAVE_WORLD
     if (vr->hud_fbo) glDeleteFramebuffers(1, &vr->hud_fbo);
     if (vr->hud_texture) glDeleteTextures(1, &vr->hud_texture);
@@ -842,40 +845,56 @@ static void upload_d3d_image(VrSession *vr, const VrImage *image, uint32_t index
 }
 #endif
 
-static bool update_keyboard_texture(VrSession *vr, int hover)
+static bool upload_panel_pixels(unsigned *target, int width, int height, const uint8_t *pixels)
 {
-    bool refresh = !vr->keyboard_texture || vr->keyboard_hover != hover ||
-        vr->keyboard_shifted != vr->keyboard.shifted;
-    if (!refresh) return true;
-    uint8_t *pixels = malloc(VrKeyboardWidth * VrKeyboardHeight * 4);
-    if (!pixels) return false;
-    vr_keyboard_pixels(pixels, vr->keyboard.shifted, hover);
-
-    GLint texture, buffer, row_length, skip_rows, skip_pixels;
+    GLint texture, buffer, row_length, skip_rows, skip_pixels, alignment, actual_width = 0, actual_height = 0;
+    GLuint candidate = 0;
+    glGenTextures(1, &candidate);
+    if (!candidate) return false;
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
     glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &buffer);
     glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row_length);
     glGetIntegerv(GL_UNPACK_SKIP_ROWS, &skip_rows);
     glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &skip_pixels);
-    if (!vr->keyboard_texture) glGenTextures(1, &vr->keyboard_texture);
-    if (vr->keyboard_texture) {
-        glBindTexture(GL_TEXTURE_2D, vr->keyboard_texture);
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-        glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
-        glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, VrKeyboardWidth, VrKeyboardHeight,
-            0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-        glPixelStorei(GL_UNPACK_ROW_LENGTH, row_length);
-        glPixelStorei(GL_UNPACK_SKIP_ROWS, skip_rows);
-        glPixelStorei(GL_UNPACK_SKIP_PIXELS, skip_pixels);
-        glBindTexture(GL_TEXTURE_2D, texture);
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+    glBindTexture(GL_TEXTURE_2D, candidate);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &actual_width);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &actual_height);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, row_length);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, skip_rows);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, skip_pixels);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer);
+    if (actual_width != width || actual_height != height) {
+        glDeleteTextures(1, &candidate);
+        return false;
+    }
+    if (*target) glDeleteTextures(1, target);
+    *target = candidate;
+    return true;
+}
+
+static bool update_keyboard_texture(VrSession *vr, int hover)
+{
+    if (vr->keyboard_texture && vr->keyboard_hover == hover && vr->keyboard_shifted == vr->keyboard.shifted)
+        return true;
+    uint8_t *pixels = malloc(VrKeyboardWidth * VrKeyboardHeight * 4);
+    if (!pixels) return false;
+    vr_keyboard_pixels(pixels, vr->keyboard.shifted, hover);
+    bool uploaded = upload_panel_pixels(&vr->keyboard_texture, VrKeyboardWidth, VrKeyboardHeight, pixels);
+    free(pixels);
+    if (uploaded) {
         vr->keyboard_hover = hover;
         vr->keyboard_shifted = vr->keyboard.shifted;
     }
-    free(pixels);
-    return vr->keyboard_texture != 0;
+    return uploaded;
 }
 
 static void draw_keyboard(VrSession *vr, const VrImage *image, bool flipped)
@@ -1146,6 +1165,10 @@ static void capture_upload_failed(VrSession *vr, const VrImage *image, VkResult 
         return;
     }
     vr_log("SvenVR: Vulkan frame upload failed (%d)\n", (int)result);
+    if (image == &vr->weapon_grid && result != VK_ERROR_DEVICE_LOST) {
+        vr->weapon_grid_unavailable = true;
+        return;
+    }
 #ifdef SVENVR_HAVE_WORLD
     if (image == &vr->hud && result != VK_ERROR_DEVICE_LOST) return;
 #else
@@ -1159,9 +1182,10 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
     float darkness, bool save_camera)
 {
     if (!vr->begun || !vr->render || vr->stopping || !image->swapchain || width <= 0 || height <= 0) return false;
+    bool grid = image == &vr->weapon_grid;
 #ifdef SVENVR_HAVE_VULKAN
     if (vr->vulkan.binding.device) {
-        bool overlay = image == &vr->scope;
+        bool overlay = image == &vr->scope || grid;
 #ifdef SVENVR_HAVE_WORLD
         overlay |= image == &vr->hud;
 #endif
@@ -1177,14 +1201,15 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
 #endif
     uint32_t index;
     XrResult ready = vr_xr_wait_pending_image(image->swapchain, &image->image_wait,
-        VrSwapchainFrameWaitNs, &index);
+        grid ? 0 : VrSwapchainFrameWaitNs, &index);
     if (ready == XR_TIMEOUT_EXPIRED && image->image_wait.pending) {
         if (image == &vr->eyes[0] || image == &vr->eyes[1]) vr->stereo_wait_deferred = true;
         return false;
     }
     if (ready != XR_SUCCESS) {
         vr_log("SvenVR: capture swapchain acquire or wait failed (OpenXR %d)\n", (int)ready);
-        vr->stopping = true;
+        if (grid && !vr_xr_session_lost(ready)) vr->weapon_grid_unavailable = true;
+        else vr->stopping = true;
         return false;
     }
     GLint previous_read = 0, previous_draw = 0;
@@ -1256,10 +1281,49 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
     XrResult released = vr_xr_release_image(image->swapchain);
     if (released != XR_SUCCESS) {
         vr_log("SvenVR: capture swapchain release failed (OpenXR %d)\n", (int)released);
-        vr->stopping = true;
+        if (grid && !vr_xr_session_lost(released)) vr->weapon_grid_unavailable = true;
+        else vr->stopping = true;
         return false;
     }
     return complete;
+}
+
+bool vr_capture_weapon_grid(VrSession *vr, const VrWeaponGrid *grid, XrPosef pose)
+{
+    if (!vr->begun || !vr->render || vr->stopping || vr->max_layers < 2 || vr->weapon_grid_unavailable)
+        return false;
+    VrImage *image = &vr->weapon_grid;
+    if (!image->swapchain && !make_image(vr, image, VrGridWidth, VrGridHeight, vr->eye_format)) {
+        destroy_image(image);
+        vr->weapon_grid_unavailable = true;
+        return false;
+    }
+    if (!vr->weapon_grid_cached || grid->revision != vr->weapon_grid_revision) {
+        if (!vr->weapon_grid_texture || grid->revision != vr->weapon_grid_texture_revision) {
+            uint8_t *pixels = malloc(VrGridWidth * VrGridHeight * 4);
+            if (!pixels) return false;
+            vr_weapon_grid_pixels(pixels, grid);
+            bool uploaded = upload_panel_pixels(&vr->weapon_grid_texture, VrGridWidth, VrGridHeight, pixels);
+            free(pixels);
+            if (!uploaded) return false;
+            vr->weapon_grid_texture_revision = grid->revision;
+        }
+        if (!vr->weapon_grid_fbo) glGenFramebuffers(1, &vr->weapon_grid_fbo);
+        if (!vr->weapon_grid_fbo) return false;
+        GLint previous;
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, vr->weapon_grid_fbo);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, vr->weapon_grid_texture, 0);
+        bool complete = glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, previous);
+        if (!complete || !capture_framebuffer(vr, image, vr->weapon_grid_fbo, VrGridWidth, VrGridHeight, 0, false))
+            return false;
+        vr->weapon_grid_revision = grid->revision;
+        vr->weapon_grid_cached = true;
+    }
+    vr->weapon_grid_pose = pose;
+    vr->weapon_grid_ready = true;
+    return true;
 }
 
 bool vr_capture(VrSession *vr, VrImage *image, unsigned source, int width, int height)
@@ -1382,28 +1446,36 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     scope.subImage.swapchain = vr->scope.swapchain;
     scope.subImage.imageRect.extent = (XrExtent2Di){vr->scope.width, vr->scope.height};
 #ifdef SVENVR_HAVE_WORLD
-    enum { MaxFrameLayers = 2 + VrHudRegions };
+    enum { MaxFrameLayers = 3 + VrHudRegions };
 #else
-    enum { MaxFrameLayers = 2 };
+    enum { MaxFrameLayers = 3 };
 #endif
     const XrCompositionLayerBaseHeader *layers[MaxFrameLayers] = {stereo ? (const void *)&view : (const void *)&screen};
     bool show_scope = stereo && !vr->world_dark && vr->scope_ready && vr->scope.swapchain;
+    bool show_grid = stereo && !vr->world_dark && vr->weapon_grid_ready && vr->weapon_grid.swapchain &&
+        vr->local && vr->max_layers >= 2u + show_scope;
+    XrCompositionLayerQuad grid = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = vr->local,
+        .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = vr->weapon_grid_pose,
+        .subImage = {.swapchain = vr->weapon_grid.swapchain, .imageRect.extent = {VrGridWidth, VrGridHeight}},
+        .size = {VR_GRID_WIDTH_METRES, VR_GRID_HEIGHT_METRES}};
+    grid.pose.position.y -= vr->eye_height_adjust;
     unsigned layer_count = 1;
 #ifdef SVENVR_HAVE_WORLD
+    unsigned overlays = (unsigned)show_scope + (unsigned)show_grid;
     XrCompositionLayerQuad wrist[VrHudRegions];
     XrCompositionLayerQuad hud = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = vr->head,
         .layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT,
         .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = {.orientation.w = 1,
             .position = {0, -.20f, -1.65f}}, .size = {1.25f,0}};
     if (stereo && !vr->world_dark && vr->hud_ready && vr->hud.swapchain && vr->hud_width > 0 &&
-        vr->hud_height > 0 && vr->max_layers >= 2u + show_scope) {
+        vr->hud_height > 0 && vr->max_layers >= 2u + overlays) {
         hud.size.height = hud.size.width * (float)vr->hud_height / (float)vr->hud_width;
         hud.subImage.swapchain = vr->hud.swapchain;
         hud.subImage.imageRect.extent = (XrExtent2Di){vr->hud.width, vr->hud.height};
         unsigned count = 0;
         if (vr->hud_wrist && vr->focused && vr->position_tracked)
             count = vr_hud_wrist_quads(wrist, &hud, vr->hud_regions, vr->local, vr->hands,
-                vr->hud_weapon_hand, vr->hud_docked, vr->max_layers - 1u - show_scope);
+                vr->hud_weapon_hand, vr->hud_docked, vr->max_layers - 1u - overlays);
         for (unsigned i = 0; i < count; ++i) {
             if (wrist[i].space == vr->local)
                 wrist[i].pose.position.y -= vr->eye_height_adjust;
@@ -1420,6 +1492,7 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     bool show_hud = stereo && layer_count > 1;
 #endif
     if (show_scope) layers[layer_count++] = (const void *)&scope;
+    if (show_grid) layers[layer_count++] = (const void *)&grid;
     XrFrameEndInfo end = {.type = XR_TYPE_FRAME_END_INFO, .displayTime = vr->time,
         .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE,
         .layerCount = (stereo || panel) && !vr->stopping ? layer_count : 0u};
@@ -1427,6 +1500,12 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     XrResult result = xrEndFrame(vr->session, &end);
     ok(vr, result, "xrEndFrame");
     bool submitted = result == XR_SUCCESS && end.layerCount != 0;
+    vr->weapon_grid_submitted = show_grid && submitted;
+    vr->weapon_grid_ready = false;
+    if (show_grid && result == XR_ERROR_LAYER_INVALID) {
+        vr->weapon_grid_unavailable = true;
+        vr_log("SvenVR: OpenXR rejected the weapon grid layer\n");
+    }
     vr->begun = false;
     vr->render = false;
     vr->scope_ready = vr->stereo_wait_deferred = false;

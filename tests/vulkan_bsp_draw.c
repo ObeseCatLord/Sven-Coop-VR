@@ -734,7 +734,21 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
     XrSwapchain right_depth = vr->depth_frame[1].subImage.swapchain;
     if (captured_scope && (vr->eyes[0].vk_upload.pixels || vr->eyes[1].vk_upload.pixels ||
         vr->eyes[0].staging_texture || vr->eyes[1].staging_texture)) drawn = false;
+    bool native_grid = getenv("SVENVR_PROBE_NATIVE_GRID") != NULL;
+    if (native_grid && drawn) {
+        VrWeaponGrid grid = {.count = 2, .hover = 1, .revision = 1, .open = true,
+            .items = {{.name = "weapon_crossbow", .id = 6}, {.name = "weapon_crowbar", .id = 1}}};
+        VrHand support = {.aim.orientation.w = 1, .grip.position = {-.25f, 1.2f, -.3f}};
+        bool scope_ready = vr->scope_ready;
+        if (!vr_capture_weapon_grid(vr, &grid, vr_weapon_grid_mount(&support, 0)) ||
+            vr->scope_ready != scope_ready || vr->eyes[0].vk_upload.pixels || vr->eyes[1].vk_upload.pixels)
+            return false;
+    }
     bool complete = vr_end_frame(vr, drawn, false);
+    if (native_grid) {
+        if (!complete || !vr->weapon_grid_submitted) return false;
+        puts("Submitted the weapon grid with native Vulkan stereo without staging either eye");
+    }
     bool setup_recovery = getenv("SVENVR_PROBE_EYE_SETUP_RECOVERY") != NULL;
     if (drawn && complete && (setup_recovery || getenv("SVENVR_PROBE_EYE_FENCE_DEFERRAL"))) {
         if (!vr_begin_frame(vr) || !vr->eyes[1].vk_upload.pending) return false;

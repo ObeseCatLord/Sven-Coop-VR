@@ -236,6 +236,10 @@ static bool inventory_up_next;
 static VrBackpack backpack;
 static const char *backpack_weapon_name = "weapon_crowbar";
 static const void *weapon_slots;
+static VrWeaponGrid weapon_grid;
+static XrPosef weapon_grid_mount;
+static const VrWeaponEntry *weapon_grid_choice;
+static bool weapon_grid_enabled = true, weapon_grid_button_consumed;
 static uint32_t weapon_bits;
 static VrSupportButton support_button;
 static bool flashlight_pending;
@@ -424,8 +428,15 @@ static void reset_panel_pointer_input(void)
     vr_keyboard_press(&vr.keyboard, -1, NAN, 0);
 }
 
+static void cancel_weapon_grid(void)
+{
+    vr_weapon_grid_step(&weapon_grid, NULL, false, false, NAN, NAN, (VrPanelHit){0}, 0);
+    weapon_grid_choice = NULL;
+}
+
 static void recenter(void)
 {
+    cancel_weapon_grid();
     vr_avatar_set_viewmodel(NULL, NULL, false);
     centered = false;
     if (vr.panel_anchor.active) reset_panel_pointer_input();
@@ -1021,6 +1032,7 @@ static void reset_hud(void)
 
 static void client_disconnect(void)
 {
+    cancel_weapon_grid();
     close_keyboard(NULL, false);
     inventory_selection.pending = false;
     update_weapon_confirm(SDL_GetTicks(), false);
@@ -1076,6 +1088,39 @@ static int backpack_owned_weapon(void)
     return 0;
 }
 
+static void update_weapon_grid(bool available)
+{
+    unsigned support_hand = 1 - dominant_hand;
+    const VrHand *support = &vr.hands[support_hand], *dominant = &vr.hands[dominant_hand];
+    VrAction action = control_layout == VR_LAYOUT_ALT ? VR_SECONDARY : VR_PRIMARY;
+    bool button = action == VR_SECONDARY ? support->secondary : support->primary;
+    bool face_ready = support->aim_valid && support->grip_valid && vr_hand_button_ready(support, action);
+    if (face_ready && !button) weapon_grid_button_consumed = false;
+    int active_weapon = vr_avatar_active_weapon();
+    if (!available || !weapon_grid_enabled || one_hand || !seen_stereo || !vr.position_tracked ||
+        !server_command || !weapon_slots || vr.max_layers < 2 || vr.weapon_grid_unavailable ||
+        !face_ready || !dominant->aim_valid || active_weapon <= 0) {
+        cancel_weapon_grid();
+        return;
+    }
+    XrPosef mount = vr_weapon_grid_mount(support, support_hand);
+    VrPanelHit hit = vr_weapon_grid_ray(mount, dominant->aim);
+    float page_axis = dominant->stick_active && fabsf(dominant->stick.x) < .5f ? dominant->stick.y : NAN;
+    bool was_open = weapon_grid.open;
+    const VrWeaponEntry *choice = vr_weapon_grid_step(&weapon_grid, weapon_slots, true,
+        button, support->squeeze, page_axis, hit, (unsigned)active_weapon);
+    if (choice) weapon_grid_choice = choice;
+    if (weapon_grid.open) {
+        weapon_grid_mount = mount;
+        weapon_grid_choice = NULL;
+        weapon_grid_button_consumed = true;
+        if (!was_open) {
+            reset_controller_gestures();
+            aim_brace = (VrAimBrace){.grip_down = true};
+        }
+    }
+}
+
 static void move(float frametime, UserCmd *cmd, int active)
 {
     comfort_moving = false;
@@ -1093,6 +1138,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     const char *owned_weapon = backpack_weapon ? backpack_weapon_name : NULL;
     bool backpack_selected = backpack_weapon && weapon_id == backpack_weapon;
     if (!gameplay) {
+        cancel_weapon_grid();
         if (!active) vr_pose_net_suspend(now);
         if (scope_proximity.stage == VrProximityApproach) scope_proximity.stage = VrProximityIdle;
         vr_scope_stick(&scope_stick, weapon_id, scope_zoomed(), false, (VrMoveAxes){NAN, NAN});
@@ -1107,12 +1153,28 @@ static void move(float frametime, UserCmd *cmd, int active)
         transmit_pose();
         return;
     }
+    if (weapon_grid.open || weapon_grid_choice) {
+        const VrWeaponEntry *choice = weapon_grid_choice;
+        weapon_grid_choice = NULL;
+        if (choice && !cmd->weapon && (unsigned)weapon_id != choice->id &&
+            (unsigned)vr_weapon_inventory_find(weapon_slots, choice->name) == choice->id &&
+            server_command && server_command(choice->name))
+            cmd->weapon = (uint8_t)choice->id;
+        cmd->buttons &= ~(1u | (1u << 11) | (1u << 13));
+        transmit_pose();
+        return;
+    }
     const VrHand *support = &vr.hands[1-dominant_hand];
     const VrHand *dominant = &vr.hands[dominant_hand];
     const VrHand *jump_hand = &vr.hands[roles.jump];
     const VrHand *turn_hand = &vr.hands[roles.turn];
     const VrHand *walk_hand = &vr.hands[roles.walk];
-    VrMovementButtons movement_buttons = vr_controls_movement_buttons(roles, vr.hands);
+    VrHand button_hands[2] = {vr.hands[0], vr.hands[1]};
+    if (weapon_grid_button_consumed) {
+        if (control_layout == VR_LAYOUT_ALT) button_hands[1-dominant_hand].secondary = false;
+        else button_hands[1-dominant_hand].primary = false;
+    }
+    VrMovementButtons movement_buttons = vr_controls_movement_buttons(roles, button_hands);
     bool quick_jump_enabled = !one_hand && quick_crouch_jump && base.water_level < 2;
     VrJumpAction jump_action = vr_quick_jump(&jump, quick_jump_enabled && jump_hand->aim_valid,
                                            movement_buttons.jump, now);
@@ -1144,7 +1206,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     if (control_layout == VR_LAYOUT_ALT) {
         select = vr_controls_chooser(&chooser,
             support->grip_valid && dominant->aim_valid && client_command && vr_hand_button_ready(support, VR_SECONDARY),
-            support->secondary, dominant->stick_active ? dominant->stick.x : NAN);
+            button_hands[1-dominant_hand].secondary, dominant->stick_active ? dominant->stick.x : NAN);
         if (select.confirm && manual_switch && weapon_confirm == ConfirmIdle) confirm_weapon(now);
     }
     if (cmd->buttons & 1u) inventory_selection.pending = false;
@@ -1284,7 +1346,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     }
     cmd->forward = desktop.forward;
     cmd->side = desktop.side;
-    VrHand extra_button = vr.hands[roles.light];
+    VrHand extra_button = button_hands[roles.light];
     if (one_hand) {
         extra_button = vr_controls_one_hand_light(*dominant);
         if (solo.flashlight) request_flashlight(dominant_hand);
@@ -1939,15 +2001,17 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             vr_capture_cinema(&vr, cinema.camera, width, height, cinema.panel_light) :
             vr_capture(&vr, &vr.panel, 0, width, height));
         uint32_t haptic_time = SDL_GetTicks();
-        bool haptic_play = gameplay_haptics && gameplay_view && world_input && !menu_down &&
+        bool haptic_play = gameplay_haptics && gameplay_view && world_input && !menu_down && !weapon_grid.open &&
             !scoreboard.visible && !vr.keyboard.visible && !controller_menu_pressed();
         vr_controls_update_haptics(&vr.controls, vr.session, vr.hands,
             vr.focused && !vr.stopping, haptic_play, haptic_time);
         menu_events(win, panel);
         if (!vr.focused || scripted_camera || menu_screen || menu_down || scoreboard.visible || vr.keyboard.visible)
             vr_pose_net_suspend(haptic_time);
-        if (!gameplay_view || !vr.focused || menu_down)
+        if (!gameplay_view || !vr.focused || menu_down) {
+            cancel_weapon_grid();
             reset_controller_gestures();
+        }
         if (haptic_play && vr.focused && !vr.stopping &&
             (feedback.shot || feedback.damage || feedback.geiger_range || vr.controls.geiger_pulsed ||
              feedback.gauss_charging || vr.controls.haptics[dominant_hand].kind == VrHapticGaussCharge)) {
@@ -1962,7 +2026,10 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
                 &feedback, listener, body_yaw() + pose_yaw(vr.views[0].pose.orientation), haptic_time);
         }
         bool scope_captured = vr.scope_ready;
+        if (weapon_grid.open && stereo && !vr.world_dark)
+            vr_capture_weapon_grid(&vr, &weapon_grid, weapon_grid_mount);
         bool submitted = vr_end_frame(&vr, stereo, panel);
+        vr_weapon_grid_presented(&weapon_grid, vr.weapon_grid_submitted);
         static bool logged_scope;
         if (scope_captured && submitted && !logged_scope) {
             vr_log("SvenVR: submitted the zoomed scope inset over stereo gameplay\n");
@@ -2034,6 +2101,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         inventory_hold_ms = (uint32_t)float_setting("SVENVR_WEAPON_STICK_HOLD_MS", 150, 0, 1000);
         const char *stick_up_next = getenv("SVENVR_WEAPON_STICK_UP_NEXT");
         inventory_up_next = stick_up_next && !strcmp(stick_up_next, "1");
+        const char *grid_setting = getenv("SVENVR_WEAPON_GRID");
+        weapon_grid_enabled = !grid_setting || strcmp(grid_setting, "0");
         const char *sight = getenv("SVENVR_AIM_SIGHT"), *dot = getenv("SVENVR_AIM_DOT");
         if (sight && !strcmp(sight, "beam")) aim_sight = AimSightBeam;
         else if ((sight && !strcmp(sight, "dot")) || (!sight && dot && !strcmp(dot, "1")))
@@ -2169,6 +2238,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
                 vr.keyboard.external = vr_external_keyboard_open(getenv("SVENVR_KEYBOARD"), !vr.keyboard.chat);
             }
         }
+        update_weapon_grid(shortcuts && !vr.keyboard.visible && !zoomed && !vr.local_origin_changed);
         if (!active || scoreboard.visible || vr.keyboard.visible || keyboard_held ||
             !vr.hands[roles.light].grip_valid) update_support_button(NULL, 0);
     }

@@ -18,6 +18,10 @@
 static XrResult reject_vulkan;
 static bool inject_sync_loss, sync_loss_seen;
 static unsigned loss_ends, loss_acquires;
+static XrSwapchain grid_image, grid_probe_scope;
+static XrSpace grid_space;
+static bool check_grid_layers, expect_grid, expect_grid_scope;
+static float grid_expected_y;
 #ifdef SVENVR_HAVE_WORLD
 static VkFence defer_hud_fence;
 static XrSwapchain monitored_hud, expected_scope;
@@ -42,6 +46,24 @@ XrResult XRAPI_CALL __wrap_xrEndFrame(XrSession session, const XrFrameEndInfo *i
     if (sync_loss_seen) {
         if (info->layerCount || info->layers) return XR_ERROR_VALIDATION_FAILURE;
         ++loss_ends;
+    }
+    if (check_grid_layers) {
+        bool grid = false, scope = false;
+        if (info->layerCount != 1u + expect_grid + expect_grid_scope ||
+            info->layers[0]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) return XR_ERROR_VALIDATION_FAILURE;
+        for (unsigned i = 1; i < info->layerCount; ++i) {
+            if (info->layers[i]->type != XR_TYPE_COMPOSITION_LAYER_QUAD) return XR_ERROR_VALIDATION_FAILURE;
+            const XrCompositionLayerQuad *quad = (const void *)info->layers[i];
+            if (quad->subImage.swapchain == grid_image) {
+                if (quad->space != grid_space || fabsf(quad->pose.position.y - grid_expected_y) > .001f ||
+                    quad->size.width != VR_GRID_WIDTH_METRES || quad->size.height != VR_GRID_HEIGHT_METRES ||
+                    quad->subImage.imageRect.extent.width != VrGridWidth ||
+                    quad->subImage.imageRect.extent.height != VrGridHeight) return XR_ERROR_VALIDATION_FAILURE;
+                grid = true;
+            }
+            scope |= quad->subImage.swapchain == grid_probe_scope;
+        }
+        if (grid != expect_grid || scope != expect_grid_scope) return XR_ERROR_VALIDATION_FAILURE;
     }
 #ifdef SVENVR_HAVE_WORLD
     if (check_hud_layers) {
@@ -606,6 +628,91 @@ static bool begin_drawable_frame(VrSession *vr)
     return false;
 }
 
+static bool grid_probe_eyes(VrSession *vr, GLuint source, int width, int height)
+{
+    if (!begin_drawable_frame(vr)) return false;
+    paint(width, height);
+    return vr_capture(vr, &vr->eyes[0], source, width, height) &&
+        vr_capture(vr, &vr->eyes[1], source, width, height);
+}
+
+static bool grid_probe_end(VrSession *vr, XrPosef pose, bool grid, bool scope)
+{
+    grid_image = vr->weapon_grid.swapchain;
+    grid_probe_scope = vr->scope.swapchain;
+    grid_space = vr->local;
+    grid_expected_y = pose.position.y - vr->eye_height_adjust;
+    check_grid_layers = true;
+    expect_grid = grid;
+    expect_grid_scope = scope;
+    bool submitted = vr_end_frame(vr, true, false);
+    check_grid_layers = false;
+    return submitted && vr->weapon_grid_submitted == grid;
+}
+
+static bool grid_highlight(const VrImage *image, unsigned cell)
+{
+    if (!image->vk_upload.pixels) return false;
+    const uint8_t *pixels = image->vk_upload.pixels;
+    unsigned blue = image->staging_read_format == GL_BGRA ? 0 : 2;
+    const uint8_t *header = pixels + 4*(5*VrGridWidth + 10);
+    const uint8_t *first = pixels + 4*(50*VrGridWidth + 20);
+    const uint8_t *second = first + 4*(VrGridWidth/VrGridColumns);
+    return first[3] == 255 && second[3] == 255 &&
+        (cell == 1 ? first[blue] > second[blue] + 20 : second[blue] > first[blue] + 20) &&
+        header[blue] < first[blue] && header[blue] < second[blue];
+}
+
+static bool check_weapon_grid(VrSession *vr, GLuint source, int width, int height)
+{
+    uint32_t layers = vr->max_layers;
+    if (layers < 2) return false;
+    vr->max_layers = 2;
+    VrWeaponGrid grid = {.open = true, .count = 2, .hover = 1, .revision = 1,
+        .items = {{.name = "weapon_crossbow", .id = 6}, {.name = "weapon_crowbar", .id = 1}}};
+    VrHand support = {.aim.orientation.w = 1, .grip.position = {-.25f, 1.2f, -.3f}};
+    XrPosef pose = vr_weapon_grid_mount(&support, 0);
+    for (unsigned attempt = 0; !vr->weapon_grid_cached && attempt < 5; ++attempt) {
+        if (!grid_probe_eyes(vr, source, width, height)) return false;
+        vr->eye_height_adjust = .10f;
+        bool captured = vr_capture_weapon_grid(vr, &grid, pose);
+        if (!grid_probe_end(vr, pose, captured, false)) return false;
+    }
+    if (!vr->weapon_grid_submitted || !grid_highlight(&vr->weapon_grid, 1)) return false;
+    probe_late_eye = vr->weapon_grid.swapchain;
+    probe_late_eye_acquires = probe_late_eye_waits = probe_late_eye_releases = 0;
+    if (!grid_probe_eyes(vr, source, width, height)) return false;
+    pose.position.x -= .12f;
+    if (!vr_capture_weapon_grid(vr, &grid, pose) || !grid_probe_end(vr, pose, true, false) || probe_late_eye_acquires)
+        return false;
+
+    if (!grid_probe_eyes(vr, source, width, height)) return false;
+    if (!vr_capture_weapon_grid(vr, &grid, pose) || !vr_capture(vr, &vr->scope, source, width, height)) return false;
+    vr->scope_ready = true;
+    if (!grid_probe_end(vr, pose, false, true)) return false;
+
+    ++grid.revision;
+    grid.hover = 2;
+    if (!grid_probe_eyes(vr, source, width, height)) return false;
+    /* Let the previous upload retire before injecting just the OpenXR wait timeout. */
+    if (vkWaitForFences(vr->vulkan.binding.device, 1, &vr->weapon_grid.vk_upload.fence,
+            VK_TRUE, VrVulkanUploadWaitNs) != VK_SUCCESS ||
+        vr_capture_weapon_grid(vr, &grid, pose) || vr->stopping || probe_late_eye_acquires != 1 ||
+        !vr->weapon_grid.image_wait.pending || !grid_probe_end(vr, pose, false, false)) return false;
+    for (unsigned attempt = 0; vr->weapon_grid.image_wait.pending && attempt < 5; ++attempt) {
+        if (!grid_probe_eyes(vr, source, width, height)) return false;
+        bool captured = vr_capture_weapon_grid(vr, &grid, pose);
+        if (!grid_probe_end(vr, pose, captured, false)) return false;
+    }
+    probe_late_eye = XR_NULL_HANDLE;
+    if (!vr->weapon_grid_submitted || probe_late_eye_acquires != 1 || probe_late_eye_releases != 1 ||
+        !grid_highlight(&vr->weapon_grid, 2) || glGetError() != GL_NO_ERROR) return false;
+    vr->max_layers = layers;
+    puts("Monado accepted the wrist weapon grid with stereo, reused its pixels during pose changes, and recovered from an overlay wait timeout.");
+    puts("Grid pixels matched the highlighted cell and the scope retained priority with a two-layer limit.");
+    return true;
+}
+
 static bool eye_wait_recovery(VrSession *vr, GLuint source, int width, int height)
 {
     if (!begin_drawable_frame(vr)) return false;
@@ -1090,6 +1197,9 @@ done:
     if (!status && !input_loss_fixture && getenv("SVENVR_PROBE_EYE_WAIT_RECOVERY") &&
         !eye_wait_recovery(&vr, source, width, height))
         status = 14;
+    if (!status && !input_loss_fixture && getenv("SVENVR_PROBE_WEAPON_GRID") &&
+        !check_weapon_grid(&vr, source, width, height))
+        status = 16;
     if (!status && !input_loss_fixture && getenv("SVENVR_PROBE_SCOPE_UPLOAD_RECOVERY") &&
         !scope_upload_recovery(&vr, source, width, height))
         status = 13;

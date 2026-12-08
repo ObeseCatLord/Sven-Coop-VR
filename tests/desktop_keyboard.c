@@ -42,9 +42,16 @@ static float backpack_squeeze;
 static int backpack_active_weapon;
 static unsigned backpack_draws, backpack_returns, backpack_wrong_commands;
 static const char backpack_classname[] = "weapon_custom_42";
+static bool grid_fixture, grid_alt, grid_button, grid_accept = true, grid_miss;
+static float grid_grip, grid_axis;
+static unsigned grid_support, grid_frames, grid_hover, grid_page;
+static const char grid_last_weapon[] = "weapon_grid_54";
 
 Uint32 SDLCALL SDL_GetTicks(void) { return scope_time; }
-int vr_avatar_active_weapon(void) { return backpack_fixture ? backpack_active_weapon : scope_fixture ? 23 : 0; }
+int vr_avatar_active_weapon(void)
+{
+    return backpack_fixture ? backpack_active_weapon : scope_fixture ? 23 : grid_fixture ? 2 : 0;
+}
 void vr_avatar_begin_scope_sample(bool enabled) { stock_lens_enabled = enabled; }
 bool vr_avatar_scope_sample(float center[3], float *diameter)
 {
@@ -183,6 +190,24 @@ bool vr_begin_frame(VrSession *vr)
         vr->hands[1].grip.position = (XrVector3f){.12f, 0, .24f};
         vr->hands[1].squeeze = backpack_squeeze;
     }
+    if (grid_fixture) {
+        vr->position_tracked = true;
+        vr->max_layers = 2;
+        VrHand *support = &vr->hands[grid_support], *dominant = &vr->hands[1-grid_support];
+        support->buttons_ready |= 1u << (grid_alt ? VR_SECONDARY : VR_PRIMARY);
+        if (grid_alt) support->secondary = grid_button;
+        else support->primary = grid_button;
+        support->squeeze = grid_grip;
+        support->grip.position = (XrVector3f){grid_support == 0 ? -.20f : .20f, -.12f, -.35f};
+        XrPosef mount = vr_weapon_grid_mount(support, grid_support);
+        float x = grid_miss ? VR_GRID_WIDTH_METRES : -VR_GRID_WIDTH_METRES/3;
+        XrVector3f offset = vr_tracking_rotate(mount.orientation, (XrVector3f){x, VR_GRID_HEIGHT_METRES * .3f, .4f});
+        dominant->aim.orientation = mount.orientation;
+        dominant->aim.position = (XrVector3f){mount.position.x + offset.x, mount.position.y + offset.y,
+            mount.position.z + offset.z};
+        dominant->stick_active = true;
+        dominant->stick = (XrVector2f){.y = grid_axis};
+    }
     return true;
 }
 
@@ -220,8 +245,20 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     submitted_stereo = stereo;
     submitted_panel = panel;
     submitted_lens = vr->scope_ready ? vr->scope_placement : (VrScopePlacement){0};
+    vr->weapon_grid_submitted = stereo && vr->weapon_grid_ready && grid_accept;
+    vr->weapon_grid_ready = false;
     vr->begun = vr->stereo_wait_deferred = false;
     return stereo || panel;
+}
+
+bool vr_capture_weapon_grid(VrSession *vr, const VrWeaponGrid *grid, XrPosef pose)
+{
+    if (!grid_fixture || !grid->open || !isfinite(pose.position.z)) return false;
+    ++grid_frames;
+    grid_hover = grid->hover;
+    grid_page = grid->page;
+    vr->weapon_grid_ready = true;
+    return true;
 }
 
 bool vr_external_keyboard_open(const char *provider, bool password)
@@ -540,9 +577,88 @@ static int chat_initialize(const void *engine, int version) { return engine && v
 
 static int backpack_server_command(const char *command)
 {
-    if (!strcmp(command, backpack_classname)) ++backpack_draws;
+    if (!strcmp(command, backpack_classname) || (grid_fixture && !strcmp(command, grid_last_weapon))) ++backpack_draws;
     else ++backpack_wrong_commands;
     return 1;
+}
+
+static int test_weapon_grid(bool left_handed, bool alt)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_CONTROLS", alt ? "alt" : "default", 1) ||
+        setenv("SVENVR_WEAPON_GRID", "1", 1) || setenv("SVENVR_HANDEDNESS", left_handed ? "left" : "right", 1))
+        return 1;
+    const void *symbols[134] = {[19] = (void *)backpack_server_command};
+    int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)chat_initialize);
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!initialize || !refdef || !move || !initialize(symbols, 7)) return 2;
+    static struct {
+        unsigned char records[SvenWeaponRecords][SvenWeaponRecordSize];
+        uint32_t slots[SvenWeaponSlots][SvenWeaponPositions];
+    } weapons;
+    for (unsigned i = 0; i <= VrGridPageSize; ++i) {
+        uint32_t id = 42 + i;
+        char *name = (char *)weapons.records[id];
+        if (!i) strcpy(name, backpack_classname);
+        else snprintf(name, SvenWeaponNameLength, "weapon_grid_%u", id);
+        memcpy(weapons.records[id] + 0x9c, &id, sizeof(id));
+        weapons.slots[0][i] = (uint32_t)(uintptr_t)weapons.records[id];
+    }
+    uint32_t first = weapons.slots[0][0];
+    vr_desktop_set_weapon_slots(weapons.slots);
+    stereo_dropout = grid_fixture = true;
+    grid_alt = alt;
+    grid_support = left_handed ? 1 : 0;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    vr_desktop_swap(window, swap);
+    static const struct {
+        bool button, grip, accepted, miss, owns, fire;
+        float axis;
+        unsigned selected, hover, page;
+    } steps[] = {
+        {false, true,  true, false, true,  false,  0,  0,  0, 0},
+        {true,  true,  true, false, true,  true,   0,  0,  0, 0},
+        {false, true,  true, false, true,  true,   0, 42,  1, 0},
+        {false, true,  true, false, true,  true,   0,  0,  1, 0},
+        {true,  true,  false,false, true,  false,  0,  0,  1, 0},
+        {false, true,  false,false, true,  false,  0,  0,  1, 0},
+        {true,  true,  true, false, true,  false,  0,  0,  1, 0},
+        {false, true,  true, true,  true,  false,  0,  0,  1, 0},
+        {true,  true,  true, false, true,  false,  0,  0,  1, 0},
+        {false, true,  true, false, false, false,  0,  0,  1, 0},
+        {true,  true,  true, false, true,  false,  0,  0,  1, 0},
+        {true,  false, true, false, true,  false,  0,  0,  1, 0},
+        {true,  true,  true, false, true,  false,  0,  0,  1, 0},
+        {false, true,  true, false, true,  false,  0,  0,  1, 0},
+        {true,  true,  true, false, true,  false,  0,  0,  1, 0},
+        {true,  true,  true, false, true,  false, -1,  0,  1, 0},
+        {true,  true,  true, false, true,  false, -1,  0, 13, 1},
+        {false, true,  true, false, true,  false,  0, 54, 13, 1},
+    };
+    for (unsigned i = 0; i < sizeof(steps) / sizeof(*steps); ++i) {
+        grid_button = steps[i].button;
+        grid_grip = steps[i].grip ? 1 : 0;
+        grid_accept = steps[i].accepted;
+        grid_miss = steps[i].miss;
+        grid_axis = steps[i].axis;
+        trigger = steps[i].fire ? 1 : 0;
+        scope_time = i * 20;
+        weapons.slots[0][0] = steps[i].owns ? first : 0;
+        if (!draw_stereo(refdef)) return 3;
+        vr_desktop_swap(window, swap);
+        TestMove command = {0};
+        move(.01f, &command, 1);
+        if (command.weapon != steps[i].selected || command.buttons & (1u | 1u << 2) ||
+            grid_hover != steps[i].hover || grid_page != steps[i].page || backpack_wrong_commands) {
+            fprintf(stderr, "Grid step %u: selected %u, buttons %#x, hover %u, page %u, grid frames %u.\n",
+                i, command.weapon, command.buttons, grid_hover, grid_page, grid_frames);
+            return 4;
+        }
+    }
+    if (backpack_draws != 2 || grid_frames != 8) return 5;
+    puts("Weapon grid selected two visible tiles and canceled hidden, missed, dropped, and released-grip choices.");
+    return 0;
 }
 
 static int backpack_client_command(const char *command)
@@ -723,6 +839,9 @@ static int test_external_text_retry(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--weapon-grid")) return test_weapon_grid(false, false);
+    if (argc == 2 && !strcmp(argv[1], "--weapon-grid-left")) return test_weapon_grid(true, false);
+    if (argc == 2 && !strcmp(argv[1], "--weapon-grid-alt")) return test_weapon_grid(false, true);
     if (argc == 2 && !strcmp(argv[1], "--backpack-inventory")) return test_backpack_inventory();
     if (argc == 2 && !strcmp(argv[1], "--scope-mount")) return test_scope_mount(false);
     if (argc == 2 && !strcmp(argv[1], "--scope-stock-mount")) return test_scope_mount(true);
