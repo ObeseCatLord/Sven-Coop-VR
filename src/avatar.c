@@ -136,7 +136,8 @@ typedef struct {
     VrHeadTilt previous_tilt, tilt;
     float previous_tilt_weight, tilt_weight, previous_head_weight;
     uint32_t received, reset_received, interval, last_gap;
-    bool relative, retired, active, reset_seen, applied_wrist;
+    bool relative, retired, active, reset_seen;
+    unsigned applied_hands;
     RemoteHand hands[2];
 } RemotePose;
 
@@ -182,6 +183,8 @@ static uint32_t studio_colors;
 #endif
 static RemotePose poses[PlayerSlots+1];
 static unsigned received_samples, applied_wrist_samples;
+static unsigned applied_hand_samples[2];
+static float max_arm_length_delta;
 static char avatar_level[VrLevelNameSize];
 
 void vr_avatar_reset(void)
@@ -189,6 +192,8 @@ void vr_avatar_reset(void)
     subscription = 0;
     memset(poses, 0, sizeof(poses));
     received_samples = applied_wrist_samples = 0;
+    applied_hand_samples[0] = applied_hand_samples[1] = 0;
+    max_arm_length_delta = 0;
     traced_pose = traced_mesh = false;
 }
 
@@ -237,9 +242,11 @@ void vr_avatar_format_pose_status(char *out, size_t size)
     const char *viewer = !viewing_requested || !net.configured ? "off" :
         subscription ? "requested" : "waiting";
     snprintf(out, size, "SvenVR pose status: endpoint %s, relay capability %u, sender %s\n"
-        "Viewer %s, fresh players %u, samples received %u, wrist samples applied %u\n", peer,
+        "Viewer %s, fresh players %u, samples received %u, wrist samples applied %u\n"
+        "Left wrist samples %u, right wrist samples %u, max arm length delta %.5f units\n", peer,
         net.capability, net.recent_pose ? "recent pose attempt" : "idle", viewer, fresh_players,
-        received_samples, applied_wrist_samples);
+        received_samples, applied_wrist_samples,
+        applied_hand_samples[0], applied_hand_samples[1], max_arm_length_delta);
 }
 
 static void subscribe_avatar(void)
@@ -570,7 +577,7 @@ static int text_message(const char *name, int length, void *message)
         pose->received = now;
         pose->interval = interval;
         pose->last_gap = steady ? gap : 0;
-        pose->applied_wrist = false;
+        pose->applied_hands = 0;
         ++received_samples;
         if (!traced_pose) {
             vr_log("SvenVR: received network model pose for player %d\n", v[1]);
@@ -1057,6 +1064,29 @@ static bool draw_grip_anchored_viewmodel(const StudioHeader *header)
     return true;
 }
 
+static float arm_span(const VrBoneMatrix bones[], int a, int b)
+{
+    float x = bones[a].row[0][3] - bones[b].row[0][3];
+    float y = bones[a].row[1][3] - bones[b].row[1][3];
+    float z = bones[a].row[2][3] - bones[b].row[2][3];
+    return sqrtf(x*x + y*y + z*z);
+}
+
+static void record_wrist_draw(RemotePose *pose, unsigned hand, VrArmChain arm,
+    const VrBoneMatrix original[], const VrBoneMatrix solved[])
+{
+    float upper = fabsf(arm_span(original, arm.upper, arm.lower) - arm_span(solved, arm.upper, arm.lower));
+    float lower = fabsf(arm_span(original, arm.lower, arm.hand) - arm_span(solved, arm.lower, arm.hand));
+    max_arm_length_delta = isfinite(upper) && isfinite(lower) ?
+        fmaxf(max_arm_length_delta, fmaxf(upper, lower)) : INFINITY;
+
+    unsigned bit = 1u << hand;
+    if (pose->hands[hand].fading || (pose->applied_hands & bit)) return;
+    if (pose->applied_hands == 0) ++applied_wrist_samples;
+    pose->applied_hands |= bit;
+    ++applied_hand_samples[hand];
+}
+
 static void draw_points(void)
 {
     const StudioHeader *header = active_header;
@@ -1123,10 +1153,7 @@ static void draw_points(void)
                 vr_wrist_apply(world, light, parents, header->bones, arm.hand, wrist_rotation(hand, now), orientation);
             for (unsigned j = start; j < start + ArmJoints; ++j)
                 remember_joint(player, j, indices[j], original, world);
-            if (!pose->applied_wrist) {
-                pose->applied_wrist = true;
-                ++applied_wrist_samples;
-            }
+            record_wrist_draw(pose, i, arm, original, world);
             solved = true;
         }
     }

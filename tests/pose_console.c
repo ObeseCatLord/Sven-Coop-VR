@@ -22,7 +22,7 @@ typedef struct {
 
 static void (*share)(void);
 static void (*report)(void);
-static char printed[256];
+static char printed[384];
 static Status current;
 static unsigned sends, stock_disconnects;
 
@@ -66,7 +66,9 @@ int main(void)
     if (sends) return 4;
     share();
     report();
-    if (!strstr(printed, "endpoint matched") || !strstr(printed, "Viewer waiting")) return 5;
+    if (!strstr(printed, "endpoint matched") || !strstr(printed, "Viewer waiting") ||
+        !strstr(printed, "Left wrist samples 0, right wrist samples 0, max arm length delta 0.00000 units"))
+        return 5;
     vr_pose_net_send(1000, 3, 0, hands, twist, head, NULL);
     if (!sends) return 6;
 

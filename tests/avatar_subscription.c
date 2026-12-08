@@ -794,11 +794,16 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
                 fabsf(length_between(arm+1, arm+2) - 10) > .01f) goto done;
         if (memcmp(world, stock, sizeof(stock)) || memcmp(light, stock, sizeof(stock))) goto done;
     }
-    char status[256];
+    char status[384];
     simulate_render(studio);
     vr_avatar_format_pose_status(status, sizeof(status));
+    const char *length_status = strstr(status, "max arm length delta ");
+    float max_delta;
     if (!strstr(status, "endpoint matched, relay capability 3, sender recent pose attempt") ||
-        !strstr(status, "Viewer requested, fresh players 1, samples received 3, wrist samples applied 3"))
+        !strstr(status, "Viewer requested, fresh players 1, samples received 3, wrist samples applied 3") ||
+        !strstr(status, "Left wrist samples 3, right wrist samples 3") || !length_status ||
+        sscanf(length_status, "max arm length delta %f units", &max_delta) != 1 ||
+        !(max_delta >= 0 && max_delta < .001f))
         goto done;
     /* A delayed earlier sample must not put the hand back at its peak. */
     int n = snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 7 2 3 0 8 -8 24 8 8 26 0 30 30 0", nonce);
@@ -839,6 +844,9 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     simulate_render(studio);
     if (!(drawn[2].row[2][3] < wrist && drawn[2].row[2][3] > stock[2].row[2][3]) ||
         fabsf(length_between(0, 1) - 12) > .01f || fabsf(length_between(1, 2) - 10) > .01f) goto done;
+    vr_avatar_format_pose_status(status, sizeof(status));
+    if (!strstr(status, "wrist samples applied 5") ||
+        !strstr(status, "Left wrist samples 5, right wrist samples 4")) goto done;
 
     n = snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 7 6 3 0 8 -8 24 8 8 26 0 30 30 0", nonce);
     if (n < 0 || (size_t)n >= sizeof(payload) ||
