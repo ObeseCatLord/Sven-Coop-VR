@@ -56,6 +56,33 @@ static bool arm_crosses_elbow_pole(void)
     return true;
 }
 
+static bool recovery_around_shoulder(void)
+{
+    const int parents[] = {-1, 0, 1, 2};
+    const VrBoneMatrix stock[] = {at(2048,-400,64), at(2052,-397,64),
+        at(2056,-400,64), at(2056,-400,66)};
+    const VrVec3 outward = {0,1,-.8f};
+    for (int offset = -1; offset <= 1; ++offset) {
+        VrVec3 target = {2040, -400 + offset*.25f, 64};
+        VrBoneMatrix expected = at(target.x, target.y, target.z);
+        VrBoneMatrix previous = stock[1];
+        for (unsigned step = 1; step <= 100; ++step) {
+            VrBoneMatrix bones[4];
+            memcpy(bones, stock, sizeof(bones));
+            if (!vr_arm_apply(bones, NULL, parents, 4, (VrArmChain){0,1,2}, target, outward, step/100.f, 0) ||
+                distance(&bones[0], &bones[2]) < 3.5f ||
+                distance(&previous, &bones[1]) > .4f ||
+                fabsf(distance(&bones[0], &bones[1]) - 5) > .0005f ||
+                fabsf(distance(&bones[1], &bones[2]) - 5) > .0005f ||
+                fabsf(distance(&bones[2], &bones[3]) - 2) > .0005f ||
+                (step == 100 && distance(&expected, &bones[2]) > .0005f))
+                return false;
+            previous = bones[1];
+        }
+    }
+    return true;
+}
+
 static int preserves_skeleton(void)
 {
     const int parents[] = {-1, 0, 1, 4, 2, 0, 7, 5, 6, 0};
@@ -206,6 +233,7 @@ int main(void)
 {
     if (!opposing_elbows_blend()) return 22;
     if (!arm_crosses_elbow_pole()) return 23;
+    if (!recovery_around_shoulder()) return 24;
     const int parents[] = {-1, 0, 1, 2, 3, 0};
     VrBoneMatrix bones[] = {at(0,0,0), at(0,0,15), at(12,0,15),
         at(22,0,15), at(24,0,15), at(0,0,-15)};

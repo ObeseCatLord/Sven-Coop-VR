@@ -1296,3 +1296,8 @@
 
 - The previous reader could treat the retained Vive pad position as a thumbstick if only the touch action became inactive. The active Vive interaction profile now identifies the pad during that interruption. Movement, turning and pending pad clicks pause for that hand, then resume after a real lift or centered sample. WMR's separate thumbstick remains available during its trackpad dropout.
 - The binding fixture reproduced the stale-axis behavior and verified that the other hand stayed active. The suggested bindings were checked against the OpenXR registry and the Steam Frame paths published by Valve. The audit covered 383 unique bindings across 19 profiles. [OpenXR registry](https://github.com/KhronosGroup/OpenXR-Docs/blob/main/specification/registry/xr.xml) · [Steam Frame input](https://partner.steamgames.com/doc/steamhardware/steamframe/input)
+
+## Keep the elbow steady when a wrist recovers across the shoulder
+
+- When the stock and tracked wrists point in nearly opposite directions from the shoulder, recovery now curves around the shoulder. Carrying the animated bend along that arc avoids the elbow reversal that can occur when projecting the original animation onto the moving arm. The wrist still reaches the same clamped target and the joint lengths stay fixed.
+- The regression sweeps 100 blend steps for directly opposite tracking and two nearby targets. It bounds each elbow step, verifies the final wrist position and checks the upper arm, forearm and held attachment lengths.

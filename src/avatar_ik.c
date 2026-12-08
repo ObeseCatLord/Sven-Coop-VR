@@ -165,14 +165,40 @@ bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents
     VrVec3 aimed = subtract(target, shoulder), old_aim = subtract(old_wrist, shoulder);
     float reach = length(aimed);
     if (!isfinite(reach)) return false;
-    if (reach > maximum) aimed = scale(aimed, maximum/reach);
+    float target_reach = fminf(reach, maximum);
+    if (reach > maximum) aimed = scale(aimed, target_reach/reach);
     VrVec3 aim = add(scale(old_aim, 1-blend), scale(aimed, blend));
-    reach = length(aim);
     float old_reach = length(old_aim);
+    float recovery_weight = 0;
+    if (blend < 1 && reach > .01f && old_reach > .01f) {
+        VrVec3 stock_direction = scale(old_aim, 1/old_reach);
+        float opposition = -dot(stock_direction, scale(aimed, 1/target_reach));
+        if (opposition > .90f) {
+            /* A straight recovery between opposite wrists crosses the shoulder
+             * and briefly leaves the bend direction undefined. Curve around
+             * the animated elbow, keeping both endpoints and the reach clamp. */
+            float confidence = fminf(1, (opposition - .90f) * 10.f);
+            recovery_weight = confidence*confidence*(3 - 2*confidence);
+            float curve = 2 * blend * (1 - blend) * recovery_weight * fminf(old_reach, target_reach);
+            VrVec3 bend = elbow_pole(stock_direction, upper, outward, 0);
+            aim = add(aim, scale(bend, curve));
+        }
+    }
+    reach = length(aim);
     VrVec3 direction = reach > .00001f ? scale(aim, 1/reach) :
         (old_reach > .00001f ? scale(old_aim, 1/old_reach) : scale(upper, 1/a));
     reach = fmaxf(minimum, fminf(maximum, reach));
-    VrVec3 pole = elbow_pole(direction, upper, outward, blend);
+    VrVec3 elbow_reference = upper;
+    if (recovery_weight > 0) {
+        /* Carry the animated bend along the wrist arc. A projection from the
+         * original animation would reverse when the arc passes its elbow. */
+        Shift recovery = shift(scale(old_aim, 1/old_reach), direction, shoulder, shoulder);
+        float angle = atan2f(recovery.sine, recovery.cosine) * recovery_weight;
+        recovery.sine = sinf(angle);
+        recovery.cosine = cosf(angle);
+        elbow_reference = rotate(&recovery, upper);
+    }
+    VrVec3 pole = elbow_pole(direction, elbow_reference, outward, blend);
 
     const float along = (a*a - b*b + reach*reach) / (2*reach);
     VrVec3 upper_goal = add(scale(direction, along),
