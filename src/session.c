@@ -302,16 +302,6 @@ static bool make_session(VrSession *vr, XrSystemId system, const char *graphics,
 }
 
 #ifdef SVENVR_HAVE_WORLD
-static XrResult make_foveated_pair(VrSession *vr, XrSystemId system, int64_t format,
-    const VkExtent2D extents[2], bool eye_tracked)
-{
-    XrResult status = vr_foveation_create(&vr->foveation, vr->instance, system, vr->session, eye_tracked);
-    if (status == XR_SUCCESS)
-        status = vr_vulkan_eye_pair_create(vr->foveated_eyes, &vr->foveation, vr->session,
-            format, extents, vr->vulkan.subsampled);
-    return status;
-}
-
 static void make_foveated_views(VrSession *vr, XrSystemId system, int64_t format,
     const XrViewConfigurationView config[2], bool eye_tracked)
 {
@@ -319,12 +309,8 @@ static void make_foveated_views(VrSession *vr, XrSystemId system, int64_t format
         {config[0].recommendedImageRectWidth, config[0].recommendedImageRectHeight},
         {config[1].recommendedImageRectWidth, config[1].recommendedImageRectHeight},
     };
-    XrResult status = make_foveated_pair(vr, system, format, extents, eye_tracked);
-    if (XR_FAILED(status) && status != XR_ERROR_SESSION_LOST && status != XR_ERROR_INSTANCE_LOST &&
-        vr->foveation.eye_tracked) {
-        vr_foveation_destroy(&vr->foveation);
-        status = make_foveated_pair(vr, system, format, extents, false);
-    }
+    XrResult status = vr_vulkan_foveated_pair_open(vr->foveated_eyes, &vr->foveation,
+        vr->instance, system, vr->session, format, extents, vr->vulkan.subsampled, eye_tracked);
     if (status == XR_SUCCESS)
         vr_log("SvenVR: Vulkan foveation swapchains ready (%s)\n",
             vr->foveation.eye_tracked ? "eye-tracked" : "fixed");
@@ -391,24 +377,23 @@ static bool initialize_session(VrSession *vr, const char *graphics, unsigned con
         bgra = DXGI_FORMAT_B8G8R8A8_UNORM;
     }
 #endif
-#ifdef SVENVR_HAVE_VULKAN
-    if (vr->vulkan.binding.device) {
-        srgb = VK_FORMAT_R8G8B8A8_SRGB;
-        rgba = VK_FORMAT_R8G8B8A8_UNORM;
-        srgb_bgra = VK_FORMAT_B8G8R8A8_SRGB;
-        bgra = VK_FORMAT_B8G8R8A8_UNORM;
-    }
-#endif
     int64_t format = 0;
     if (XR_SUCCEEDED(result)) {
-        for (uint32_t i = 0; i < count; ++i) {
-            if (formats[i] == srgb) { format = formats[i]; break; }
-            if (formats[i] == rgba) format = formats[i];
-        }
-        if (!format && srgb_bgra) {
+#ifdef SVENVR_HAVE_VULKAN
+        if (vr->vulkan.binding.device) {
+            format = vr_vulkan_color_format(formats, count);
+        } else
+#endif
+        {
             for (uint32_t i = 0; i < count; ++i) {
-                if (formats[i] == srgb_bgra) { format = formats[i]; break; }
-                if (formats[i] == bgra) format = formats[i];
+                if (formats[i] == srgb) { format = formats[i]; break; }
+                if (formats[i] == rgba) format = formats[i];
+            }
+            if (!format && srgb_bgra) {
+                for (uint32_t i = 0; i < count; ++i) {
+                    if (formats[i] == srgb_bgra) { format = formats[i]; break; }
+                    if (formats[i] == bgra) format = formats[i];
+                }
             }
         }
     }

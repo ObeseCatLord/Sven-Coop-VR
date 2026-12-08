@@ -132,6 +132,16 @@ cleanup:
     return XR_FAILED(result) ? result : XR_ERROR_GRAPHICS_DEVICE_INVALID;
 }
 
+VkFormat vr_vulkan_color_format(const int64_t *formats, uint32_t count)
+{
+    const VkFormat preferred[] = {VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM,
+        VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_B8G8R8A8_UNORM};
+    for (unsigned i = 0; i < sizeof(preferred)/sizeof(*preferred); ++i)
+        for (uint32_t j = 0; j < count; ++j)
+            if (formats[j] == preferred[i]) return preferred[i];
+    return VK_FORMAT_UNDEFINED;
+}
+
 void vr_vulkan_device_destroy(VrVulkanDevice *device)
 {
     if (device->binding.device) vkDestroyDevice(device->binding.device, NULL);

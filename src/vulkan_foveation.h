@@ -55,6 +55,10 @@ XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
 /* Provision or roll back both swapchains as a unit. */
 XrResult vr_vulkan_eye_pair_create(VrVulkanEye eyes[2], const VrFoveation *profile,
     XrSession session, int64_t format, const VkExtent2D extents[2], bool subsampled);
+/* Open a profile and both eyes, retrying with a fixed profile if needed. */
+XrResult vr_vulkan_foveated_pair_open(VrVulkanEye eyes[2], VrFoveation *profile,
+    XrInstance instance, XrSystemId system, XrSession session, int64_t format,
+    const VkExtent2D extents[2], bool subsampled, bool eye_tracked);
 void vr_vulkan_eye_destroy(VrVulkanEye *eye);
 
 /* Destroy the targets after completing GPU work and before the XR swapchain. */

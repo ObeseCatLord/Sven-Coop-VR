@@ -5,6 +5,9 @@
 #include <string.h>
 
 enum { FrameNeedsLayers = 2 };
+#ifdef SVENVR_HAVE_VULKAN
+bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, VrFoveationExtensions foveation);
+#endif
 
 static bool has_extension(const XrExtensionProperties *extensions, uint32_t count, const char *name)
 {
@@ -13,18 +16,17 @@ static bool has_extension(const XrExtensionProperties *extensions, uint32_t coun
     return false;
 }
 
-static XrResult inspect_system(XrInstance instance, bool check_tracking, uint32_t *layers)
+static XrResult inspect_system(XrInstance instance, bool check_tracking, XrSystemId *system, uint32_t *layers)
 {
     const XrSystemGetInfo hmd = {.type = XR_TYPE_SYSTEM_GET_INFO,
         .formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY};
-    XrSystemId system;
-    XrResult result = xrGetSystem(instance, &hmd, &system);
+    XrResult result = xrGetSystem(instance, &hmd, system);
     if (XR_FAILED(result)) return result;
     XrSystemFoveationEyeTrackedPropertiesMETA tracking = {
         .type = XR_TYPE_SYSTEM_FOVEATION_EYE_TRACKED_PROPERTIES_META};
     XrSystemProperties properties = {.type = XR_TYPE_SYSTEM_PROPERTIES,
         .next = check_tracking ? &tracking : NULL};
-    result = xrGetSystemProperties(instance, system, &properties);
+    result = xrGetSystemProperties(instance, *system, &properties);
     if (XR_FAILED(result)) return result;
     *layers = properties.graphicsProperties.maxLayerCount;
     printf("Headset: %s\nComposition layers: %u\nEye-tracked foveation available on system: %s\n",
@@ -36,8 +38,9 @@ static XrResult inspect_system(XrInstance instance, bool check_tracking, uint32_
 int main(int argc, char **argv)
 {
     bool require_frame = argc == 2 && !strcmp(argv[1], "--require-frame");
-    if (argc != 1 && !require_frame) {
-        fprintf(stderr, "Usage: %s [--require-frame]\n", argv[0]);
+    bool require_vulkan = argc == 2 && !strcmp(argv[1], "--check-vulkan");
+    if (argc != 1 && !require_frame && !require_vulkan) {
+        fprintf(stderr, "Usage: %s [--require-frame | --check-vulkan]\n", argv[0]);
         return 2;
     }
     const char *vulkan = "XR_KHR_vulkan_enable2";
@@ -69,27 +72,35 @@ int main(int argc, char **argv)
         vulkan_available ? "advertised" : "unavailable", frame ? "advertised" : "unavailable",
         foveation_count ? "advertised" : "incomplete");
     XrInstanceCreateInfo create = {.type = XR_TYPE_INSTANCE_CREATE_INFO,
-        .applicationInfo = {.applicationName = "SvenVR capability check", .apiVersion = XR_MAKE_VERSION(1, 0, 0)},
+        .applicationInfo = {.applicationName = "SvenVR capability check", .apiVersion = XR_MAKE_VERSION(1, 1, 0)},
         .enabledExtensionCount = count_requested,
         .enabledExtensionNames = requested};
     stage = "xrCreateInstance";
     XrInstance instance = XR_NULL_HANDLE;
     result = xrCreateInstance(&create, &instance);
+    if (result == XR_ERROR_API_VERSION_UNSUPPORTED) {
+        create.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
+        instance = XR_NULL_HANDLE;
+        result = xrCreateInstance(&create, &instance);
+    }
     if (XR_FAILED(result)) goto failure;
     XrInstanceProperties runtime = {.type = XR_TYPE_INSTANCE_PROPERTIES};
     result = xrGetInstanceProperties(instance, &runtime);
+    XrSystemId system = XR_NULL_SYSTEM_ID;
     uint32_t layers = 0;
     if (XR_SUCCEEDED(result)) {
         printf("Runtime: %s %u.%u.%u\n", runtime.runtimeName,
             (unsigned)XR_VERSION_MAJOR(runtime.runtimeVersion), (unsigned)XR_VERSION_MINOR(runtime.runtimeVersion),
             (unsigned)XR_VERSION_PATCH(runtime.runtimeVersion));
         stage = "OpenXR headset query";
-        result = inspect_system(instance, foveation_count && foveation.eye_tracked, &layers);
+        result = inspect_system(instance, foveation_count && foveation.eye_tracked, &system, &layers);
     } else stage = "xrGetInstanceProperties";
-    xrDestroyInstance(instance);
-    if (XR_FAILED(result)) goto failure;
+    if (XR_FAILED(result)) {
+        xrDestroyInstance(instance);
+        goto failure;
+    }
+    bool ready = true;
     if (require_frame) {
-        bool ready = true;
 #ifndef __i386__
         fputs("Run this check with the Linux i386 build, in Sven’s compatibility environment.\n", stderr);
         ready = false;
@@ -102,10 +113,21 @@ int main(int argc, char **argv)
             fputs("This runtime cannot compose stereo and the scope together.\n", stderr);
             ready = false;
         }
-        if (!ready) return 1;
-        puts("The 32-bit runtime passed the Steam Frame extension and layer checks.");
     }
-    return 0;
+    if (require_vulkan && !vulkan_available) {
+        fputs("This runtime does not advertise XR_KHR_vulkan_enable2.\n", stderr);
+        ready = false;
+    }
+    if (ready && (require_frame || require_vulkan)) {
+#ifdef SVENVR_HAVE_VULKAN
+        ready = check_vulkan(instance, system, require_frame, foveation);
+#else
+        fputs("Rebuild svenvr_xr_info with Vulkan development libraries for the graphics check.\n", stderr);
+        ready = false;
+#endif
+    }
+    xrDestroyInstance(instance);
+    return ready ? 0 : 1;
 
 failure:
     fprintf(stderr, "%s failed (OpenXR %d)\n", stage, (int)result);

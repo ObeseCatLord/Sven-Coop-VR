@@ -83,6 +83,23 @@ XrResult vr_vulkan_eye_pair_create(VrVulkanEye eyes[2], const VrFoveation *profi
     return result;
 }
 
+XrResult vr_vulkan_foveated_pair_open(VrVulkanEye eyes[2], VrFoveation *profile,
+    XrInstance instance, XrSystemId system, XrSession session, int64_t format,
+    const VkExtent2D extents[2], bool subsampled, bool eye_tracked)
+{
+    XrResult status = vr_foveation_create(profile, instance, system, session, eye_tracked);
+    if (status == XR_SUCCESS)
+        status = vr_vulkan_eye_pair_create(eyes, profile, session, format, extents, subsampled);
+    if (XR_FAILED(status) && status != XR_ERROR_SESSION_LOST && status != XR_ERROR_INSTANCE_LOST &&
+        profile->eye_tracked) {
+        vr_foveation_destroy(profile);
+        status = vr_foveation_create(profile, instance, system, session, false);
+        if (status == XR_SUCCESS)
+            status = vr_vulkan_eye_pair_create(eyes, profile, session, format, extents, subsampled);
+    }
+    return status;
+}
+
 void vr_vulkan_eye_destroy(VrVulkanEye *eye)
 {
     if (eye->handle) xrDestroySwapchain(eye->handle);
