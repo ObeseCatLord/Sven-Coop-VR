@@ -1249,3 +1249,8 @@
 
 - When a viewer checks a subscription the server no longer has, Sven’s reliable channel carries the reset reply. The relay sends at most one reset per player every 750 ms. An active subscription keeps its normal confirmation behavior. The client already rejects delayed replies and poses for the previous subscription.
 - The previous server failed the duplicate-check regression. Stock Linux and Windows Sven 5.26 servers sent one reliable reset for two immediate checks, then resumed the observer on a fresh subscription after a plugin reload. The fixtures also covered player-slot reuse and map transition. Under UDP loss and reordering, the Linux and Windows observers applied the wave within 125 ms and preserved joint lengths. The Linux full roster covered 101 player rigs and 37 attached models. All 29 isolated tests passed.
+
+## Clear networked IK on a same-map sign-on
+
+- The client clears the previous avatar subscription and sender state when it receives the stock zero-length `InitHUD` message. It then forwards the original message to Sven. This catches a new sign-on even if the game still reports the same map and server address. [GoldSrc sign-on HUD message](https://github.com/ValveSoftware/halflife/blob/master/dlls/player.cpp)
+- The stock Linux server restarted `svencoop1`. The UDP observer simulated the new `InitHUD` on the same connection and map, rejected the previous pose, and resumed fixed-length IK on a fresh subscription. The full roster preserved joint lengths across 101 player rigs and 37 attached models. The separate Windows map-transition replay and all 29 isolated tests passed.

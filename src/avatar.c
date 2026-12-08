@@ -831,11 +831,26 @@ static void hook_event(const char *name, GameEvent original)
 }
 #undef WEAPON_EVENTS
 
+/* A new sign-on can reload the same BSP while retaining the server address. */
+static UserMessage stock_init_hud_message;
+static int init_hud_message(const char *name, int length, void *message)
+{
+    if (length == 0) {
+        vr_pose_net_reset();
+        vr_avatar_reset();
+    }
+    return stock_init_hud_message(name, length, message);
+}
+
 static int hook_message(const char *name, UserMessage original)
 {
     if (enabled && !strcmp(name, "TextMsg")) {
         stock_text_message = original;
         return game_engine.hook_message(name, text_message);
+    }
+    if (enabled && original && !strcmp(name, "InitHUD")) {
+        stock_init_hud_message = original;
+        return game_engine.hook_message(name, init_hud_message);
     }
     if (watch_gameplay && original && !strcmp(name, "CurWeapon")) {
         stock_weapon_message = original;

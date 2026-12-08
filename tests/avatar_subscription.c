@@ -45,7 +45,7 @@ static char first_command[40];
 static char second_command[40];
 
 typedef int (*TextMessage)(const char *, int, void *);
-static TextMessage receive_pose, receive_weapon, receive_flashlight, receive_damage, receive_geiger;
+static TextMessage receive_pose, receive_init_hud, receive_weapon, receive_flashlight, receive_damage, receive_geiger;
 typedef struct {
     int flags, entity_index;
     unsigned char reserved[40];
@@ -255,12 +255,18 @@ static int server_command(const char *command)
 static int hook_message(const char *name, TextMessage callback)
 {
     if (!strcmp(name, "TextMsg")) receive_pose = callback;
+    else if (!strcmp(name, "InitHUD")) receive_init_hud = callback;
     else if (!strcmp(name, "CurWeapon")) receive_weapon = callback;
     else if (!strcmp(name, "Flashlight")) receive_flashlight = callback;
     else if (!strcmp(name, "Damage")) receive_damage = callback;
     else if (!strcmp(name, "Geiger")) receive_geiger = callback;
     else return 0;
     return 1;
+}
+
+static int stock_init_hud(const char *name, int size, void *data)
+{
+    return !strcmp(name, "InitHUD") && !size && !data ? 29 : 0;
 }
 
 static int stock_text(const char *name, int size, void *data)
@@ -1498,17 +1504,21 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         goto done;
 
     /* The game connection stays up. A delayed active pose must never cross into the next level. */
-    level = "";
+    bool same_map = getenv("SVENVR_TEST_SAME_MAP") != NULL;
+    if (same_map) {
+        if (receive_init_hud("InitHUD", 0, NULL) != 29) goto done;
+    } else level = "";
+    if (!deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     simulate_render(studio);
-    if (memcmp(drawn, stock, sizeof(stock))) goto done;
+    if (memcmp(drawn, stock, sizeof(stock))) {
+        fputs("Stale wrist pose survived the map restart.\n", stderr);
+        goto done;
+    }
     unsigned previous_commands = commands;
     ticks += 300;
-    vr_avatar_poll(true);
-    if (commands != previous_commands ||
-        !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
-    simulate_render(studio);
-    if (memcmp(drawn, stock, sizeof(stock))) goto done;
-    level = "maps/svencoop2.bsp";
+    vr_avatar_poll(!same_map);
+    if (commands != previous_commands) goto done;
+    if (!same_map) level = "maps/svencoop2.bsp";
     ticks += 300;
     performance_counter_override = 2000;
     vr_avatar_poll(true);
@@ -1611,7 +1621,9 @@ done:
     else {
         puts("Stock Sven relay payloads drove a fixed-length Studio wave over UDP. Death restored stock animation, the real plugin reload resumed full wrist IK, and the reused slot rejected the previous player's pose.");
         puts("The stock window reset the hidden avatar, blocked a delayed pose and restored fixed-length arms from a fresh visible pose.");
-        puts("A level change rejected the old stream and restored fixed-length IK on the same connection.");
+        puts(getenv("SVENVR_TEST_SAME_MAP") ?
+            "A same-map restart rejected the old stream and restored fixed-length IK on the same connection." :
+            "A level change rejected the old stream and restored fixed-length IK on the same connection.");
         puts("The stock relay preserved one-hand loss, head-only tracking, and both hands recovering with fixed arm lengths.");
         puts("The teleport reset rejected a delayed pose and the next fresh sample restored fixed-length IK.");
         puts("Explicit pose suspension reset the model and held weapon, then resumed on the same connection.");
@@ -1771,7 +1783,7 @@ int main(int argc, char **argv)
     const void *wrapped_engine = vr_avatar_prepare_engine(&api, 7, true);
     int (*hook_text)(const char *, TextMessage);
     memcpy(&hook_text, (const unsigned char *)wrapped_engine + 18 * sizeof(void *), sizeof(hook_text));
-    if (!hook_text("TextMsg", stock_text)) return 97;
+    if (!hook_text("TextMsg", stock_text) || !hook_text("InitHUD", stock_init_hud)) return 97;
     char pose_status[256];
     vr_avatar_format_pose_status(pose_status, sizeof(pose_status));
     if (!strstr(pose_status, "endpoint waiting for match, relay capability 0, sender idle")) return 88;

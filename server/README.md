@@ -72,7 +72,7 @@ Launch the observing client with `SVENVR_POSE_SERVER` set to its endpoint for th
 
 Update both the plugin and client to recover model viewing after a live plugin reload. While in gameplay on the configured server, the client checks a confirmed subscription every second. Older relays keep the four-second check. If the server has lost it, the relay sends a reliable reset reply at most once per player every 750 ms. The client clears the old poses and subscribes with a new nonce. Delayed messages for the old subscription are rejected. Beam overlays still require the map to precache the beam sprite. [Sven plugin reload commands](https://wiki.svencoop.com/Running_Scripts#Console_commands)
 
-For map transitions, the observer also checks the level reported by the game client. It clears the old animation during loading and subscribes with a new nonce when gameplay resumes. This also covers transitions where the server connection remains open.
+For map transitions, the observer also checks the level reported by the game client. It clears the old animation during loading and subscribes with a new nonce when gameplay resumes. The client also clears the previous stream on the stock `InitHUD` sign-on message, even if the connection and map name have stayed the same. The previous subscription’s packets cannot animate a player after the new sign-on.
 
 Spectators and players watching a scripted camera can subscribe while the connected map is rendering. This only requests other players’ poses. Sending your own tracked pose still follows the gameplay input and focus rules.
 
@@ -117,6 +117,8 @@ The stock Sven 5.26 dedicated server ran a budget fixture with 31 synthetic send
 ```sh
 ./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-relay.sh" "/path/to/Sven Co-op"
 ```
+
+Pass `--same-map` to the isolated stock-relay script to restart the current map during the test. The UDP observer simulates the new sign-on with the same connection and map name, verifies old poses are rejected, and resumes tracking on a new subscription.
 
 After reload, the fixture kicks the sender through Sven’s server console while the replacement waits for the same player slot. The server sends a reliable retirement message and relays the replacement’s first full-wrist pose under a new user ID. The observer replay injects the former player’s last packet both before and after the replacement pose. It checks that the original animation returns at disconnect, the replacement moves only in response to their own packet, and the arm lengths stay fixed.
 

@@ -8,12 +8,13 @@ fi
 windows=false
 full_roster=false
 crowd=false
+same_map=false
 executable=svends_i686
 windows_depot=
 wine_observer=
 monado_wave=
 usage() {
-    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--full-roster | --crowd | --monado-wave /absolute/path/to/capture] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
+    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--same-map] [--full-roster | --crowd | --monado-wave /absolute/path/to/capture] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
     exit 2
 }
 while (( $# )); do
@@ -42,6 +43,7 @@ while (( $# )); do
             monado_wave=$2
             shift
             ;;
+        --same-map) same_map=true ;;
         --full-roster) full_roster=true ;;
         --crowd) crowd=true ;;
         *) break ;;
@@ -59,7 +61,8 @@ if $windows || [[ -n $wine_observer ]]; then
 fi
 if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -d $1 ]] ||
    [[ -z $windows_depot && ! -x $1/$executable ]] || { $crowd && $full_roster; } ||
-   { [[ -n $monado_wave ]] && { $crowd || $full_roster; }; }; then
+   { [[ -n $monado_wave ]] && { $crowd || $full_roster; }; } ||
+   { $same_map && { $crowd || [[ -n $monado_wave ]]; }; }; then
     usage
 fi
 if [[ $# == 2 && ( $2 != /* || ! -d $2 ) ]]; then
@@ -222,6 +225,10 @@ if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" "$log" &&
     sed -i '/g_svenVrSprite = g_Game.PrecacheModel/a\    if (g_Engine.mapname == "svencoop2") g_Scheduler.SetTimeout("SvenVRLabCheckNextMap", 1.0f);' "$plugin.next"
     sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRLabCaptureReload(recipient, payload, reliable);
 }' "$plugin.next"
+    if $same_map; then
+        sed -i 's/svencoop2/svencoop1/g' "$plugin.next"
+        export SVENVR_TEST_SAME_MAP=1
+    fi
     mv -- "$plugin.next" "$plugin"
     for ((attempt = 1; attempt <= 375; ++attempt)); do
         if rg -q 'SvenVR (live reload|slot reuse|visibility|lifecycle) lab FAIL|SvenVR map transition lab (PASS|FAIL)|Failed to compile|Failed to load plugin' "$log"; then
