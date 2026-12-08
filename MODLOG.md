@@ -931,3 +931,9 @@
 - Both Vulkan eye swapchains start with the fixed profile. The adapter keeps the eye-tracked profile and requests it when rendering a frame. If the runtime rejects either eye’s update or gaze is unavailable, the adapter restores fixed foveation on both eyes. [Khronos eye-tracked foveation specification](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/extensions/meta/meta_foveation_eye_tracked.adoc)
 - The mocked runtime rejects gaze-based updates before gaze is ready. The prior build failed to create the eye pair in that test. The current build creates both eyes, restores both fixed profiles after an interrupted right-eye update, and switches both eyes to tracked mode once updates succeed.
 - All 28 isolated CTests passed. The software preflight submitted ordinary Vulkan stereo, scope, and menu frames. Both Windows adapters and the Steam Linux payload built. Physical Steam Frame foveation and authenticated two-headset co-op remain open.
+
+## Keep a missing trackpad position out of controller shortcuts
+
+- Windows Mixed Reality’s separate trackpad no longer borrows the thumbstick position when OpenXR loses the trackpad axis. The thumbstick continues to work. A pressed pad with no valid position clears its current action and waits for a physical release before accepting another click.
+- Vive wand clicks still use the shared trackpad axis. Losing that input during a grip-and-pad click cancels the pending menu or keyboard shortcut.
+- The previous build failed the WMR dropout regression. The updated fixture passed unavailable-position clicks, held recovery, and Vive gesture cancellation. All 28 isolated CTests passed. The software Monado Index smoke test, both Windows builds, and the Steam Linux payload also passed. Physical controller and authenticated co-op tests remain open.

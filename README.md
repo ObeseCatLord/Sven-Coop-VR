@@ -138,7 +138,10 @@ controller disconnects or an action becomes inactive, release the affected held
 buttons, trigger, or grip before using them again. Losing the flashlight button
 clears its pending toggle and stops push-to-talk if it was active. Center a
 held thumbstick or lift your thumb from a trackpad before its movement and
-turning resume. The other hand can continue tracking and accepting input.
+turning resume. If a WMR trackpad loses its position while clicked, the
+thumbstick keeps working and the pad needs a fresh click. A Vive wand also
+cancels a pending pad shortcut if its position becomes unavailable during
+the click. The other hand can continue tracking and accepting input.
 [OpenXR interaction profiles](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html#well-known-paths)
 · [Valve’s Steam Frame binding paths](https://partner.steamgames.com/doc/steamhardware/steamframe/input)
 

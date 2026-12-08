@@ -1008,6 +1008,63 @@ static bool controller_profile_handoff(VrControls *controls)
         !hands[0].stick_active && !hands[1].stick_active;
 }
 
+static bool pad_position_dropout(VrControls controls)
+{
+    VrHand hands[2];
+    sample_pose = tracked_position = true;
+    click_active = pad_click_active = true;
+    squeeze_pressed = false;
+    touch_active = touched = false;
+    pad_active = true;
+    pad_pressed = false;
+    stick_position = (XrVector2f){0};
+    pad_position = (XrVector2f){.8f, 0};
+    vr_controls_clear_input(&controls);
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
+    squeeze_pressed = pad_pressed = true;
+    stick_position = (XrVector2f){.7f, -.6f};
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !hands[0].bumper || hands[0].pad_right || hands[0].stick.x != .7f)
+        return false;
+    pad_active = false;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].bumper || hands[0].pad_right || vr_hand_button_ready(&hands[0], VR_PAD_CLICK) ||
+        hands[0].stick.x != .7f)
+        return false;
+    pad_active = true;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) || hands[0].bumper)
+        return false;
+    pad_pressed = false;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
+    pad_active = false;
+    pad_pressed = true;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].bumper || hands[0].pad_right || hands[0].stick.x != .7f)
+        return false;
+
+    /* A lost Vive pad position must cancel a pending menu gesture, not release it. */
+    VrWandShortcut wand = {0};
+    touch_active = touched = true;
+    pad_pressed = false;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
+    pad_pressed = true;
+    stick_position = (XrVector2f){.8f, 0};
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        vr_controls_wand_shortcut(&wand, &hands[0], 10) != VR_WAND_NO_SHORTCUT || !wand.pending)
+        return false;
+    touch_active = false;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        vr_controls_wand_shortcut(&wand, &hands[0], 50) != VR_WAND_NO_SHORTCUT || wand.pending)
+        return false;
+    touch_active = true;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        vr_controls_wand_shortcut(&wand, &hands[0], 60) != VR_WAND_NO_SHORTCUT)
+        return false;
+    pad_pressed = false;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
+    return vr_controls_wand_shortcut(&wand, &hands[0], 100) == VR_WAND_NO_SHORTCUT;
+}
+
 static bool controller_action_dropout(VrControls *controls)
 {
     VrHand hands[2];
@@ -1186,6 +1243,7 @@ int main(void)
         hands[0].grip_valid || hands[1].grip_valid || hands[0].aim_valid || hands[1].aim_valid) return 28;
     invalid_pose = false;
 
+    touch_active = touched = true;
     stick_position = (XrVector2f){0, .8f};
     pad_pressed = true;
     if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
@@ -1204,6 +1262,7 @@ int main(void)
     pad_pressed = false;
     stick_position = (XrVector2f){0};
     vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands);
+    touch_active = touched = false;
     pad_pressed = pad_active = true;
     stick_position.y = -.8f;
     pad_position.y = -.8f;
@@ -1211,6 +1270,7 @@ int main(void)
         !hands[0].secondary || hands[0].stick.y != -.8f) return 26;
 
     pad_pressed = pad_active = false;
+    touch_active = touched = true;
     vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands);
     pad_pressed = squeeze_pressed = true;
     stick_position = (XrVector2f){.8f, 0};
@@ -1226,5 +1286,6 @@ int main(void)
     if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].pad_left || hands[0].pad_gripped || hands[0].pad_right) return 33;
     if (!controller_profile_handoff(&controls)) return 46;
-    return controller_action_dropout(&controls) ? 0 : 49;
+    if (!controller_action_dropout(&controls)) return 49;
+    return pad_position_dropout(controls) ? 0 : 50;
 }

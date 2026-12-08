@@ -366,12 +366,18 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
         XrActionStateVector2f pad = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
         bool separate = pad_state.isActive &&
             xrGetActionStateVector2f(session, &info, &pad) == XR_SUCCESS && pad.isActive;
+        /* Only the Vive bindings share the trackpad and movement axes. A missing
+         * separate trackpad position does not turn a thumbstick into a trackpad. */
+        bool shared_pad = !separate && out->stick_is_trackpad;
         if (pad_down) {
             XrVector2f position = {NAN, NAN};
             if (separate) position = pad.currentState;
-            else if (untouched) position = (XrVector2f){0};
-            else if (has_stick) position = stick.currentState;
-            if (!controls->pad_held[hand] && isfinite(position.x) && isfinite(position.y)) {
+            else if (shared_pad && untouched) position = (XrVector2f){0};
+            else if (shared_pad && has_stick) position = stick.currentState;
+            if (!isfinite(position.x) || !isfinite(position.y)) {
+                controls->pad_button[hand] = VR_PAD_NONE;
+                controls->pad_gripped[hand] = false;
+            } else if (!controls->pad_held[hand]) {
                 controls->pad_button[hand] = pad_click(position, separate);
                 controls->pad_gripped[hand] = out->grip_valid && out->squeeze > .75f;
             }
@@ -379,16 +385,16 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
             out->stick_click |= binding == VR_PAD_STICK;
             out->primary |= binding == VR_PAD_PRIMARY;
             out->secondary |= binding == VR_PAD_SECONDARY;
-            out->pad_left = binding == VR_PAD_LEFT && !separate;
-            out->pad_right = binding == VR_PAD_RIGHT && !separate;
+            out->pad_left = binding == VR_PAD_LEFT && shared_pad;
+            out->pad_right = binding == VR_PAD_RIGHT && shared_pad;
             out->pad_gripped = (out->pad_left || out->pad_right) && controls->pad_gripped[hand];
             out->bumper |= binding == VR_PAD_LEFT || binding == VR_PAD_RIGHT;
-            if (!separate) out->stick = (XrVector2f){0};
+            if (shared_pad) out->stick = (XrVector2f){0};
         } else controls->pad_button[hand] = VR_PAD_NONE;
         if (pad_state.isActive && (!pad_down || controls->pad_button[hand] != VR_PAD_NONE)) {
             out->buttons_ready |= (1u << VR_PAD_CLICK) | (1u << VR_PRIMARY) |
                 (1u << VR_SECONDARY) | (1u << VR_BUMPER);
-            if (!separate) out->buttons_ready |= 1u << VR_STICK_CLICK;
+            if (shared_pad) out->buttons_ready |= 1u << VR_STICK_CLICK;
         }
         controls->pad_held[hand] = !pad_state.isActive || pad_down;
     }
