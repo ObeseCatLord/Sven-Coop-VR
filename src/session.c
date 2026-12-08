@@ -641,6 +641,7 @@ void vr_session_destroy(VrSession *vr)
 
 bool vr_begin_frame(VrSession *vr)
 {
+    vr->local_origin_changed = false;
     vr->render = false;
     vr->position_tracked = false;
     memset(vr->hands, 0, sizeof(vr->hands));
@@ -654,8 +655,10 @@ bool vr_begin_frame(VrSession *vr)
         if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) vr->stopping = true;
         if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
             const XrEventDataReferenceSpaceChangePending *change = (const void *)&event;
-            if (change->session == vr->session && change->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL)
-                vr->panel_origin_change = change->changeTime;
+            if (change->session == vr->session && change->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) {
+                vr->local_origin_change = change->changeTime;
+                vr->local_origin_pending = true;
+            }
         }
         if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
             const XrEventDataInteractionProfileChanged *change = (const void *)&event;
@@ -711,9 +714,10 @@ bool vr_begin_frame(VrSession *vr)
     if (!ok(vr, result, "xrBeginFrame") && result != XR_SESSION_LOSS_PENDING) goto no_frame;
     vr->begun = true;
     vr->time = state.predictedDisplayTime;
-    if (vr->panel_origin_change && vr->time >= vr->panel_origin_change) {
+    if (vr->local_origin_pending && vr->time >= vr->local_origin_change) {
         vr->panel_anchor.active = false;
-        vr->panel_origin_change = 0;
+        vr->local_origin_pending = false;
+        vr->local_origin_changed = input_interrupted = true;
     }
     if (!state.shouldRender || result == XR_FRAME_DISCARDED || vr->stopping) {
         vr_controls_clear_input(&vr->controls);
@@ -728,7 +732,7 @@ bool vr_begin_frame(VrSession *vr)
     vr->render = ok(vr, xrLocateViews(vr->session, &locate, &view_state, 2, &count, vr->views),
                     "xrLocateViews") && count == 2 && (view_state.viewStateFlags & valid) == valid;
     vr->position_tracked = vr->render && (view_state.viewStateFlags & XR_VIEW_STATE_POSITION_TRACKED_BIT);
-    /* Cancel an old drag or gesture even if focus returned in this event batch. */
+    /* A focus interruption or local-origin change invalidates old gestures. */
     if (vr->focused && vr->render && !input_interrupted) {
         result = vr_controls_read(&vr->controls, vr->session, vr->local, vr->time, vr->hands);
         if (vr_xr_session_lost(result)) {

@@ -1020,8 +1020,8 @@ static void move(float frametime, UserCmd *cmd, int active)
     comfort_moving = false;
     const VrHand *input_hand = &vr.hands[dominant_hand];
     bool wand_panel = one_hand && input_hand->pad_right && input_hand->pad_gripped;
-    bool gameplay = active && vr.focused && world_input && vr.running && vr.render && !wand_panel &&
-        !menu_down && !controller_menu_pressed() && !scoreboard.visible &&
+    bool gameplay = active && vr.focused && world_input && vr.running && vr.render && !vr.local_origin_changed &&
+        !wand_panel && !menu_down && !controller_menu_pressed() && !scoreboard.visible &&
         !vr.keyboard.visible && !keyboard_pressed() && !(one_hand && scoreboard_pressed());
     uint32_t now = SDL_GetTicks();
     update_weapon_confirm(now, gameplay);
@@ -2018,7 +2018,14 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     } else {
         bool anchored = vr.panel_anchor.active;
         bool frame = vr_begin_frame(&vr);
-        if (anchored && !vr.panel_anchor.active) reset_panel_pointer_input();
+        if (vr.local_origin_changed) {
+            /* Reset tracking-space history and retain the player's artificial turn. */
+            float saved_turn_yaw = turn_yaw;
+            recenter();
+            turn_yaw = saved_turn_yaw;
+            vr_pose_net_suspend(SDL_GetTicks());
+            reset_panel_pointer_input();
+        } else if (anchored && !vr.panel_anchor.active) reset_panel_pointer_input();
         poll_keyboard(win, frame && vr.focused && !vr.stopping);
         if (!vr.focused) vr_pose_net_suspend(SDL_GetTicks());
         if (!frame)

@@ -11,6 +11,8 @@ static enum {
 static unsigned ended_empty;
 static unsigned swapchains_created, swapchains_counted, swapchains_destroyed;
 static bool focus_cycle;
+static XrEventDataReferenceSpaceChangePending origin_event;
+static XrTime display_time;
 static XrResult wait_result = XR_SUCCESS, sync_result = XR_SUCCESS;
 static XrResult compositor_result = XR_SUCCESS;
 static float trigger;
@@ -20,6 +22,11 @@ XRAPI_ATTR XrResult XRAPI_CALL xrPollEvent(XrInstance instance, XrEventDataBuffe
 {
     (void)instance;
     static bool regain;
+    if (origin_event.type) {
+        memcpy(event, &origin_event, sizeof(origin_event));
+        origin_event.type = XR_TYPE_UNKNOWN;
+        return XR_SUCCESS;
+    }
     if (!focus_cycle) return XR_EVENT_UNAVAILABLE;
     XrEventDataSessionStateChanged change = {.type = XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED,
         .session = (XrSession)(uintptr_t)1,
@@ -35,6 +42,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrWaitFrame(XrSession session, const XrFrameWaitI
     (void)session;
     (void)wait;
     state->shouldRender = XR_TRUE;
+    state->predictedDisplayTime = display_time;
     return wait_result;
 }
 
@@ -230,6 +238,42 @@ static bool interrupted_input(void)
     return vr_begin_frame(&vr) && vr.hands[1].trigger == 1 && vr_end_frame(&vr, false, true);
 }
 
+static bool reference_space_change(void)
+{
+    VrSession vr = {.session = (XrSession)(uintptr_t)1, .running = true, .focused = true};
+    vr.controls.actions[VR_TRIGGER] = (XrAction)(uintptr_t)1;
+    vr.panel.swapchain = swapchain(5);
+    expected = PANEL;
+    trigger = 1;
+
+    origin_event = (XrEventDataReferenceSpaceChangePending){
+        .type = XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING, .session = vr.session,
+        .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE, .changeTime = 10};
+    display_time = 10;
+    if (!vr_begin_frame(&vr) || vr.local_origin_changed || vr.local_origin_pending ||
+        vr.hands[1].trigger != 1 || !vr_end_frame(&vr, false, true)) return false;
+
+    origin_event.type = XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING;
+    origin_event.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+    origin_event.changeTime = 20;
+    display_time = 19;
+    if (!vr_begin_frame(&vr) || vr.local_origin_changed || !vr.local_origin_pending ||
+        vr.hands[1].trigger != 1 || !vr_end_frame(&vr, false, true)) return false;
+
+    vr.panel_anchor.active = true;
+    display_time = 20;
+    unsigned synced = action_syncs;
+    if (!vr_begin_frame(&vr) || !vr.render || !vr.local_origin_changed || vr.local_origin_pending ||
+        vr.panel_anchor.active || !isnan(vr.hands[1].trigger) || action_syncs != synced ||
+        !vr_end_frame(&vr, false, true)) return false;
+
+    ++display_time;
+    if (!vr_begin_frame(&vr) || vr.local_origin_changed || !isnan(vr.hands[1].trigger) ||
+        !vr_end_frame(&vr, false, true)) return false;
+    trigger = 0;
+    return vr_begin_frame(&vr) && vr.hands[1].trigger == 0 && vr_end_frame(&vr, false, true);
+}
+
 static bool lost_controller_session(void)
 {
     const XrResult errors[] = {XR_SESSION_LOSS_PENDING, XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST};
@@ -375,6 +419,7 @@ int main(void)
         swapchains_created != 1 || swapchains_counted != 1 || swapchains_destroyed != 1)
         return 21;
     if (!interrupted_input()) return 22;
+    if (!reference_space_change()) return 27;
     if (!lost_controller_session()) return 24;
     return 0;
 }

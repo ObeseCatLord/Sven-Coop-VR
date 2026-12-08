@@ -1341,3 +1341,8 @@
 
 - A second tracked controller can cycle the aim sight with its stick click or toggle the flashlight with its second face button. The shortcuts follow Lambda1VR-PC and require a fresh press after entering gameplay or regaining tracking. The flashlight uses Sven's existing impulse and honors the optional head gesture. [Lambda1VR-PC one-controller input](https://github.com/ObeseCatLord/xash3d-fwgs/blob/5ffb9ccd9228d5f10c44dae0f808c3793abc67f5/engine/client/vr/vr_client.c#L569-L644)
 - The input regression verifies one event per press, independent handling when one action drops out, and held-button suppression after tracking loss or a menu. The desktop fixture sends the off-hand press through the adapter and confirms exactly one stock flashlight impulse while the button is held.
+
+## Refresh the gameplay center after an OpenXR origin change
+
+- A change to the runtime's local tracking space now refreshes Sven's gameplay center on the first frame at or beyond the event's effective display time. The adapter retains the player's artificial turn, resets the panel anchor and held gestures, and pauses the outgoing pose stream at the transition. This follows Lambda1VR's gameplay recenter on a reference-space change. [OpenXR reference-space change timing](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrEventDataReferenceSpaceChangePending.html)
+- The OpenXR fixture checks that a stage event is irrelevant, a scheduled local event leaves earlier frames alone, and the transition clears stale controller input. The desktop fixture shifts the reported headset origin, verifies that the eye returns to the gameplay center, and checks that a held trigger does not issue an attack during the transition.

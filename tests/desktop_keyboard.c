@@ -2,6 +2,7 @@
 #include "desktop_adapter.h"
 #include "external_keyboard.h"
 #include "session.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +15,8 @@ static Uint32 text_window;
 static bool stereo_dropout, fail_right, submitted_stereo, submitted_panel;
 static unsigned panel_captures;
 static float trigger;
-static bool offhand_secondary;
+static bool offhand_secondary, origin_changed;
+static float headset_x, first_eye_y;
 
 Uint32 SDLCALL SDL_GetWindowID(SDL_Window *window)
 {
@@ -56,8 +58,10 @@ bool vr_begin_frame(VrSession *vr)
     vr->hands[0].keyboard = shortcut && focused;
     if (stereo_dropout) {
         vr->begun = vr->running = true;
+        vr->local_origin_changed = origin_changed;
         for (unsigned i = 0; i < 2; ++i) {
             vr->views[i].pose.orientation.w = 1;
+            vr->views[i].pose.position.x = headset_x;
             vr->hands[i].aim_valid = vr->hands[i].grip_valid = true;
             vr->hands[i].aim.orientation.w = vr->hands[i].grip.orientation.w = 1;
             vr->hands[i].trigger = trigger;
@@ -132,7 +136,8 @@ static void show_keyboard(SDL_Window *window)
 }
 
 typedef struct {
-    unsigned char camera[0xac];
+    float origin[3];
+    unsigned char camera[0xac - sizeof(float)*3];
     int max_clients, view_entity;
     unsigned char remaining[0xe0 - 0xb4];
     int next_view, only_client_draw;
@@ -156,6 +161,7 @@ static bool draw_stereo(void (*refdef)(void *))
     double left, right, down, up;
     refdef(&camera);
     if (camera.next_view != 1) return false;
+    first_eye_y = camera.origin[1];
     vr_desktop_projection(&left, &right, &down, &up, 1);
     refdef(&camera);
     if (camera.next_view) return false;
@@ -218,6 +224,22 @@ static int test_stereo_dropout(void)
     move(.01f, &command, 1);
     if (command.impulse) return 13;
     puts("The optional off-hand face button emitted one stock flashlight impulse in one-controller mode.");
+
+    headset_x = .25f;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef) || fabsf(first_eye_y + 10) > .01f) return 14;
+    headset_x = 1;
+    origin_changed = true;
+    trigger = 1;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (command.buttons & 1) return 15;
+    if (!draw_stereo(refdef) || fabsf(first_eye_y) > .01f) return 16;
+    origin_changed = false;
+    vr_desktop_swap(window, swap);
+    if (!submitted_stereo) return 17;
+    puts("A new OpenXR tracking origin reset the gameplay center and suppressed the held trigger.");
     return 0;
 }
 
