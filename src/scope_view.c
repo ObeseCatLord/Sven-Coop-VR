@@ -216,8 +216,8 @@ bool vr_scope_proximity(VrScopeProximity *state, VrScopeProximityInput input, ui
     bool close_to_head = tracked && input.distance < (state->close_to_head ? .33f : .28f);
     bool approaching = input.braced && !input.released && close_to_head;
     bool entered = approaching && !state->close_to_head;
-    if (tracked)
-        state->close_to_head = close_to_head && !input.released && (input.braced || state->close_to_head);
+    if (input.released) state->close_to_head = false;
+    else if (tracked) state->close_to_head = close_to_head && (input.braced || state->close_to_head);
     if (input.manual) {
         state->stage = VrProximityIdle;
         return false;
@@ -237,10 +237,12 @@ bool vr_scope_proximity(VrScopeProximity *state, VrScopeProximityInput input, ui
         state->stage = VrProximityIdle;
     }
 
-    if (!input.can_toggle || !tracked) return false;
+    if (!input.can_toggle) return false;
+    /* A real grip release is usable even when OpenXR has no controller pose. */
+    bool left_scope = input.released || (tracked && !close_to_head);
     if (state->stage == VrProximityApproach) {
         state->stage = VrProximityEntering;
-    } else if (state->stage == VrProximityScoped && (!close_to_head || input.released) &&
+    } else if (state->stage == VrProximityScoped && left_scope &&
         elapsed >= ToggleIntervalMs) {
         state->stage = VrProximityExiting;
     } else return false;

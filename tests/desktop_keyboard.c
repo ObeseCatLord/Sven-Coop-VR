@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "desktop_adapter.h"
+#include "avatar.h"
 #include "external_keyboard.h"
 #include "session.h"
 #include <math.h>
@@ -17,6 +18,12 @@ static unsigned panel_captures;
 static float trigger;
 static bool offhand_secondary, origin_changed;
 static float headset_x, first_eye_y;
+static bool scope_fixture, lost_poses, scope_captured;
+static float support_squeeze, dominant_depth = -.4f;
+static Uint32 scope_time;
+
+Uint32 SDLCALL SDL_GetTicks(void) { return scope_time; }
+int vr_avatar_active_weapon(void) { return scope_fixture ? 23 : 0; }
 
 Uint32 SDLCALL SDL_GetWindowID(SDL_Window *window)
 {
@@ -68,6 +75,17 @@ bool vr_begin_frame(VrSession *vr)
         }
         vr->hands[0].buttons_ready |= 1u << VR_SECONDARY;
         vr->hands[0].secondary = offhand_secondary;
+        if (scope_fixture) {
+            vr->scope.swapchain = (XrSwapchain)(uintptr_t)1;
+            vr->position_tracked = !lost_poses;
+            vr->hands[1].grip.position.z = dominant_depth;
+            vr->hands[0].grip.position = (XrVector3f){.25f, 0, dominant_depth};
+            vr->hands[0].squeeze = support_squeeze;
+            if (lost_poses) {
+                vr->hands[1].grip_valid = false;
+                vr->hands[0].grip_valid = vr->hands[0].aim_valid = false;
+            }
+        }
     }
     return true;
 }
@@ -85,6 +103,7 @@ bool vr_capture(VrSession *vr, VrImage *image, unsigned source, int width, int h
 {
     if (!stereo_dropout || source || width != 640 || height != 480) return false;
     if (image == &vr->panel) ++panel_captures;
+    if (image == &vr->scope) scope_captured = true;
     if (image != &vr->eyes[1] || !fail_right) return true;
     vr->stereo_wait_deferred = true;
     return false;
@@ -164,9 +183,12 @@ static bool draw_stereo(void (*refdef)(void *))
     first_eye_y = camera.origin[1];
     vr_desktop_projection(&left, &right, &down, &up, 1);
     refdef(&camera);
-    if (camera.next_view) return false;
     vr_desktop_projection(&left, &right, &down, &up, 1);
-    return true;
+    if (camera.next_view && scope_fixture) {
+        refdef(&camera);
+        vr_desktop_projection(&left, &right, &down, &up, 1);
+    }
+    return camera.next_view == 0;
 }
 
 static int test_stereo_dropout(void)
@@ -243,9 +265,76 @@ static int test_stereo_dropout(void)
     return 0;
 }
 
+static int stock_client_data(void *data, float time) { (void)data; (void)time; return 1; }
+
+static int test_scope_release(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_CONTROLS", "default", 1) ||
+        setenv("SVENVR_HANDEDNESS", "right", 1) || setenv("SVENVR_SCOPE_PROXIMITY", "1", 1))
+        return 1;
+    scope_fixture = stereo_dropout = true;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    int (*update)(void *, float) = vr_desktop_client_export("HUD_UpdateClientData", (void *)stock_client_data);
+    if (!refdef || !move || !update) return 2;
+
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 3;
+    vr_desktop_swap(window, swap);
+    if (!submitted_stereo) return 3;
+    TestMove command = {0};
+    move(.01f, &command, 1); /* Observe neutral grip before rising into a brace. */
+
+    dominant_depth = -.26f;
+    support_squeeze = 1;
+    scope_time = 100;
+    if (!draw_stereo(refdef)) return 4;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    const uint16_t secondary_attack = 1u << 11;
+    if (!(command.buttons & secondary_attack)) return 5;
+
+    float client_data[8] = {[7] = 40};
+    if (!update(client_data, .01f) || client_data[7] != 90 || !draw_stereo(refdef)) return 6;
+    vr_desktop_swap(window, swap);
+    if (!submitted_stereo || !scope_captured) return 7;
+    command = (TestMove){0};
+    move(.01f, &command, 1); /* Sven acknowledged the zoom. */
+
+    lost_poses = true;
+    support_squeeze = NAN;
+    scope_time = 701;
+    if (!draw_stereo(refdef)) return 8;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (command.buttons & secondary_attack) return 9;
+
+    support_squeeze = 0;
+    if (!draw_stereo(refdef)) return 10;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (!(command.buttons & secondary_attack)) return 11;
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (command.buttons & secondary_attack) return 12;
+    client_data[7] = 90;
+    scope_captured = false;
+    if (!update(client_data, .01f) || !draw_stereo(refdef)) return 13;
+    vr_desktop_swap(window, swap);
+    if (!submitted_stereo || scope_captured) return 14;
+    puts("A real off-hand grip release sent one stock zoom-out command without tracked poses.");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--stereo-dropout")) return test_stereo_dropout();
+    if (argc == 2 && !strcmp(argv[1], "--scope-release")) return test_scope_release();
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_KEYBOARD", "steamvr", 1)) return 1;
     SDL_Window *first = (SDL_Window *)&first_window;
     SDL_Window *second = (SDL_Window *)&second_window;

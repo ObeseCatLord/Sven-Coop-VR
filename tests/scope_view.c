@@ -150,6 +150,35 @@ static bool proximity_scope_release(void)
     return vr_scope_proximity(&state, input, 900);
 }
 
+static bool proximity_release_without_pose(void)
+{
+    VrScopeProximity state = {0};
+    VrScopeProximityInput input = {.weapon = 23, .distance = .26f, .fov = 90, .default_fov = 90,
+        .braced = true, .can_toggle = true};
+    if (!vr_scope_proximity(&state, input, 100)) return false;
+    input.fov = 20;
+    if (vr_scope_proximity(&state, input, 150) || state.stage != VrProximityScoped) return false;
+
+    input.braced = false;
+    input.distance = NAN;
+    if (vr_scope_proximity(&state, input, 710) || !state.close_to_head) return false;
+    input.released = true;
+    input.can_toggle = false;
+    if (vr_scope_proximity(&state, input, 711) || state.stage != VrProximityScoped) return false;
+    input.can_toggle = true;
+    if (!vr_scope_proximity(&state, input, 712) || state.stage != VrProximityExiting ||
+        state.close_to_head || vr_scope_proximity(&state, input, 713)) return false;
+
+    input.fov = 90;
+    if (vr_scope_proximity(&state, input, 750) || state.stage != VrProximityIdle) return false;
+    input.released = false;
+    input.braced = true;
+    input.distance = .30f;
+    if (vr_scope_proximity(&state, input, 850)) return false;
+    input.distance = .26f;
+    return vr_scope_proximity(&state, input, 860);
+}
+
 static bool proximity_scope_deferred(void)
 {
     VrScopeProximity state = {0};
@@ -309,6 +338,7 @@ int main(void)
     if (!stabilizes_scope()) return 5;
     if (!proximity_scope() || !proximity_scope_release()) return 6;
     if (!proximity_scope_deferred()) return 11;
+    if (!proximity_release_without_pose()) return 12;
     if (!aim_dot()) return 7;
     if (!aim_beam()) return 8;
     if (!follows_aim()) return 9;

@@ -1366,3 +1366,8 @@
 
 - Losing the off-hand stick action now disarms the stabilization shortcut. If the click returns held, it takes a real release and fresh press to toggle the setting. The scope keeps filtering the dominant hand while its aim remains tracked, including in one-controller mode.
 - The scope unit test checks continuous aim filtering through off-hand loss, suppression of the returning held click, and a fresh press after release. The isolated Monado render on stock `svencoop1` doubled a scope marker from 87 to 174 pixels while the eye views stayed at 2 and 3 pixels. The separate software OpenGL capture probe also submitted the scope inset. All 30 tests passed.
+
+## Accept a scope grip release during position tracking loss
+
+- An unavailable controller pose no longer prevents an active proximity scope from responding to a real off-hand grip release. Scope exit still observes the stock weapon cooldown and waits for Sven's FOV to acknowledge it. Missing tracking and missing grip input alone leave the scope open. When the headset and dominant grip remain tracked, lowering the dominant hand can still exit the scope even if the support pose disappears.
+- The scope state regression checks that missing input leaves an active scope alone, an actual release can exit without a pose, and a new approach must cross the normal entry threshold. The desktop adapter fixture drives a stock sniper zoom command, injects the pose loss and release, checks for exactly one zoom-out command, and verifies that stereo continues after the inset closes. All 31 isolated tests passed. Simulated Monado also submitted the separate scope in native Vulkan and OpenGL capture.

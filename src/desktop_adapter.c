@@ -1189,8 +1189,8 @@ static void move(float frametime, UserCmd *cmd, int active)
         cmd->buttons |= 1u;
     if (scope_proximity_enabled && !one_hand && vr.scope.swapchain) {
         float distance = NAN;
-        if (aim_valid && support->aim_valid && vr.position_tracked && dominant->grip_valid &&
-            support->grip_valid && isfinite(support->squeeze)) {
+        /* Distance comes from the head and dominant grip. Only entry needs the brace. */
+        if (vr.position_tracked && dominant->grip_valid) {
             XrVector3f grip = dominant->grip.position;
             distance = hypotf(hypotf(grip.x-head.x, grip.y-head.y), grip.z-head.z);
         }
