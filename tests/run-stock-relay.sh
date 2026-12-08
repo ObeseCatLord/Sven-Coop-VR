@@ -7,6 +7,7 @@ if [[ -z ${SVENVR_TEST_ROOT:-} || $PWD != "${SVENVR_TEST_OUTPUT:-}" || -e /dev/d
 fi
 windows=false
 full_roster=false
+crowd=false
 executable=svends_i686
 while (( $# )); do
     case $1 in
@@ -15,6 +16,7 @@ while (( $# )); do
             executable=svends.exe
             ;;
         --full-roster) full_roster=true ;;
+        --crowd) crowd=true ;;
         *) break ;;
     esac
     shift
@@ -23,8 +25,8 @@ if $windows && { [[ -z ${DISPLAY:-} ]] || ! command -v wine >/dev/null; }; then
     printf 'The Windows server fixture requires Wine and the runner’s private X11 display.\n' >&2
     exit 2
 fi
-if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -x $1/$executable ]]; then
-    printf 'Usage: %s [--windows] [--full-roster] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
+if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -x $1/$executable ]] || { $crowd && $full_roster; }; then
+    printf 'Usage: %s [--windows] [--full-roster | --crowd] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
     exit 2
 fi
 if [[ $# == 2 && ( $2 != /* || ! -d $2 ) ]]; then
@@ -56,16 +58,27 @@ mkdir -p -- "$(dirname -- "$plugin")" svencoop/logs
 rm -f -- "$plugin" svencoop/default_plugins.txt
 cp -- "$SVENVR_TEST_ROOT/server/poses.as" "$plugin"
 cp -- "$SVENVR_TEST_ROOT/server/svenvr_plugins.txt" svencoop/default_plugins.txt
-cat "$SVENVR_TEST_ROOT/tests/server_relay.as" >> "$plugin"
-sed -i '/g_svenVrSprite = g_Game.PrecacheModel/a\    SvenVRTestRelayBudget();' "$plugin"
-sed -i '/^void SvenVRRelay()/,+1{/^{/a\    SvenVRTestRelayBots();
-}' "$plugin"
-sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRLabCaptureText(recipient, payload, reliable);
-}' "$plugin"
+capacity=4
+if $crowd; then
+    capacity=32
+    cat "$SVENVR_TEST_ROOT/tests/server_crowd.as" >> "$plugin"
+    sed -i '/g_svenVrSprite = g_Game.PrecacheModel/a\    g_Scheduler.SetTimeout("SvenVRCrowdStart", 1.0f);' "$plugin"
+    sed -i '/^void SvenVRRelay()/,+1{/^{/a\    SvenVRCrowdBeginTick();
+    }' "$plugin"
+    sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRCrowdCapture(recipient, payload, reliable);
+    }' "$plugin"
+else
+    cat "$SVENVR_TEST_ROOT/tests/server_relay.as" >> "$plugin"
+    sed -i '/g_svenVrSprite = g_Game.PrecacheModel/a\    SvenVRTestRelayBudget();' "$plugin"
+    sed -i '/^void SvenVRRelay()/,+1{/^{/a\    SvenVRTestRelayBots();
+    }' "$plugin"
+    sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRLabCaptureText(recipient, payload, reliable);
+    }' "$plugin"
+fi
 find svencoop/logs -type l -delete
 find . -maxdepth 2 -type l -name 'console*.log' -delete
 
-server_args=(-nobreakpad -nomaster -port 27137 -maxplayers 4 +sv_lan 1 +developer 1 +map svencoop1)
+server_args=(-nobreakpad -nomaster -port 27137 -maxplayers "$capacity" +sv_lan 1 +developer 1 +map svencoop1)
 if $windows; then
     export WINEPREFIX="$SVENVR_TEST_OUTPUT/wine" WINEDEBUG=-all
     log="console-$(date +%F).log"
@@ -85,6 +98,22 @@ cleanup() {
     if $windows; then wineserver -k 2>/dev/null || true; fi
 }
 trap cleanup EXIT
+
+if $crowd; then
+    for ((attempt = 1; attempt <= 300; ++attempt)); do
+        if rg -q 'SvenVR crowd lab (PASS|FAIL)|Failed to compile|Failed to load plugin' "$log"; then break; fi
+        kill -0 "$server" 2>/dev/null || break
+        sleep .2
+    done
+    if ! rg 'SvenVR crowd lab PASS' "$log"; then
+        tail -n 80 "$log" >&2
+        exit 1
+    fi
+    sed -n -e 's/\r$//' -e 's/^.* SvenVR crowd TextMsg: //p' "$log" > ../crowd-pose-messages.txt
+    export LD_LIBRARY_PATH="$PWD${2:+:$2}"
+    "$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test" --stock-crowd ../crowd-pose-messages.txt
+    exit
+fi
 
 map_started=false
 for ((attempt = 1; attempt <= 475; ++attempt)); do

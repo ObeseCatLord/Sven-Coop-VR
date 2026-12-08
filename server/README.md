@@ -102,6 +102,14 @@ The initial wave is also replayed against Gordon with the Egon, Barney with dual
 
 Pass `--full-roster` to also replay the wave against every installed base-game player rig and every arm-attached `p_*.mdl`. Each player is paired with the crowbar, and each weapon is paired with Gordon. The test checks each rig’s own joint lengths, vertex motion and stock-pose restoration. The headcrab models use a head attachment, so this arm-wave fixture skips them.
 
+Pass `--crowd` to run the stock server with 32 bots in the same visible area. Each bot submits 20 compact poses and subscribes to the other 31. The fixture checks all 992 sender-viewer pairs, measures the longest gap between relayed updates to a viewer, and checks the 896-byte budget for each viewer on each tick. It captures the messages at Sven’s server send API and replays one viewer’s 31 teammates over UDP loopback through the Studio hook, interleaving their waves to verify separate tracking and fixed bone lengths.
+
+```sh
+./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-relay.sh" --crowd "/path/to/Sven Co-op"
+```
+
+For the Windows server under Wine, use the private X11 runner and pass `--windows --crowd` to the test script. The bot run exercises server scheduling and delivery to the send API. Authenticated gameplay is needed to measure delivery through Sven’s game connection to remote clients.
+
 Server frame time, traffic overhead, and delivery to an authenticated client
 still need a full live match.
 

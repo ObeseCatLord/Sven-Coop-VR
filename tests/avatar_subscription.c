@@ -1392,6 +1392,64 @@ static bool packed_pose_boundaries(void)
     return !vr_pose_unpack(packet, sizeof(packet), values);
 }
 
+static bool stock_crowd_wave(const StudioInterface *studio, const char *recording)
+{
+    enum { FirstSender = 2, LastSender = 32, Poses = 2 * (LastSender - FirstSender + 1) };
+    FILE *file = fopen(recording, "r");
+    if (!file) return false;
+    char samples[2][LastSender + 1][128] = {0};
+    struct sockaddr_in relay_address, observer_address;
+    int relay = bind_loopback(&relay_address), observer = bind_loopback(&observer_address);
+    bool ok = false;
+    if (relay < 0 || observer < 0) goto finish;
+    for (unsigned i = 0; i < Poses; ++i) {
+        char packet[128];
+        int fields[20];
+        if (!read_stock_payload(file, packet) || !vr_pose_unpack(packet, strlen(packet) + 1, fields) ||
+            fields[0] != 11800 || fields[1] < FirstSender || fields[1] > LastSender ||
+            fields[2] <= 0 || fields[4] != 3 || (fields[11] != 20 && fields[11] != 26))
+            goto finish;
+        unsigned stage = fields[11] == 26;
+        char *saved = samples[stage][fields[1]];
+        if (*saved) goto finish;
+        strcpy(saved, packet);
+    }
+    if (fgetc(file) != EOF || ferror(file)) goto finish;
+    for (unsigned stage = 0; stage < 3; ++stage) {
+        for (unsigned slot = FirstSender; slot <= LastSender; ++slot) {
+            if (stage && slot % 2 != stage - 1) continue;
+            if (!deliver_datagram(relay, &observer_address, observer, samples[stage != 0][slot])) goto finish;
+        }
+        ticks += 85;
+        for (unsigned slot = FirstSender; slot <= LastSender; ++slot) {
+            remote.index = slot;
+            simulate_render(studio);
+            bool raised = stage == 2 || (stage == 1 && slot % 2 == 0);
+            if (fabsf(drawn[2].row[2][3] - (raised ? 26 : 20)) > .01f ||
+                fabsf(drawn[2].row[2][2] - .42261826f) > .001f ||
+                fabsf(drawn[5].row[2][3] - 24) > .01f ||
+                fabsf(drawn[6].row[2][2] - .5f) > .001f) goto finish;
+            for (unsigned arm = 0; arm < 6; arm += 3)
+                if (fabsf(length_between(arm, arm+1) - 12) > .01f ||
+                    fabsf(length_between(arm+1, arm+2) - 10) > .01f) goto finish;
+        }
+    }
+    ticks += 350;
+    for (unsigned slot = FirstSender; slot <= LastSender; ++slot) {
+        remote.index = slot;
+        simulate_render(studio);
+        if (memcmp(drawn, stock, sizeof(stock))) goto finish;
+    }
+    ok = true;
+finish:
+    if (relay >= 0) close(relay);
+    if (observer >= 0) close(observer);
+    fclose(file);
+    if (ok) puts("All 31 captured teammates waved with fixed arm lengths and restored stock animation after expiry.");
+    else fputs("Crowd recording did not produce 31 independent fixed-length waves.\n", stderr);
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
     if (!packed_pose_boundaries()) return 100;
@@ -1402,7 +1460,8 @@ int main(int argc, char **argv)
     bool steam = argc == 2 && !strcmp(argv[1], "--steam-peer");
     bool manual = argc == 2 && !strcmp(argv[1], "--manual-peer");
     bool stock_relay = argc >= 3 && (argc - 3) % 2 == 0 && !strcmp(argv[1], "--stock-relay");
-    if (argc != 1 && !loopback && !listen && !steam && !manual && !stock_relay) return 1;
+    bool stock_crowd = argc == 3 && !strcmp(argv[1], "--stock-crowd");
+    if (argc != 1 && !loopback && !listen && !steam && !manual && !stock_relay && !stock_crowd) return 1;
     struct {
         void (*init)(void);
         void (*status)(NetStatus *);
@@ -1504,6 +1563,7 @@ int main(int argc, char **argv)
         return loopback_wave(studio, &api, peer) ? 0 : 40;
     }
     if (stock_relay) return stock_relay_wave(studio, argv[2], (unsigned)(argc - 3) / 2, argv + 3) ? 0 : 54;
+    if (stock_crowd) return stock_crowd_wave(studio, argv[2]) ? 0 : 101;
     vr_avatar_capture_studio(&captured, NULL);
     remote.render_mode = 2;
     remote.render_amount = 128;
