@@ -24,7 +24,15 @@ enum {
     PoseHalfSequenceMs = 16384 * 75,
 };
 typedef int (*UserMessage)(const char *, int, void *);
-typedef struct { int flags, entity_index; } GameEventArgs;
+typedef struct {
+    int flags, entity_index;
+    unsigned char before_damage[0x30 - 2 * sizeof(int)];
+    float damage;
+    float unused_fparam;
+    int pitch;
+} GameEventArgs;
+_Static_assert(offsetof(GameEventArgs, damage) == 0x30 && offsetof(GameEventArgs, pitch) == 0x38,
+    "Sven Gauss event argument ABI");
 typedef void (*GameEvent)(GameEventArgs *);
 typedef struct ViewmodelCvar {
     const char *name, *string;
@@ -149,7 +157,8 @@ static StudioInterface studio_client, studio_wrapped;
 static UserMessage stock_text_message, stock_weapon_message, stock_flashlight_message,
     stock_damage_message, stock_geiger_message;
 static VrGameplayFeedback feedback;
-static uint32_t shot_at, damage_at;
+static uint32_t shot_at, damage_at, gauss_spin_at;
+static bool gauss_spinning;
 static unsigned geiger_range;
 static int active_weapon;
 static bool watch_gameplay, flashlight_on;
@@ -587,6 +596,7 @@ void vr_avatar_reset_local_hud(void)
     active_weapon = 0;
     flashlight_on = false;
     geiger_range = 0;
+    gauss_spinning = false;
     feedback = (VrGameplayFeedback){0};
 }
 
@@ -595,6 +605,8 @@ VrGameplayFeedback vr_avatar_take_feedback(void)
     VrGameplayFeedback result = feedback;
     uint32_t now = SDL_GetTicks();
     result.geiger_range = geiger_range;
+    if (now - gauss_spin_at >= 750) gauss_spinning = false;
+    result.gauss_charging = gauss_spinning;
     if (now - shot_at > 250) result.shot = VrShotNone;
     if (now - damage_at > 250) result.damage = 0;
     feedback = (VrGameplayFeedback){0};
@@ -608,8 +620,11 @@ static int weapon_message(const char *name, int length, void *message)
     if (data && length >= 11) {
         unsigned id = (unsigned)data[1] | (unsigned)data[2] << 8;
         if (id == 0xffffu) geiger_range = 0;
-        if (id == 0xffffu || (data[0] & 1 && id <= INT16_MAX))
-            active_weapon = id == 0xffffu ? 0 : (int)id;
+        if (id == 0xffffu || (data[0] & 1 && id <= INT16_MAX)) {
+            int next_weapon = id == 0xffffu ? 0 : (int)id;
+            if (id == 0xffffu || next_weapon != active_weapon) gauss_spinning = false;
+            active_weapon = next_weapon;
+        }
     }
     return stock_weapon_message(name, length, message);
 }
@@ -648,13 +663,39 @@ static int geiger_message(const char *name, int length, void *message)
     return stock_geiger_message(name, length, message);
 }
 
-static void queue_shot(const GameEventArgs *args, VrShotCue cue)
+static bool local_event(const GameEventArgs *args)
 {
-    if (!args || args->entity_index <= 0 || cue < feedback.shot) return;
+    if (!args || args->entity_index <= 0) return false;
     const EntityPrefix *player = game_engine.local_player();
-    if (!player || args->entity_index != player->index) return;
+    return player && args->entity_index == player->index;
+}
+
+static void queue_shot(VrShotCue cue)
+{
+    if (cue < feedback.shot) return;
     feedback.shot = cue;
     shot_at = SDL_GetTicks();
+}
+
+static GameEvent stock_gauss, stock_gauss_spin;
+
+static void event_gauss(GameEventArgs *args)
+{
+    if (local_event(args)) {
+        gauss_spinning = false;
+        /* Sven uses the same event with zero damage to stop the spin sound. */
+        if (args->damage > 0 && isfinite(args->damage)) queue_shot(VrShotGauss);
+    }
+    stock_gauss(args);
+}
+
+static void event_gauss_spin(GameEventArgs *args)
+{
+    if (local_event(args) && args->pitch >= 80 && args->pitch <= 255) {
+        gauss_spin_at = SDL_GetTicks();
+        gauss_spinning = true;
+    }
+    stock_gauss_spin(args);
 }
 
 #define WEAPON_EVENTS(X) \
@@ -674,7 +715,7 @@ static void queue_shot(const GameEventArgs *args, VrShotCue cue)
 #define WRAP_EVENT(id, path, cue) \
     static GameEvent stock_##id; \
     static void event_##id(GameEventArgs *args) { \
-        queue_shot(args, cue); \
+        if (local_event(args)) queue_shot(cue); \
         stock_##id(args); \
     }
 WEAPON_EVENTS(WRAP_EVENT)
@@ -689,6 +730,8 @@ static void hook_event(const char *name, GameEvent original)
 #define ENTRY(id, path, cue) {"events/" path ".sc", &stock_##id, event_##id},
         WEAPON_EVENTS(ENTRY)
 #undef ENTRY
+        {"events/gauss.sc", &stock_gauss, event_gauss},
+        {"events/gaussspin.sc", &stock_gauss_spin, event_gauss_spin},
     };
     if (original && name)
         for (unsigned i = 0; i < sizeof(events)/sizeof(*events); ++i)

@@ -24,12 +24,13 @@ enum {
 };
 
 typedef enum { VR_PAD_NONE, VR_PAD_STICK, VR_PAD_PRIMARY, VR_PAD_SECONDARY, VR_PAD_LEFT, VR_PAD_RIGHT } VrPadButton;
+typedef enum { VrHapticUi, VrHapticGameplay, VrHapticGaussCharge } VrHapticKind;
 
 typedef struct {
     uint32_t started;
     unsigned duration;
     float amplitude;
-    bool gameplay;
+    VrHapticKind kind;
 } VrActiveHaptic;
 
 typedef struct {

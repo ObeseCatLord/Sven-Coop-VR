@@ -942,7 +942,23 @@ static bool gameplay_haptics(VrControls *controls)
     if (stop_count[1] != 2 || controls->geiger_pulsed) return false;
     cue.geiger_range = 1020;
     vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 1, false, &cue, origin, 0, 1120);
-    return pulse_count == 9 && !controls->geiger_pulsed;
+    if (pulse_count != 9 || controls->geiger_pulsed) return false;
+
+    cue = (VrGameplayFeedback){.gauss_charging = true};
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 1, true, &cue, origin, 0, 1200);
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 1, true, &cue, origin, 0, 1220);
+    if (pulse_count != 10 || vibration[1].amplitude != .5f ||
+        vibration[1].duration != 100000000 || controls->haptics[0].duration) return false;
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 1, false, &cue, origin, 0, 1260);
+    if (pulse_count != 11 || controls->haptics[1].started != 1260) return false;
+    cue = (VrGameplayFeedback){.shot = VrShotGauss};
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 1, false, &cue, origin, 0, 1270);
+    if (stop_count[1] != 3 || pulse_count != 12 || vibration[1].duration != 120000000 ||
+        vibration[1].amplitude != .5f || controls->haptics[1].kind != VrHapticGameplay) return false;
+    cue = (VrGameplayFeedback){.gauss_charging = true};
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 0, false, &cue, origin, 0, 1280);
+    vr_controls_update_haptics(controls, XR_NULL_HANDLE, hands, true, false, 1290);
+    return pulse_count == 13 && stop_count[0] == 2 && stop_count[1] == 4;
 }
 
 static bool controller_profile_handoff(VrControls *controls)

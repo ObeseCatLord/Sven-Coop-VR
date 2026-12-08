@@ -418,12 +418,12 @@ void vr_controls_update_haptics(VrControls *controls, XrSession session, const V
         VrActiveHaptic *active = &controls->haptics[hand];
         if (now - active->started >= active->duration || !focused) {
             /* OpenXR owns haptic output while the session lacks focus. */
-            active->duration = 0;
+            *active = (VrActiveHaptic){0};
         } else if ((!hands[hand].aim_valid && !hands[hand].grip_valid) ||
-                   (active->gameplay && !gameplay)) {
+                   (active->kind != VrHapticUi && !gameplay)) {
             XrHapticActionInfo action = haptic_action(controls, hand);
             xrStopHapticFeedback(session, &action);
-            active->duration = 0;
+            *active = (VrActiveHaptic){0};
         }
     }
 }
@@ -451,7 +451,7 @@ static HapticPulse geiger_haptics(VrControls *controls, VrHand hand, unsigned ra
 }
 
 static void apply_haptic(VrControls *controls, XrSession session, unsigned hand, HapticPulse cue,
-    bool gameplay, uint32_t now)
+    VrHapticKind kind, uint32_t now)
 {
     if (!controls->actions[VR_HAPTIC] || !controls->hands[hand] || !cue.ms || cue.amplitude <= 0)
         return;
@@ -459,19 +459,20 @@ static void apply_haptic(VrControls *controls, XrSession session, unsigned hand,
     unsigned elapsed = now - active->started;
     if (elapsed < active->duration &&
         (active->amplitude > cue.amplitude ||
-         (active->amplitude == cue.amplitude && active->duration - elapsed >= cue.ms)))
+         (active->amplitude == cue.amplitude && active->duration - elapsed >=
+            (kind == VrHapticGaussCharge ? cue.ms / 2 : cue.ms))))
         return;
     XrHapticActionInfo action = haptic_action(controls, hand);
     XrHapticVibration pulse = {.type = XR_TYPE_HAPTIC_VIBRATION,
         .duration = (XrDuration)cue.ms * 1000000, .frequency = XR_FREQUENCY_UNSPECIFIED,
         .amplitude = cue.amplitude};
     if (xrApplyHapticFeedback(session, &action, (const XrHapticBaseHeader *)&pulse) == XR_SUCCESS)
-        *active = (VrActiveHaptic){now, cue.ms, cue.amplitude, gameplay};
+        *active = (VrActiveHaptic){now, cue.ms, cue.amplitude, kind};
 }
 
 void vr_controls_pulse(VrControls *controls, XrSession session, unsigned hand, uint32_t now)
 {
-    apply_haptic(controls, session, hand, (HapticPulse){18, .25f}, false, now);
+    apply_haptic(controls, session, hand, (HapticPulse){18, .25f}, VrHapticUi, now);
 }
 
 static void damage_haptics(float intensity[2], const float origin[3], const float listener[3], float yaw)
@@ -500,6 +501,7 @@ void vr_controls_gameplay_haptics(VrControls *controls, XrSession session, const
     static const struct { HapticPulse primary, support; } shots[] = {
         [VrShotNone] = {{0, 0}, {0, 0}},
         [VrShotLight] = {{120, .4f}, {0, 0}},
+        [VrShotGauss] = {{120, .5f}, {0, 0}},
         [VrShotAutomatic] = {{60, .75f}, {60, .5f}},
         [VrShotHeavy] = {{120, .8f}, {0, 0}},
         [VrShotShotgun] = {{120, .9f}, {120, .75f}},
@@ -518,9 +520,23 @@ void vr_controls_gameplay_haptics(VrControls *controls, XrSession session, const
     }
     HapticPulse geiger = geiger_haptics(controls, hands[dominant], feedback->geiger_range, now);
     if (!pulse[dominant].ms) pulse[dominant] = geiger;
-    for (unsigned hand = 0; hand < 2; ++hand)
-        if (hands[hand].aim_valid || hands[hand].grip_valid)
-            apply_haptic(controls, session, hand, pulse[hand], true, now);
+    for (unsigned hand = 0; hand < 2; ++hand) {
+        bool charge = hand == dominant && feedback->gauss_charging;
+        if (!charge && controls->haptics[hand].kind == VrHapticGaussCharge) {
+            XrHapticActionInfo action = haptic_action(controls, hand);
+            xrStopHapticFeedback(session, &action);
+            controls->haptics[hand] = (VrActiveHaptic){0};
+        }
+        if (!hands[hand].aim_valid && !hands[hand].grip_valid) continue;
+        VrHapticKind kind = VrHapticGameplay;
+        if (charge && pulse[hand].amplitude < .5f) {
+            /* Renew before expiry so the charge feels continuous. The runtime
+               still has a short deadline if rendering or tracking stops. */
+            pulse[hand] = (HapticPulse){100, .5f};
+            kind = VrHapticGaussCharge;
+        }
+        apply_haptic(controls, session, hand, pulse[hand], kind, now);
+    }
 }
 
 VrControlLayout vr_controls_layout(const char *name)

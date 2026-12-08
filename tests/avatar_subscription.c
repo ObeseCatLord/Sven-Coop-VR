@@ -35,9 +35,14 @@ static char second_command[40];
 
 typedef int (*TextMessage)(const char *, int, void *);
 static TextMessage receive_pose, receive_weapon, receive_flashlight, receive_damage, receive_geiger;
-typedef struct { int flags, entity_index; } EventArgs;
+typedef struct {
+    int flags, entity_index;
+    unsigned char reserved[40];
+    float damage, unused_fparam;
+    int pitch;
+} EventArgs;
 typedef void (*EventCallback)(EventArgs *);
-static EventCallback receive_shot, receive_unwrapped_event;
+static EventCallback receive_shot, receive_gauss, receive_gauss_spin, receive_unwrapped_event;
 static EventArgs *last_shot;
 
 typedef struct {
@@ -270,6 +275,8 @@ static const void *local_player(void)
 static void hook_event(const char *name, EventCallback callback)
 {
     if (!strcmp(name, "events/shotgun1.sc")) receive_shot = callback;
+    else if (!strcmp(name, "events/gauss.sc")) receive_gauss = callback;
+    else if (!strcmp(name, "events/gaussspin.sc")) receive_gauss_spin = callback;
     else receive_unwrapped_event = callback;
 }
 
@@ -308,6 +315,8 @@ static bool check_gameplay_feedback(void (*hook)(const char *, EventCallback))
 {
     EventArgs remote = {.entity_index = 2}, local = {.entity_index = 1};
     hook("events/shotgun1.sc", stock_shot);
+    hook("events/gauss.sc", stock_shot);
+    hook("events/gaussspin.sc", stock_shot);
     hook("events/minigun.sc", stock_shot);
     if (!receive_shot || receive_shot == stock_shot || receive_unwrapped_event != stock_shot)
         return false;
@@ -316,6 +325,33 @@ static bool check_gameplay_feedback(void (*hook)(const char *, EventCallback))
     receive_shot(&local);
     if (last_shot != &local || vr_avatar_take_feedback().shot != VrShotShotgun ||
         vr_avatar_take_feedback().shot) return false;
+
+    if (!receive_gauss_spin || !receive_gauss || receive_gauss_spin == stock_shot ||
+        receive_gauss == stock_shot) return false;
+    local.pitch = remote.pitch = 110;
+    receive_gauss_spin(&remote);
+    if (last_shot != &remote || vr_avatar_take_feedback().gauss_charging) return false;
+    receive_gauss_spin(&local);
+    receive_gauss(&remote);
+    if (!vr_avatar_take_feedback().gauss_charging || last_shot != &remote) return false;
+    receive_gauss(&local);
+    VrGameplayFeedback stop = vr_avatar_take_feedback();
+    if (stop.gauss_charging || stop.shot || last_shot != &local) return false;
+    receive_gauss_spin(&local);
+    local.damage = 125;
+    receive_gauss(&local);
+    VrGameplayFeedback fire = vr_avatar_take_feedback();
+    if (fire.gauss_charging || fire.shot != VrShotGauss) return false;
+    receive_gauss_spin(&local);
+    Uint32 spin_ticks = ticks;
+    ticks += 750;
+    bool still_spinning = vr_avatar_take_feedback().gauss_charging;
+    ticks = spin_ticks;
+    if (still_spinning) return false;
+    receive_gauss_spin(&local);
+    unsigned char dead[11] = {0, 255, 255};
+    receive_weapon("CurWeapon", sizeof(dead), dead);
+    if (vr_avatar_take_feedback().gauss_charging) return false;
 
     unsigned char packet[18] = {99, 10, 1, 0, 0, 0, 0x80, 0xff, 0xff, 0xff, 8, 1};
     if (!receive_damage || receive_damage("Damage", sizeof(packet), packet) != 21) return false;
