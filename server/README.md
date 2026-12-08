@@ -11,6 +11,13 @@ SVENVR_STEREO=1 SVENVR_POSE_SERVER=127.0.0.1:27037 \
   ./scripts/launch-linux.sh "/path/to/Sven Co-op copy" +connect 127.0.0.1:27037
 ```
 
+If you host and play in the same Sven process through **Create Game**, set
+`SVENVR_POSE_SERVER=loopback` on the hosting client. Install the plugin for the
+host’s local server as usual. Friends joining over the network set
+`SVENVR_POSE_SERVER` to the address and game port they connect to. Use
+`127.0.0.1:port` when you and a separate dedicated server share a machine.
+[Sven’s listen-server guide](https://wiki.svencoop.com/Running_a_server)
+
 In the observer’s game console, enter `cmd .svenvrwatch 1` and close the menu. Any Sven 5.26 client can opt in. Use `cmd .svenvrwatch 0` to stop viewing. The observer opts in again after a map change. The sender transmits poses only while connected to the configured endpoint.
 
 The server keeps only each sender’s latest sample. Every 50 ms it rotates

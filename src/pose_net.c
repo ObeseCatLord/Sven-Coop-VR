@@ -51,7 +51,7 @@ static size_t host_count;
 static uint16_t port;
 static uint32_t last_send, last_pose;
 static uint32_t connection;
-static bool connected;
+static bool connected, loopback_only;
 static bool confirmed[3];
 static uint32_t confirmed_at[3];
 static uint32_t last_probe;
@@ -100,10 +100,23 @@ void vr_pose_net_bind(const void *engine_table)
     free(hosts);
     hosts = NULL;
     host_count = 0;
+    loopback_only = false;
     vr_pose_net_reset();
     const char *endpoint = getenv("SVENVR_POSE_SERVER");
     if (!engine_table || !endpoint || !*endpoint) return;
 
+    /* Copy the two relevant entries while the engine initializes the client. */
+    const unsigned char *table = engine_table;
+    memcpy(&api.net, table + offsetof(EnginePoseApi, net), sizeof(api.net));
+    memcpy(&api.send_unreliable, table + offsetof(EnginePoseApi, send_unreliable),
+        sizeof(api.send_unreliable));
+    if (!api.net || !api.net->status || !api.send_unreliable) return;
+
+    /* In-process listen servers have a GoldSrc loopback address with no UDP port. */
+    if (!strcmp(endpoint, "loopback")) {
+        loopback_only = true;
+        return;
+    }
     char name[254];
     const char *separator = strchr(endpoint, ':');
     if (!separator || separator == endpoint || (size_t)(separator - endpoint) >= sizeof(name)) goto invalid;
@@ -115,12 +128,6 @@ void vr_pose_net_bind(const void *engine_table)
     size_t length = (size_t)(separator - endpoint);
     memcpy(name, endpoint, length);
     name[length] = '\0';
-    /* Copy the two relevant entries while the engine initializes the client. */
-    const unsigned char *table = engine_table;
-    memcpy(&api.net, table + offsetof(EnginePoseApi, net), sizeof(api.net));
-    memcpy(&api.send_unreliable, table + offsetof(EnginePoseApi, send_unreliable),
-        sizeof(api.send_unreliable));
-    if (!api.net || !api.net->status || !api.send_unreliable) return;
     if (!resolve_hosts(name)) {
         vr_log("SvenVR: could not resolve an IPv4 address for SVENVR_POSE_SERVER\n");
         return;
@@ -129,25 +136,32 @@ void vr_pose_net_bind(const void *engine_table)
     return;
 
 invalid:
-    vr_log("SvenVR: use hostname:port or IPv4:port for SVENVR_POSE_SERVER\n");
+    vr_log("SvenVR: use hostname:port, IPv4:port or loopback for SVENVR_POSE_SERVER\n");
+}
+
+static uint32_t accept_peer(struct in_addr host)
+{
+    if (!connected || active_host.s_addr != host.s_addr) {
+        vr_pose_net_reset();
+        active_host = host;
+        connected = true;
+        if (++connection == 0) ++connection;
+    }
+    return connection;
 }
 
 uint32_t vr_pose_net_connection(void)
 {
-    if (!host_count) return 0;
+    if (!loopback_only && !host_count) return 0;
     NetStatus status = {0};
     api.net->status(&status);
-    const int address_type_ipv4 = 3;
-    if (status.connected && status.remote.type == address_type_ipv4 && status.remote.port == port) {
+    enum { LoopbackAddress = 1, IPv4Address = 3 };
+    if (status.connected && loopback_only && status.remote.type == LoopbackAddress)
+        return accept_peer((struct in_addr){0});
+    if (status.connected && status.remote.type == IPv4Address && status.remote.port == port) {
         for (size_t i = 0; i < host_count; ++i) {
-            if (memcmp(status.remote.ip, &hosts[i], sizeof(hosts[i]))) continue;
-            if (!connected || active_host.s_addr != hosts[i].s_addr) {
-                vr_pose_net_reset();
-                active_host = hosts[i];
-                connected = true;
-                if (++connection == 0) ++connection;
-            }
-            return connection;
+            if (!memcmp(status.remote.ip, &hosts[i], sizeof(hosts[i])))
+                return accept_peer(hosts[i]);
         }
     }
     if (connected) vr_pose_net_reset();

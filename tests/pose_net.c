@@ -212,5 +212,28 @@ int main(int argc, char **argv)
         if (!rejoined || first == rejoined || sends != prior + 1 ||
             strcmp(last_command, ".svenvrpose 1 3 35 15 6 14 19 -8 35")) return 24;
     }
+
+    setenv("SVENVR_POSE_SERVER", "127.0.0.1:27015", 1);
+    current.remote = (TestAddress){.type = 1};
+    vr_pose_net_bind(&engine);
+    if (vr_pose_net_connection()) return 36;
+    setenv("SVENVR_POSE_SERVER", "loopback", 1);
+    vr_pose_net_bind(&engine);
+    first = vr_pose_net_connection();
+    if (!first || vr_pose_net_connection() != first) return 37;
+    vr_pose_net_accept_capability(9500, 4);
+    prior = sends;
+    vr_pose_net_send(9501, 3, 35, hands, twist, head, wrist);
+    if (sends != prior + 1 ||
+        strcmp(last_command, ".svenvrpose 4 3 35 15 6 14 19 -8 35 -90 42 32 -40 -90 180 89 -170"))
+        return 38;
+    current.remote = (TestAddress){.type = 3, .ip = {127, 0, 0, 1}, .port = htons(27015)};
+    vr_pose_net_send(9600, 3, 35, hands, twist, head, wrist);
+    if (vr_pose_net_connection() || sends != prior + 1) return 39;
+    current.remote = (TestAddress){.type = 1};
+    rejoined = vr_pose_net_connection();
+    vr_pose_net_send(9601, 3, 35, hands, twist, head, wrist);
+    if (!rejoined || rejoined == first || sends != prior + 2 ||
+        strcmp(last_command, ".svenvrpose 1 3 35 15 6 14 19 -8 35")) return 40;
     return 0;
 }

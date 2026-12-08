@@ -14,7 +14,7 @@
 #include <string.h>
 
 static void (*toggle)(void);
-static bool configured_peer;
+static bool configured_peer, listen_peer;
 static const char *level = "maps/svencoop1.bsp";
 
 static const char *level_name(void) { return level; }
@@ -178,6 +178,7 @@ static void connection_status(NetStatus *out)
 {
     *out = (NetStatus){.connected = configured_peer,
         .remote = {.type = 3, .ip = {127, 0, 0, 1}, .port = connection_port}};
+    if (listen_peer) out->remote = (NetAddress){.type = 1};
 }
 
 static int send_unreliable(const char *command)
@@ -669,7 +670,7 @@ static bool impaired_wave(const StudioInterface *studio, int relay, int observer
 
 /* The fixture bridges the game callbacks over UDP. Production client code handles
  * the endpoints, capability, serialization, observer parsing and Studio IK. */
-static bool loopback_wave(const StudioInterface *studio, const void *api)
+static bool loopback_wave(const StudioInterface *studio, const void *api, bool listen)
 {
     struct sockaddr_in relay_address, observer_address;
     int relay = bind_loopback(&relay_address), observer = bind_loopback(&observer_address);
@@ -680,7 +681,8 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
     connection_port = relay_address.sin_port;
     char endpoint[24];
     snprintf(endpoint, sizeof(endpoint), "localhost:%u", (unsigned)ntohs(connection_port));
-    if (setenv("SVENVR_POSE_SERVER", endpoint, 1)) goto done;
+    listen_peer = listen;
+    if (setenv("SVENVR_POSE_SERVER", listen ? "loopback" : endpoint, 1)) goto done;
     vr_pose_net_bind(api);
     if (!vr_pose_net_connection()) goto done;
     vr_avatar_reset();
@@ -925,7 +927,8 @@ done:
     if (sender_socket >= 0) close(sender_socket);
     if (observer >= 0) close(observer);
     if (relay >= 0) close(relay);
-    if (ok) puts("UDP loopback wave reached Studio IK and native mesh capture with fixed arm lengths");
+    if (ok) printf("%s wave reached Studio IK and native mesh capture with fixed arm lengths\n",
+        listen ? "Simulated listen host" : "UDP loopback");
     return ok;
 }
 
@@ -1338,8 +1341,9 @@ int main(int argc, char **argv)
     if (setenv("SVENVR_AVATAR", "0", 1) || setenv("SVENVR_VULKAN_WORLD", "1", 1) ||
         unsetenv("SVENVR_VIEWMODEL_GRIP")) return 1;
     bool loopback = argc == 2 && !strcmp(argv[1], "--loopback");
+    bool listen = argc == 2 && !strcmp(argv[1], "--listen-host");
     bool stock_relay = argc >= 3 && (argc - 3) % 2 == 0 && !strcmp(argv[1], "--stock-relay");
-    if (argc != 1 && !loopback && !stock_relay) return 1;
+    if (argc != 1 && !loopback && !listen && !stock_relay) return 1;
     struct {
         void (*init)(void);
         void (*status)(NetStatus *);
@@ -1421,7 +1425,7 @@ int main(int argc, char **argv)
     vr_avatar_capture_studio(NULL, NULL);
     if (stock_top != 85 || stock_bottom != 170) return 55;
     const StudioInterface *studio = interface;
-    if (loopback) return loopback_wave(studio, &api) ? 0 : 40;
+    if (loopback || listen) return loopback_wave(studio, &api, listen) ? 0 : 40;
     if (stock_relay) return stock_relay_wave(studio, argv[2], (unsigned)(argc - 3) / 2, argv + 3) ? 0 : 54;
     vr_avatar_capture_studio(&captured, NULL);
     remote.render_mode = 2;
