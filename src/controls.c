@@ -325,11 +325,20 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
             .action = controls->actions[VR_STICK], .subactionPath = controls->hands[hand]};
         XrActionStateVector2f stick = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
         XrActionStateBoolean touch_state = button_state(controls, session, hand, VR_TRACKPAD_TOUCH);
-        if (XR_SUCCEEDED(xrGetActionStateVector2f(session, &info, &stick)) && stick.isActive) {
+        bool has_stick = xrGetActionStateVector2f(session, &info, &stick) == XR_SUCCESS &&
+            stick.isActive && isfinite(stick.currentState.x) && isfinite(stick.currentState.y);
+        out->stick_is_trackpad = touch_state.isActive;
+        bool untouched = touch_state.isActive && !touch_state.currentState;
+        /* An inactive axis cannot show that a held control has returned to neutral.
+         * Lifting a thumb from a trackpad counts as neutral even if it retains its last position. */
+        const uint32_t stick_bit = 1u << VR_STICK;
+        if (untouched || (has_stick && fabsf(stick.currentState.x) < .25f && fabsf(stick.currentState.y) < .25f))
+            controls->release_pending[hand] &= ~stick_bit;
+        else if (!has_stick)
+            controls->release_pending[hand] |= stick_bit;
+        if (has_stick && !(controls->release_pending[hand] & stick_bit)) {
             out->stick_active = true;
-            out->stick_is_trackpad = touch_state.isActive;
-            if (!touch_state.isActive || touch_state.currentState)
-                out->stick = stick.currentState;
+            if (!untouched) out->stick = stick.currentState;
         }
         out->trigger = rearm_analog(controls, hand, VR_TRIGGER,
             analog_or_click(controls, session, hand, VR_TRIGGER, VR_TRIGGER_CLICK));
@@ -347,8 +356,11 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
         if (pad_down) {
             info.action = controls->actions[VR_PAD_POSITION];
             XrActionStateVector2f pad = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
-            bool separate = XR_SUCCEEDED(xrGetActionStateVector2f(session, &info, &pad)) && pad.isActive;
-            XrVector2f position = separate ? pad.currentState : out->stick;
+            bool separate = xrGetActionStateVector2f(session, &info, &pad) == XR_SUCCESS && pad.isActive;
+            XrVector2f position = {NAN, NAN};
+            if (separate) position = pad.currentState;
+            else if (untouched) position = (XrVector2f){0};
+            else if (has_stick) position = stick.currentState;
             if (!controls->pad_held[hand] && isfinite(position.x) && isfinite(position.y)) {
                 controls->pad_button[hand] = pad_click(position, separate);
                 controls->pad_gripped[hand] = out->grip_valid && out->squeeze > .75f;

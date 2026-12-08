@@ -797,3 +797,9 @@
 - The observer bases pose interpolation on two consecutive slow arrival gaps, with a 200 ms cap. Wrist position and rotation and head yaw and tilt use that interval. Ordinary or isolated late arrivals use the default 85 ms. Gaps that already trigger tracking fade and changes of player generation or coordinate space reset the cadence estimate.
 - The observer regression delivers a wave at 160 ms intervals. It checks that the first slow gap remains responsive, the wrist and head keep moving after the ordinary 85 ms window on the next slow gap, and an out-of-order sample leaves the transition intact. Arm lengths stay fixed.
 - The previous viewer failed the slow-cadence regression. All 25 GPU-isolated tests now pass. Both stock dedicated-server relay fixtures passed, including their existing impaired-network latency checks. The Linux replay preserved joint lengths on 101 player rigs and 35 held models. Linux, both Windows configurations and the Steam Linux payload built.
+
+## Require neutral movement after controller reconnect
+
+- Wait for a real neutral thumbstick sample or a lifted trackpad thumb after a profile change, focus loss, or inactive movement axis. A held axis cannot trigger turning or walking on reconnect. The gate is per hand. Trackpad clicks, grip and aim tracking, and separate actions keep their own state. [Khronos OpenXR action state](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrActionStateVector2f.html)
+- The isolated controller tests cover a one-hand profile swap and an inactive axis returning deflected, while the other hand continues reporting its inputs. The software Monado Index test also verified reconnection with a tilted stick, followed by centering and successful reuse.
+- All 25 GPU-isolated tests passed. Linux, both Windows configurations and the Steam Linux payload built.

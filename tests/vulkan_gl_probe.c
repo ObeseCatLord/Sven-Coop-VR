@@ -136,7 +136,7 @@ static bool check_native_capture_fallback(VrSession *vr, int width, int height)
 #endif
 
 enum { RemoteAwaitNeutral, RemoteAwaitPress, RemoteAwaitDropout, RemoteAwaitRecovery,
-    RemoteAwaitRelease, RemoteInputComplete };
+    RemoteAwaitRelease, RemoteAwaitStickReuse, RemoteInputComplete };
 
 static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, unsigned stage)
 {
@@ -146,7 +146,8 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, u
     uint32_t now = SDL_GetTicks();
 
     if (stage == RemoteAwaitDropout) {
-        if (right->aim_valid || right->grip_valid || !isnan(right->trigger) || !isnan(right->squeeze))
+        if (right->aim_valid || right->grip_valid || right->stick_active ||
+            !isnan(right->trigger) || !isnan(right->squeeze))
             return stage;
         VrWeaponActions action = vr_controls_weapon(weapon, right, false, now);
         if (action.fire || action.reload || !weapon->trigger_blocked || !weapon->grip_blocked)
@@ -159,12 +160,13 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, u
     /* The first sync can queue a profile-change event for the next frame. Wait
        for the adapter to process both profiles before sending a held input. */
     if (stage == RemoteAwaitNeutral && vr->controls.profiles[0] && vr->controls.profiles[1] &&
-        right->trigger == 0 && right->squeeze == 0) {
+        right->trigger == 0 && right->squeeze == 0 && right->stick_active && !right->stick.x) {
         puts("OpenXR remote input: initial controls released");
         fflush(stdout);
         return RemoteAwaitPress;
     }
     if (stage == RemoteAwaitPress && right->trigger > .8f && right->squeeze > .8f && left->stick.y > .6f &&
+        right->stick_active && right->stick.x > .6f &&
         right->grip.position.y > left->grip.position.y + .15f) {
         XrPath index = XR_NULL_PATH;
         if (XR_FAILED(xrStringToPath(vr->instance, "/interaction_profiles/valve/index_controller", &index)))
@@ -179,19 +181,25 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, u
         fflush(stdout);
         return RemoteAwaitDropout;
     }
-    if (stage == RemoteAwaitRecovery && (right->trigger > .8f || isnan(right->trigger)) &&
-        (right->squeeze > .8f || isnan(right->squeeze))) {
+    if (stage == RemoteAwaitRecovery && !right->stick_active && left->stick.y > .6f &&
+        (right->trigger > .8f || isnan(right->trigger)) && (right->squeeze > .8f || isnan(right->squeeze))) {
         VrWeaponActions action = vr_controls_weapon(weapon, right, false, now);
         if (action.fire || action.reload || weapon->grip_down) return stage;
         puts("OpenXR remote input: recovered tracking with held inputs still blocked");
         fflush(stdout);
         return RemoteAwaitRelease;
     }
-    if (stage == RemoteAwaitRelease && right->trigger < .1f && right->squeeze < .1f && fabsf(left->stick.y) < .05f) {
+    if (stage == RemoteAwaitRelease && right->trigger < .1f && right->squeeze < .1f &&
+        right->stick_active && fabsf(right->stick.x) < .05f && fabsf(left->stick.y) < .05f) {
         VrWeaponActions action = vr_controls_weapon(weapon, right, false, now);
         if (action.fire || action.reload || weapon->trigger_blocked || weapon->grip_blocked)
             return stage;
         puts("OpenXR remote input: detected trigger, grip and stick release");
+        fflush(stdout);
+        return RemoteAwaitStickReuse;
+    }
+    if (stage == RemoteAwaitStickReuse && right->stick_active && right->stick.x > .6f) {
+        puts("OpenXR remote input: recovered stick movement after centering");
         fflush(stdout);
         return RemoteInputComplete;
     }
