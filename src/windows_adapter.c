@@ -96,6 +96,10 @@ static bool attach_renderer(void)
     const uint8_t scan_lights[] = {0x39, 0x5e, 0x20, 0x74, 0x5c, 0x47, 0x83, 0xc6, 0x28};
     if (!memcmp(base + 0x256c2, scan_lights, sizeof(scan_lights)))
         vr_desktop_set_dynamic_lights(base + 0xa1e390, base + 0x64ba68);
+    /* Stock R_DrawBeams checks the linked entry's flags and lifetime at these offsets. */
+    const uint8_t scan_beams[] = {0x83, 0x79, 0x08, 0x00, 0x7c, 0x26, 0xd9, 0x41, 0x38};
+    if (!memcmp(base + 0x834b2, scan_beams, sizeof(scan_beams)))
+        vr_desktop_set_beam_pool(base + 0x685ec60, base + 0x685ec64);
 #endif
     vr_log("SvenVR: attached Windows renderer callbacks\n");
     return true;

@@ -111,6 +111,7 @@ static float native_scope_matrix[16];
 static const int32_t *engine_light_styles;
 static const VrEngineLight *engine_dynamic_lights;
 static const void *engine_light_time;
+static const void *engine_beam_pool, *engine_active_beams;
 
 typedef struct {
     float physics[15], wave_height;
@@ -128,6 +129,12 @@ void vr_desktop_set_dynamic_lights(const void *lights, const void *time)
 {
     engine_dynamic_lights = lights;
     engine_light_time = time;
+}
+
+void vr_desktop_set_beam_pool(const void *pool_pointer, const void *active_pointer)
+{
+    engine_beam_pool = pool_pointer;
+    engine_active_beams = active_pointer;
 }
 #endif
 static VrSession vr;
@@ -1231,6 +1238,12 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             if (engine_light_time) memcpy(&time, engine_light_time, sizeof(time));
             VrDynamicLights dynamic;
             vr_world_dynamic_lights(&dynamic, engine_dynamic_lights, VrEngineLightCount, time, base.origin);
+            if (engine_beam_pool && engine_active_beams) {
+                uintptr_t pool, active_beam;
+                memcpy(&pool, engine_beam_pool, sizeof(pool));
+                memcpy(&active_beam, engine_active_beams, sizeof(active_beam));
+                vr_sprite_capture_beams(&sprites, (const void *)pool, pool, active_beam, time, vr_avatar_model_name);
+            }
             vr_sprite_resolve_beams(&sprites, entity_by_index);
             stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &sprites, &studio_frame,
                 native_scope ? native_scope_matrix : NULL, scope_origin, base.time, movevars ? movevars->wave_height : 0,

@@ -328,6 +328,66 @@ bool vr_sprite_capture(VrSpriteFrame *frame, int type, const void *entity, const
     return true;
 }
 
+_Static_assert(sizeof(VrEngineBeam) == 0x7c && offsetof(VrEngineBeam, model) == 0x6c,
+    "Sven 5.26 beam pool layout");
+
+void vr_sprite_capture_beams(VrSpriteFrame *frame, const VrEngineBeam *pool, uintptr_t pool_address,
+    uintptr_t active, double time, const char *(*model_name)(int))
+{
+    if (!pool || !pool_address || !model_name || !isfinite(time)) return;
+    enum { BeamStart = 1, BeamEnd = 2, BeamFadeIn = 4, BeamFadeOut = 8 };
+    const uint32_t forever = UINT32_C(1) << 31;
+    bool visited[VrEngineBeamCount] = {0};
+    while (active >= pool_address && frame->count < VrSpriteMaxInstances) {
+        uintptr_t offset = active - pool_address;
+        if (offset >= VrEngineBeamCount*sizeof(*pool) || offset % sizeof(*pool)) break;
+        unsigned index = offset / sizeof(*pool);
+        if (visited[index]) break;
+        visited[index] = true;
+        VrEngineBeam node;
+        memcpy(&node, pool + index, sizeof(node));
+        active = node.next;
+        if (node.type != BeamPoints || node.model <= 0 || node.model >= 8192 ||
+            !(node.flags & forever || node.die > time) ||
+            !(node.width > 0 && node.width <= 512 && node.brightness > 0) ||
+            !isfinite(node.frame) || !isfinite(node.frame_rate) ||
+            !isfinite(node.frequency) || !isfinite(node.speed)) continue;
+
+        VrSpriteInstance sprite = {.entity = (int)index, .scale = node.width, .frame = node.frame,
+            .opacity = fminf(1, node.brightness), .blend = node.flags & VrBeamSolid ? VrBrushOpaque : VrBrushAdditive,
+            .beam = {.active = true, .transient = true, .flags = node.flags & 0xf0,
+                .frame_rate = node.frame_rate, .frequency = node.frequency, .scroll = node.speed,
+                .noise = fmaxf(0, fminf(10, node.amplitude))}};
+        const int32_t links[] = {node.start, node.end};
+        bool linked = true;
+        for (unsigned i = 0; i < 2; ++i) {
+            if (!(node.flags & (i == 0 ? BeamStart : BeamEnd))) continue;
+            if (links[i] > 0 && links[i] <= UINT16_MAX) sprite.beam.links[i] = links[i];
+            /* For negative user-entity links, use the endpoint the stock client resolved. */
+            else if (!(links[i] < 0 && links[i] >= -UINT16_MAX && (node.flags & (UINT32_C(1) << (28+i)))))
+                linked = false;
+        }
+        if (!linked) continue;
+        double remaining = node.die - time;
+        double total = node.frequency + remaining;
+        if (!(node.flags & forever) && isfinite(total) && total > 0) {
+            float fraction = fmax(0, fmin(1, remaining/total));
+            if (node.flags & BeamFadeIn) sprite.opacity *= fraction;
+            else if (node.flags & BeamFadeOut) sprite.opacity *= 1 - fraction;
+        }
+        for (unsigned i = 0; i < 3; ++i) sprite.tint[i] = fmaxf(0, fminf(1, node.color[i]));
+        memcpy(sprite.origin, node.source, sizeof(sprite.origin));
+        memcpy(sprite.beam.target, node.target, sizeof(sprite.beam.target));
+        if (!isfinite(node.source[0]) || !isfinite(node.source[1]) || !isfinite(node.source[2]) ||
+            !isfinite(node.target[0]) || !isfinite(node.target[1]) || !isfinite(node.target[2])) continue;
+        const char *name = model_name(node.model);
+        char canonical[sizeof(sprite.path)];
+        if (!sprite_name(name, canonical)) continue;
+        strcpy(sprite.path, name);
+        frame->instances[frame->count++] = sprite;
+    }
+}
+
 static bool resolve_attachment(float point[3], unsigned link, void *(*entity_by_index)(int))
 {
     unsigned index = link & 0xfff, attachment = link >> 12;
@@ -401,7 +461,8 @@ static void beam_point(float point[3], const VrSpriteInstance *sprite, const flo
     if (beam->noise > 0 && fraction > 0 && fraction < 1) {
         float envelope = sinf(fraction*3.14159265f);
         if (beam->flags & VrBeamSine) {
-            float phase = fraction*6*3.14159265f + (float)fmod((double)time*beam->scroll, 6.28318531);
+            double frequency = beam->transient ? beam->frequency : (double)time*beam->scroll;
+            float phase = fraction*6*3.14159265f + (float)fmod(frequency, 6.28318531);
             side_offset = envelope*beam->noise*100*cosf(phase);
             up_offset = envelope*beam->noise*100*sinf(phase);
         } else {
@@ -442,7 +503,8 @@ bool vr_beam_span(VrBeamSpan *span, const VrSpriteInstance *sprite, const float 
         span->axes[2][i] = 0;
     }
     const double speed = sprite->beam.scroll;
-    span->phase = fmod(time*speed*speed + first*length*.01, 1);
+    const double frequency = sprite->beam.transient ? sprite->beam.frequency : time*speed;
+    span->phase = fmod(frequency*speed + first*length*.01, 1);
     span->repeat = length*.01f/count;
     span->brightness[0] = beam_brightness(sprite->beam.flags, first);
     span->brightness[1] = beam_brightness(sprite->beam.flags, last);

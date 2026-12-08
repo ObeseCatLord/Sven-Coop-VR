@@ -6,6 +6,7 @@
 #ifdef SVENVR_HAVE_WORLD
 void vr_desktop_set_light_styles(const int32_t *light_styles);
 void vr_desktop_set_dynamic_lights(const void *lights, const void *time);
+void vr_desktop_set_beam_pool(const void *pool_pointer, const void *active_pointer);
 #endif
 void vr_desktop_set_event_punch(const void *angles);
 void *vr_desktop_client_export(const char *name, void *address);

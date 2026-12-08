@@ -550,6 +550,12 @@ static int draw_player(int flags, PlayerState *state)
 }
 
 #ifdef SVENVR_HAVE_WORLD
+const char *vr_avatar_model_name(int index)
+{
+    /* The stock model_t begins with its engine-relative name. */
+    return studio_engine.get_model_by_index ? studio_engine.get_model_by_index(index) : NULL;
+}
+
 void vr_avatar_capture_studio(VrStudioFrame *frame, const void *viewmodel)
 {
     studio_frame = frame;

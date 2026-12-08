@@ -3,6 +3,7 @@
 
 #include "world_brush.h"
 #include <stddef.h>
+#include <stdint.h>
 
 enum { VrSpriteAtlasSize = 2048, VrSpriteMaxInstances = 256 };
 /* GoldSrc HUD_AddEntity types used for native sprites. */
@@ -13,9 +14,9 @@ typedef struct VrSpriteAsset VrSpriteAsset;
 enum { VrBeamSine = 0x10, VrBeamSolid = 0x20, VrBeamShadeIn = 0x40, VrBeamShadeOut = 0x80 };
 
 typedef struct {
-    float target[3], frame_rate, scroll, noise;
+    float target[3], frame_rate, scroll, noise, frequency;
     unsigned links[2], flags;
-    bool active;
+    bool active, transient;
 } VrWorldBeam;
 
 typedef struct {
@@ -44,6 +45,20 @@ typedef struct {
     float phase, repeat, brightness[2];
 } VrBeamSpan;
 
+/* Sven 5.26 stores the beam pool with 32-bit links on both desktop builds. */
+enum { VrEngineBeamCount = 128 };
+typedef struct {
+    uint32_t next;
+    int32_t type;
+    uint32_t flags;
+    float source[3], target[3], delta[3], age_fraction, frequency, die, width, amplitude;
+    float color[3], brightness, speed, frame_rate, frame;
+    int32_t segments, start, end, model, frames;
+    uint32_t followed_model, particles;
+} VrEngineBeam;
+
+void vr_sprite_capture_beams(VrSpriteFrame *frame, const VrEngineBeam *pool, uintptr_t pool_address,
+    uintptr_t active, double time, const char *(*model_name)(int));
 bool vr_sprite_capture(VrSpriteFrame *frame, int type, const void *entity, const char *name);
 void vr_sprite_resolve_beams(VrSpriteFrame *frame, void *(*entity_by_index)(int));
 unsigned vr_beam_span_count(const VrSpriteInstance *sprite);

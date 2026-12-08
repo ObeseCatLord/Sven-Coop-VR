@@ -30,7 +30,7 @@ struct VrVulkanScene {
     VrSpriteCache *sprite_cache;
     VrVulkanAtlas sprite_atlas;
     unsigned sprite_revision;
-    bool reported_sprites, reported_beams, reported_temp_sprites;
+    bool reported_sprites, reported_beams, reported_temp_sprites, reported_temp_beams;
     VrWorldMesh *models;
     float (*model_centers)[3];
     VrBspLiquidVolume *liquid_volumes;
@@ -320,7 +320,11 @@ static void draw_sprites(struct VrVulkanScene *scene, unsigned eye, VkCommandBuf
             vr_vulkan_world_sprite(renderer, cmd, info->tile, sprite->opacity, sprite->tint, bound, span);
             vkCmdDraw(cmd, SpriteQuadVertices, 1, scene->sprite_first, 0);
         }
-        if (sprite->beam.active && !scene->reported_beams) {
+        if (sprite->beam.transient && !scene->reported_temp_beams) {
+            scene->reported_temp_beams = true;
+            vr_log("SvenVR: drew native temporary point beams with depth testing\n");
+        }
+        if (sprite->beam.active && !sprite->beam.transient && !scene->reported_beams) {
             scene->reported_beams = true;
             vr_log("SvenVR: drew native world beams with depth testing\n");
         }

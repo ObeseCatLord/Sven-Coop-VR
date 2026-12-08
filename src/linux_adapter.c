@@ -54,7 +54,9 @@ static int find_renderer_lighting(struct dl_phdr_info *module, size_t size, void
         0x51, 0x71, 0xf8, 0x53, 0x18, 0x5a, 0x66, 0xe0, 0x3d, 0x99,
     };
     enum { DynamicLights = 0x15cd500, DynamicLightBytes = 256*40, LightTime = 0x181a4f4 };
+    enum { ActiveBeams = 0x79aae40, BeamPool = 0x79aae44 };
     bool known_build = false, readable = false, dynamic_readable = false, time_readable = false;
+    bool beams_readable = false;
     for (unsigned i = 0; i < module->dlpi_phnum; ++i) {
         const ElfW(Phdr) *segment = &module->dlpi_phdr[i];
         if (segment->p_type == PT_NOTE && segment->p_memsz == sizeof(build_note) &&
@@ -65,6 +67,7 @@ static int find_renderer_lighting(struct dl_phdr_info *module, size_t size, void
             readable |= LightValues >= segment->p_vaddr && (uint64_t)LightValues + LightValuesSize <= end;
             dynamic_readable |= DynamicLights >= segment->p_vaddr && DynamicLights + DynamicLightBytes <= end;
             time_readable |= LightTime >= segment->p_vaddr && LightTime + sizeof(double) <= end;
+            beams_readable |= ActiveBeams >= segment->p_vaddr && BeamPool + sizeof(void *) <= end;
         }
     }
     if (known_build && readable)
@@ -72,6 +75,9 @@ static int find_renderer_lighting(struct dl_phdr_info *module, size_t size, void
     if (known_build && dynamic_readable && time_readable)
         vr_desktop_set_dynamic_lights((const void *)(module->dlpi_addr + DynamicLights),
             (const void *)(module->dlpi_addr + LightTime));
+    if (known_build && beams_readable && time_readable)
+        vr_desktop_set_beam_pool((const void *)(module->dlpi_addr + BeamPool),
+            (const void *)(module->dlpi_addr + ActiveBeams));
     return 1;
 }
 #endif

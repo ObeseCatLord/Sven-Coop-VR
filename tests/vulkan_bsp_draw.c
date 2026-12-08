@@ -114,6 +114,11 @@ static void world_axis(float out[3], XrVector3f vector, float yaw, float pitch)
     out[2] = vector.y*cosf(pitch) + vector.z*sinf(pitch);
 }
 
+static const char *transient_beam_model(int index)
+{
+    return index == 1 ? getenv("SVENVR_PROBE_TEMP_BEAM") : NULL;
+}
+
 bool probe_bsp_draw(VrSession *vr, const char *path)
 {
     const char *camera = getenv("SVENVR_PROBE_CAMERA");
@@ -299,6 +304,24 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         instance->beam.flags = VrBeamShadeOut;
         instance->beam.scroll = .25f;
         instance->beam.noise = .8f;
+    }
+    if (transient_beam_model(1)) {
+        const uintptr_t pool_address = 0x70000000;
+        VrEngineBeam pool[VrEngineBeamCount] = {
+            {.model = 1, .die = 4, .width = 2, .amplitude = .8f,
+                .brightness = .85f, .color = {.3f,.65f,1}, .frequency = 1, .speed = .5f},
+        };
+        float forward[3], right[3], up[3];
+        world_axis(forward, (XrVector3f){0,0,-1}, yaw, pitch);
+        world_axis(right, (XrVector3f){1,0,0}, yaw, pitch);
+        world_axis(up, (XrVector3f){0,1,0}, yaw, pitch);
+        for (unsigned i = 0; i < 3; ++i) {
+            pool[0].source[i] = position[i] + 48*forward[i] - 8*right[i] + 3*up[i];
+            pool[0].target[i] = position[i] + 48*forward[i] + 8*right[i] + 3*up[i];
+        }
+        unsigned before = sprites.count;
+        vr_sprite_capture_beams(&sprites, pool, pool_address, pool_address, 2, transient_beam_model);
+        if (sprites.count != before+1) return false;
     }
     bool follow_scope = scoped && getenv("SVENVR_PROBE_SCOPE_FOLLOW");
     if (follow_scope) {

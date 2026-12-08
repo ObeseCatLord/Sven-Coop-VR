@@ -134,6 +134,43 @@ static bool client_sprites(const VrSpriteAsset *asset)
         draw.tile[0] == 4 && draw.blend == VrBrushAdditive;
 }
 
+static const char *beam_model(int index)
+{
+    return index == 4 ? "sprites/test.spr" : "models/not-a-sprite.mdl";
+}
+
+static bool transient_beams(void)
+{
+    const uint32_t base = 0x70000000;
+    VrEngineBeam pool[VrEngineBeamCount] = {
+        {.next = base + 0x7c, .model = 4, .die = 4, .width = 8, .brightness = .8f,
+            .source = {32,0,0}, .target = {132,0,0}, .color = {.1f,.2f,.5f}, .frequency = 1.5f, .speed = .5f},
+        {.next = base + 2*0x7c, .model = 4, .die = 1, .width = 8, .brightness = .8f},
+        {.next = base + 3*0x7c, .model = 4, .die = 4, .width = 8, .brightness = .8f,
+            .flags = 0x10000001, .start = -1, .source = {32,0,0}, .target = {64,0,0}},
+        {.next = base + 4*0x7c, .model = 4, .die = 4, .width = 8, .brightness = .8f,
+            .flags = 1, .start = -1, .source = {32,0,0}, .target = {64,0,0}},
+        {.next = base, .type = 22, .model = 4, .die = 4, .width = 8, .brightness = .8f},
+    };
+    VrSpriteFrame frame = {0};
+    vr_sprite_capture_beams(&frame, pool, base, base, 2, beam_model);
+    if (frame.count != 2 || !frame.instances[0].beam.transient || frame.instances[0].opacity != .8f ||
+        frame.instances[0].tint[2] != .5f || frame.instances[1].beam.links[0] ||
+        frame.instances[1].origin[0] != 32 || frame.instances[1].beam.target[0] != 64)
+        return false;
+
+    VrBeamSpan span;
+    if (!vr_beam_span(&span, &frame.instances[0], (float[3]){0,20,0}, 2, 0, 1) ||
+        span.phase != .75f || span.repeat != 1) return false;
+    frame.count = 0;
+    vr_sprite_capture_beams(&frame, pool, base, base+1, 2, beam_model);
+    vr_sprite_capture_beams(&frame, pool, base, base+sizeof(pool), 2, beam_model);
+    if (frame.count) return false;
+    pool[0].next = base-4;
+    vr_sprite_capture_beams(&frame, pool, base, base, 2, beam_model);
+    return frame.count == 1;
+}
+
 int main(void)
 {
     unsigned char bytes[900] = {0};
@@ -177,6 +214,7 @@ int main(void)
     if (vr_sprite_capture(&frame, 0, entity, "sprites/test.spr")) return 4;
     if (!beam_matches(asset)) return 5;
     if (!client_sprites(asset)) return 6;
+    if (!transient_beams()) return 7;
     vr_sprite_cache_destroy(cache);
     return 0;
 }
