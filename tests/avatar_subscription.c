@@ -1072,7 +1072,8 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - wrist) >= .01f) goto done;
 
-    /* Drop the first stop at the relay, then use the retry while the observer's pose is still fresh. */
+    /* Drop the first stop. A brief resume before a new pose can be sent must
+       leave the retry armed while the observer's pose is still fresh. */
     if (!deliver_datagram(relay, &observer_address, observer, "\002SVCP4")) goto done;
     const int wrist_angles[2][2] = {{0, 0}, {0, 0}};
     ticks += 85;
@@ -1084,7 +1085,8 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     vr_pose_net_suspend(++ticks);
     if (receive_datagram(relay, command, sizeof(command)) < 0 || strcmp(command, ".svenvrpose stop"))
         goto done;
-    ticks += 125;
+    vr_pose_net_send(++ticks, 3, 0, hands, twist, head, wrist_angles);
+    ticks += 124;
     vr_pose_net_suspend(ticks);
     if (receive_datagram(relay, command, sizeof(command)) < 0 || strcmp(command, ".svenvrpose stop"))
         goto done;
@@ -1094,7 +1096,7 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     if (!deliver_datagram(relay, &observer_address, observer, reset)) goto done;
     simulate_render(studio);
     ok = !memcmp(drawn, stock, sizeof(stock));
-    if (ok) puts("The stop retry restored stock animation over UDP after the first stop was dropped.");
+    if (ok) puts("The stop retry restored stock animation over UDP after a dropped stop and brief resume.");
 done:
     vr_studio_frame_destroy(&captured);
     if (sender_socket != TestInvalidSocket) close_socket(sender_socket);

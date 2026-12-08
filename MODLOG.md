@@ -1108,3 +1108,8 @@
 
 - An inactive `CL_CreateMove` now stops the current pose stream. A spectator or other noninteractive stock view also stops the stream before the window swap, including frames with no movement callback. Receiving poses uses the existing viewer subscription.
 - The adapter regression verifies the immediate stop, one retry after 125 ms, no additional retries, and resumption by the next tracked sample. It also verifies the spectator transition without an input callback and confirms that the stock movement callback still runs.
+
+## Keep the stop retry pending until a fresh pose is submitted
+
+- A transient return to active movement could cancel the pending stop retry while the pose send interval still blocked the next sample. The sender now keeps the retry pending until it submits a fresh pose to Sven's command callback.
+- The Linux and Windows Sven 5.26 engine tables both route slot 97 through the stock `cmd` command dispatcher. The callback does not confirm remote delivery. The UDP fixture drops the first stop, resumes briefly before a fresh sample can be submitted, and verifies that the retry restores stock animation without stretching. The Win32 fixture passed for the direct, simulated listen-host, simulated Steam-peer and manual opt-in cases.

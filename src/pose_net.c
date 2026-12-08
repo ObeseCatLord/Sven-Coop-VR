@@ -342,8 +342,6 @@ void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3],
     const int wrist[2][2])
 {
     if (!vr_pose_net_connection()) return;
-    /* Gameplay has resumed even if the next send is still rate limited. */
-    if (pose_state == PoseStopRetry) pose_state = PoseIdle;
     if (sent && now_ms - last_send < PoseSendIntervalMs) return;
     last_send = now_ms;
     sent = true;
@@ -390,6 +388,7 @@ void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3],
         if (extra < 0 || (size_t)extra >= available) return;
     }
     api.send_unreliable(command);
+    /* A new pose replaces the pending stop only after reaching the engine. */
     pose_state = PoseLive;
     last_pose = now_ms;
 }
