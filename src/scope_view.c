@@ -44,6 +44,39 @@ double vr_scope_tangent(float hud_fov, float default_fov)
     return display_tangent * relative_fov;
 }
 
+enum { ScopeWidest = -1, ScopeTightest = 3 };
+
+bool vr_scope_stick(VrScopeStick *state, int weapon, bool scoped, bool adjust, VrMoveAxes axes)
+{
+    if (!scoped || state->weapon != weapon) {
+        state->weapon = weapon;
+        state->step = 0;
+        state->zoom_ready = false;
+    }
+    bool centered = fabsf(axes.forward) <= .2f && fabsf(axes.side) <= .2f;
+    if (!scoped) {
+        if (centered) state->walk_blocked = false;
+        return !state->walk_blocked;
+    }
+    state->walk_blocked = true;
+    if (!adjust || !isfinite(axes.forward) || !isfinite(axes.side)) {
+        state->zoom_ready = false;
+    } else if (centered) {
+        state->zoom_ready = true;
+    } else if (state->zoom_ready && fabsf(axes.forward) > .6f && fabsf(axes.side) <= .4f) {
+        if (axes.forward > 0 && state->step < ScopeTightest) ++state->step;
+        if (axes.forward < 0 && state->step > ScopeWidest) --state->step;
+        state->zoom_ready = false;
+    }
+    return false;
+}
+
+double vr_scope_lens_tangent(const VrScopeStick *state, int weapon, double stock_tangent)
+{
+    static const double magnifications[] = {.8, 1, 1.25, 1.6, 2};
+    return weapon == state->weapon ? stock_tangent / magnifications[state->step - ScopeWidest] : stock_tangent;
+}
+
 bool vr_scope_origin(float origin[3], const float player[3], const float view_height[3])
 {
     for (unsigned i = 0; i < 3; ++i) {

@@ -26,6 +26,15 @@ float vr_scope_default_fov(float default_fov);
 /* Returns zero for an unzoomed or unavailable Sven HUD FOV. */
 double vr_scope_tangent(float hud_fov, float default_fov);
 
+typedef struct {
+    int weapon, step;
+    bool zoom_ready, walk_blocked;
+} VrScopeStick;
+
+/* Returns whether the movement stick can feed the stock command this frame. */
+bool vr_scope_stick(VrScopeStick *state, int weapon, bool scoped, bool adjust, VrMoveAxes axes);
+double vr_scope_lens_tangent(const VrScopeStick *state, int weapon, double stock_tangent);
+
 /* The stock shot uses the simulation origin and view height, without VR lean. */
 bool vr_scope_origin(float origin[3], const float player[3], const float view_height[3]);
 

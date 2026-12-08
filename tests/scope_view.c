@@ -159,6 +159,41 @@ static bool aim_beam(void)
         !vr_aim_beam_axes(&hit, shot, along, side);
 }
 
+static bool adjusts_scope_zoom(void)
+{
+    VrScopeStick state = {0};
+    VrMoveAxes up = {1,0}, down = {-1,0}, center = {0,0}, unavailable = {NAN,NAN};
+    double stock = vr_scope_tangent(20, 90);
+    if (!vr_scope_stick(&state, 6, false, true, up) ||
+        vr_scope_stick(&state, 6, true, true, up) ||
+        vr_scope_lens_tangent(&state, 6, stock) != stock) return false;
+    vr_scope_stick(&state, 6, true, true, center);
+    vr_scope_stick(&state, 6, true, true, up);
+    vr_scope_stick(&state, 6, true, true, up);
+    if (vr_scope_lens_tangent(&state, 6, stock) != stock/1.25) return false;
+    vr_scope_stick(&state, 6, true, false, unavailable);
+    vr_scope_stick(&state, 6, true, true, down);
+    if (vr_scope_lens_tangent(&state, 6, stock) != stock/1.25 ||
+        vr_scope_lens_tangent(&state, 23, stock) != stock) return false;
+    for (unsigned i = 0; i < 4; ++i) {
+        vr_scope_stick(&state, 6, true, true, center);
+        vr_scope_stick(&state, 6, true, true, up);
+    }
+    if (vr_scope_lens_tangent(&state, 6, stock) != stock/2) return false;
+    vr_scope_stick(&state, 23, true, true, down);
+    if (vr_scope_lens_tangent(&state, 23, stock) != stock) return false;
+    for (unsigned i = 0; i < 2; ++i) {
+        vr_scope_stick(&state, 23, true, true, center);
+        vr_scope_stick(&state, 23, true, true, down);
+    }
+    return vr_scope_lens_tangent(&state, 23, stock) == stock/.8 &&
+        !vr_scope_stick(&state, 23, false, false, unavailable) &&
+        !vr_scope_stick(&state, 23, false, true, down) &&
+        vr_scope_lens_tangent(&state, 23, stock) == stock &&
+        vr_scope_stick(&state, 23, false, true, center) &&
+        vr_scope_stick(&state, 23, false, true, down);
+}
+
 int main(void)
 {
     double inset = VR_SCOPE_WIDTH_M / (2.0 * VR_SCOPE_DISTANCE_M);
@@ -188,5 +223,6 @@ int main(void)
     if (!aim_dot()) return 7;
     if (!aim_beam()) return 8;
     if (!follows_aim()) return 9;
+    if (!adjusts_scope_zoom()) return 10;
     return 0;
 }

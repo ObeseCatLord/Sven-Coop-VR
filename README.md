@@ -76,6 +76,8 @@ In stereo mode, use a weapon’s normal zoom control to open a **picture-in-pict
 
 Set `SVENVR_AIM_SIGHT=beam` for a red laser beam or `SVENVR_AIM_SIGHT=dot` for a dot. Both follow one- or two-handed aim from Sven’s predicted firing origin. The beam stops at the first obstruction and uses scene depth. Each eye checks whether it can see the dot. The scope crosshair takes over while zoomed, and the RPG keeps its own guidance sight. The sight defaults to off. Use `svenvr_cycle_aim_sight` in the game console to cycle through off, beam, and dot.
 
+While the inset is open, push the movement stick up or down to adjust the lens between 0.8× and 2× relative to the stock magnification. Return the stick to center between steps and before walking after you unzoom. Physical movement, turning, and keyboard movement remain available. The lens returns to stock magnification after unzooming or switching weapons. This adjustment affects the view through the lens. Sven’s zoom state still controls the weapon.
+
 Push the dominant stick up for the previous weapon or down for the next weapon. Return the stick to center before cycling again. Sven’s normal weapon selection settings apply. With fast switch disabled, use the trigger to confirm the highlighted weapon.
 
 Reach behind your head with the dominant controller and squeeze the grip to draw your crowbar if you have one. A short pulse marks the reach zone. Release the grip to return to your previous weapon.

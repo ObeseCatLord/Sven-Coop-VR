@@ -87,6 +87,7 @@ static float (*get_cvar_float)(const char *);
 static int (*client_command)(const char *);
 static double scope_tangent;
 static VrScopeAim scope_aim;
+static VrScopeStick scope_stick;
 typedef enum { AimSightOff, AimSightBeam, AimSightDot, AimSightCount } AimSight;
 static AimSight aim_sight;
 static unsigned beam_drawn;
@@ -514,7 +515,7 @@ static double prepare_scope(void)
         grip.y -= vr.eye_height_adjust;
         vr.scope_placement = vr_scope_follow(head_position(), grip, scope_angles, body);
     }
-    return tangent;
+    return vr_scope_lens_tangent(&scope_stick, vr_avatar_active_weapon(), tangent);
 }
 
 static void prepare_aim_sight(void)
@@ -773,6 +774,7 @@ static void reset_hud(void)
     backpack = (VrBackpack){0};
     hud_fov = 0;
     scope_proximity = (VrScopeProximity){0};
+    scope_stick = (VrScopeStick){0};
     world_input = false;
     scripted_camera = false;
     cinema_refdef = false;
@@ -871,6 +873,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     bool crowbar_owned = (weapon_bits & (UINT32_C(1) << SVENVR_WEAPON_CROWBAR)) != 0;
     bool crowbar_active = weapon_id == SVENVR_WEAPON_CROWBAR;
     if (!gameplay) {
+        vr_scope_stick(&scope_stick, weapon_id, scope_zoomed(), false, (VrMoveAxes){NAN, NAN});
         vr_controls_backpack(&backpack, NULL, false, crowbar_owned, false, crowbar_active, now);
         head_crouched = false;
         aim_brace = (VrAimBrace){.grip_down = true};
@@ -1003,7 +1006,13 @@ static void move(float frametime, UserCmd *cmd, int active)
         cmd->impulse = SVEN_FLASHLIGHT_IMPULSE;
         flashlight_pending = false;
     }
-    if (walk_hand->stick_active && (roles.walk == dominant_hand ? walk_hand->aim_valid : walk_hand->grip_valid)) {
+    bool walk_tracked = walk_hand->stick_active &&
+        (roles.walk == dominant_hand ? walk_hand->aim_valid : walk_hand->grip_valid);
+    VrMoveAxes walk_axes = walk_tracked ? (VrMoveAxes){walk_hand->stick.y, walk_hand->stick.x} :
+        (VrMoveAxes){NAN, NAN};
+    bool walk_allowed = vr_scope_stick(&scope_stick, weapon_id, scope_zoomed(),
+        aim_valid && !selection_active && !inventory && !(one_hand && weapon.shifted), walk_axes);
+    if (walk_allowed && walk_tracked) {
         float reference_yaw = stock_yaw;
         if (centered) {
             float body = body_yaw();
@@ -1013,7 +1022,7 @@ static void move(float frametime, UserCmd *cmd, int active)
             if (move_direction == VR_MOVE_HAND && walk_hand->aim_valid)
                 reference_yaw = body + pose_yaw(walk_hand->aim.orientation);
         }
-        VrMoveAxes stick = vr_move_stick(walk_hand->stick.y, walk_hand->stick.x);
+        VrMoveAxes stick = vr_move_stick(walk_axes.forward, walk_axes.side);
         VrMoveAxes analog = one_hand ? stick : vr_move_fine_control(stick);
         VrMoveAxes walk = vr_move_to_command(analog, reference_yaw, command_yaw);
         float speed = one_hand ? solo.speed : 240;
@@ -1129,6 +1138,8 @@ static int update_client_data(void *data, float time)
             /* Keep the engine culling frustum wide, including the peripheral passes. */
             if (vr_scope_tangent(hud_fov, nominal_fov) > 0) memcpy(fov, &nominal_fov, sizeof(nominal_fov));
         }
+        if (!scope_zoomed())
+            vr_scope_stick(&scope_stick, vr_avatar_active_weapon(), false, false, (VrMoveAxes){NAN, NAN});
     }
     return updated;
 }
