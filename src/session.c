@@ -1065,6 +1065,10 @@ static void cache_cinema_pixels(VrSession *vr, const VrImage *image, bool flip)
 #ifdef SVENVR_HAVE_VULKAN
 static void capture_upload_failed(VrSession *vr, const VrImage *image, VkResult result)
 {
+    if (image == &vr->scope && (result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY)) {
+        vr_log("SvenVR: Vulkan scope upload ran out of memory (%d), skipping the lens\n", (int)result);
+        return;
+    }
     vr_log("SvenVR: Vulkan frame upload failed (%d)\n", (int)result);
 #ifdef SVENVR_HAVE_WORLD
     if (image == &vr->hud && result != VK_ERROR_DEVICE_LOST) return;

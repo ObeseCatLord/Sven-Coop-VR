@@ -301,14 +301,14 @@ if(Vulkan_FOUND)
         add_executable(vulkan_gl_probe tests/vulkan_gl_probe.c src/session.c src/controls.c
           src/eye_mask.c src/menu_panel.c src/menu_keyboard.c)
         target_compile_definitions(vulkan_gl_probe PRIVATE SVENVR_HAVE_VULKAN)
-        target_link_options(vulkan_gl_probe PRIVATE "-Wl,--wrap=xrCreateSession" "-Wl,--wrap=xrSyncActions" "-Wl,--wrap=xrEndFrame"
+        target_link_options(vulkan_gl_probe PRIVATE "-Wl,--wrap=xrCreateSession" "-Wl,--wrap=xrCreateSwapchain" "-Wl,--wrap=xrSyncActions" "-Wl,--wrap=xrEndFrame"
           "-Wl,--wrap=vkBeginCommandBuffer"
           "-Wl,--wrap=vkWaitForFences" "-Wl,--wrap=xrAcquireSwapchainImage"
           "-Wl,--wrap=vkCreateFramebuffer" "-Wl,--wrap=vkQueueSubmit" "-Wl,--wrap=xrReleaseSwapchainImage")
         target_link_libraries(vulkan_gl_probe PRIVATE svenvr_vulkan_foveation
           PkgConfig::SDL_PROBE OpenGL::GL OpenGL::GLX X11::X11 m)
         if(SVENVR_GLSLANG)
-          target_sources(vulkan_gl_probe PRIVATE tests/vulkan_bsp_draw.c tests/studio_reference.c
+          target_sources(vulkan_gl_probe PRIVATE tests/vulkan_bsp_draw.c tests/vulkan_scope_pixels.c tests/studio_reference.c
             src/vulkan_scene.c src/scope_view.c src/locomotion.c src/pose_tracking.c src/pose_net.c)
           target_compile_definitions(vulkan_gl_probe PRIVATE SVENVR_HAVE_WORLD)
 

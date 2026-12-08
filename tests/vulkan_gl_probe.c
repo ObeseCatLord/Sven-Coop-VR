@@ -10,6 +10,7 @@
 #ifdef SVENVR_HAVE_WORLD
 #include "pose_tracking.h"
 #include "locomotion.h"
+#include "vulkan_scope_pixels.h"
 #include "pose_net.h"
 #endif
 
@@ -75,10 +76,26 @@ VkResult VKAPI_CALL __wrap_vkQueueSubmit(VkQueue queue, uint32_t count, const Vk
     return __real_vkQueueSubmit(queue, count, submissions, fence);
 }
 
+XrResult XRAPI_CALL __real_xrCreateSwapchain(XrSession, const XrSwapchainCreateInfo *, XrSwapchain *);
+XrResult XRAPI_CALL __wrap_xrCreateSwapchain(XrSession session, const XrSwapchainCreateInfo *info, XrSwapchain *swapchain)
+{
+#ifdef SVENVR_HAVE_WORLD
+    if (probe_scope_readback_requested()) {
+        XrSwapchainCreateInfo copy = *info;
+        copy.usageFlags |= XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT;
+        return __real_xrCreateSwapchain(session, &copy, swapchain);
+    }
+#endif
+    return __real_xrCreateSwapchain(session, info, swapchain);
+}
+
 XrResult XRAPI_CALL __real_xrReleaseSwapchainImage(XrSwapchain, const XrSwapchainImageReleaseInfo *);
 
 XrResult XRAPI_CALL __wrap_xrReleaseSwapchainImage(XrSwapchain swapchain, const XrSwapchainImageReleaseInfo *info)
 {
+#ifdef SVENVR_HAVE_WORLD
+    probe_scope_release(swapchain);
+#endif
     XrResult result = __real_xrReleaseSwapchainImage(swapchain, info);
     if (result == XR_SUCCESS && (swapchain == probe_submit_images[0] || swapchain == probe_submit_images[1]))
         ++probe_submit_releases;
@@ -132,7 +149,11 @@ XrResult XRAPI_CALL __wrap_xrAcquireSwapchainImage(XrSwapchain swapchain,
         ++probe_eye_acquires;
 #endif
     if (swapchain == monitored_scope) ++scope_acquires;
-    return __real_xrAcquireSwapchainImage(swapchain, info, index);
+    XrResult result = __real_xrAcquireSwapchainImage(swapchain, info, index);
+#ifdef SVENVR_HAVE_WORLD
+    if (result == XR_SUCCESS) probe_scope_acquire(swapchain, *index);
+#endif
+    return result;
 }
 
 VkCommandBuffer probe_fail_view_begin;
@@ -437,6 +458,34 @@ static bool scope_upload_deferral(VrSession *vr, GLuint source, int width, int h
     vr->scope_ready = stereo && vr_capture(vr, &vr->scope, source, width, height);
     if (!vr->scope_ready || !vr_end_frame(vr, true, false)) return false;
     puts("A busy scope upload left the stereo frame intact and the next lens frame recovered");
+    return true;
+}
+
+static bool scope_upload_recovery(VrSession *vr, GLuint source, int width, int height)
+{
+    if (vr_vulkan_upload_begin(&vr->scope.vk_upload, VrVulkanUploadWaitNs) != VK_SUCCESS ||
+        !begin_drawable_frame(vr)) return false;
+    paint(width, height);
+    bool stereo = vr_capture(vr, &vr->eyes[0], source, width, height) &&
+        vr_capture(vr, &vr->eyes[1], source, width, height);
+    unsigned prior_failures = probe_view_submit_failures, prior_releases = probe_submit_releases;
+    probe_fail_view_submit = vr->scope.vk_upload.commands;
+    probe_submit_images[0] = vr->scope.swapchain;
+    bool lens = vr_capture(vr, &vr->scope, source, width, height);
+    probe_fail_view_submit = VK_NULL_HANDLE;
+    probe_submit_images[0] = XR_NULL_HANDLE;
+    if (lens || !stereo || vr->stopping || vr->scope.vk_upload.pending ||
+        probe_view_submit_failures != prior_failures + 1 || probe_submit_releases != prior_releases + 1 ||
+        !vr_end_frame(vr, true, false) || !begin_drawable_frame(vr)) {
+        fputs("A failed captured scope upload interrupted stereo or leaked its image.\n", stderr);
+        return false;
+    }
+
+    stereo = vr_capture(vr, &vr->eyes[0], source, width, height) &&
+        vr_capture(vr, &vr->eyes[1], source, width, height);
+    vr->scope_ready = stereo && vr_capture(vr, &vr->scope, source, width, height);
+    if (!vr->scope_ready || !vr_end_frame(vr, true, false)) return false;
+    puts("Released the failed scope upload, preserved stereo, and recovered the captured lens");
     return true;
 }
 
@@ -791,6 +840,9 @@ done:
     if (!status && !input_loss_fixture && wrist_fixture && !vr.reported_wrist_hud) status = 9;
     if (!status && !input_loss_fixture) puts("Ordinary eye swapchains reused both command slots");
 #endif
+    if (!status && !input_loss_fixture && getenv("SVENVR_PROBE_SCOPE_UPLOAD_RECOVERY") &&
+        !scope_upload_recovery(&vr, source, width, height))
+        status = 13;
     if (!status && !input_loss_fixture && getenv("SVENVR_PROBE_RESTART") && !check_runtime_restart(&vr, source, width, height))
         status = 10;
     if (source) glDeleteFramebuffers(1, &source);

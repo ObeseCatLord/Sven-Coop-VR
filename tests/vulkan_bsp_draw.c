@@ -1,6 +1,7 @@
 #include "game_files.h"
 #include "controls.h"
 #include "vulkan_scene.h"
+#include "vulkan_scope_pixels.h"
 #include "bsp_world.h"
 #include "world_camera.h"
 #include "studio_reference.h"
@@ -378,6 +379,8 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
             tanf(view->fov.angleUp), 2, far_plane))
             return false;
     }
+    if (probe_scope_readback_requested())
+        return scoped && probe_scope_magnification(vr, scope_origin, origins, matrices, pitch, yaw, far_plane);
     if (retry_scope) {
         if (!capture_test_lens(vr, width, drawable_height) ||
             !vr_vulkan_scene_draw(vr, matrices, origins, NULL, NULL, NULL,

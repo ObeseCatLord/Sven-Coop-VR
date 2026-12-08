@@ -386,7 +386,9 @@ With an installed map and the native scope enabled, set `SVENVR_PROBE_EYE_STARTU
 
 Set `SVENVR_PROBE_INPUT_SESSION_LOSS=1` on `vulkan_gl_probe` to confirm that controller session loss ends an empty frame before any swapchain acquisition. Run it in the isolated software Vulkan environment above.
 
-Set `SVENVR_PROBE_SCOPE_FENCE_DEFERRAL=1` to simulate a busy scope upload and verify that both eyes submit while the lens skips a frame, then recovers.
+Set `SVENVR_PROBE_SCOPE_FENCE_DEFERRAL=1` to simulate a busy scope upload or `SVENVR_PROBE_SCOPE_UPLOAD_RECOVERY=1` to inject an out-of-memory result during an OpenGL lens upload to Vulkan. Both checks verify that stereo continues while the lens skips a frame, then recovers.
+
+Set `SVENVR_PROBE_SCOPE_MAGNIFICATION=1` with `SVENVR_PROBE_NATIVE_SCOPE=1` to measure magnification from rendered pixels in the lens and both stereo eyes. Pass the installed `svencoop1.bsp` and set `SVENVR_PROBE_CAMERA="-2504 776 -247 180"` to reproduce the test.
 
 With a BSP map passed to the probe, set `SVENVR_PROBE_EYE_FENCE_DEFERRAL=1` to simulate unfinished work for the right eye or `SVENVR_PROBE_EYE_SETUP_RECOVERY=1` to simulate a command buffer setup failure. The probe checks that neither eye acquires a new swapchain image. The session submits the floating panel and then resumes native stereo and the scope.
 

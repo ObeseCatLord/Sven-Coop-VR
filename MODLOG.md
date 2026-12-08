@@ -1213,3 +1213,8 @@
 
 - Preserve the OpenXR result from action sync, button and axis state queries, and pose location. A lost session or instance invalidates the whole input sample and stops the frame before acquiring any swapchain images. An ordinary missing action or temporarily untracked controller still affects only the corresponding input. Binding suggestions and profile-change queries stop when the runtime reports loss. [OpenXR action synchronization](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrSyncActions.html) · [OpenXR pose location](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrLocateSpace.html)
 - The software Monado probe injected a sync loss and verified an empty frame, zero image acquisitions, and no next VR frame. In a separate run the simulated Index controllers still recovered from an ordinary tracking dropout, and the stereo, scope and panel rendered with llvmpipe. The mock tests cover loss after the first pose has been read and the session, instance and pending-loss results.
+
+## Keep stereo running after a scope capture upload fails
+
+- When Vulkan runs out of host or device memory while uploading the captured lens, release the swapchain image, skip the lens for that frame, and retry on the next frame. The injected upload failure and busy-fence checks both preserved stereo and recovered the lens.
+- In the installed `svencoop1` map, the native lens rendered the test target 87 and 174 pixels wide at 1× MSAA, and 86 and 173 pixels wide at 4× MSAA. The left and right eye widths stayed at 2 and 3 pixels, respectively. The test sampled the transparent corner and opaque black ring with 32-bit Lavapipe and simulated Monado in the isolated runner.
