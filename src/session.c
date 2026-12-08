@@ -100,8 +100,11 @@ static bool make_d3d_device(VrSession *vr, const XrGraphicsRequirementsD3D11KHR 
 static bool ok(VrSession *vr, XrResult result, const char *operation)
 {
     if (result == XR_ERROR_SESSION_LOST || result == XR_ERROR_INSTANCE_LOST ||
-        result == XR_SESSION_LOSS_PENDING) vr->stopping = true;
-    if (XR_SUCCEEDED(result)) return true;
+        result == XR_SESSION_LOSS_PENDING) {
+        vr->stopping = true;
+    } else if (XR_SUCCEEDED(result)) {
+        return true;
+    }
     vr_log("SvenVR: %s failed (%d)\n", operation, (int)result);
     return false;
 }
@@ -134,7 +137,7 @@ static bool make_staging_texture(VrImage *image, bool srgb, bool bgra)
 
 static bool make_image(VrSession *vr, VrImage *image, int width, int height, int64_t format)
 {
-    if (width <= 0 || height <= 0) return false;
+    if (vr->stopping || width <= 0 || height <= 0) return false;
     XrSwapchainCreateInfo info = {.type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
         .usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT,
         .format = format, .sampleCount = 1, .width = (uint32_t)width,
@@ -148,7 +151,7 @@ static bool make_image(VrSession *vr, VrImage *image, int width, int height, int
     if (vr->vulkan.binding.device) info.usageFlags |= XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
 #endif
     if (!ok(vr, xrCreateSwapchain(vr->session, &info, &image->swapchain), "xrCreateSwapchain") ||
-        XR_FAILED(xrEnumerateSwapchainImages(image->swapchain, 0, &image->count, NULL)) ||
+        !ok(vr, xrEnumerateSwapchainImages(image->swapchain, 0, &image->count, NULL), "count swapchain images") ||
         !image->count) return false;
 #ifdef _WIN32
     if (vr->d3d_device) {
@@ -178,6 +181,7 @@ static bool make_image(VrSession *vr, VrImage *image, int width, int height, int
         if (image->vk_upload.device) return true;
         VkResult result = vr_vulkan_upload_create(&image->vk_upload, &vr->vulkan, width, height);
         if (result != VK_SUCCESS) {
+            if (result == VK_ERROR_DEVICE_LOST) vr->stopping = true;
             vr_log("SvenVR: Vulkan swapchain command setup failed (%d)\n", (int)result);
             return false;
         }
@@ -190,7 +194,7 @@ static bool make_image(VrSession *vr, VrImage *image, int width, int height, int
     for (unsigned i = 0; i < image->count; ++i) typed[i].type = XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR;
     XrResult result = xrEnumerateSwapchainImages(image->swapchain, image->count, &image->count,
                                                 (XrSwapchainImageBaseHeader *)typed);
-    if (XR_SUCCEEDED(result))
+    if (result == XR_SUCCESS)
         for (unsigned i = 0; i < image->count; ++i) image->textures[i] = typed[i].image;
     free(typed);
     return ok(vr, result, "xrEnumerateSwapchainImages");
@@ -262,10 +266,8 @@ static bool make_session(VrSession *vr, XrSystemId system, const char *graphics,
         XrGraphicsBindingD3D11KHR binding = {.type = XR_TYPE_GRAPHICS_BINDING_D3D11_KHR,
             .device = vr->d3d_device};
         session.next = &binding;
-        XrSession handle = XR_NULL_HANDLE;
-        if (!ok(vr, xrCreateSession(vr->instance, &session, &handle), "xrCreateSession D3D11"))
+        if (!ok(vr, xrCreateSession(vr->instance, &session, &vr->session), "xrCreateSession D3D11"))
             return false;
-        vr->session = handle;
         vr_log("SvenVR: using D3D11 OpenXR with OpenGL readback\n");
         return true;
     }
@@ -279,15 +281,14 @@ static bool make_session(VrSession *vr, XrSystemId system, const char *graphics,
 #endif
         VkResult vk_result;
         XrResult result = vr_vulkan_device_create(&vr->vulkan, vr->instance, system, density_maps, subsampled, &vk_result);
+        if (vk_result == VK_ERROR_DEVICE_LOST) vr->stopping = true;
         if (!ok(vr, result, "Vulkan device creation")) {
             if (vk_result != VK_SUCCESS) vr_log("SvenVR: Vulkan status %d\n", (int)vk_result);
             return false;
         }
         session.next = &vr->vulkan.binding;
-        XrSession handle = XR_NULL_HANDLE;
-        result = xrCreateSession(vr->instance, &session, &handle);
+        result = xrCreateSession(vr->instance, &session, &vr->session);
         if (!ok(vr, result, "xrCreateSession Vulkan")) return false;
-        vr->session = handle;
         vr_log("SvenVR: using Vulkan OpenXR with OpenGL readback\n");
         return true;
     }
@@ -310,10 +311,8 @@ static bool make_session(VrSession *vr, XrSystemId system, const char *graphics,
         .hDC = wglGetCurrentDC(), .hGLRC = wglGetCurrentContext()};
     if (!binding.hDC || !binding.hGLRC) return false;
     session.next = &binding;
-    XrSession handle = XR_NULL_HANDLE;
-    if (!ok(vr, xrCreateSession(vr->instance, &session, &handle), "xrCreateSession WGL"))
+    if (!ok(vr, xrCreateSession(vr->instance, &session, &vr->session), "xrCreateSession WGL"))
         return false;
-    vr->session = handle;
     return true;
 #else
     Display *display = glXGetCurrentDisplay();
@@ -415,14 +414,15 @@ static bool initialize_session(VrSession *vr, const char *graphics, unsigned con
     XrReferenceSpaceCreateInfo space = {.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO,
         .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL};
     space.poseInReferenceSpace.orientation.w = 1.0f;
-    if (XR_FAILED(xrCreateReferenceSpace(vr->session, &space, &vr->local))) goto fail;
+    if (!ok(vr, xrCreateReferenceSpace(vr->session, &space, &vr->local), "create local space")) goto fail;
     space.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
-    if (XR_FAILED(xrCreateReferenceSpace(vr->session, &space, &vr->head))) goto fail;
+    if (!ok(vr, xrCreateReferenceSpace(vr->session, &space, &vr->head), "create head space")) goto fail;
     XrViewConfigurationView config[2] = {{.type = XR_TYPE_VIEW_CONFIGURATION_VIEW},
                                         {.type = XR_TYPE_VIEW_CONFIGURATION_VIEW}};
-    if (XR_FAILED(xrEnumerateViewConfigurationViews(vr->instance, system,
-        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 2, &count, config)) || count != 2) goto fail;
-    if (XR_FAILED(xrEnumerateSwapchainFormats(vr->session, 0, &count, NULL)) || !count) goto fail;
+    if (!ok(vr, xrEnumerateViewConfigurationViews(vr->instance, system,
+        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 2, &count, config), "enumerate stereo views") || count != 2) goto fail;
+    if (!ok(vr, xrEnumerateSwapchainFormats(vr->session, 0, &count, NULL), "count swapchain formats") || !count)
+        goto fail;
     int64_t *formats = calloc(count, sizeof(*formats));
     if (!formats) goto fail;
     result = xrEnumerateSwapchainFormats(vr->session, count, &count, formats);
@@ -437,7 +437,7 @@ static bool initialize_session(VrSession *vr, const char *graphics, unsigned con
     }
 #endif
     int64_t format = 0;
-    if (XR_SUCCEEDED(result)) {
+    if (ok(vr, result, "enumerate swapchain formats")) {
 #ifdef SVENVR_HAVE_VULKAN
         if (vr->vulkan.binding.device) {
             format = vr_vulkan_color_format(formats, count);
@@ -457,6 +457,7 @@ static bool initialize_session(VrSession *vr, const char *graphics, unsigned con
         }
     }
     free(formats);
+    if (vr->stopping) goto fail;
     if (!format) {
         vr_log("SvenVR: OpenXR runtime offered no compatible RGBA8 swapchain format\n");
         goto fail;
@@ -489,12 +490,14 @@ static bool initialize_session(VrSession *vr, const char *graphics, unsigned con
         vr->max_layers = limits.graphicsProperties.maxLayerCount;
         if (vr->max_layers >= 2) {
             if (!make_image(vr, &vr->scope, 512, 512, format)) destroy_image(&vr->scope);
+            if (vr->stopping) goto fail;
 #ifdef SVENVR_HAVE_WORLD
             if (native_world && !make_image(vr, &vr->hud, 960, 540, format))
                 destroy_image(&vr->hud);
 #endif
         }
     }
+    if (vr->stopping) goto fail;
 #ifdef SVENVR_HAVE_WORLD
     if (extra && vr->vulkan.density.fragmentDensityMap)
         make_foveated_views(vr, system, format, foveation.eye_tracked);
@@ -580,14 +583,14 @@ bool vr_session_create(VrSession *vr)
 
 bool vr_session_restart(VrSession *vr)
 {
-    /* An already begun frame still needs to end before destroying its swapchains. */
-    if (vr->begun) vr_end_frame(vr, false, false);
     vr_session_destroy(vr);
     return vr_session_create(vr);
 }
 
 void vr_session_destroy(VrSession *vr)
 {
+    /* A frame begun before session or device loss still needs an empty end. */
+    if (vr->begun) vr_end_frame(vr, false, false);
 #ifdef SVENVR_HAVE_WORLD
     vr_vulkan_scene_destroy(vr);
 #endif
@@ -685,7 +688,8 @@ bool vr_begin_frame(VrSession *vr)
     XrFrameBeginInfo begin = {.type = XR_TYPE_FRAME_BEGIN_INFO};
     if (!ok(vr, xrWaitFrame(vr->session, &wait, &state), "xrWaitFrame")) return false;
     result = xrBeginFrame(vr->session, &begin);
-    if (!ok(vr, result, "xrBeginFrame")) return false;
+    /* Pending session loss is a successful begin and still needs an empty end. */
+    if (!ok(vr, result, "xrBeginFrame") && result != XR_SESSION_LOSS_PENDING) return false;
     vr->begun = true;
     vr->time = state.predictedDisplayTime;
     if (vr->panel_origin_change && vr->time >= vr->panel_origin_change) {

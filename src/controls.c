@@ -187,10 +187,10 @@ XrResult vr_controls_attach(VrControls *controls, XrSession session)
         info.poseInActionSpace.orientation.w = 1.0f;
         info.action = controls->actions[VR_GRIP];
         XrResult result = xrCreateActionSpace(session, &info, &controls->grip[hand]);
-        if (XR_FAILED(result)) return result;
+        if (result != XR_SUCCESS) return result;
         info.action = controls->actions[VR_AIM];
         result = xrCreateActionSpace(session, &info, &controls->aim[hand]);
-        if (XR_FAILED(result)) return result;
+        if (result != XR_SUCCESS) return result;
     }
     XrSessionActionSetsAttachInfo attach = {.type = XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO,
         .countActionSets = 1, .actionSets = &controls->set};

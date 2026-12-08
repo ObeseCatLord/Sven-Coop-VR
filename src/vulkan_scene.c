@@ -113,13 +113,14 @@ static bool load_map(VrBspWorld *mesh, const char *path)
     return ok;
 }
 
-static bool make_mapped_buffer(const VrVulkanDevice *vulkan, size_t size, VkBufferUsageFlags usage,
+static VkResult make_mapped_buffer(const VrVulkanDevice *vulkan, size_t size, VkBufferUsageFlags usage,
     VkBuffer *vertices, VkDeviceMemory *memory, void **mapped)
 {
     VkDevice device = vulkan->binding.device;
     VkBufferCreateInfo buffer = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size = size, .usage = usage};
-    if (vkCreateBuffer(device, &buffer, NULL, vertices) != VK_SUCCESS) return false;
+    VkResult status = vkCreateBuffer(device, &buffer, NULL, vertices);
+    if (status != VK_SUCCESS) return status;
     VkMemoryRequirements requirements;
     vkGetBufferMemoryRequirements(device, *vertices, &requirements);
     VkPhysicalDeviceMemoryProperties properties;
@@ -128,12 +129,14 @@ static bool make_mapped_buffer(const VrVulkanDevice *vulkan, size_t size, VkBuff
     uint32_t index = 0;
     while (index < properties.memoryTypeCount && (!(requirements.memoryTypeBits & (1u << index)) ||
            (properties.memoryTypes[index].propertyFlags & flags) != flags)) ++index;
-    if (index == properties.memoryTypeCount) return false;
+    if (index == properties.memoryTypeCount) return VK_ERROR_FEATURE_NOT_PRESENT;
     VkMemoryAllocateInfo allocation = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
         .allocationSize = requirements.size, .memoryTypeIndex = index};
-    if (vkAllocateMemory(device, &allocation, NULL, memory) != VK_SUCCESS ||
-        vkBindBufferMemory(device, *vertices, *memory, 0) != VK_SUCCESS) return false;
-    return vkMapMemory(device, *memory, 0, size, 0, mapped) == VK_SUCCESS;
+    status = vkAllocateMemory(device, &allocation, NULL, memory);
+    if (status != VK_SUCCESS) return status;
+    status = vkBindBufferMemory(device, *vertices, *memory, 0);
+    if (status != VK_SUCCESS) return status;
+    return vkMapMemory(device, *memory, 0, size, 0, mapped);
 }
 
 static bool update_studio_atlas(VrSession *vr, struct VrVulkanScene *scene, const VrStudioFrame *studio)
@@ -183,12 +186,15 @@ static void update_studio(VrSession *vr, struct VrVulkanScene *scene, const VrSt
     if (!studio || !studio->vertices || !studio->count || studio->count % 3 ||
         studio->count > VrStudioMaxFrameVertices ||
         scene->studio_allocation_failed) return;
-    if (!scene->studio_mapped && !make_mapped_buffer(&vr->vulkan,
-            VrStudioMaxFrameVertices * sizeof(*studio->vertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &scene->studio_vertices,
-            &scene->studio_memory, &scene->studio_mapped)) {
-        scene->studio_allocation_failed = true;
-        vr_log("SvenVR: could not allocate dynamic Studio geometry\n");
-        return;
+    if (!scene->studio_mapped) {
+        VkResult status = make_mapped_buffer(&vr->vulkan, VrStudioMaxFrameVertices * sizeof(*studio->vertices),
+            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &scene->studio_vertices, &scene->studio_memory, &scene->studio_mapped);
+        if (status != VK_SUCCESS) {
+            if (status == VK_ERROR_DEVICE_LOST) vr->stopping = true;
+            scene->studio_allocation_failed = true;
+            vr_log("SvenVR: could not allocate dynamic Studio geometry (%d)\n", (int)status);
+            return;
+        }
     }
     if (!wait_world_views(vr, true)) return;
     memcpy(scene->studio_mapped, studio->vertices, studio->count * sizeof(*studio->vertices));
@@ -741,9 +747,14 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
     if (!load_map(&mesh, path)) goto fail;
     size_t vertex_size = mesh.count * sizeof(*mesh.vertices);
     void *mapped;
-    if (!make_mapped_buffer(&vr->vulkan, vertex_size + (ReticleVertices + AimDotVertices + AimBeamVertices + SpriteQuadVertices)*sizeof(*mesh.vertices),
-        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &scene->vertices, &scene->memory, &mapped))
+    VkResult geometry = make_mapped_buffer(&vr->vulkan,
+        vertex_size + (ReticleVertices + AimDotVertices + AimBeamVertices + SpriteQuadVertices)*sizeof(*mesh.vertices),
+        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &scene->vertices, &scene->memory, &mapped);
+    if (geometry != VK_SUCCESS) {
+        if (geometry == VK_ERROR_DEVICE_LOST) vr->stopping = true;
+        vr_log("SvenVR: could not allocate world geometry (%d)\n", (int)geometry);
         goto fail;
+    }
     memcpy(mapped, mesh.vertices, vertex_size);
     scene->reticle_first = mesh.count;
     make_reticle((VrWorldVertex *)mapped + mesh.count);
@@ -752,9 +763,13 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
     scene->sprite_first = mesh.count + ReticleVertices + AimDotVertices + AimBeamVertices;
     make_sprite_quad((VrWorldVertex *)mapped + scene->sprite_first);
     vkUnmapMemory(device, scene->memory);
-    if (!make_mapped_buffer(&vr->vulkan, sizeof(VrWorldLighting), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-        &scene->lighting, &scene->light_memory, &scene->light_mapped))
+    VkResult lighting = make_mapped_buffer(&vr->vulkan, sizeof(VrWorldLighting), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        &scene->lighting, &scene->light_memory, &scene->light_mapped);
+    if (lighting != VK_SUCCESS) {
+        if (lighting == VK_ERROR_DEVICE_LOST) vr->stopping = true;
+        vr_log("SvenVR: could not allocate world lighting (%d)\n", (int)lighting);
         goto fail;
+    }
     VrWorldLighting *mapped_lighting = scene->light_mapped;
     *mapped_lighting = (VrWorldLighting){0};
     for (unsigned i = 0; i < VrLightStyleCount; ++i) mapped_lighting->styles[i] = 1;
@@ -831,6 +846,7 @@ static bool load_sky_atlas(VrSession *vr, struct VrVulkanScene *scene, const cha
     }
     free(rgba);
     vr_sky_free(faces);
+    if (result == VK_ERROR_DEVICE_LOST) vr->stopping = true;
     return result == VK_SUCCESS;
 }
 
@@ -851,7 +867,9 @@ bool vr_vulkan_scene_set_sky(VrSession *vr, const char *name)
     if (!use_map && !load_sky_atlas(vr, scene, name, &next, size)) return false;
 
     /* The world descriptors and the old sky may still be in use by either eye or the scope. */
-    if (vkDeviceWaitIdle(vr->vulkan.binding.device) != VK_SUCCESS) {
+    VkResult status = vkDeviceWaitIdle(vr->vulkan.binding.device);
+    if (status != VK_SUCCESS) {
+        if (status == VK_ERROR_DEVICE_LOST) vr->stopping = true;
         vr_vulkan_atlas_destroy(&next);
         return false;
     }

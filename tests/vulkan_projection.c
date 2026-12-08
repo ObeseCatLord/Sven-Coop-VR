@@ -5,17 +5,49 @@
 
 static enum {
     REGULAR, FOVEATED, PANEL, ANCHORED_PANEL, SCOPED, FOVEATED_SCOPED, WITH_HUD,
-    FOVEATED_ALL, WRIST, WRIST_DOCKED
+    FOVEATED_ALL, WRIST, WRIST_DOCKED, EMPTY
 } expected;
+static unsigned ended_empty;
+static unsigned swapchains_created, swapchains_counted, swapchains_destroyed;
 
 static XrSwapchain swapchain(unsigned index)
 {
     return (XrSwapchain)(uintptr_t)index;
 }
 
+XRAPI_ATTR XrResult XRAPI_CALL xrCreateSwapchain(XrSession session,
+    const XrSwapchainCreateInfo *info, XrSwapchain *handle)
+{
+    (void)session;
+    (void)info;
+    *handle = swapchain(++swapchains_created);
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrEnumerateSwapchainImages(XrSwapchain handle, uint32_t capacity,
+    uint32_t *count, XrSwapchainImageBaseHeader *images)
+{
+    if (handle != swapchain(1) || capacity || images) return XR_ERROR_VALIDATION_FAILURE;
+    ++swapchains_counted;
+    *count = 1;
+    return XR_SESSION_LOSS_PENDING;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrDestroySwapchain(XrSwapchain handle)
+{
+    if (handle != swapchain(1)) return XR_ERROR_HANDLE_INVALID;
+    ++swapchains_destroyed;
+    return XR_SUCCESS;
+}
+
 XRAPI_ATTR XrResult XRAPI_CALL xrEndFrame(XrSession session, const XrFrameEndInfo *end)
 {
     (void)session;
+    if (expected == EMPTY) {
+        if (end->layerCount || end->layers) return XR_ERROR_VALIDATION_FAILURE;
+        ++ended_empty;
+        return XR_SUCCESS;
+    }
     bool scoped = expected == SCOPED || expected == FOVEATED_SCOPED || expected == FOVEATED_ALL;
     bool foveated = expected == FOVEATED || expected == FOVEATED_SCOPED || expected == FOVEATED_ALL;
     bool with_hud = expected == WITH_HUD || expected == FOVEATED_ALL;
@@ -189,5 +221,16 @@ int main(void)
     vr_panel_anchor_update(&vr.panel_anchor, true, (float[3]){1, 1.75f, 3}, -1.57079633f, NAN);
     expected = ANCHORED_PANEL;
     if (!vr_end_frame(&vr, false, true)) return 19;
+    VrSession closing = {.begun = true, .stopping = true};
+    expected = EMPTY;
+    vr_session_destroy(&closing);
+    if (ended_empty != 1 || closing.begun) return 20;
+    VrSession lost = {.session = (XrSession)(uintptr_t)1, .eye_format = 1};
+    for (unsigned i = 0; i < 2; ++i)
+        lost.eyes[i].width = lost.eyes[i].height = 16;
+    if (vr_session_prepare_ordinary_eyes(&lost) || !lost.stopping ||
+        lost.eyes[0].swapchain || lost.eyes[1].swapchain ||
+        swapchains_created != 1 || swapchains_counted != 1 || swapchains_destroyed != 1)
+        return 21;
     return 0;
 }
