@@ -1059,7 +1059,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             VrFlashlight light = {0};
             prepare_native_light(&light);
             stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &studio_frame,
-                native_scope ? native_scope_matrix : NULL, base.time, engine_light_styles, &light);
+                native_scope ? native_scope_matrix : NULL, scope_origin, base.time, engine_light_styles, &light);
             expected_second_view = false;
         }
 #endif

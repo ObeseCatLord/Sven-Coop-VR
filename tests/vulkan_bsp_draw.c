@@ -88,12 +88,18 @@ static bool load_studio_pose(VrStudioFrame *frame, const char *path, const float
     return loaded;
 }
 
-static unsigned textured_vertices(const VrStudioFrame *studio)
+static bool has_textured_pose(const VrStudioFrame *studio)
 {
-    unsigned textured = 0;
-    for (unsigned i = 0; i < studio->count; ++i)
-        if (studio->vertices[i].tile[2] < 0) ++textured;
-    return textured;
+    unsigned textured = 0, chrome = 0;
+    for (unsigned i = 0; i < studio->count; ++i) {
+        const VrWorldVertex *vertex = &studio->vertices[i];
+        if (vertex->tile[2] < 0) {
+            ++textured;
+            chrome += vertex->light_styles[3] != 0;
+        }
+    }
+    if (chrome) printf("Studio reference pose has %u chrome vertices\n", chrome);
+    return textured != 0;
 }
 
 static void world_axis(float out[3], XrVector3f vector, float yaw, float pitch)
@@ -178,7 +184,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
     VrStudioFrame studio = {0};
     const char *model = getenv("SVENVR_PROBE_STUDIO");
     const char *refresh = getenv("SVENVR_PROBE_STUDIO_REFRESH");
-    bool ready = !model || (load_studio_pose(&studio, model, position, yaw) && textured_vertices(&studio));
+    bool ready = !model || (load_studio_pose(&studio, model, position, yaw) && has_textured_pose(&studio));
     if (!ready) fputs("Could not build the textured Studio model's reference pose.\n", stderr);
     VrFlashlight flashlight = {0};
     const char *test_flashlight = getenv("SVENVR_PROBE_FLASHLIGHT");
@@ -190,18 +196,18 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
     const char *test_light_styles = getenv("SVENVR_PROBE_LIGHT_STYLES");
     for (unsigned i = 0; i < VrLightStyleCount; ++i) light_styles[i] = i ? 0 : 256;
     bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,
-        scoped ? zoom_matrix : NULL, 2.0f, test_light_styles ? light_styles : NULL, &flashlight);
+        scoped ? zoom_matrix : NULL, position, 2.0f, test_light_styles ? light_styles : NULL, &flashlight);
     if (scoped && !vr->scope_ready) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
     if (drawn && complete && (refresh || test_light_styles)) {
         if (vr_begin_frame(vr)) {
             if (refresh) {
                 studio.count = 0;
-                ready = load_studio_pose(&studio, refresh, position, yaw) && textured_vertices(&studio);
+                ready = load_studio_pose(&studio, refresh, position, yaw) && has_textured_pose(&studio);
             }
             light_styles[32] = 275;
             drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,
-                scoped ? zoom_matrix : NULL, 2.5f, test_light_styles ? light_styles : NULL, &flashlight);
+                scoped ? zoom_matrix : NULL, position, 2.5f, test_light_styles ? light_styles : NULL, &flashlight);
             if (scoped && !vr->scope_ready) drawn = false;
             complete = vr_end_frame(vr, drawn, false);
         } else complete = false;

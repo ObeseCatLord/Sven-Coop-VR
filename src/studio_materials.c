@@ -48,7 +48,7 @@ static VrStudioSkin *find_skin(VrStudioFrame *frame, const char *name)
 static void pack_texture(VrStudioMaterials *materials, VrStudioTexture *texture, const unsigned char *entry,
     const unsigned char *data, size_t length, unsigned first_pixel)
 {
-    enum { Additive = 0x20, Masked = 0x40 };
+    enum { Chrome = 0x02, Additive = 0x20, Masked = 0x40 };
     unsigned flags = le32(entry+64), w = le32(entry+68), h = le32(entry+72);
     unsigned offset = le32(entry+76);
     if (!w || !h || w > VrStudioAtlasSize || h > VrStudioAtlasSize || offset < first_pixel ||
@@ -79,7 +79,7 @@ static void pack_texture(VrStudioMaterials *materials, VrStudioTexture *texture,
     materials->x = x+w;
     ++materials->revision;
     *texture = (VrStudioTexture){.tile = {(float)x, (float)y, -(float)w, -(float)h},
-        .additive = (flags & (Additive | Masked)) == Additive};
+        .additive = (flags & (Additive | Masked)) == Additive, .chrome = (flags & Chrome) != 0};
 }
 
 static void decode(VrStudioMaterials *materials, VrStudioSkin *skin, const unsigned char *data, size_t size)

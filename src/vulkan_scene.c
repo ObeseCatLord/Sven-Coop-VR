@@ -169,7 +169,7 @@ static bool draw_brush(struct VrVulkanScene *scene, const VrVulkanWorld *rendere
 }
 
 static void draw_studio(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
-    const float matrix[16], const VrStudioFrame *studio, float phase, bool additive)
+    const float matrix[16], const float origin[3], const VrStudioFrame *studio, float phase, bool additive)
 {
     if (!scene->studio_count || (additive && !scene->studio_textured)) return;
     const VrVulkanWorld *renderer = &scene->renderer[eye];
@@ -191,6 +191,7 @@ static void draw_studio(struct VrVulkanScene *scene, unsigned eye, VkCommandBuff
                 VkDescriptorSet atlas = scene->studio_textured ? scene->studio_atlas.descriptor : scene->atlas.descriptor;
                 vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->studio_vertices, atlas, blend);
                 vr_vulkan_world_matrix(renderer, cmd, matrix);
+                vr_vulkan_world_eye_origin(renderer, cmd, origin, 0);
                 const VrBrushInstance material = {.blend = blend, .opacity = 1};
                 vr_vulkan_world_material(renderer, cmd, phase, &material);
                 bound = true;
@@ -228,7 +229,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
             if (instance->blend == VrBrushOpaque) drawn += draw_brush(scene, renderer, cmd, matrix, origin, instance, light, animation_tick);
         }
     }
-    draw_studio(scene, eye, cmd, matrix, studio, phase, false);
+    draw_studio(scene, eye, cmd, matrix, origin, studio, phase, false);
     unsigned order[VrWorldMaxBrushInstances];
     unsigned translucent = vr_brush_sort_translucent(order, brushes, matrix, scene->model_centers, scene->model_count);
     if (translucent) {
@@ -253,7 +254,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
             }
         }
     }
-    draw_studio(scene, eye, cmd, matrix, studio, phase, true);
+    draw_studio(scene, eye, cmd, matrix, origin, studio, phase, true);
     if (eye == ScopeView) {
         const float identity[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
         vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices, scene->atlas.descriptor, VrBrushOpaque);
@@ -506,7 +507,7 @@ static bool update_light_styles(VrSession *vr, struct VrVulkanScene *scene, cons
 
 bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     const float origins[2][3], const VrBrushFrame *brushes, const VrStudioFrame *studio,
-    const float scope_matrix[16], float game_time, const int32_t *light_styles, const VrFlashlight *light)
+    const float scope_matrix[16], const float scope_origin[3], float game_time, const int32_t *light_styles, const VrFlashlight *light)
 {
     struct VrVulkanScene *scene = vr->native_scene;
     if (!scene || !scene->models || !vr->begun || !vr->render) return false;
@@ -577,7 +578,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     if (scope_matrix && scene->renderer[ScopeView].pipelines[VrBrushOpaque]) {
         unsigned scope_brushes;
         vr->scope_ready = draw_eye(&vr->scope.vk_upload, vr->scope.swapchain, scene, ScopeView,
-            scope_matrix, center, brushes, spans, span_count, studio, phase, animation_tick, fog, light, &scope_brushes);
+            scope_matrix, scope_origin, brushes, spans, span_count, studio, phase, animation_tick, fog, light, &scope_brushes);
         if (!vr->scope_ready) {
             vr->stopping = true;
             return false;

@@ -10,7 +10,7 @@ typedef struct VrStudioMaterials VrStudioMaterials;
 typedef struct VrStudioSkin VrStudioSkin;
 typedef struct {
     float tile[4];
-    bool additive;
+    bool additive, chrome;
 } VrStudioTexture;
 
 /* Studio vertices use these light_uv channels as draw flags instead of BSP lightmaps. */

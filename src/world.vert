@@ -18,11 +18,31 @@ layout(location = 7) out vec3 surface_position;
 layout(location = 8) flat out uvec2 texture_animation;
 layout(push_constant) uniform Camera { mat4 view_projection; vec4 eye_origin; } camera;
 
+vec2 studio_chrome_uv()
+{
+    // Recover the eye's right axis from the projection, including asymmetric eye frusta.
+    mat4 vp = camera.view_projection;
+    vec3 row_x = vec3(vp[0].x, vp[1].x, vp[2].x);
+    vec3 forward = normalize(vec3(vp[0].w, vp[1].w, vp[2].w));
+    vec3 camera_right = normalize(row_x - forward * dot(row_x, forward));
+
+    // Xash3D projects the bone normal onto a basis facing the eye.
+    vec3 to_bone = vec3(uv, light_stride) - camera.eye_origin.xyz;
+    vec3 ray = dot(to_bone, to_bone) > 0.0001 ? normalize(to_bone) : forward;
+    vec3 up = cross(ray, camera_right);
+    if (dot(up, up) < 0.000001) up = cross(forward, camera_right);
+    up = normalize(up);
+    vec3 right = normalize(cross(up, ray));
+    vec3 normal = normalize(vec3(light_styles.xyz) / 127.5 - 1.0);
+    return (vec2(dot(normal, right), dot(normal, up)) + 1.0) * 32.0;
+}
+
 void main()
 {
     gl_Position = camera.view_projection * vec4(position, 1);
     vertex_color = color;
-    material_uv = uv;
+    bool studio_chrome = tile.z < 0.0 && tile.w < 0.0 && light_styles.w != 0u;
+    material_uv = studio_chrome ? studio_chrome_uv() : uv;
     material_tile = tile;
     lightmap_uv = light_uv;
     layer_stride = light_stride;

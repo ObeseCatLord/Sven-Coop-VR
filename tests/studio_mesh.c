@@ -69,7 +69,7 @@ static bool check_materials(VrStudioFrame *frame, unsigned char model_data[Lengt
     for (unsigned i = 0; i < 2; ++i) {
         unsigned char *texture = data+TextureTable+i*80;
         unsigned offset = Pixels+i*TextureBytes;
-        write_le(texture+64, 4, i ? 0x60 : 0x20);
+        write_le(texture+64, 4, i ? 0x60 : 0x22);
         write_le(texture+68, 4, 2);
         write_le(texture+72, 4, 1);
         write_le(texture+76, 4, offset);
@@ -82,7 +82,7 @@ static bool check_materials(VrStudioFrame *frame, unsigned char model_data[Lengt
     const VrStudioTexture *b = vr_studio_skin_texture(skin, 1, 0);
     unsigned revision, rows;
     const unsigned char *atlas = vr_studio_atlas(frame, &revision, &rows);
-    if (!a || !b || !a->additive || b->additive || a->tile[0] != 0 || b->tile[0] != 2 || b->tile[2] != -2 ||
+    if (!a || !b || !a->additive || !a->chrome || b->additive || b->chrome || a->tile[0] != 0 || b->tile[0] != 2 || b->tile[2] != -2 ||
         vr_studio_skin_texture(skin, 2, 0) != a || vr_studio_skin_texture(skin, 0, 1) ||
         !atlas || revision != 2 || rows != 1 || atlas[0] != 246 || atlas[7] != 255 ||
         atlas[8] != 125 || atlas[15] != 0) return false;
@@ -93,10 +93,16 @@ static bool check_materials(VrStudioFrame *frame, unsigned char model_data[Lengt
         frame->vertices[start].tile[0] != 2 || frame->vertices[start].uv[0] != -2 ||
         frame->vertices[start].uv[1] != 3 || frame->vertices[start].light_uv[VrStudioAdditive]) return false;
     start = frame->count;
+    model_data[NormalBones] = 1;
     if (!vr_studio_append(frame, model_data, Length, model, bones, 2, skin, 0)) return false;
-    for (unsigned i = start; i < frame->count; ++i)
-        if (!frame->vertices[i].light_uv[VrStudioAdditive] || frame->vertices[i].light_uv[VrStudioViewmodel])
+    for (unsigned i = start; i < frame->count; ++i) {
+        const VrWorldVertex *vertex = &frame->vertices[i];
+        if (!vertex->light_uv[VrStudioAdditive] || vertex->light_uv[VrStudioViewmodel] ||
+            vertex->uv[0] != 10 || vertex->uv[1] != 0 || vertex->light_stride != 0 ||
+            vertex->light_styles[0] != 128 || vertex->light_styles[1] != 128 ||
+            vertex->light_styles[2] != 255 || vertex->light_styles[3] != 1)
             return false;
+    }
     vr_studio_clear_materials(frame);
     return frame->atlas_generation == 1 && !vr_studio_atlas(frame, &revision, &rows) && !revision && !rows;
 }

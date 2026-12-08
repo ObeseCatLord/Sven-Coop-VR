@@ -137,9 +137,22 @@ static bool vertex(VrWorldVertex *out, const unsigned char *entry, const ModelVe
     if (texture) {
         memcpy(out->tile, texture->tile, sizeof(out->tile));
         out->light_uv[VrStudioAdditive] = texture->additive;
-        for (unsigned i = 0; i < 2; ++i) {
-            unsigned texel = le16(entry+4+2*i);
-            out->uv[i] = texel < 32768 ? (float)texel : (float)((int)texel - 65536);
+        const VrBoneMatrix *basis = &bones[normal_bone];
+        if (texture->chrome && isfinite(length) && length > .001f &&
+            isfinite(basis->row[0][3]) && isfinite(basis->row[1][3]) && isfinite(basis->row[2][3])) {
+            /* Studio chrome reuses the unused lightmap inputs for a world-space normal
+             * and uses uv.xy and light_stride for the normal bone's world position. */
+            for (unsigned i = 0; i < 3; ++i)
+                out->light_styles[i] = (uint8_t)lroundf(127.5f * (1 + n[i]/length));
+            out->light_styles[3] = 1;
+            out->uv[0] = basis->row[0][3];
+            out->uv[1] = basis->row[1][3];
+            out->light_stride = basis->row[2][3];
+        } else {
+            for (unsigned i = 0; i < 2; ++i) {
+                unsigned texel = le16(entry+4+2*i);
+                out->uv[i] = texel < 32768 ? (float)texel : (float)((int)texel - 65536);
+            }
         }
     }
     return true;
