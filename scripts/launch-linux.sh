@@ -1,7 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if (( $# < 1 )); then
-    printf 'Usage: %s /path/to/isolated/sven-copy [game arguments]\n' "$0" >&2
+usage() {
+    printf 'Usage: %s [--steam-frame | --check-frame] /path/to/isolated/sven-copy [game arguments]\n' "$0" >&2
+}
+
+mode=${1:-}
+case "$mode" in
+    --steam-frame|--check-frame) shift ;;
+    -h|--help) usage; exit 0 ;;
+    --) mode=; shift ;;
+    -*) usage; exit 2 ;;
+    *) mode= ;;
+esac
+if (( $# < 1 )) || [[ $mode == --check-frame && $# != 1 ]]; then
+    usage
     exit 2
 fi
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -22,6 +34,20 @@ fi
 cd "$game"
 export SteamAppId=225840
 export LD_LIBRARY_PATH="$game${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+if [[ $mode == --check-frame ]]; then
+    probe="$project/build-linux/svenvr_xr_info"
+    if [[ ! -x $probe ]]; then
+        printf 'Build the i386 svenvr_xr_info target in build-linux first.\n' >&2
+        exit 1
+    fi
+    exec "$probe" --require-frame
+fi
+if [[ $mode == --steam-frame ]]; then
+    export SVENVR_OPENXR="${SVENVR_OPENXR:-1}"
+    export SVENVR_STEREO="${SVENVR_STEREO:-1}"
+    export SVENVR_GRAPHICS="${SVENVR_GRAPHICS:-vulkan}"
+    export SVENVR_VULKAN_WORLD="${SVENVR_VULKAN_WORLD:-1}"
+fi
 if [[ ${SVENVR_AUDIO:-} == pipewire ]]; then
     # ALSA treats spaces in its config path as separators.
     exec {alsa_fd}<"$project/scripts/alsa-pipewire.conf"

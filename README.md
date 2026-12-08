@@ -125,6 +125,15 @@ Valve documents a native OpenXR interaction profile and Touch emulation for the 
 
 Valve documents FEX for x86 executables and Proton with FEX for Windows games. An on-device run must prove that the 32-bit game can use the headset runtime. Valve recommends Linux ARM64 or Android 10 for custom engine builds. The stock game supplies x86 binaries. [Standalone compatibility](https://partner.steamgames.com/doc/steamhardware/steamframe/compatibility) · [Custom engines](https://partner.steamgames.com/doc/steamhardware/steamframe/engines/custom)
 
+For the Linux i386 game, run these commands inside the same Steam compatibility environment you will use to launch Sven.
+
+```sh
+./scripts/launch-linux.sh --check-frame "/path/to/Sven Co-op copy"
+./scripts/launch-linux.sh --steam-frame "/path/to/Sven Co-op copy" -windowed
+```
+
+The preflight checks the game build, then queries the OpenXR runtime from the i386 process. It checks Valve’s native controller profile, the Vulkan foveation extension set, and the layer count needed for stereo plus the scope. The launch preset defaults to stereo and native Vulkan while honoring explicit environment overrides. For a Windows install with the Vulkan-enabled adapter, set `SVENVR_STEREO=1`, `SVENVR_GRAPHICS=vulkan` and `SVENVR_VULKAN_WORLD=1` inside the Windows compatibility environment.
+
 The foveation code checks the OpenXR extensions, queries eye-tracked foveation support, and can fall back to a fixed profile. When Vulkan development libraries are present, CMake also builds `svenvr_vulkan_foveation`. It creates the foveated swapchain, applies the profile, and binds each runtime density map to the corresponding eye framebuffer in the Vulkan world render pass. The renderer can supply a depth view for each image. Configure with `-DSVENVR_BUILD_DESKTOP=OFF` to build and test these components without the i386 desktop target. The default gameplay renderer uses OpenGL. The experimental Vulkan renderer can use the runtime’s density-map swapchains. On-device Steam Frame validation is pending. [Valve’s foveation guidance](https://partner.steamgames.com/doc/steamhardware/steamframe/engines/custom#foveated_rendering)
 
 The Vulkan module creates the device and graphics binding through `XR_KHR_vulkan_enable2`, using the runtime’s physical-device selection. The `vulkan_xr_probe` test executable checks session creation and swapchain format enumeration in the isolated runner with a private Monado runtime and a Lavapipe ICD. The software test exercised ordinary Vulkan. Density-map and subsampled-image negotiation are covered by mocks. [Khronos Vulkan binding](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/extensions/khr/khr_vulkan_enable2.adoc)
