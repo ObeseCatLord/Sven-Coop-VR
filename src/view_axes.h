@@ -18,4 +18,16 @@ static inline void vr_world_view_axes(float pitch, float yaw, float roll, float 
     forward[2] = -sp;
 }
 
+static inline void vr_model_view_projection(float out[16], const float view_projection[16],
+    const float origin[3], const float columns[3][3])
+{
+    for (unsigned row = 0; row < 4; ++row) {
+        for (unsigned column = 0; column < 3; ++column)
+            out[column*4 + row] = view_projection[row]*columns[column][0] +
+                view_projection[4 + row]*columns[column][1] + view_projection[8 + row]*columns[column][2];
+        out[12 + row] = view_projection[row]*origin[0] + view_projection[4 + row]*origin[1] +
+            view_projection[8 + row]*origin[2] + view_projection[12 + row];
+    }
+}
+
 #endif

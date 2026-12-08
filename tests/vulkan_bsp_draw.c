@@ -238,10 +238,22 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         vr->aim_dot[0] = (VrPanelHit){.u = .35f, .v = .65f, .inside = true};
         vr->aim_dot[1] = (VrPanelHit){.u = .40f, .v = .65f, .inside = true};
     }
+    bool beam = getenv("SVENVR_PROBE_AIM_BEAM") != NULL;
+    if (beam) {
+        float forward[3];
+        world_axis(forward, (XrVector3f){0, 0, -1}, yaw, pitch);
+        for (unsigned i = 0; i < 3; ++i) {
+            vr->aim_beam.start[i] = position[i] + 10*forward[i];
+            vr->aim_beam.end[i] = position[i] + 150*forward[i];
+        }
+        vr->aim_beam.valid = true;
+    }
     bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,
         scoped ? zoom_matrix : NULL, position, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
     if (scoped && !vr->scope_ready) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
+    vr->aim_beam.valid = false;
+    if (beam && complete && drawn) puts("Submitted native stereo with a synthetic aim beam");
     if (drawn && complete && (refresh || test_light_styles || test_wave || test_dlight || next_sky || (brushes.count && brushes.instances[0].wave_height))) {
         if (vr_begin_frame(vr)) {
             if (refresh) {

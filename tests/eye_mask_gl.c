@@ -1,5 +1,6 @@
 #define GL_GLEXT_PROTOTYPES
 #include "eye_mask.h"
+#include "aim_beam_gl.h"
 #include <GL/gl.h>
 #include <SDL.h>
 #include <stdbool.h>
@@ -24,6 +25,43 @@ static bool verify_pixels(int border_x, int border_y, unsigned char alpha)
                 return false;
         }
     return true;
+}
+
+static bool beam_respects_depth(void)
+{
+    GLuint depth;
+    glGenRenderbuffers(1, &depth);
+    glBindRenderbuffer(GL_RENDERBUFFER, depth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, Width, Height);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+    bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    if (complete) {
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glClearColor(0, 0, 0, 1);
+        glClearDepth(1);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(Width/2, 0, Width, Height);
+        glClearDepth(.25);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glDisable(GL_SCISSOR_TEST);
+        glEnable(GL_CULL_FACE);
+        glDisable(GL_DEPTH_TEST);
+
+        const VrAimBeam beam = {.start = {-.8f,0,0}, .end = {.8f,0,0}, .valid = true};
+        vr_draw_aim_beam_gl(&beam, (float[3]){0,0,1});
+        unsigned char visible[4], blocked[4];
+        float retained_depth;
+        glReadPixels(Width/4, Height/2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, visible);
+        glReadPixels(3*Width/4, Height/2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, blocked);
+        glReadPixels(Width/4, Height/2, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &retained_depth);
+        complete = visible[0] > 70 && visible[1] < 20 && visible[3] == 255 &&
+            blocked[0] == 0 && blocked[3] == 255 && retained_depth == 1 &&
+            glIsEnabled(GL_CULL_FACE) && !glIsEnabled(GL_DEPTH_TEST) && !glIsEnabled(GL_BLEND) &&
+            glGetError() == GL_NO_ERROR;
+    }
+    glDeleteRenderbuffers(1, &depth);
+    return complete;
 }
 
 int main(void)
@@ -80,7 +118,8 @@ int main(void)
     vr_draw_eye_mask(Width, Height, 1);
     if (glIsEnabled(GL_SCISSOR_TEST) || !verify_pixels(31, 18, center[3]) || glGetError())
         return 9;
-    printf("Verified comfort-mask pixels and restored GL state on %s\n", renderer);
+    if (!beam_respects_depth()) return 10;
+    printf("Verified comfort-mask pixels, beam depth occlusion and restored GL state on %s\n", renderer);
     glDeleteFramebuffers(1, &framebuffer);
     glDeleteTextures(1, &texture);
     SDL_GL_DeleteContext(context);

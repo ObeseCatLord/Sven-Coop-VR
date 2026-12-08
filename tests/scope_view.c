@@ -111,6 +111,27 @@ static bool aim_dot(void)
         !vr_aim_impact(point, shot, (float[3]){NAN,0,0}, aim_trace);
 }
 
+static float close_wall(float start[3], float end[3])
+{
+    (void)start;
+    (void)end;
+    return .001f;
+}
+
+static bool aim_beam(void)
+{
+    const float shot[3] = {0}, eye[3] = {0, 1, 0};
+    VrAimBeam hit = vr_aim_beam(shot, shot, aim_trace);
+    VrAimBeam miss = vr_aim_beam(shot, (float[3]){0,180,0}, aim_trace);
+    VrAimBeam short_hit = vr_aim_beam(shot, shot, close_wall);
+    float along[3], side[3];
+    return hit.valid && hit.start[0] == 10 && hit.end[0] == 99.5f &&
+        miss.valid && miss.end[0] == -2048 && !short_hit.valid &&
+        vr_aim_beam_axes(&hit, eye, along, side) && along[0] == 89.5f &&
+        fabsf(side[2] - .25f) < .001f &&
+        !vr_aim_beam_axes(&hit, shot, along, side);
+}
+
 int main(void)
 {
     double inset = VR_SCOPE_WIDTH_M / (2.0 * VR_SCOPE_DISTANCE_M);
@@ -138,5 +159,6 @@ int main(void)
     if (!stabilizes_scope()) return 5;
     if (!proximity_scope()) return 6;
     if (!aim_dot()) return 7;
+    if (!aim_beam()) return 8;
     return 0;
 }

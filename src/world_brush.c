@@ -1,4 +1,5 @@
 #include "world_brush.h"
+#include "view_axes.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -138,12 +139,5 @@ void vr_brush_projection(float out[16], const float view_projection[16], const V
 {
     float columns[3][3];
     brush_axes(columns, instance);
-    for (unsigned row = 0; row < 4; ++row) {
-        for (unsigned column = 0; column < 3; ++column)
-            out[column*4 + row] = view_projection[row] * columns[column][0] +
-                view_projection[4 + row] * columns[column][1] + view_projection[8 + row] * columns[column][2];
-        out[12 + row] = view_projection[row] * instance->origin[0] +
-            view_projection[4 + row] * instance->origin[1] +
-            view_projection[8 + row] * instance->origin[2] + view_projection[12 + row];
-    }
+    vr_model_view_projection(out, view_projection, instance->origin, columns);
 }

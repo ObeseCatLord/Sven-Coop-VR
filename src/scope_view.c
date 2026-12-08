@@ -28,23 +28,42 @@ bool vr_scope_origin(float origin[3], const float player[3], const float view_he
     return true;
 }
 
-bool vr_aim_impact(float point[3], const float shot_origin[3], const float shot_angles[3], VrViewTrace trace)
+static VrAimBeam trace_aim(const float origin[3], const float angles[3],
+    float range, float near, bool require_hit, VrViewTrace trace)
 {
-    const float range = 8192, radians = .0174532925199433f;
-    float pitch = shot_angles[0]*radians, yaw = shot_angles[1]*radians;
+    const float radians = .0174532925199433f;
+    float pitch = angles[0]*radians, yaw = angles[1]*radians;
     float direction[3] = {cosf(pitch)*cosf(yaw), cosf(pitch)*sinf(yaw), -sinf(pitch)};
     float start[3], end[3];
-    memcpy(start, shot_origin, sizeof(start));
+    memcpy(start, origin, sizeof(start));
     for (unsigned i = 0; i < 3; ++i) {
-        end[i] = shot_origin[i] + range*direction[i];
-        if (!isfinite(end[i])) return false;
+        end[i] = origin[i] + range*direction[i];
+        if (!isfinite(end[i])) return (VrAimBeam){0};
     }
     float fraction = trace(start, end);
-    if (!(fraction > 1/range && fraction < 1)) return false;
-    float distance = fraction*range - .5f;
-    for (unsigned i = 0; i < 3; ++i)
-        point[i] = shot_origin[i] + distance*direction[i];
-    return true;
+    if (!(fraction > 0 && fraction <= 1) || (require_hit && fraction == 1))
+        return (VrAimBeam){0};
+    float distance = fraction == 1 ? range : fraction*range - .5f;
+    if (distance <= near) return (VrAimBeam){0};
+    VrAimBeam ray = {.valid = true};
+    for (unsigned i = 0; i < 3; ++i) {
+        ray.start[i] = origin[i] + near*direction[i];
+        ray.end[i] = origin[i] + distance*direction[i];
+    }
+    return ray;
+}
+
+VrAimBeam vr_aim_beam(const float shot_origin[3], const float shot_angles[3], VrViewTrace trace)
+{
+    /* Keep the bright near end out of the player's eyes. Trace from the true origin. */
+    return trace_aim(shot_origin, shot_angles, 2048, 10, false, trace);
+}
+
+bool vr_aim_impact(float point[3], const float shot_origin[3], const float shot_angles[3], VrViewTrace trace)
+{
+    VrAimBeam ray = trace_aim(shot_origin, shot_angles, 8192, 0, true, trace);
+    if (ray.valid) memcpy(point, ray.end, sizeof(ray.end));
+    return ray.valid;
 }
 
 VrPanelHit vr_aim_project(const float point[3], const float origin[3], const float angles[3],

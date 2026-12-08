@@ -2,6 +2,7 @@
 #define SVENVR_SCOPE_VIEW_H
 
 /* The square inset and its distance determine its apparent field of view. */
+#include "aim_beam.h"
 #include "locomotion.h"
 #include "menu_panel.h"
 #include <stdbool.h>
@@ -18,6 +19,7 @@ double vr_scope_tangent(float hud_fov, float default_fov);
 bool vr_scope_origin(float origin[3], const float player[3], const float view_height[3]);
 
 /* Trace the unspread shot ray, then project a surface hit for each eye. */
+VrAimBeam vr_aim_beam(const float shot_origin[3], const float shot_angles[3], VrViewTrace trace);
 bool vr_aim_impact(float point[3], const float shot_origin[3], const float shot_angles[3], VrViewTrace trace);
 /* FOV bounds are the left, right, down and up tangents, in that order. */
 VrPanelHit vr_aim_project(const float point[3], const float origin[3], const float angles[3],

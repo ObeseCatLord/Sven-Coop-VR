@@ -322,5 +322,11 @@
 ## Stereo aim dot
 
 - Adapted Lambda1VR’s traced aim-dot behavior to Sven’s predicted firing origin and braced aim. The client projects the first hit separately for both eyes and hides the dot in any eye with an obstructed sightline. The indicator is local, off by default, and suppressed while zoomed.
-- The OpenGL capture and native Vulkan paths draw the dot into existing eye images. It takes no extra compositor layer. The beam variant and in-game weapon validation remain open.
+- The OpenGL capture and native Vulkan paths draw the dot into existing eye images. It takes no extra compositor layer. In-game weapon alignment still needs verification.
 - All 18 isolated tests and the Linux and Windows builds passed. Monado with llvmpipe submitted native stereo with a synthetic dot. The OpenGL capture test checked the dot pixels in the selected eye, the other eye, and the next frame.
+
+## Stereo aim beam
+
+- Adapted Lambda1VR’s traced beam with its 2,048-unit range. Sven uses the same ray as the aim dot and starts the visible beam ten units along it. The two eye views each face their own beam ribbon toward the camera and test it against scene depth.
+- Added `SVENVR_AIM_SIGHT` and the `svenvr_cycle_aim_sight` console command. The earlier `SVENVR_AIM_DOT=1` setting still works when the new setting is absent. Both styles yield to the scope while zoomed. The beam uses no separate OpenXR layer.
+- The Linux and Windows builds and all 18 isolated tests passed. The software OpenGL probe checked visible and occluded beam pixels, unchanged depth, and GL state restoration. Simulated Monado submitted native Vulkan stereo with a synthetic beam. Live weapon and Steam Frame tests remain open.

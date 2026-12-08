@@ -33,7 +33,7 @@ if(SVENVR_BUILD_DESKTOP)
     message(FATAL_ERROR "The stock Sven Co-op 5.26 client needs a 32-bit build")
   endif()
   find_package(OpenGL REQUIRED)
-  set(desktop_sources src/desktop_adapter.c src/scope_view.c src/locomotion.c src/menu_panel.c src/menu_keyboard.c src/external_keyboard.c src/avatar.c
+  set(desktop_sources src/desktop_adapter.c src/aim_beam_gl.c src/scope_view.c src/locomotion.c src/menu_panel.c src/menu_keyboard.c src/external_keyboard.c src/avatar.c
     src/avatar_ik.c src/pose_net.c src/session.c src/controls.c src/foveation.c src/eye_mask.c)
   if(WIN32)
     add_library(svenvr_wgl STATIC src/session.c src/controls.c src/foveation.c src/eye_mask.c src/menu_keyboard.c)
@@ -130,9 +130,9 @@ if(BUILD_TESTING AND NOT WIN32)
     add_test(NAME avatar_loopback COMMAND avatar_subscription_test --loopback)
 
     # The software GL probe runs separately under the private Xvfb sandbox.
-    add_executable(eye_mask_gl_probe tests/eye_mask_gl.c src/eye_mask.c)
+    add_executable(eye_mask_gl_probe tests/eye_mask_gl.c src/eye_mask.c src/aim_beam_gl.c)
     target_include_directories(eye_mask_gl_probe PRIVATE src)
-    target_link_libraries(eye_mask_gl_probe PRIVATE PkgConfig::SDL OpenGL::GL)
+    target_link_libraries(eye_mask_gl_probe PRIVATE PkgConfig::SDL OpenGL::GL m)
   endif()
 
   add_executable(locomotion_test tests/locomotion.c src/locomotion.c)

@@ -1,5 +1,6 @@
 #ifndef SVEN_VR_SESSION_H
 #define SVEN_VR_SESSION_H
+#include "aim_beam.h"
 #include "controls.h"
 #include "menu_keyboard.h"
 #ifdef SVENVR_HAVE_VULKAN
@@ -61,6 +62,7 @@ typedef struct {
 #endif
     VrPanelLayout panel_layout;
     VrPanelHit panel_pointer, aim_dot[2];
+    VrAimBeam aim_beam;
     float comfort_level;
     bool running, focused, begun, render, stopping, position_tracked;
 } VrSession;

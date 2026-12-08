@@ -1,5 +1,6 @@
 #include "diagnostics.h"
 #include "desktop_adapter.h"
+#include "aim_beam_gl.h"
 #include "session.h"
 #include "external_keyboard.h"
 #include "scope_view.h"
@@ -79,7 +80,10 @@ static float (*get_cvar_float)(const char *);
 static int (*client_command)(const char *);
 static double scope_tangent;
 static VrScopeAim scope_aim;
-static bool aim_dot;
+typedef enum { AimSightOff, AimSightBeam, AimSightDot, AimSightCount } AimSight;
+static AimSight aim_sight;
+static unsigned beam_drawn;
+static void (*real_transparent_triangles)(void);
 static bool scope_default_stable = true, scope_proximity_enabled = true;
 static VrScopeProximity scope_proximity;
 static float scope_origin[3], scope_angles[3];
@@ -435,10 +439,10 @@ static double prepare_scope(void)
     return tangent;
 }
 
-static void prepare_aim_dot(void)
+static void prepare_aim_sight(void)
 {
     const VrHand *hand = &vr.hands[dominant_hand];
-    if (!aim_dot || !vr.focused || !hand->aim_valid || !trace_line ||
+    if (aim_sight == AimSightOff || !vr.focused || !hand->aim_valid || !trace_line ||
         vr_avatar_active_weapon() <= 0 || vr_scope_tangent(hud_fov, nominal_fov) > 0)
         return;
 
@@ -447,9 +451,13 @@ static void prepare_aim_dot(void)
     bool braced = vr_controls_brace_aim(&brace, hand, &vr.hands[1-dominant_hand], &direction);
     float shot[3], origin[3], point[3];
     if (!weapon_aim_angles(hand->aim.orientation, braced ? &direction : NULL, body_yaw(), shot) ||
-        !vr_scope_origin(origin, base.sim_origin, base.view_height) ||
-        !vr_aim_impact(point, origin, shot, trace_head))
+        !vr_scope_origin(origin, base.sim_origin, base.view_height))
         return;
+    if (aim_sight == AimSightBeam) {
+        vr.aim_beam = vr_aim_beam(origin, shot, trace_head);
+        return;
+    }
+    if (!vr_aim_impact(point, origin, shot, trace_head)) return;
     for (unsigned i = 0; i < 2; ++i) {
         float angles[3];
         if (!vr_controls_eye_angles(vr.views[i].pose.orientation, body_yaw(), camera_punch, angles))
@@ -556,7 +564,7 @@ static void refdef(RefParams *params)
     eye_camera(params, 0);
     track_viewmodel();
     scope_tangent = prepare_scope();
-    prepare_aim_dot();
+    prepare_aim_sight();
 #ifdef SVENVR_HAVE_WORLD
     native_frame = prepare_native_frame();
     if (native_frame && scope_tangent > 0) {
@@ -572,6 +580,26 @@ static void refdef(RefParams *params)
         params->next_view = 0;
     }
 #endif
+}
+
+static void cycle_aim_sight(void)
+{
+    aim_sight = (aim_sight + 1) % AimSightCount;
+    static const char *names[] = {"off", "beam", "dot"};
+    vr_log("SvenVR: aim sight %s\n", names[aim_sight]);
+}
+
+static void draw_transparent_triangles(void)
+{
+    bool capture = eye >= 0 && eye < 2 && !projection_pending;
+#ifdef SVENVR_HAVE_WORLD
+    capture = capture && !native_frame;
+#endif
+    if (capture && vr.aim_beam.valid && !(beam_drawn & (1u << eye))) {
+        beam_drawn |= 1u << eye;
+        vr_draw_aim_beam_gl(&vr.aim_beam, eye_origins[eye]);
+    }
+    real_transparent_triangles();
 }
 
 static int initialize(const void *engine, int version)
@@ -595,7 +623,10 @@ static int initialize(const void *engine, int version)
         if (engine && version == 7) {
             int (*add_command)(const char *, void (*)(void));
             memcpy(&add_command, (const unsigned char *)engine + 17*sizeof(void *), sizeof(add_command));
-            if (add_command) add_command("svenvr_recenter", recenter);
+            if (add_command) {
+                add_command("svenvr_recenter", recenter);
+                add_command("svenvr_cycle_aim_sight", cycle_aim_sight);
+            }
             /* pfnClientCmd queues stock inventory commands on the local client. */
             memcpy(&client_command, (const unsigned char *)engine + 20*sizeof(void *), sizeof(client_command));
             memcpy(&get_cvar_float, (const unsigned char *)engine + 15*sizeof(void *), sizeof(get_cvar_float));
@@ -961,6 +992,10 @@ void *vr_desktop_client_export(const char *name, void *address)
         return (void *)add_entity;
     }
 #endif
+    if (!strcmp(name, "HUD_DrawTransparentTriangles")) {
+        real_transparent_triangles = (void (*)(void))address;
+        return (void *)draw_transparent_triangles;
+    }
     if (!strcmp(name, "HUD_GetStudioModelInterface")) {
         real_studio_init = (VrStudioInit)address;
         return (void *)studio_init;
@@ -1201,6 +1236,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     capture_left = capture_right = projection_pending = false;
     scope_tangent = 0;
     memset(vr.aim_dot, 0, sizeof(vr.aim_dot));
+    vr.aim_beam.valid = false;
+    beam_drawn = 0;
     original(win);
     if (!tried) {
         tried = true;
@@ -1223,8 +1260,10 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const char *reach = getenv("SVENVR_GESTURE_USE");
         gesture_use = reach && !strcmp(reach, "1");
         gesture_boundary = float_setting("SVENVR_GESTURE_USE_DISTANCE", .35f, .20f, .70f);
-        const char *dot = getenv("SVENVR_AIM_DOT");
-        aim_dot = dot && !strcmp(dot, "1");
+        const char *sight = getenv("SVENVR_AIM_SIGHT"), *dot = getenv("SVENVR_AIM_DOT");
+        if (sight && !strcmp(sight, "beam")) aim_sight = AimSightBeam;
+        else if ((sight && !strcmp(sight, "dot")) || (!sight && dot && !strcmp(dot, "1")))
+            aim_sight = AimSightDot;
         const char *recoil = getenv("SVENVR_WEAPON_RECOIL");
         weapon_recoil = recoil && !strcmp(recoil, "1");
         const char *scope_stable = getenv("SVENVR_SCOPE_STABILIZE");
