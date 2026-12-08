@@ -868,3 +868,9 @@
 
 - Boolean and analog actions now wait for neutral after they become inactive, including when the interaction profile stays the same. Release-triggered flashlight, weapon chooser, aim-sight, and wand shortcuts use the runtime’s input availability so losing an action cannot invoke them. Losing the push-to-talk button stops transmission. The pose reader also discards a sample returned with pending session loss. [Khronos action state](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrActionStateBoolean.html) · [Khronos space location](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrLocateSpace.html)
 - The regression drops individual actions on one hand, leaves the other hand active, and verifies a held input stays blocked after recovery until a real release. An adapter fixture reproduced the old unintended flashlight toggle and verified cancellation and voice stop with the update. The software Monado Index test passed with live simulated controller input. All 28 isolated tests passed, both Windows variants built, and the Steam Linux payload built.
+
+## Preserve gesture zoom when grip tracking drops out
+
+- The crossbow and sniper scope retain their zoom when the headset or either grip stops reporting the distance used by the gesture. A tracked move past the release distance or a confirmed support-grip release still requests Sven’s ordinary unzoom. Manual secondary fire retains priority.
+- The adapter fixture reproduced an unintended unzoom after a long grip outage on the previous build. With the fix, the zoom survived on stock aim, tracked aim returned when the controller recovered, and releasing the support grip closed the scope.
+- All 28 isolated tests passed. Monado and Lavapipe submitted the native aim-following scope and the OpenGL scope fallback on the installed `svencoop1` map. Both Windows variants and the Steam Linux payload built. Live weapon gameplay and physical headset testing remain open.

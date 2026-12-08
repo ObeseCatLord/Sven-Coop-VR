@@ -69,10 +69,10 @@ typedef struct {
 typedef struct {
     int weapon;
     float distance, fov, default_fov;
-    bool can_toggle, manual;
+    bool braced, released, can_toggle, manual;
 } VrScopeProximityInput;
 
-/* Request one stock zoom button press. Distance is in meters, or NAN when unbraced. */
+/* Request one stock zoom button press. Distance is in metres, or NAN when tracking is unavailable. */
 bool vr_scope_proximity(VrScopeProximity *state, VrScopeProximityInput input, uint32_t now);
 
 #endif

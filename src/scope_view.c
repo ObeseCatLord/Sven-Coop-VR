@@ -189,9 +189,11 @@ bool vr_scope_proximity(VrScopeProximity *state, VrScopeProximityInput input, ui
     if (input.weapon != Crossbow && input.weapon != SniperRifle) return false;
 
     /* Lambda1VR enters at 28 cm. A slightly wider release distance avoids tracking jitter. */
-    bool close_to_head = input.distance >= 0 && input.distance < (state->close_to_head ? .33f : .28f);
-    bool entered = close_to_head && !state->close_to_head;
-    state->close_to_head = close_to_head;
+    bool tracked = isfinite(input.distance) && input.distance >= 0;
+    bool close_to_head = tracked && input.distance < (state->close_to_head ? .33f : .28f);
+    bool entered = input.braced && close_to_head && !state->close_to_head;
+    if (tracked)
+        state->close_to_head = close_to_head && !input.released && (input.braced || state->close_to_head);
     if (input.manual) {
         state->stage = VrProximityIdle;
         return false;
@@ -208,10 +210,11 @@ bool vr_scope_proximity(VrScopeProximity *state, VrScopeProximityInput input, ui
         state->stage = VrProximityIdle;
     }
 
-    if (!input.can_toggle) return false;
+    if (!input.can_toggle || !tracked) return false;
     if (state->stage == VrProximityIdle && entered && !zoomed) {
         state->stage = VrProximityEntering;
-    } else if (state->stage == VrProximityScoped && !close_to_head && elapsed >= ToggleIntervalMs) {
+    } else if (state->stage == VrProximityScoped && (!close_to_head || input.released) &&
+        elapsed >= ToggleIntervalMs) {
         state->stage = VrProximityExiting;
     } else return false;
     state->toggled_at = now;

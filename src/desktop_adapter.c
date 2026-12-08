@@ -1082,13 +1082,15 @@ static void move(float frametime, UserCmd *cmd, int active)
         cmd->buttons |= 1u;
     if (scope_proximity_enabled && !one_hand && vr.scope.swapchain) {
         float distance = NAN;
-        if (centered && vr.position_tracked && braced && dominant->grip_valid) {
+        if (centered && vr.position_tracked && dominant->grip_valid && support->grip_valid &&
+            isfinite(support->squeeze)) {
             XrVector3f grip = dominant->grip.position;
             distance = hypotf(hypotf(grip.x-head.x, grip.y-head.y), grip.z-head.z);
         }
         const uint16_t attack2 = 1u << 11;
         VrScopeProximityInput proximity = {
             .weapon = weapon_id, .distance = distance, .fov = hud_fov, .default_fov = nominal_fov,
+            .braced = braced, .released = support->squeeze <= .55f,
             .can_toggle = !selection_active && !inventory && !grab.command && !grab.consume_grip &&
                 !(cmd->buttons & (1u | (1u << 13))),
             .manual = (cmd->buttons & attack2) != 0,
