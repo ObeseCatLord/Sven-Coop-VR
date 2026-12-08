@@ -42,7 +42,7 @@ typedef struct {
     VrHand hands[2];
     VrImage eyes[2], panel, scope;
     int64_t eye_format;
-    bool scope_ready;
+    bool scope_ready, stereo_wait_deferred;
     VrScopePlacement scope_placement;
     uint32_t max_layers;
     unsigned blit_fbo, keyboard_fbo, keyboard_texture;

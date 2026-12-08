@@ -1158,6 +1158,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
             vr->aim_dot[i], &vr->aim_beam, vr->comfort_level, vr->world_dark, &drawn);
         if (result != DrawSuccess) {
             if (result == DrawFatal) vr->stopping = true;
+            if (image_wait->pending) vr->stereo_wait_deferred = true;
             return false;
         }
     }

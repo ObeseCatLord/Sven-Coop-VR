@@ -482,9 +482,9 @@ static bool eye_wait_recovery(VrSession *vr, GLuint source, int width, int heigh
     probe_late_eye = vr->eyes[1].swapchain;
     bool left = vr_capture(vr, &vr->eyes[0], source, width, height);
     bool right = vr_capture(vr, &vr->eyes[1], source, width, height);
-    if (!left || right || vr->stopping || !vr->eyes[1].image_wait.pending ||
+    if (!left || right || vr->stopping || !vr->stereo_wait_deferred || !vr->eyes[1].image_wait.pending ||
         probe_late_eye_acquires != 1 || probe_late_eye_waits != 1 || probe_late_eye_releases ||
-        vr_end_frame(vr, false, false) || !begin_drawable_frame(vr))
+        vr_end_frame(vr, false, false) || vr->stereo_wait_deferred || !begin_drawable_frame(vr))
         return false;
 
     bool stereo = vr_capture(vr, &vr->eyes[0], source, width, height) &&

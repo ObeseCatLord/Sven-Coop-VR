@@ -1829,7 +1829,11 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             warned_stereo = true;
         }
         bool fading_panel = cinema.camera || cinema.panel_light > 0;
-        if (!stereo) {
+        /* A dropped projection still belongs to gameplay. Keep its input
+           active and let OpenXR handle the missing image for this frame. */
+        bool gameplay_view = stereo || (vr.stereo_wait_deferred && world_input &&
+            !vr.stopping && !menu_screen && !scoreboard.visible && !vr.keyboard.visible);
+        if (!gameplay_view) {
             if (!scoreboard.visible && !vr.keyboard.visible) world_input = false;
             vr.comfort_level = 0;
             comfort_moving = false;
@@ -1839,20 +1843,20 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
                     panel_distance, panel_offset};
         }
         bool watch_only = (scripted_camera || fading_panel) && !menu_screen && !vr.keyboard.visible;
-        if (vr.render) update_panel_anchor(stereo, watch_only);
-        vr.panel_pointer = update_panel_pointer(!stereo && !watch_only && !scoreboard.visible && !vr.keyboard.external);
-        bool panel = !stereo && (fading_panel ?
+        if (vr.render) update_panel_anchor(gameplay_view, watch_only);
+        vr.panel_pointer = update_panel_pointer(!gameplay_view && !watch_only && !scoreboard.visible && !vr.keyboard.external);
+        bool panel = !gameplay_view && (fading_panel ?
             vr_capture_cinema(&vr, cinema.camera, width, height, cinema.panel_light) :
             vr_capture(&vr, &vr.panel, 0, width, height));
         uint32_t haptic_time = SDL_GetTicks();
-        bool haptic_play = gameplay_haptics && stereo && world_input && !menu_down &&
+        bool haptic_play = gameplay_haptics && gameplay_view && world_input && !menu_down &&
             !scoreboard.visible && !vr.keyboard.visible && !controller_menu_pressed();
         vr_controls_update_haptics(&vr.controls, vr.session, vr.hands,
             vr.focused && !vr.stopping, haptic_play, haptic_time);
         menu_events(win, panel);
         if (!vr.focused || scripted_camera || menu_screen || menu_down || scoreboard.visible || vr.keyboard.visible)
             vr_pose_net_suspend(haptic_time);
-        if (!stereo || !vr.focused || menu_down)
+        if (!gameplay_view || !vr.focused || menu_down)
             reset_controller_gestures();
         if (haptic_play && vr.focused && !vr.stopping &&
             (feedback.shot || feedback.damage || feedback.geiger_range || vr.controls.geiger_pulsed ||

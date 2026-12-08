@@ -1105,7 +1105,10 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
     uint32_t index;
     XrResult ready = vr_xr_wait_pending_image(image->swapchain, &image->image_wait,
         VrSwapchainFrameWaitNs, &index);
-    if (ready == XR_TIMEOUT_EXPIRED && image->image_wait.pending) return false;
+    if (ready == XR_TIMEOUT_EXPIRED && image->image_wait.pending) {
+        if (image == &vr->eyes[0] || image == &vr->eyes[1]) vr->stereo_wait_deferred = true;
+        return false;
+    }
     if (ready != XR_SUCCESS) {
         vr_log("SvenVR: capture swapchain acquire or wait failed (OpenXR %d)\n", (int)ready);
         vr->stopping = true;
@@ -1348,7 +1351,7 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     bool submitted = result == XR_SUCCESS && end.layerCount != 0;
     vr->begun = false;
     vr->render = false;
-    vr->scope_ready = false;
+    vr->scope_ready = vr->stereo_wait_deferred = false;
     vr->scope_placement = (VrScopePlacement){0};
     vr->eye_height_adjust = 0;
 #ifdef SVENVR_HAVE_WORLD

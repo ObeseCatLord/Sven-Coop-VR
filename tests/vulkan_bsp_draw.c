@@ -757,9 +757,9 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
         probe_late_eye = vr->eyes[1].swapchain;
         bool deferred = !vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
             NULL, scope_origin, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
-        if (!deferred || vr->stopping || !vr->eyes[1].image_wait.pending ||
+        if (!deferred || vr->stopping || !vr->stereo_wait_deferred || !vr->eyes[1].image_wait.pending ||
             probe_late_eye_acquires != 1 || probe_late_eye_waits != 1 || probe_late_eye_releases ||
-            vr_end_frame(vr, false, false) || !vr_begin_frame(vr) || !vr->render)
+            vr_end_frame(vr, false, false) || vr->stereo_wait_deferred || !vr_begin_frame(vr) || !vr->render)
             return false;
         VrVulkanUpload *left = &vr->eyes[0].vk_upload;
         if (vkWaitForFences(left->device, 1, &left->fence, VK_TRUE, VrVulkanUploadWaitNs) != VK_SUCCESS)

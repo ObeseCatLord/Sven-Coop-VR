@@ -11,11 +11,21 @@ static bool focused = true, shortcut, open;
 static VrExternalKeyboardResult provider_result;
 static unsigned opens, closes, completions, text_events, unexpected_events, stock_disconnects;
 static Uint32 text_window;
+static bool stereo_dropout, fail_right, submitted_stereo, submitted_panel;
+static unsigned panel_captures;
+static float trigger;
 
 Uint32 SDLCALL SDL_GetWindowID(SDL_Window *window)
 {
     if (window == (SDL_Window *)&first_window) return 1;
     return window == (SDL_Window *)&second_window ? 2 : 0;
+}
+
+void SDLCALL SDL_GL_GetDrawableSize(SDL_Window *window, int *width, int *height)
+{
+    (void)window;
+    *width = 640;
+    *height = 480;
 }
 
 void SDLCALL SDL_GetVersion(SDL_version *version)
@@ -43,7 +53,42 @@ bool vr_begin_frame(VrSession *vr)
     vr->focused = focused;
     vr->render = true;
     vr->hands[0].keyboard = shortcut && focused;
+    if (stereo_dropout) {
+        vr->begun = vr->running = true;
+        for (unsigned i = 0; i < 2; ++i) {
+            vr->views[i].pose.orientation.w = 1;
+            vr->hands[i].aim_valid = vr->hands[i].grip_valid = true;
+            vr->hands[i].aim.orientation.w = vr->hands[i].grip.orientation.w = 1;
+            vr->hands[i].trigger = trigger;
+        }
+    }
     return true;
+}
+
+XrResult XRAPI_CALL xrLocateSpace(XrSpace space, XrSpace base, XrTime time, XrSpaceLocation *location)
+{
+    (void)space;
+    (void)base;
+    (void)time;
+    location->locationFlags = 0;
+    return XR_SUCCESS;
+}
+
+bool vr_capture(VrSession *vr, VrImage *image, unsigned source, int width, int height)
+{
+    if (!stereo_dropout || source || width != 640 || height != 480) return false;
+    if (image == &vr->panel) ++panel_captures;
+    if (image != &vr->eyes[1] || !fail_right) return true;
+    vr->stereo_wait_deferred = true;
+    return false;
+}
+
+bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
+{
+    submitted_stereo = stereo;
+    submitted_panel = panel;
+    vr->begun = vr->stereo_wait_deferred = false;
+    return stereo || panel;
 }
 
 bool vr_external_keyboard_open(const char *provider, bool password)
@@ -83,8 +128,81 @@ static void show_keyboard(SDL_Window *window)
     shortcut = false;
 }
 
-int main(void)
+typedef struct {
+    unsigned char camera[0xac];
+    int max_clients, view_entity;
+    unsigned char remaining[0xe0 - 0xb4];
+    int next_view, only_client_draw;
+} TestRefdef;
+
+typedef struct {
+    unsigned char movement[30];
+    uint16_t buttons;
+    unsigned char remaining[20];
+} TestMove;
+
+_Static_assert(sizeof(TestRefdef) == 0xe8, "Sven test refdef ABI");
+_Static_assert(sizeof(TestMove) == 52, "Sven test movement ABI");
+
+static void stock_refdef(void *camera) { (void)camera; }
+static void stock_move(float time, void *cmd, int active) { (void)time; (void)cmd; (void)active; }
+
+static bool draw_stereo(void (*refdef)(void *))
 {
+    TestRefdef camera = {.max_clients = 4, .view_entity = 1};
+    double left, right, down, up;
+    refdef(&camera);
+    if (camera.next_view != 1) return false;
+    vr_desktop_projection(&left, &right, &down, &up, 1);
+    refdef(&camera);
+    if (camera.next_view) return false;
+    vr_desktop_projection(&left, &right, &down, &up, 1);
+    return true;
+}
+
+static int test_stereo_dropout(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_NATIVE_WORLD", "0", 1))
+        return 1;
+    stereo_dropout = true;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!refdef || !move) return 2;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 3;
+    trigger = 1;
+    vr_desktop_swap(window, swap);
+    if (!submitted_stereo || submitted_panel) return 3;
+    TestMove command = {0};
+    move(.01f, &command, 1);
+    if (!(command.buttons & 1)) return 3;
+
+    fail_right = true;
+    if (!draw_stereo(refdef)) return 3;
+    vr_desktop_swap(window, swap);
+    if (submitted_stereo || submitted_panel || panel_captures) return 4;
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (!(command.buttons & 1)) return 5;
+
+    fail_right = false;
+    if (!draw_stereo(refdef)) return 6;
+    vr_desktop_swap(window, swap);
+    if (!submitted_stereo || submitted_panel || panel_captures) return 7;
+
+    TestRefdef menu = {.only_client_draw = 1};
+    refdef(&menu);
+    vr_desktop_swap(window, swap);
+    if (submitted_stereo || !submitted_panel || panel_captures != 1) return 8;
+    puts("A late eye left the trigger active, then stereo recovered and the real menu still got a panel.");
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "--stereo-dropout")) return test_stereo_dropout();
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_KEYBOARD", "steamvr", 1)) return 1;
     SDL_Window *first = (SDL_Window *)&first_window;
     SDL_Window *second = (SDL_Window *)&second_window;

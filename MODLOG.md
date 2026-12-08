@@ -1326,3 +1326,8 @@
 
 - Gameplay gives each acquired swapchain image a 2 ms wait budget. A timeout skips the unfinished draw and preserves the acquired image index on that swapchain. The next draw waits on the same image. It releases the image only after OpenXR grants access and the existing graphics submission path has queued its work. Foveated stereo keeps its configured density pattern while either eye has an outstanding wait. [OpenXR swapchain image wait](https://registry.khronos.org/OpenXR/specs/1.0/man/html/xrWaitSwapchainImage.html)
 - The unit test injects two timeouts and checks one acquire, no early release and the original index on recovery. The isolated Monado probe injects a late right eye with `SVENVR_PROBE_EYE_WAIT_RECOVERY=1` for OpenGL capture and `SVENVR_PROBE_NATIVE_EYE_WAIT_RECOVERY=1` for native Vulkan rendering of the installed `svencoop1.bsp`. Both submitted stereo again on the next frame. The native test used `SVENVR_PROBE_CAMERA="-2504 776 -247 180"`. Tests ran with software graphics, and Monado did not advertise the foveation extensions.
+
+## Keep gameplay active while an eye image is late
+
+- A gameplay frame skipped during an eye image wait now ends without a projection or a menu panel. The adapter keeps the held weapon trigger and controller gestures active. Real menus, cutscenes and non-stereo views still use the floating panel.
+- The desktop regression holds the trigger while injecting a right-eye timeout. The next movement command still contains attack, stereo recovers on the following frame, and a subsequent real menu receives a panel. The isolated Monado probes verify that both render paths report the eye timeout and clear it when the skipped frame ends.
