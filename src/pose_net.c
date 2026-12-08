@@ -68,6 +68,8 @@ static bool throw_opt_in, throw_probed, throw_confirmed;
 static uint32_t throw_probe_at, throw_confirmed_at;
 static bool ladder_opt_in, ladder_probed, ladder_confirmed;
 static uint32_t ladder_probe_at, ladder_confirmed_at;
+static bool use_cue_opt_in, use_cue_requested;
+static uint32_t last_use_cue;
 static enum { PoseIdle, PoseLive, PoseStopPending, PoseStopRetry } pose_state;
 enum { PoseCapabilityMs = 2500, PoseVisibleMs = 650, PoseSendIntervalMs = 85, PoseStopRetryMs = 125 };
 
@@ -80,6 +82,7 @@ void vr_pose_net_reset(void)
     probed = false;
     throw_probed = throw_confirmed = false;
     ladder_probed = ladder_confirmed = false;
+    use_cue_requested = false;
 }
 
 /* Resolve only during client initialization. Pose sends use the engine's existing connection. */
@@ -149,6 +152,8 @@ void vr_pose_net_bind(const void *engine_table)
     throw_opt_in = throws && !strcmp(throws, "1");
     const char *ladder = getenv("SVENVR_LADDER_AIM");
     ladder_opt_in = ladder && (!strcmp(ladder, "head") || !strcmp(ladder, "hand"));
+    const char *use_cue = getenv("SVENVR_USE_CUE");
+    use_cue_opt_in = use_cue && !strcmp(use_cue, "1");
     if (!engine_table) return;
 
     /* Copy the two relevant entries while the engine initializes the client. */
@@ -313,6 +318,15 @@ bool vr_pose_net_ladder_ready(uint32_t now_ms)
         api.send_unreliable(SVENVR_LADDER_PROBE);
     }
     return ladder_confirmed && now_ms - ladder_confirmed_at < PoseCapabilityMs;
+}
+
+void vr_pose_net_request_use_cue(uint32_t now_ms)
+{
+    if (!use_cue_opt_in || !vr_pose_net_connection() || capability(now_ms) != 4 ||
+        (use_cue_requested && now_ms - last_use_cue < 175u)) return;
+    last_use_cue = now_ms;
+    use_cue_requested = true;
+    api.send_unreliable(".svenvrpose cue");
 }
 
 VrPoseNetStatus vr_pose_net_status(uint32_t now)

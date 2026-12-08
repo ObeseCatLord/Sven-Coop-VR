@@ -13,6 +13,7 @@ static unsigned sends, probes, head_probes, wrist_probes, suspends, throw_probes
 static char last_command[112];
 static bool reject_pose, reject_stop;
 static unsigned rejected_poses, rejected_stops;
+static unsigned use_cues;
 
 static void status(TestStatus *out)
 {
@@ -21,6 +22,10 @@ static void status(TestStatus *out)
 
 static int send_command(const char *command)
 {
+    if (!strcmp(command, ".svenvrpose cue")) {
+        ++use_cues;
+        return 1;
+    }
     if (!strcmp(command, SVENVR_GRENADE_PROBE)) {
         ++throw_probes;
         return 1;
@@ -110,6 +115,7 @@ int main(int argc, char **argv)
     unsetenv("SVENVR_POSE_SERVER");
     unsetenv("SVENVR_SERVER_THROWS");
     unsetenv("SVENVR_LADDER_AIM");
+    unsetenv("SVENVR_USE_CUE");
     vr_pose_net_bind(&engine);
     vr_pose_net_send(1000, 3, 35, hands, twist, head, NULL);
     if (sends || probes) return 1;
@@ -460,5 +466,22 @@ int main(int argc, char **argv)
     vr_pose_net_reset();
     vr_pose_net_accept_capability(19603, 4);
     if (vr_pose_net_ladder_ready(19603) || ladder_probes != 3) return 76;
+    vr_pose_net_request_use_cue(20000);
+    if (use_cues || setenv("SVENVR_USE_CUE", "1", 1)) return 78;
+    vr_pose_net_bind(&engine);
+    vr_pose_net_request_use_cue(20000);
+    vr_pose_net_accept_capability(20000, 3);
+    vr_pose_net_request_use_cue(20000);
+    if (use_cues) return 79;
+    vr_pose_net_accept_capability(20000, 4);
+    vr_pose_net_request_use_cue(20000);
+    vr_pose_net_request_use_cue(20174);
+    if (use_cues != 1) return 80;
+    vr_pose_net_request_use_cue(20175);
+    current.remote.port = htons(27016);
+    vr_pose_net_request_use_cue(20350);
+    current.remote.port = htons(27015);
+    vr_pose_net_request_use_cue(20525);
+    if (use_cues != 2) return 81;
     return 0;
 }

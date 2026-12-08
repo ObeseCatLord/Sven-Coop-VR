@@ -25,6 +25,7 @@ void vr_pose_net_accept_throw(uint32_t now_ms);
 bool vr_pose_net_throw_ready(uint32_t now_ms);
 void vr_pose_net_accept_ladder(uint32_t now_ms);
 bool vr_pose_net_ladder_ready(uint32_t now_ms);
+void vr_pose_net_request_use_cue(uint32_t now_ms);
 bool vr_pose_hand_offset(const float point[3], int hand[3]);
 bool vr_pose_format_command(char *command, size_t capacity, unsigned version, int mask, int yaw,
     const int hands[2][3], const int twist[2], const int head_tilt[2], const int wrist[2][2]);

@@ -36,6 +36,8 @@ An out-of-range viewer can receive the current sample if the players move within
 
 Update both the viewer and the plugin to get compact full-wrist poses. The viewer requests subscription mode 10 after the older formats. The plugin encodes the same integer coordinates, full wrist rotation, and head angles into a 53-byte relay message including message overhead. Older viewers and plugins keep using the decimal formats. The reliable lifecycle messages use the same format in either case.
 
+Clients with `SVENVR_USE_CUE=1` can request a short-lived marker for the first visible surface within 64 game units. The server checks the surface’s use capabilities and sends the marker only to the requesting player. It handles at most one request per player every 150 ms. The marker has no effect on targeting or entity state. [Sven’s entity capability API](https://sven-coop.github.io/CBaseEntity)
+
 ## Experimental physical grenades
 
 The native throw module extends Sven’s stock hand grenade for clients that explicitly enable the feature. It can move the stock projectile to the throwing hand and apply two-thirds of tracked hand velocity plus player velocity, as Lambda1VR does. Sven still handles the pin, ammunition, damage, fuse, and ownership. The module uses the game’s release command for the hand sample. It accepts a single fresh throw from the releasing player, checks the hand’s distance and the path from the player’s eye, and keeps the stock launch if it cannot attribute one new grenade to that release. [Lambda1VR-PC stock grenade adaptation](https://github.com/ObeseCatLord/SevenKewp/blob/2bd506a9ead4a969d3cac34cd7bae07eab39500b/dlls/weapon/CHandGrenade.cpp#L174-L198)

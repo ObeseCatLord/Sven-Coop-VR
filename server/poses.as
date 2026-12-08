@@ -7,6 +7,7 @@ array<int> g_svenVrGeneration;
 array<float> g_svenVrNextPose;
 array<float> g_svenVrNextCapability;
 array<float> g_svenVrNextViewerReset;
+array<float> g_svenVrNextUseCue;
 array<bool> g_svenVrReported;
 array<bool> g_svenVrAccepted;
 int g_svenVrSprite = 0;
@@ -78,6 +79,7 @@ void SvenVRInitializeRelay()
     g_svenVrNextPose.resize(0);
     g_svenVrNextCapability.resize(0);
     g_svenVrNextViewerReset.resize(0);
+    g_svenVrNextUseCue.resize(0);
     g_svenVrReported.resize(0);
     g_svenVrAccepted.resize(0);
     g_svenVrViewers.resize(g_Engine.maxClients + 1);
@@ -88,6 +90,7 @@ void SvenVRInitializeRelay()
     g_svenVrNextPose.resize(g_Engine.maxClients + 1);
     g_svenVrNextCapability.resize((g_Engine.maxClients + 1) * 3);
     g_svenVrNextViewerReset.resize(g_Engine.maxClients + 1);
+    g_svenVrNextUseCue.resize(g_Engine.maxClients + 1);
     g_svenVrReported.resize(g_Engine.maxClients + 1);
     g_svenVrAccepted.resize(g_Engine.maxClients + 1);
     const uint slots = g_svenVrViewers.length();
@@ -185,7 +188,7 @@ bool SvenVRInt(const string& in value, int low, int high, int& out number)
     return number >= low && number <= high && value == ("" + number);
 }
 
-void SvenVRBeam(CBasePlayer@ viewer, const Vector& in from, const Vector& in to, bool left)
+void SvenVRBeam(CBasePlayer@ viewer, const Vector& in from, const Vector& in to, bool left, int life = 1)
 {
     NetworkMessage message(MSG_ONE_UNRELIABLE, NetworkMessages::SVC_TEMPENTITY, viewer.edict());
     message.WriteByte(TE_BEAMPOINTS);
@@ -198,7 +201,7 @@ void SvenVRBeam(CBasePlayer@ viewer, const Vector& in from, const Vector& in to,
     message.WriteShort(g_svenVrSprite);
     message.WriteByte(0); // frame
     message.WriteByte(0); // frame rate
-    message.WriteByte(1); // one tenth of a second
+    message.WriteByte(life); // tenths of a second
     message.WriteByte(6); // width
     message.WriteByte(0); // noise
     message.WriteByte(left ? 60 : 255);
@@ -207,6 +210,34 @@ void SvenVRBeam(CBasePlayer@ viewer, const Vector& in from, const Vector& in to,
     message.WriteByte(210);
     message.WriteByte(0); // scroll speed
     message.End();
+}
+
+void SvenVRUseCue(CBasePlayer@ player, int slot)
+{
+    if (g_svenVrSprite == 0 || g_Engine.time < g_svenVrNextUseCue[slot])
+        return;
+    g_svenVrNextUseCue[slot] = g_Engine.time + 0.15f;
+    Vector start = player.EyePosition();
+    Vector angles = player.pev.v_angle;
+    if (!(abs(angles.x) <= 360 && abs(angles.y) <= 360 && abs(angles.z) <= 360))
+        return;
+    Vector forward, right, up;
+    g_EngineFuncs.AngleVectors(angles, forward, right, up);
+    TraceResult trace;
+    g_Utility.TraceLine(start, start + forward * 64, dont_ignore_monsters, dont_ignore_glass, player.edict(), trace);
+    if (trace.fStartSolid != 0 || trace.flFraction >= 1 || trace.pHit is null)
+        return;
+    CBaseEntity@ target = g_EntityFuncs.Instance(trace.pHit);
+    if (target is null || (target.ObjectCaps() & (FCAP_IMPULSE_USE | FCAP_CONTINUOUS_USE | FCAP_ONOFF_USE)) == 0)
+        return;
+    // Lift the cue away from the collision surface so it remains visible at oblique angles.
+    Vector point = trace.vecEndPos + trace.vecPlaneNormal;
+    Vector tangent = CrossProduct(up, trace.vecPlaneNormal);
+    if (tangent.Length() < 0.1f) tangent = CrossProduct(right, trace.vecPlaneNormal);
+    tangent = tangent.Normalize();
+    Vector bitangent = CrossProduct(trace.vecPlaneNormal, tangent);
+    SvenVRBeam(player, point - tangent * 2, point + tangent * 2, true, 2);
+    SvenVRBeam(player, point - bitangent * 2, point + bitangent * 2, true, 2);
 }
 
 void SvenVRArm(CBasePlayer@ viewer, const Vector& in shoulder, const Vector& in target,
@@ -336,6 +367,7 @@ HookReturnCode SvenVRDisconnect(CBasePlayer@ player)
     g_svenVrSequence[slot] = 0;
     g_svenVrNextPose[slot] = 0;
     g_svenVrNextViewerReset[slot] = 0;
+    g_svenVrNextUseCue[slot] = 0;
     for (int i = 0; i < 3; ++i)
         g_svenVrNextCapability[slot * 3 + i] = 0;
     g_svenVrReported[slot] = false;
@@ -566,6 +598,11 @@ void SvenVRReceivePose(CBasePlayer@ sender, const CCommand@ args)
             // A stop must never bypass the per-sender update limit.
             g_svenVrNextPose[slot] = g_Engine.time + 0.075f;
         }
+        return;
+    }
+    if (argc == 2 && args[1] == "cue")
+    {
+        SvenVRUseCue(sender, slot);
         return;
     }
     bool wrists = argc == 18 && args[1] == "4";

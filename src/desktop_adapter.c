@@ -1353,6 +1353,7 @@ static void move(float frametime, UserCmd *cmd, int active)
             available && support->grip_valid, head, support->grip.position, gesture_boundary);
         if (reach_with_weapon || reach_with_support) cmd->buttons |= SVEN_USE_BUTTON;
     }
+    if (aim_valid && !scope_zoomed()) vr_pose_net_request_use_cue(now);
     if (physical_crouch) {
         bool before = head_crouched;
         head_crouched = vr_head_crouch(before, vr.position_tracked && centered,

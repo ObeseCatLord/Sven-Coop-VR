@@ -127,8 +127,11 @@ elif [[ -n $monado_wave ]]; then
         printf '};\n'
         cat "$SVENVR_TEST_ROOT/tests/server_monado_wave.as"
     } >> "$plugin"
+    sed -i '/RegisterHook(Hooks::Player::PlayerSpawn/a\    g_CustomEntityFuncs.RegisterCustomEntity("SvenVRTestUsable", "svenvr_test_usable");' "$plugin"
     sed -i '/g_svenVrSprite = g_Game.PrecacheModel/a\    g_Scheduler.SetTimeout("SvenVRMonadoStart", 1.0f);' "$plugin"
     sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRMonadoText(recipient, payload, reliable);
+    }' "$plugin"
+    sed -i '/^void SvenVRBeam(/,/^}/{/message.End();/a\    SvenVRMonadoCueBeam(viewer, life);
     }' "$plugin"
 elif $crowd; then
     capacity=32
@@ -189,7 +192,7 @@ if [[ -n $monado_wave ]]; then
         kill -0 "$server" 2>/dev/null || break
         sleep .2
     done
-    if ! rg 'SvenVR Monado relay PASS' "$log"; then
+    if ! rg 'SvenVR Monado use cue PASS' "$log" || ! rg 'SvenVR Monado relay PASS' "$log"; then
         tail -n 80 "$log" >&2
         exit 1
     fi
