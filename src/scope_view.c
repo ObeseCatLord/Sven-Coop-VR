@@ -3,6 +3,31 @@
 #include <string.h>
 #include <math.h>
 
+VrScopePlacement vr_scope_follow(XrVector3f head, XrVector3f grip, const float shot_angles[3],
+    float body_yaw)
+{
+    const float radians = .0174532925199433f;
+    float pitch = shot_angles[0]*radians;
+    float yaw = shot_angles[1]*radians - body_yaw;
+    float distance = hypotf(hypotf(grip.x-head.x, grip.y-head.y), grip.z-head.z);
+    if (!isfinite(pitch) || !isfinite(yaw) || !isfinite(distance) || distance < .02f)
+        return (VrScopePlacement){0};
+
+    /* Reuse Lambda1VR's aim-line placement. Keep angular size fixed as the grip moves. */
+    distance = fmaxf(.28f, fminf(distance, 1.f));
+    const float cp = cosf(pitch*.5f), sp = sinf(pitch*.5f);
+    const float cy = cosf(yaw*.5f), sy = sinf(yaw*.5f);
+    float horizontal = distance*cosf(pitch);
+    return (VrScopePlacement){
+        .pose = {
+            .position = {head.x - horizontal*sinf(yaw), head.y - distance*sinf(pitch),
+                head.z - horizontal*cosf(yaw)},
+            .orientation = {-sp*cy, cp*sy, sp*sy, cp*cy},
+        },
+        .width = distance*VR_SCOPE_WIDTH_M/VR_SCOPE_DISTANCE_M,
+    };
+}
+
 float vr_scope_default_fov(float default_fov)
 {
     return default_fov >= 45 && default_fov <= 140 ? default_fov : 90;

@@ -287,12 +287,21 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         instance->beam.scroll = .25f;
         instance->beam.noise = .8f;
     }
+    bool follow_scope = scoped && getenv("SVENVR_PROBE_SCOPE_FOLLOW");
+    if (follow_scope) {
+        const XrVector3f left = vr->views[0].pose.position, right = vr->views[1].pose.position;
+        const XrVector3f head = {(left.x + right.x)*.5f, (left.y + right.y)*.5f, (left.z + right.z)*.5f};
+        const XrVector3f grip = {head.x + .15f, head.y - .1f, head.z - .38f};
+        vr->scope_placement = vr_scope_follow(head, grip, (float[3]){pitch_degrees, yaw_degrees}, yaw);
+        if (vr->scope_placement.width <= 0) return false;
+    }
     bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
         scoped ? zoom_matrix : NULL, position, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
     if (scoped && !vr->scope_ready) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
     vr->aim_beam.valid = false;
     vr->comfort_level = 0;
+    if (follow_scope && complete && drawn) puts("Submitted the aim-following scope quad in tracking space");
     if (beam && complete && drawn) puts("Submitted native stereo with a synthetic aim beam");
     if (mask && complete && drawn) puts("Submitted native stereo with the comfort mask");
     if (drawn && complete && (refresh || test_light_styles || test_wave || test_dlight || next_sky || (brushes.count && brushes.instances[0].wave_height))) {

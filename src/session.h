@@ -3,6 +3,7 @@
 #include "aim_beam.h"
 #include "controls.h"
 #include "menu_keyboard.h"
+#include "scope_view.h"
 #ifdef SVENVR_HAVE_VULKAN
 #include "vulkan_upload.h"
 #endif
@@ -38,6 +39,7 @@ typedef struct {
     VrImage eyes[2], panel, scope;
     int64_t eye_format;
     bool scope_ready;
+    VrScopePlacement scope_placement;
     uint32_t max_layers;
     unsigned blit_fbo, keyboard_fbo, keyboard_texture;
     int keyboard_hover;

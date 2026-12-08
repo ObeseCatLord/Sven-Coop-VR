@@ -1,6 +1,33 @@
 #include "scope_view.h"
 #include <math.h>
 
+static bool follows_aim(void)
+{
+    const XrVector3f head = {1, 1.6f, 2};
+    const float half_turn = 1.57079632679f;
+    const float degrees[3] = {30, 135, 43};
+    VrScopePlacement scope = vr_scope_follow(head, (XrVector3f){1, 1.6f, 1.6f}, degrees, half_turn);
+    const XrQuaternionf q = scope.pose.orientation;
+    /* Local +Z, the front of the quad, faces the player. */
+    const float normal[3] = {2*(q.x*q.z+q.w*q.y), 2*(q.y*q.z-q.w*q.x),
+        1-2*(q.x*q.x+q.y*q.y)};
+    const XrVector3f center = scope.pose.position;
+    if (fabsf(.4f*normal[0] - (head.x-center.x)) > .0001f ||
+        fabsf(.4f*normal[1] - (head.y-center.y)) > .0001f ||
+        fabsf(.4f*normal[2] - (head.z-center.z)) > .0001f ||
+        fabsf(normal[0] - .6123724f) > .0001f || fabsf(normal[1] - .5f) > .0001f ||
+        fabsf(scope.width / .4f - VR_SCOPE_WIDTH_M / VR_SCOPE_DISTANCE_M) > .0001f)
+        return false;
+    const float forward[3] = {0, 90, 0};
+    scope = vr_scope_follow(head, (XrVector3f){1, 1.6f, 1.9f}, forward, half_turn);
+    if (fabsf(scope.pose.position.z - (head.z - .28f)) > .0001f) return false;
+    scope = vr_scope_follow(head, (XrVector3f){1, 1.6f, -2}, forward, half_turn);
+    if (fabsf(scope.pose.position.z - (head.z - 1.f)) > .0001f) return false;
+    return vr_scope_follow(head, head, degrees, half_turn).width == 0 &&
+        vr_scope_follow(head, (XrVector3f){0, NAN, 0}, degrees, half_turn).width == 0 &&
+        vr_scope_follow(head, (XrVector3f){1, 1.6f, 1.6f}, degrees, NAN).width == 0;
+}
+
 static bool stabilizes_scope(void)
 {
     const int64_t start = INT64_C(1000000000), frame = INT64_C(13888889);
@@ -160,5 +187,6 @@ int main(void)
     if (!proximity_scope()) return 6;
     if (!aim_dot()) return 7;
     if (!aim_beam()) return 8;
+    if (!follows_aim()) return 9;
     return 0;
 }

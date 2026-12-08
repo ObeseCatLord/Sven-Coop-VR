@@ -75,6 +75,7 @@ static void (*real_hud_reset)(void);
 static CalcRefdef real_refdef;
 static const void *event_punch_angles;
 static bool weapon_recoil, physical_melee;
+static bool scope_follow_aim;
 static float camera_punch[3];
 static CreateMove real_move;
 static int (*real_update_client_data)(void *, float);
@@ -451,10 +452,13 @@ static double prepare_scope(void)
     if (!vr.focused || !vr.scope.swapchain || !hand->aim_valid) return 0;
     double tangent = vr_scope_tangent(hud_fov, nominal_fov);
     if (tangent <= 0) return 0;
-    if (!sample_weapon_aim(body_yaw(), scope_angles) ||
+    float body = body_yaw();
+    if (!sample_weapon_aim(body, scope_angles) ||
         !vr_scope_origin(scope_origin, base.sim_origin, base.view_height))
         return 0;
     scope_angles[2] = 0;
+    if (scope_follow_aim && vr.position_tracked && hand->grip_valid)
+        vr.scope_placement = vr_scope_follow(head_position(), hand->grip.position, scope_angles, body);
     return tangent;
 }
 
@@ -1317,6 +1321,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         physical_melee = !melee || strcmp(melee, "0");
         const char *scope_stable = getenv("SVENVR_SCOPE_STABILIZE");
         scope_default_stable = !scope_stable || strcmp(scope_stable, "0");
+        const char *scope_follow = getenv("SVENVR_SCOPE_FOLLOW_AIM");
+        scope_follow_aim = !scope_follow || strcmp(scope_follow, "0");
         const char *proximity_zoom = getenv("SVENVR_SCOPE_PROXIMITY");
         scope_proximity_enabled = !proximity_zoom || strcmp(proximity_zoom, "0");
         const char *quick_jump = getenv("SVENVR_QUICK_CROUCH_JUMP");

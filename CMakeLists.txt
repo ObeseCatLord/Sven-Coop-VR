@@ -97,7 +97,7 @@ if(BUILD_TESTING AND NOT WIN32)
 
   add_executable(scope_view_test tests/scope_view.c src/scope_view.c)
   target_include_directories(scope_view_test PRIVATE src)
-  target_link_libraries(scope_view_test PRIVATE m)
+  target_link_libraries(scope_view_test PRIVATE OpenXR::openxr_loader m)
   add_test(NAME scope_view COMMAND scope_view_test)
 
   add_executable(world_brush_test tests/world_brush.c src/world_brush.c)
@@ -221,7 +221,7 @@ if(Vulkan_FOUND)
         target_link_libraries(vulkan_gl_probe PRIVATE svenvr_vulkan_foveation
           PkgConfig::SDL_PROBE OpenGL::GL OpenGL::GLX X11::X11 m)
         if(SVENVR_GLSLANG)
-          target_sources(vulkan_gl_probe PRIVATE tests/vulkan_bsp_draw.c src/vulkan_scene.c)
+          target_sources(vulkan_gl_probe PRIVATE tests/vulkan_bsp_draw.c src/vulkan_scene.c src/scope_view.c)
           target_compile_definitions(vulkan_gl_probe PRIVATE SVENVR_HAVE_WORLD)
 
           add_executable(vulkan_projection_test tests/vulkan_projection.c src/session.c src/controls.c

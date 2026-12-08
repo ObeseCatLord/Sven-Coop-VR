@@ -5,11 +5,21 @@
 #include "aim_beam.h"
 #include "locomotion.h"
 #include "menu_panel.h"
+#include <openxr/openxr.h>
 #include <stdbool.h>
 #include <stdint.h>
 
 #define VR_SCOPE_WIDTH_M .38f
 #define VR_SCOPE_DISTANCE_M 1.5f
+
+typedef struct {
+    XrPosef pose;
+    float width; /* Zero selects the centered, head-relative layout. */
+} VrScopePlacement;
+
+/* Place the inset along the filtered shot direction, at the tracked grip's distance. */
+VrScopePlacement vr_scope_follow(XrVector3f head, XrVector3f grip, const float shot_angles[3],
+    float body_yaw);
 
 float vr_scope_default_fov(float default_fov);
 /* Returns zero for an unzoomed or unavailable Sven HUD FOV. */

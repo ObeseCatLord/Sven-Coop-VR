@@ -380,3 +380,9 @@
 
 - Adapted Lambda1VR’s per-weapon movement thresholds for crowbar and pipe wrench swings. A stock Sven 5.26 LAN fixture equipped these weapons and reported IDs 1 and 20. Knife is not a stock Sven weapon. [Sven weapon list](https://wiki.svencoop.com/Weapons)
 - Head-relative hand movement keeps room-scale walking from triggering a swing. Duplicate poses, stale data, tracking jumps and weapon changes need a fresh low-speed sample before another swing. A gesture supplies the stock primary button. The stock server remains responsible for the outcome of the attack.
+
+## Aim-following scope placement
+
+- Verified the stock Sven 5.26 IDs through a LAN server fixture that equipped the crossbow, sniper rifle, RPG, grenades, tripmines, satchels and snarks. The IDs already used by the adapter matched.
+- Adapted the aim-line placement used in the Lambda1VR PC port. Both rendering paths send the same upright OpenXR quad in tracking space. Its normal faces the eye midpoint. Scaling the quad with grip distance keeps the angular size used by the scope projection. The centered headset-relative layout remains available and serves as a fallback when tracking is unavailable.
+- All 19 isolated tests and the Linux and Windows builds passed. The simulated runtime accepted the aim-following scope layer with two native Vulkan eyes using Lavapipe. Physical-headset placement and live weapon zoom still need verification.

@@ -1001,6 +1001,11 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     XrCompositionLayerQuad scope = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = vr->head,
         .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = {.orientation.w = 1,
             .position = {0, 0, -VR_SCOPE_DISTANCE_M}}, .size = {VR_SCOPE_WIDTH_M, VR_SCOPE_WIDTH_M}};
+    if (vr->scope_placement.width > 0) {
+        scope.space = vr->local;
+        scope.pose = vr->scope_placement.pose;
+        scope.size = (XrExtent2Df){vr->scope_placement.width, vr->scope_placement.width};
+    }
     scope.subImage.swapchain = vr->scope.swapchain;
     scope.subImage.imageRect.extent = (XrExtent2Di){vr->scope.width, vr->scope.height};
     const XrCompositionLayerBaseHeader *layers[3] = {stereo ? (const void *)&view : (const void *)&screen};
@@ -1029,6 +1034,7 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     vr->begun = false;
     vr->render = false;
     vr->scope_ready = false;
+    vr->scope_placement = (VrScopePlacement){0};
 #ifdef SVENVR_HAVE_WORLD
     vr->foveated_frame = false;
     vr->hud_ready = false;
