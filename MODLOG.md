@@ -1316,3 +1316,8 @@
 
 - In one-controller mode, the first face button now toggles crouch on release, matching Lambda1VR-PC. Beginning a jump macro, switching the grip modifier, opening a menu or losing button or aim tracking cancels a pending toggle. [Lambda1VR-PC one-controller input](https://github.com/ObeseCatLord/xash3d-fwgs/blob/5ffb9ccd9228d5f10c44dae0f808c3793abc67f5/engine/client/vr/vr_client.c#L569-L644)
 - The previous input code failed the release regression. The test covers a second tap, changing the modifier before release, dropped button and aim tracking, and a simultaneous jump click. The simulated Monado probe drives an Index face-button press and release through the real OpenXR actions.
+
+## Recover the first wrist after an expired head-only stream
+
+- A player can send head tracking before either wrist becomes available. If that stream expires, the first arriving wrist now blends in from stock animation over 85 ms when it belongs to the same player generation and coordinate space. A new player or a switch between world-space and relative packets takes its usual path.
+- The UDP test receives a head-only pose, waits past the 350 ms timeout, then receives a right wrist. The observer starts at stock, reaches an intermediate pose after 42 ms, and reaches the target after 85 ms. The right arm keeps its joint lengths and the untracked left arm stays in stock animation.

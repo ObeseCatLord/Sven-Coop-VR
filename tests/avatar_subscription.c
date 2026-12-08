@@ -1108,8 +1108,32 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     snprintf(reset, sizeof(reset), "\002SVIZ %d 2 10 2", nonce);
     if (!deliver_datagram(relay, &observer_address, observer, reset)) goto done;
     simulate_render(studio);
-    ok = !memcmp(drawn, stock, sizeof(stock));
-    if (ok) puts("The stop retry restored stock animation over UDP after a dropped stop and brief resume.");
+    if (memcmp(drawn, stock, sizeof(stock))) goto done;
+    puts("The stop retry restored stock animation over UDP after a dropped stop and brief resume.");
+
+    /* A head-only stream can expire before the first wrist is tracked. */
+    snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 11 1 0 60 0 0 0 0 0 0 0 0 30 0", nonce);
+    if (!deliver_datagram(relay, &observer_address, observer, payload)) goto done;
+    simulate_render(studio);
+    if (!memcmp(drawn, stock, sizeof(stock)) || memcmp(drawn, stock, 6*sizeof(*stock))) goto done;
+    ticks += 360;
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock))) goto done;
+    snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 11 2 2 60 0 0 0 8 8 26 0 0 30 0", nonce);
+    if (!deliver_datagram(relay, &observer_address, observer, payload)) goto done;
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock))) goto done;
+    ticks += 42;
+    simulate_render(studio);
+    if (!(drawn[2].row[2][3] > stock[2].row[2][3] && drawn[2].row[2][3] < 26) ||
+        memcmp(drawn + 3, stock + 3, 3*sizeof(*stock)) ||
+        fabsf(length_between(0, 1) - 12) > .01f || fabsf(length_between(1, 2) - 10) > .01f)
+        goto done;
+    ticks += 43;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 26) > .01f) goto done;
+    puts("The first tracked wrist blended from stock after a head-only stream expired.");
+    ok = true;
 done:
     vr_studio_frame_destroy(&captured);
     if (sender_socket != TestInvalidSocket) close_socket(sender_socket);

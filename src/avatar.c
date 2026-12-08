@@ -572,8 +572,9 @@ static int text_message(const char *name, int length, void *message)
         if (!pose_newer(pose, now, v[2], v[3])) return 1;
         bool same_generation = pose->generation == v[2];
         uint32_t gap = now - pose->received;
-        bool same = same_generation && pose->active && gap < PoseTimeoutMs;
-        bool same_space = same && pose->relative == relative;
+        bool had_pose = same_generation && pose->active;
+        bool same = had_pose && gap < PoseTimeoutMs;
+        bool same_space = had_pose && pose->relative == relative;
         bool steady = same_space && gap < PoseTimeoutMs - PoseFadeMs;
         uint32_t interval = PoseIntervalMs;
         /* Use two slow gaps to distinguish a busy relay from one delayed packet. */
@@ -617,7 +618,8 @@ static int text_message(const char *name, int length, void *message)
             float recovery_from = hand->recovery_from;
             uint32_t regained = hand->regained;
             if (!hand->valid) {
-                /* A newly tracked hand blends in once this stream is already visible. */
+                /* Even an expired head-only stream can gain a tracked hand.
+                   Start from stock if this stream has a compatible history. */
                 recovery_from = same_space ? 0 : 1;
                 regained = now;
             } else if (hand->fading || now-hand->received >= PoseTimeoutMs-PoseFadeMs) {
