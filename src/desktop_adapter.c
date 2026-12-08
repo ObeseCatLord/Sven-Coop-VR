@@ -105,7 +105,7 @@ static int (*real_hud_redraw)(float, int);
 static VrBrushFrame brushes;
 static VrSpriteFrame sprites;
 static VrStudioFrame studio_frame;
-static bool enable_native_world, native_frame, native_scope, head_flashlight;
+static bool enable_native_world, native_frame, native_scope, head_flashlight, reverse_flashlight;
 static float native_matrices[2][16];
 static float native_scope_matrix[16];
 static const int32_t *engine_light_styles;
@@ -384,16 +384,27 @@ static void prepare_native_light(VrFlashlight *light)
 {
     if (!vr_avatar_flashlight_on() || !trace_line) return;
     const VrHand *light_hand = &vr.hands[roles.light];
+    const VrHand *weapon_hand = &vr.hands[dominant_hand];
     float eye[3], hand[3], direction[3];
     for (unsigned i = 0; i < 3; ++i) eye[i] = (eye_origins[0][i] + eye_origins[1][i]) * .5f;
     memcpy(hand, eye, sizeof(hand));
     const float body = body_yaw();
-    XrQuaternionf aim = vr.views[0].pose.orientation;
+    const XrVector3f forward = {0, 0, -1};
+    XrVector3f beam = vr_tracking_rotate(vr.views[0].pose.orientation, forward);
     if (!head_flashlight && vr.position_tracked && light_hand->aim_valid && light_hand->grip_valid) {
-        aim = light_hand->aim.orientation;
         tracking_origin(hand, light_hand->grip.position, body);
+        beam = vr_tracking_rotate(light_hand->aim.orientation, forward);
+        /* Like Lambda1VR, follow the two-hand weapon aim while braced. */
+        VrAimBrace brace = aim_brace;
+        XrVector3f weapon_direction;
+        if (weapon_hand->aim_valid &&
+            vr_controls_brace_aim(&brace, weapon_hand, &vr.hands[1-dominant_hand],
+                &weapon_direction))
+            beam = weapon_direction;
     }
-    world_axis(direction, vr_tracking_rotate(aim, (XrVector3f){0, 0, -1}), body);
+    world_axis(direction, beam, body);
+    if (reverse_flashlight)
+        for (unsigned i = 0; i < 3; ++i) direction[i] = -direction[i];
     vr_world_flashlight(light, eye, hand, direction, trace_head);
 }
 
@@ -1373,6 +1384,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         enable_native_world = native && !strcmp(native, "1");
         const char *headlamp = getenv("SVENVR_HEAD_FLASHLIGHT");
         head_flashlight = headlamp && !strcmp(headlamp, "1");
+        const char *reversed = getenv("SVENVR_REVERSE_FLASHLIGHT");
+        reverse_flashlight = reversed && !strcmp(reversed, "1");
 #endif
         const char *reach = getenv("SVENVR_GESTURE_USE");
         gesture_use = reach && !strcmp(reach, "1");

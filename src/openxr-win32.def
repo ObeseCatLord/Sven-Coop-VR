@@ -20,6 +20,7 @@ EXPORTS
   xrDestroySwapchain@8
   xrEndFrame@12
   xrEndSession@8
+  xrEnumerateBoundSourcesForAction@24
   xrEnumerateInstanceExtensionProperties@16
   xrEnumerateSwapchainFormats@20
   xrEnumerateSwapchainImages@20
@@ -28,6 +29,7 @@ EXPORTS
   xrGetActionStateFloat@16
   xrGetActionStateVector2f@16
   xrGetCurrentInteractionProfile@20
+  xrGetInputSourceLocalizedName@24
   xrGetInstanceProcAddr@16
   xrGetInstanceProperties@12
   xrGetSystem@16

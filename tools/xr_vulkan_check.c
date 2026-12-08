@@ -167,6 +167,103 @@ static void print_controllers(FILE *out, const ControllerSample *sample)
     }
 }
 
+typedef struct {
+    const char *name;
+    XrActionType type;
+    bool frame_required;
+} ProbeBinding;
+
+static const ProbeBinding probe_bindings[VR_ACTION_COUNT] = {
+    [VR_GRIP] = {"Grip pose", XR_ACTION_TYPE_POSE_INPUT},
+    [VR_AIM] = {"Aim pose", XR_ACTION_TYPE_POSE_INPUT},
+    [VR_TRIGGER] = {"Trigger", XR_ACTION_TYPE_FLOAT_INPUT, true},
+    [VR_SQUEEZE] = {"Squeeze", XR_ACTION_TYPE_FLOAT_INPUT, true},
+    [VR_STICK] = {"Movement axis", XR_ACTION_TYPE_VECTOR2F_INPUT, true},
+    [VR_STICK_CLICK] = {"Stick click", XR_ACTION_TYPE_BOOLEAN_INPUT, true},
+    [VR_PRIMARY] = {"First button", XR_ACTION_TYPE_BOOLEAN_INPUT, true},
+    [VR_SECONDARY] = {"Second button", XR_ACTION_TYPE_BOOLEAN_INPUT, true},
+    [VR_MENU] = {"Menu", XR_ACTION_TYPE_BOOLEAN_INPUT},
+    [VR_BUMPER] = {"Bumper", XR_ACTION_TYPE_BOOLEAN_INPUT, true},
+    [VR_HAPTIC] = {"Haptics", XR_ACTION_TYPE_VIBRATION_OUTPUT},
+    [VR_SQUEEZE_CLICK] = {"Grip click", XR_ACTION_TYPE_BOOLEAN_INPUT},
+    [VR_TRIGGER_CLICK] = {"Trigger click", XR_ACTION_TYPE_BOOLEAN_INPUT},
+    [VR_TRACKPAD_TOUCH] = {"Trackpad touch", XR_ACTION_TYPE_BOOLEAN_INPUT},
+    [VR_PAD_POSITION] = {"Separate trackpad", XR_ACTION_TYPE_VECTOR2F_INPUT},
+    [VR_PAD_CLICK] = {"Trackpad click", XR_ACTION_TYPE_BOOLEAN_INPUT},
+};
+
+static bool frame_input_active(XrSession session, const XrActionStateGetInfo *action, XrActionType type)
+{
+    if (type == XR_ACTION_TYPE_FLOAT_INPUT) {
+        XrActionStateFloat state = {.type = XR_TYPE_ACTION_STATE_FLOAT};
+        return xrGetActionStateFloat(session, action, &state) == XR_SUCCESS && state.isActive;
+    }
+    if (type == XR_ACTION_TYPE_VECTOR2F_INPUT) {
+        XrActionStateVector2f state = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
+        return xrGetActionStateVector2f(session, action, &state) == XR_SUCCESS && state.isActive;
+    }
+    XrActionStateBoolean state = {.type = XR_TYPE_ACTION_STATE_BOOLEAN};
+    return xrGetActionStateBoolean(session, action, &state) == XR_SUCCESS && state.isActive;
+}
+
+static bool check_frame_bindings(XrSession session, const VrControls *controls)
+{
+    bool ready = true;
+    for (unsigned i = 0; i < VR_ACTION_COUNT; ++i) {
+        const ProbeBinding *binding = &probe_bindings[i];
+        if (!binding->frame_required) continue;
+        for (unsigned hand = 0; hand < 2; ++hand) {
+            XrActionStateGetInfo action = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
+                .action = controls->actions[i], .subactionPath = controls->hands[hand]};
+            if (frame_input_active(session, &action, binding->type)) continue;
+            fprintf(stderr, "%s controller has no active %s binding.\n",
+                hand ? "Right" : "Left", binding->name);
+            ready = false;
+        }
+    }
+    return ready;
+}
+
+static void print_bound_sources(XrSession session, const VrControls *controls)
+{
+    puts("Runtime controller bindings:");
+    for (unsigned i = 0; i < VR_ACTION_COUNT; ++i) {
+        XrBoundSourcesForActionEnumerateInfo info = {.type = XR_TYPE_BOUND_SOURCES_FOR_ACTION_ENUMERATE_INFO,
+            .action = controls->actions[i]};
+        uint32_t count = 0;
+        XrResult result = xrEnumerateBoundSourcesForAction(session, &info, 0, &count, NULL);
+        const char *name = probe_bindings[i].name;
+        if (XR_FAILED(result)) {
+            printf("  %s: query failed (OpenXR %d)\n", name, (int)result);
+            continue;
+        }
+        if (!count) {
+            printf("  %s: unbound\n", name);
+            continue;
+        }
+        XrPath *sources = calloc(count, sizeof(*sources));
+        if (!sources) {
+            printf("  %s: unable to list %u bound sources\n", name, count);
+            continue;
+        }
+        result = xrEnumerateBoundSourcesForAction(session, &info, count, &count, sources);
+        if (XR_SUCCEEDED(result)) {
+            for (uint32_t j = 0; j < count; ++j) {
+                XrInputSourceLocalizedNameGetInfo label = {.type = XR_TYPE_INPUT_SOURCE_LOCALIZED_NAME_GET_INFO,
+                    .sourcePath = sources[j], .whichComponents = XR_INPUT_SOURCE_LOCALIZED_NAME_USER_PATH_BIT |
+                        XR_INPUT_SOURCE_LOCALIZED_NAME_COMPONENT_BIT};
+                char localized[XR_MAX_PATH_LENGTH];
+                uint32_t length = 0;
+                result = xrGetInputSourceLocalizedName(session, &label, sizeof(localized), &length, localized);
+                printf("  %s: %s\n", name,
+                    XR_SUCCEEDED(result) && length > 1 && length <= sizeof(localized) && !localized[length - 1]
+                        ? localized : "(bound, name unavailable)");
+            }
+        } else printf("  %s: source list failed (OpenXR %d)\n", name, (int)result);
+        free(sources);
+    }
+}
+
 static bool submit_stereo_frame(XrInstance instance, XrSession session, XrSpace local, XrSpace head,
     const VrVulkanEye eyes[3], CheckTarget targets[3], const VrFoveation *profile, VrControls *controls)
 {
@@ -268,8 +365,10 @@ static bool submit_stereo_frame(XrInstance instance, XrSession session, XrSpace 
             submitted = true;
         }
         if (controls_ready) {
-            if (controls) print_controllers(stdout, &sample);
-            return true;
+            if (!controls) return true;
+            print_controllers(stdout, &sample);
+            print_bound_sources(session, controls);
+            return !profile || check_frame_bindings(session, controls);
         }
     }
     if (controls && submitted) {

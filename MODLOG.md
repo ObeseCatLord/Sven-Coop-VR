@@ -494,3 +494,9 @@
 
 - The isolated Sven 5.26 dedicated server ran `as_reloadplugin SvenVR` with its original sender and viewer bots still connected. The replacement plugin started without a map precache, reported the missing viewer subscription, and sent a full-wrist pose after the viewer subscribed again.
 - The client replay consumed those recorded production messages over UDP, rejected a delayed pose for the previous subscription, and applied the replacement stream’s first pose to the same player slot at sequence 1. Both arm lengths stayed fixed. All 20 isolated tests passed. This test used stock server bots and a simulated Studio observer. An authenticated headset session remains unverified.
+
+## Lambda1VR flashlight behavior and controller diagnostics
+
+- Reused SvenVR’s existing two-hand weapon aim for the native Vulkan flashlight while braced and added Lambda1VR’s reverse-beam setting. The beam starts at the controller or headset selected by the existing flashlight mode and uses Sven’s existing world trace. [Lambda1VR-PC flashlight implementation](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/engine/client/vr/vr_client.c#L2017)
+- The OpenXR controller probe reports the runtime’s bound sources. Steam Frame preflight also checks both controllers for active trigger, squeeze, thumbstick, thumbstick click, face and bumper inputs.
+- All 20 isolated tests and Linux and Windows builds passed. Monado reported tracked aim and grip and localized binding names for simulated WMR. The reused Lambda1VR Index fixture exercised raising a hand and pressing and releasing the trigger, grip and stick. A software-rendered native map probe submitted stereo and the scope with a synthetic flashlight. Live flashlight handling and physical Steam Frame input remain unverified.
