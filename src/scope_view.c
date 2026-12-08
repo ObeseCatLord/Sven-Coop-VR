@@ -170,13 +170,14 @@ VrPanelHit vr_aim_project(const float point[3], const float origin[3], const flo
     return (VrPanelHit){.u = u, .v = v, .valid = true, .inside = true};
 }
 
-void vr_scope_select(VrScopeAim *state, bool scoped, bool available, bool pressed, bool default_stable)
+void vr_scope_select(VrScopeAim *state, bool scoped, bool aiming, bool switch_available,
+    bool pressed, bool default_stable)
 {
     if (!scoped || !state->scoped) state->stable = default_stable;
-    else if (available && pressed && !state->switch_held) state->stable = !state->stable;
+    else if (aiming && switch_available && pressed && state->switch_armed) state->stable = !state->stable;
     state->scoped = scoped;
-    state->switch_held = pressed;
-    if (!scoped || !available || !state->stable) state->valid = false;
+    state->switch_armed = aiming && switch_available && !pressed;
+    if (!scoped || !aiming || !state->stable) state->valid = false;
 }
 
 void vr_scope_filter(VrScopeAim *state, bool scoped, float angles[3], int64_t sample_time)

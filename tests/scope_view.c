@@ -32,7 +32,7 @@ static bool stabilizes_scope(void)
 {
     const int64_t start = INT64_C(1000000000), frame = INT64_C(13888889);
     VrScopeAim state = {0};
-    vr_scope_select(&state, true, true, false, true);
+    vr_scope_select(&state, true, true, true, false, true);
     float aim[3] = {10, 179, 30};
     vr_scope_filter(&state, true, aim, start);
     if (aim[0] != 10 || aim[1] != 179) return false;
@@ -47,18 +47,26 @@ static bool stabilizes_scope(void)
     vr_scope_filter(&state, true, aim, start + frame);
     if (fabsf(aim[0] - 11) > .001f || fabsf(aim[1] - 180) > .001f) return false;
 
-    vr_scope_select(&state, true, false, true, true);
-    vr_scope_select(&state, true, true, true, true);
+    vr_scope_select(&state, true, true, false, false, true);
+    aim[0] = 19;
+    vr_scope_filter(&state, true, aim, start + 2*frame);
+    if (!state.stable || !state.valid || fabsf(aim[0] - 12) > .001f) return false;
+    vr_scope_select(&state, true, true, true, true, true);
+    if (!state.stable || !state.valid) return false;
+
+    /* Losing the aiming controller too makes the next sample start fresh. */
+    vr_scope_select(&state, true, false, true, false, true);
+    vr_scope_select(&state, true, true, true, true, true);
     if (!state.stable || state.valid) return false;
-    vr_scope_select(&state, true, true, false, true);
-    vr_scope_select(&state, true, true, true, true);
-    vr_scope_select(&state, true, true, true, true);
+    vr_scope_select(&state, true, true, true, false, true);
+    vr_scope_select(&state, true, true, true, true, true);
+    vr_scope_select(&state, true, true, true, true, true);
     aim[1] = -80;
     vr_scope_filter(&state, true, aim, start + frame);
     if (state.stable || aim[1] != -80) return false;
 
-    vr_scope_select(&state, false, true, false, true);
-    vr_scope_select(&state, true, true, false, true);
+    vr_scope_select(&state, false, true, true, false, true);
+    vr_scope_select(&state, true, true, true, false, true);
     vr_scope_filter(&state, true, aim, start + 2*frame);
     if (!state.stable || aim[1] != -80) return false;
 

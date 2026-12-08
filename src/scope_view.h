@@ -57,10 +57,11 @@ VrPanelHit vr_aim_project(const float point[3], const float origin[3], const flo
 typedef struct {
     float pitch, yaw;
     int64_t sample_time;
-    bool scoped, stable, switch_held, valid;
+    bool scoped, stable, switch_armed, valid;
 } VrScopeAim;
 
-void vr_scope_select(VrScopeAim *state, bool scoped, bool available, bool pressed, bool default_stable);
+void vr_scope_select(VrScopeAim *state, bool scoped, bool aiming, bool switch_available,
+    bool pressed, bool default_stable);
 /* Filter tracking-relative aim once per OpenXR sample. Apply body turning afterward. */
 void vr_scope_filter(VrScopeAim *state, bool scoped, float angles[3], int64_t sample_time);
 

@@ -1361,3 +1361,8 @@
 
 - The simulated Monado trace now includes the first real sample after reconnecting the right controller, before the separate head-only sample. The observer checks that the returning wrist starts at stock, reaches an intermediate pose at 42 ms, and returns to the tracked pose and held Egon attachment. The left wrist keeps its tracked pose throughout, and both arms keep their joint lengths.
 - Both wave directions passed with the stock Linux server. The left-hand wave with right-controller recovery also passed with the stock Windows server and observer under Wine. All 30 isolated tests passed.
+
+## Keep the scope stabilization setting through off-hand tracking loss
+
+- Losing the off-hand stick action now disarms the stabilization shortcut. If the click returns held, it takes a real release and fresh press to toggle the setting. The scope keeps filtering the dominant hand while its aim remains tracked, including in one-controller mode.
+- The scope unit test checks continuous aim filtering through off-hand loss, suppression of the returning held click, and a fresh press after release. The isolated Monado render on stock `svencoop1` doubled a scope marker from 87 to 174 pixels while the eye views stayed at 2 and 3 pixels. The separate software OpenGL capture probe also submitted the scope inset. All 30 tests passed.

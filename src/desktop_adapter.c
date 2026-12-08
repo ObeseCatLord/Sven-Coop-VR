@@ -1409,7 +1409,7 @@ static int update_client_data(void *data, float time)
         vr_scope_observe_zoom(&scope_zoom, weapon, stock_fov, nominal_fov);
         bool zoomed = scope_zoomed();
         if (!zoomed || prior_scope_weapon != scope_zoom.weapon)
-            scope_aim = (VrScopeAim){.stable = scope_default_stable, .switch_held = scope_aim.switch_held};
+            scope_aim = (VrScopeAim){.stable = scope_default_stable, .switch_armed = scope_aim.switch_armed};
         if (enable_stereo && vr.focused && world_input && !scoreboard.visible &&
             !vr.keyboard.visible && vr.scope.swapchain && (zoomed || scope_zoom.stale)) {
             /* Keep the engine culling frustum wide, including the peripheral passes. */
@@ -2037,21 +2037,22 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             !menu_screen && !menu_down && !controller_menu_pressed();
         bool keyboard_held = keyboard_pressed();
         bool zoomed = scope_zoomed();
-        vr_scope_select(&scope_aim, zoomed,
-            active && vr.hands[dominant_hand].aim_valid && !keyboard_held && !vr.keyboard.visible && !scoreboard.visible,
-            !one_hand && vr.hands[1-dominant_hand].stick_click, scope_default_stable);
-        update_scoreboard(active && !keyboard_held && !vr.keyboard.visible);
         unsigned offhand = 1 - dominant_hand;
         const VrHand *support = &vr.hands[offhand];
-        bool shortcuts = active && !scoreboard.visible && !keyboard_held && !vr.keyboard.visible;
+        bool offhand_stick = !one_hand && (support->grip_valid || support->aim_valid) &&
+            vr_hand_button_ready(support, VR_STICK_CLICK);
+        bool shortcuts = active && !keyboard_held && !vr.keyboard.visible;
+        vr_scope_select(&scope_aim, zoomed, shortcuts && !scoreboard.visible && vr.hands[dominant_hand].aim_valid,
+            offhand_stick, support->stick_click, scope_default_stable);
+        update_scoreboard(shortcuts);
+        shortcuts &= !scoreboard.visible;
         if (one_hand) {
             uint32_t pressed = vr_controls_one_hand_offhand(&one_hand_offhand_armed, shortcuts ? support : NULL);
             if (pressed & (1u << VR_STICK_CLICK)) cycle_aim_sight();
             if (pressed & (1u << VR_SECONDARY)) request_flashlight(offhand);
         }
         if (vr_sight_shortcut(&sight_shortcut,
-                shortcuts && !one_hand && !zoomed && (support->grip_valid || support->aim_valid) &&
-                vr_hand_button_ready(support, VR_STICK_CLICK),
+                shortcuts && offhand_stick && !zoomed,
                 support->stick_click, SDL_GetTicks()))
             cycle_aim_sight();
         bool keyboard_available = window_id && frame && vr.render && vr.focused && !scoreboard.visible &&
