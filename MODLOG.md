@@ -820,3 +820,9 @@
 
 - The installer saves the current adapter, OpenXR loader, and probe before replacing any of them. If a replacement fails, it restores the files already changed and removes files added by the failed installation. If a file lock also prevents rollback, the error gives the directory containing the previous files.
 - All 26 isolated tests passed. The installer tests simulate a locked adapter during a first install and during an upgrade, and verify recovery files survive a failed rollback. A separate isolated run installed the current Windows build using verified Sven 5.26 depot files, upgraded to the Vulkan build, and restored the stock SDL library.
+
+## Limit reliable pose resets to the viewers that received poses
+
+- The server distinguishes a sample it considered from a pose it actually sent. A reliable reset goes to a viewer only if the relay sent a pose since the previous reset. Retirement still reaches every viewer that received a pose on that subscription. A mode change with the same subscription preserves that history, and a new subscription or player clears it.
+- The stock relay fixture now subscribes an out-of-range viewer through a teleport, pause, and disconnect. It checks that the out-of-range viewer entered the relay scan and received no reset or retirement. The visible viewer must still receive both.
+- Both stock dedicated-server fixtures and all 26 GPU-isolated tests passed. The Linux replay preserved joint lengths on 101 player rigs and 35 held models.

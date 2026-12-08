@@ -14,6 +14,8 @@ const float g_svenVrQueuedLifetime = 0.30f;
 const float g_svenVrVisibleLifetime = 0.65f; // queued lifetime plus the viewer's 350 ms timeout
 const uint g_svenVrViewerBudget = 896;
 const uint g_svenVrBeamBudget = 32; // allowance per beam, including its message header
+const uint8 g_svenVrRelayedPose = 1;
+const uint8 g_svenVrResetPending = 2;
 
 class SvenVRPoseSample
 {
@@ -30,6 +32,7 @@ class SvenVRPoseSample
 
 array<SvenVRPoseSample> g_svenVrSamples;
 array<uint> g_svenVrDelivered;
+array<uint8> g_svenVrLifecycle;
 array<uint> g_svenVrNextSender;
 uint g_svenVrSerial = 0;
 float g_svenVrLastSample = -1;
@@ -80,6 +83,7 @@ void SvenVRInitializeRelay()
     const uint slots = g_svenVrViewers.length();
     g_svenVrSamples = array<SvenVRPoseSample>(slots);
     g_svenVrDelivered = array<uint>(slots * slots, 0);
+    g_svenVrLifecycle = array<uint8>(slots * slots, 0);
     g_svenVrNextSender = array<uint>(slots, 1);
     g_svenVrSerial = 0;
     g_svenVrLastSample = -1;
@@ -87,11 +91,14 @@ void SvenVRInitializeRelay()
         @g_svenVrRelayTimer = g_Scheduler.SetInterval("SvenVRRelay", g_svenVrRelayInterval);
 }
 
-void SvenVRResetViewer(uint viewer)
+void SvenVRResetViewer(uint viewer, bool clearRelayed = true)
 {
     const uint slots = g_svenVrViewers.length();
     for (uint slot = 1; slot < slots; ++slot)
+    {
         g_svenVrDelivered[viewer * slots + slot] = 0;
+        if (clearRelayed) g_svenVrLifecycle[viewer * slots + slot] = 0;
+    }
     g_svenVrNextSender[viewer] = 1;
 }
 
@@ -109,7 +116,7 @@ void SvenVRSetModelViewer(CBasePlayer@ player, int mode, int nonce)
         return;
     }
     if (!alreadyViewing || g_svenVrMode[slot] != mode)
-        SvenVRResetViewer(slot);
+        SvenVRResetViewer(slot, !alreadyViewing);
     g_svenVrViewers[slot] = EHandle(player);
     g_svenVrNonce[slot] = nonce;
     g_svenVrMode[slot] = mode;
@@ -222,11 +229,15 @@ void SvenVRClearPose(int slot)
     int sequence = g_svenVrSequence[slot] = (g_svenVrSequence[slot] + 1) & 32767;
     for (uint i = 1; i < slots; ++i)
     {
-        if (g_svenVrMode[i] < 7 || g_svenVrDelivered[i * slots + slot] == 0)
+        const uint delivery = i * slots + slot;
+        if (g_svenVrMode[i] < 7 || (g_svenVrLifecycle[delivery] & g_svenVrResetPending) == 0)
             continue;
         CBasePlayer@ viewer = cast<CBasePlayer@>(g_svenVrViewers[i].GetEntity());
         if (viewer !is null && viewer.IsConnected())
+        {
             SvenVRText(viewer, "SVIZ " + g_svenVrNonce[i] + " " + slot + " " + generation + " " + sequence, true);
+            g_svenVrLifecycle[delivery] = g_svenVrRelayedPose;
+        }
     }
 }
 
@@ -265,16 +276,20 @@ HookReturnCode SvenVRDisconnect(CBasePlayer@ player)
     if (player is null)
         return HOOK_CONTINUE;
     int slot = player.entindex();
-    if (slot <= 0 || uint(slot) >= g_svenVrViewers.length())
+    const uint slots = g_svenVrViewers.length();
+    if (slot <= 0 || uint(slot) >= slots)
         return HOOK_CONTINUE;
 
     g_svenVrViewers[slot] = EHandle();
     int generation = g_svenVrGeneration[slot];
     if (generation > 0)
     {
-        for (uint i = 1; i < g_svenVrViewers.length(); ++i)
+        for (uint i = 1; i < slots; ++i)
         {
-            if (g_svenVrMode[i] < 6)
+            const uint delivery = i * slots + slot;
+            bool sawPose = (g_svenVrLifecycle[delivery] & g_svenVrRelayedPose) != 0;
+            g_svenVrLifecycle[delivery] = 0;
+            if (g_svenVrMode[i] < 6 || !sawPose)
                 continue;
             CBasePlayer@ viewer = cast<CBasePlayer@>(g_svenVrViewers[i].GetEntity());
             if (viewer !is null && viewer.IsConnected())
@@ -385,6 +400,8 @@ void SvenVRRelay()
                 remaining = SvenVRBudgetAfter(remaining, payload.Length() + 4);
                 if (remaining < 0) break;
                 SvenVRText(viewer, payload);
+                // Skipped poses are processed too, but only an actual send may need a reliable reset.
+                g_svenVrLifecycle[delivered] = g_svenVrRelayedPose | g_svenVrResetPending;
             }
             else if (g_svenVrSprite > 0)
             {

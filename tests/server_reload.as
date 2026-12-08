@@ -1,5 +1,6 @@
 // Append after the ordered/impairment fixture completes, then reload this module.
 EHandle g_reloadViewer, g_reloadSender;
+EHandle g_unseenViewer;
 uint g_reloadNotices = 0, g_reloadPoses = 0;
 int g_retiredSlot = 0, g_retiredGeneration = 0;
 uint g_retireNotices = 0;
@@ -7,6 +8,7 @@ uint g_glassPoses = 0;
 bool g_testingVisibility = false;
 uint g_nextMapNotices = 0, g_nextMapPoses = 0;
 uint g_teleportResets = 0;
+uint g_unseenNotices = 0, g_nextMapRetire = 0;
 
 CConCommand g_reloadPoseCommand("svenvrlabpose", "Exercise the pose command parser after reload", @SvenVRLabReloadPose);
 
@@ -160,7 +162,10 @@ void SvenVRLabCheckNextMap()
     // The stock server can drop fake clients on changelevel.
     if (sender is null || !sender.IsConnected()) @sender = g_PlayerFuncs.CreateBot("SvenVR Lab Replacement");
     if (viewer is null || !viewer.IsConnected()) @viewer = g_PlayerFuncs.CreateBot("SvenVR Lab Viewer");
-    if (sender is null || viewer is null || !sender.IsConnected() || !viewer.IsConnected())
+    CBasePlayer@ unseen = g_PlayerFuncs.FindPlayerByName("SvenVR Lab Legacy");
+    if (unseen is null || !unseen.IsConnected()) @unseen = g_PlayerFuncs.CreateBot("SvenVR Lab Legacy");
+    if (sender is null || viewer is null || unseen is null ||
+        !sender.IsConnected() || !viewer.IsConnected() || !unseen.IsConnected())
     {
         g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: next-map bots unavailable\n");
         return;
@@ -174,10 +179,13 @@ void SvenVRLabCheckNextMap()
     }
     g_reloadSender = EHandle(sender);
     g_reloadViewer = EHandle(viewer);
+    g_unseenViewer = EHandle(unseen);
     SvenVRSetModelViewer(viewer, 9, 11900);
     SvenVRSetModelViewer(viewer, 8, 12000);
+    SvenVRSetModelViewer(unseen, 8, 13000);
     g_PlayerFuncs.RespawnPlayer(sender, true, true);
     g_EntityFuncs.SetOrigin(viewer, sender.pev.origin + Vector(16, 0, 0));
+    g_EntityFuncs.SetOrigin(unseen, sender.pev.origin + Vector(2048, 0, 0));
     g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 20 0 30 30 0 -20 35 15 10");
     g_Scheduler.SetTimeout("SvenVRLabCheckNextMapRelay", 0.25f);
 }
@@ -286,14 +294,37 @@ void SvenVRLabResumePose()
 
 void SvenVRLabCheckResumePose()
 {
-    if (g_teleportResets == 2 && g_nextMapPoses == 6)
-        g_Game.AlertMessage(at_logged, "SvenVR map transition lab PASS: tracking recovered after teleport and pose suspension\n");
-    else
+    if (g_teleportResets != 2 || g_nextMapPoses != 6)
+    {
         g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: expected fresh wrist pose after suspension\n");
+        return;
+    }
+    CBasePlayer@ sender = cast<CBasePlayer@>(g_reloadSender.GetEntity());
+    CBasePlayer@ unseen = cast<CBasePlayer@>(g_unseenViewer.GetEntity());
+    if (sender is null || unseen is null || !unseen.IsConnected() ||
+        g_svenVrDelivered[unseen.entindex() * g_svenVrViewers.length() + sender.entindex()] == 0)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR lifecycle lab FAIL: unseen viewer did not enter the relay scan\n");
+        return;
+    }
+    SvenVRDisconnect(sender);
+    if (g_unseenNotices != 0 || g_nextMapRetire != 1)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR lifecycle lab FAIL: reset or retirement reached the wrong audience\n");
+        return;
+    }
+    g_Game.AlertMessage(at_logged, "SvenVR lifecycle lab PASS: only a viewer that received poses got lifecycle messages\n");
+    g_Game.AlertMessage(at_logged, "SvenVR map transition lab PASS: tracking recovered after teleport and pose suspension\n");
 }
 
 void SvenVRLabCaptureReload(CBasePlayer@ recipient, const string& in payload, bool reliable)
 {
+    if (recipient is g_unseenViewer.GetEntity())
+    {
+        if (payload.Find("SVIZ 13000 ") == 0 || payload.Find("SVIR 13000 ") == 0)
+            ++g_unseenNotices;
+        return;
+    }
     CBasePlayer@ viewer = cast<CBasePlayer@>(g_reloadViewer.GetEntity());
     if (viewer is null || recipient !is viewer)
         return;
@@ -305,6 +336,11 @@ void SvenVRLabCaptureReload(CBasePlayer@ recipient, const string& in payload, bo
         ++g_nextMapPoses;
     else if (reliable && payload.Find("SVIZ 12000 ") == 0 && g_Engine.mapname == "svencoop2")
         ++g_teleportResets;
+    else if (reliable && payload.Find("SVIR 12000 ") == 0 && g_Engine.mapname == "svencoop2")
+    {
+        ++g_nextMapRetire;
+        return;
+    }
     else if (reliable && payload == "SVIR 11900 " + g_retiredSlot + " " + g_retiredGeneration)
         ++g_retireNotices;
     else if (reliable && g_testingVisibility && payload.Find("SVIZ 11900 ") == 0)
