@@ -6,6 +6,7 @@
 #include "grenade_command.h"
 #include "scope_view.h"
 #include "pose_net.h"
+#include "pose_tracking.h"
 #include "avatar.h"
 #include "locomotion.h"
 #ifdef SVENVR_HAVE_WORLD
@@ -959,38 +960,15 @@ static void client_disconnect(void)
 
 static void transmit_pose(void)
 {
-    float head_angles[3];
-    if (!vr_controls_heading_angles(vr.views[0].pose.orientation, head_angles)) return;
-    float head_yaw = head_angles[1] * pi / 180;
-    float body = centered ? body_yaw() :
-        network_yaw * pi / 180 - head_yaw;
-    float facing = body + head_yaw;
     bool calibrated = centered && vr.position_tracked;
     XrVector3f tracking_center = calibrated ? center_position : head_position();
     float eye_height = calibrated ? base.view_height[2] + crouch_compensation : 26;
-    int hands[2][3] = {{0}};
-    int twist[2] = {0}, wrist[2][2] = {{0}};
-    int mask = 0;
-    for (unsigned i = 0; i < 2; ++i) {
-        if (!vr.hands[i].grip_valid) continue;
-        XrVector3f grip = vr.hands[i].grip.position;
-        float point[3];
-        vr_tracking_offset(point, grip.x - tracking_center.x, grip.y - tracking_center.y,
-                           grip.z - tracking_center.z, body);
-        point[2] += eye_height;
-        if (!vr_pose_hand_offset(point, hands[i])) continue;
-        float angles[3];
-        if (!vr_controls_aim_angles(vr.hands[i].grip.orientation, NULL, body, angles)) continue;
-        mask |= 1 << i;
-        twist[i] = (int)lroundf(angles[2]);
-        wrist[i][0] = (int)lroundf(angles[0]);
-        wrist[i][1] = (int)lroundf(remainderf(angles[1], 360));
-    }
-    if (isfinite(facing)) {
-        const int head_tilt[2] = {-(int)lroundf(head_angles[0]), (int)lroundf(head_angles[2])};
-        vr_pose_net_send(SDL_GetTicks(), mask, (int)lroundf(remainderf(facing * 180 / pi, 360)),
-                         hands, twist, head_tilt, wrist);
-    }
+    float yaw_reference = centered ? body_yaw() : network_yaw * pi / 180;
+    VrTrackedPose sample;
+    if (vr_pose_track_sample(vr.hands, vr.views[0].pose.orientation, tracking_center,
+        centered, yaw_reference, eye_height, &sample))
+        vr_pose_net_send(SDL_GetTicks(), sample.mask, sample.yaw, sample.hands,
+                         sample.twist, sample.head_tilt, sample.wrist);
 }
 
 static bool one_hand_menu_keyboard(void)

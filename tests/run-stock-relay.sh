@@ -11,8 +11,9 @@ crowd=false
 executable=svends_i686
 windows_depot=
 wine_observer=
+monado_wave=
 usage() {
-    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--full-roster | --crowd] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
+    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--full-roster | --crowd | --monado-wave /absolute/path/to/capture] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
     exit 2
 }
 while (( $# )); do
@@ -35,6 +36,12 @@ while (( $# )); do
             wine_observer=$2
             shift
             ;;
+        --monado-wave)
+            (( $# >= 2 )) || usage
+            [[ $2 == /* && -f $2 ]] || usage
+            monado_wave=$2
+            shift
+            ;;
         --full-roster) full_roster=true ;;
         --crowd) crowd=true ;;
         *) break ;;
@@ -51,7 +58,8 @@ if $windows || [[ -n $wine_observer ]]; then
     export WINEPREFIX="$SVENVR_TEST_OUTPUT/wine" WINEDEBUG=-all
 fi
 if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -d $1 ]] ||
-   [[ -z $windows_depot && ! -x $1/$executable ]] || { $crowd && $full_roster; }; then
+   [[ -z $windows_depot && ! -x $1/$executable ]] || { $crowd && $full_roster; } ||
+   { [[ -n $monado_wave ]] && { $crowd || $full_roster; }; }; then
     usage
 fi
 if [[ $# == 2 && ( $2 != /* || ! -d $2 ) ]]; then
@@ -90,7 +98,29 @@ rm -f -- "$plugin" svencoop/default_plugins.txt
 cp -- "$SVENVR_TEST_ROOT/server/poses.as" "$plugin"
 cp -- "$SVENVR_TEST_ROOT/server/svenvr_plugins.txt" svencoop/default_plugins.txt
 capacity=4
-if $crowd; then
+if [[ -n $monado_wave ]]; then
+    mapfile -t commands < "$monado_wave"
+    pose_pattern='^\.svenvrpose 4( -?[0-9]{1,3}){16}$'
+    if (( ${#commands[@]} != 3 )); then
+        printf 'The Monado wave must contain three pose commands.\n' >&2
+        exit 1
+    fi
+    for line in "${commands[@]}"; do
+        if [[ ! $line =~ $pose_pattern ]]; then
+            printf 'Invalid Monado pose command.\n' >&2
+            exit 1
+        fi
+    done
+    {
+        printf '\nconst array<string> g_monadoCommands = {\n'
+        printf '    ".svenvrmonadopose%s",\n' "${commands[@]#.svenvrpose}" | sed '$s/,$//'
+        printf '};\n'
+        cat "$SVENVR_TEST_ROOT/tests/server_monado_wave.as"
+    } >> "$plugin"
+    sed -i '/g_svenVrSprite = g_Game.PrecacheModel/a\    g_Scheduler.SetTimeout("SvenVRMonadoStart", 1.0f);' "$plugin"
+    sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRMonadoText(recipient, payload);
+    }' "$plugin"
+elif $crowd; then
     capacity=32
     cat "$SVENVR_TEST_ROOT/tests/server_crowd.as" >> "$plugin"
     sed -i '/g_svenVrSprite = g_Game.PrecacheModel/a\    g_Scheduler.SetTimeout("SvenVRCrowdStart", 1.0f);' "$plugin"
@@ -128,6 +158,23 @@ cleanup() {
     if $use_wine; then wineserver -k 2>/dev/null || true; fi
 }
 trap cleanup EXIT
+
+if [[ -n $monado_wave ]]; then
+    for ((attempt = 1; attempt <= 300; ++attempt)); do
+        if rg -q 'SvenVR Monado relay (PASS|FAIL)|Failed to compile|Failed to load plugin' "$log"; then break; fi
+        kill -0 "$server" 2>/dev/null || break
+        sleep .2
+    done
+    if ! rg 'SvenVR Monado relay PASS' "$log"; then
+        tail -n 80 "$log" >&2
+        exit 1
+    fi
+    sed -n -e 's/\r$//' -e 's/^.* SvenVR Monado TextMsg: //p' "$log" > ../monado-pose-messages.txt
+    export LD_LIBRARY_PATH="$PWD${2:+:$2}"
+    "${observer[@]}" --stock-monado ../monado-pose-messages.txt \
+        svencoop/models/player/gordon/gordon.mdl svencoop/models/p_egon.mdl
+    exit
+fi
 
 if $crowd; then
     for ((attempt = 1; attempt <= 300; ++attempt)); do

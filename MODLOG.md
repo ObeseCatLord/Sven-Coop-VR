@@ -1179,3 +1179,9 @@
 
 - The native renderer distinguishes an out-of-memory result from device loss. It releases the OpenXR image it already waited on. A failed eye defers the stereo pair and lets the panel submit. A failed scope skips the lens for that frame while stereo continues. [Vulkan queue submission](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueueSubmit.html)
 - The isolated `svencoop1` fixture injected queue failures after right-eye acquisition and after scope acquisition. It verified image release and recovery on the following frame at 1× and 4× MSAA. All 28 isolated tests passed.
+
+## Drive stock server avatar IK from simulated Monado tracking
+
+- The Linux and Windows client now share the live grip-to-relay conversion and pose command formatter with the Monado fixture. The fixture raises and lowers the virtual right hand while the left hand stays in place.
+- Stock Sven 5.26 parsed the captured commands for a test bot and forwarded all three poses through the production AngelScript relay. The recorded compact messages drove the observer over UDP loopback. The Gordon wrist rose and returned with the Egon attached, the other hand held still, and every joint retained its original length.
+- The fixture ran in the private software-rendered environment. Live transmission between two Steam-authenticated Sven clients remains unverified on the current preview.

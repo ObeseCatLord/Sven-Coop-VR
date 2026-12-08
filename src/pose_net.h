@@ -1,5 +1,6 @@
 #ifndef SVENVR_POSE_NET_H
 #define SVENVR_POSE_NET_H
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -22,6 +23,8 @@ void vr_pose_net_accept_capability(uint32_t now_ms, unsigned version);
 void vr_pose_net_accept_throw(uint32_t now_ms);
 bool vr_pose_net_throw_ready(uint32_t now_ms);
 bool vr_pose_hand_offset(const float point[3], int hand[3]);
+bool vr_pose_format_command(char *command, size_t capacity, unsigned version, int mask, int yaw,
+    const int hands[2][3], const int twist[2], const int head_tilt[2], const int wrist[2][2]);
 void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3], const int twist[2], const int head_tilt[2],
     const int wrist[2][2]);
 

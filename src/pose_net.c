@@ -337,6 +337,34 @@ bool vr_pose_hand_offset(const float point[3], int hand[3])
     return true;
 }
 
+bool vr_pose_format_command(char *command, size_t capacity, unsigned version, int mask, int yaw,
+    const int hands[2][3], const int twist[2], const int head_tilt[2], const int wrist[2][2])
+{
+    if (version < 1 || version > 4 || (version == 4 && !wrist) || (!mask && version < 3)) return false;
+    int written = snprintf(command, capacity, ".svenvrpose %u %d %d %d %d %d %d %d %d",
+        version, mask, yaw, hands[0][0], hands[0][1], hands[0][2], hands[1][0], hands[1][1], hands[1][2]);
+    if (written < 0 || (size_t)written >= capacity) return false;
+    if (version >= 2) {
+        size_t available = capacity - (size_t)written;
+        int extra = snprintf(command + written, available, " %d %d", twist[0], twist[1]);
+        if (extra < 0 || (size_t)extra >= available) return false;
+        written += extra;
+    }
+    if (version >= 3) {
+        size_t available = capacity - (size_t)written;
+        int extra = snprintf(command + written, available, " %d %d", head_tilt[0], head_tilt[1]);
+        if (extra < 0 || (size_t)extra >= available) return false;
+        written += extra;
+    }
+    if (version == 4) {
+        size_t available = capacity - (size_t)written;
+        int extra = snprintf(command + written, available, " %d %d %d %d",
+            wrist[0][0], wrist[0][1], wrist[1][0], wrist[1][1]);
+        if (extra < 0 || (size_t)extra >= available) return false;
+    }
+    return true;
+}
+
 void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3],
     const int twist[2], const int head_tilt[2],
     const int wrist[2][2])
@@ -365,28 +393,8 @@ void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3],
         probed = true;
     }
     char command[112];
-    if (!mask && version < 3) return;
-    int written = snprintf(command, sizeof(command), ".svenvrpose %u %d %d %d %d %d %d %d %d",
-        version, mask, yaw, hands[0][0], hands[0][1], hands[0][2], hands[1][0], hands[1][1], hands[1][2]);
-    if (written < 0 || (size_t)written >= sizeof(command)) return;
-    if (version >= 2) {
-        size_t available = sizeof(command) - (size_t)written;
-        int extra = snprintf(command + written, available, " %d %d", twist[0], twist[1]);
-        if (extra < 0 || (size_t)extra >= available) return;
-        written += extra;
-    }
-    if (version >= 3) {
-        size_t available = sizeof(command) - (size_t)written;
-        int extra = snprintf(command + written, available, " %d %d", head_tilt[0], head_tilt[1]);
-        if (extra < 0 || (size_t)extra >= available) return;
-        written += extra;
-    }
-    if (version == 4) {
-        size_t available = sizeof(command) - (size_t)written;
-        int extra = snprintf(command + written, available, " %d %d %d %d",
-            wrist[0][0], wrist[0][1], wrist[1][0], wrist[1][1]);
-        if (extra < 0 || (size_t)extra >= available) return;
-    }
+    if (!vr_pose_format_command(command, sizeof(command), version, mask, yaw, hands, twist, head_tilt, wrist))
+        return;
     api.send_unreliable(command);
     /* A new pose replaces the pending stop only after reaching the engine. */
     pose_state = PoseLive;

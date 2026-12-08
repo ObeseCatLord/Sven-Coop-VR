@@ -248,6 +248,16 @@ SVENVR_LAVAPIPE_ICD=/path/to/lvp_icd.json ./scripts/run-isolated-test.sh --x11 -
   /path/to/32-bit-libraries
 ```
 
+To drive the avatar from the same simulated controller, capture a low–high–low right-hand wave and submit the captured commands to the stock dedicated server. The server fixture uses bots and records the production relay's compact messages. The observer replays those messages over UDP into the Studio renderer using the installed Gordon and Egon models. It checks that the right wrist rises and returns, the left stays in place, and the arm and attachment lengths stay fixed. Supply an optional final library path if the dedicated server needs extra 32-bit libraries.
+
+```sh
+SVENVR_LAVAPIPE_ICD=/path/to/lvp_icd.json ./scripts/run-isolated-test.sh --x11 -- bash -ceu '
+  SVENVR_PROBE_POSE_WAVE="$PWD/wave.txt" bash "$SVENVR_TEST_ROOT/tests/run-monado-controls.sh" "$1" "$2"
+  shift 2
+  bash "$SVENVR_TEST_ROOT/tests/run-stock-relay.sh" --monado-wave "$PWD/wave.txt" "$@"
+' -- /path/to/monado32/openxr_monado-dev.json /path/to/32-bit-libraries "/path/to/Sven Co-op"
+```
+
 Run the desktop comfort-mask pixel check under the private software display.
 
 ```sh

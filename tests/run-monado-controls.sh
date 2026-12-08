@@ -39,7 +39,7 @@ if ! { wait_for_input 'initial controls released' &&
     wait_for_input 'recovered tracking with held inputs still blocked' &&
     printf '%s\n' '{"left":{"thumbstick":[0,0]},"right":{"thumbstick":[0,0],"trigger_value":0,"squeeze_value":0}}' >&7 &&
     wait_for_input 'detected trigger, grip and stick release' &&
-    printf '%s\n' '{"right":{"thumbstick":[0.8,0]}}' >&7 &&
+    printf '%s\n' '{"right":{"thumbstick":[0.8,0],"pose":[0,0,0,1,0.2,1.3,-0.5]}}' >&7 &&
     wait "$probe" && rg -q 'recovered stick movement after centering' probe.log; }; then
     tail -n 35 probe.log sender.log >&2
     exit 1

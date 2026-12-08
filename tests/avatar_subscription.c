@@ -1120,6 +1120,7 @@ typedef struct {
     char held_name[64];
     int left, right, held_right, held_left, head, held_head;
     float low_wrist;
+    VrBoneMatrix stationary_hand;
     float (*low_mesh)[3];
     uint32_t mesh_count;
 } WaveModel;
@@ -1251,7 +1252,7 @@ static bool observe_model(const StudioInterface *studio, WaveModel *probe, WaveS
 }
 
 static bool stock_relay_wave(const StudioInterface *studio, const char *recording,
-    unsigned model_count, char *const paths[])
+    unsigned model_count, char *const paths[], bool monado)
 {
     FILE *file = fopen(recording, "r");
     if (!file) return false;
@@ -1303,6 +1304,8 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     const float right_heights[] = {20, 26, 20};
     const float right_pitch[] = {0, -25, 15}, right_yaw[] = {-45, 50, 10};
     int sender_generation = 0;
+    float low_wrist = 0;
+    VrBoneMatrix stationary_hand;
     for (unsigned i = 0; i < sizeof(right_heights)/sizeof(*right_heights); ++i) {
         int fields[20];
         if (!read_stock_payload(file, last_pose) ||
@@ -1319,13 +1322,37 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         vr_avatar_capture_studio(&captured, NULL);
         simulate_render(studio);
         vr_avatar_capture_studio(NULL, NULL);
+        for (unsigned arm = 0; arm < 6; arm += 3)
+            if (fabsf(length_between(arm, arm+1) - 12) > .01f ||
+                fabsf(length_between(arm+1, arm+2) - 10) > .01f) goto done;
+        if (monado) {
+            float wrist = drawn[2].row[2][3];
+            if (!attachment_restored || captured.count != 6 || fields[4] != 3 ||
+                fabsf(captured.vertices[0].position[2] - wrist) > .01f) goto done;
+            if (i == 0) {
+                low_wrist = wrist;
+                stationary_hand = drawn[5];
+            } else if (!same_transform(&stationary_hand, &drawn[5]) ||
+                (i == 1 ? wrist <= low_wrist + 2 : fabsf(wrist - low_wrist) >= .01f)) {
+                fprintf(stderr, "Monado sample %u moved the wrong hand or failed the wave: %.2f to %.2f\n",
+                    i + 1, low_wrist, wrist);
+                goto done;
+            }
+            for (unsigned m = 0; m < model_count; ++m) {
+                WaveModel *probe = &models[m];
+                if (!observe_model(studio, probe, i) ||
+                    (i && !same_transform(&probe->stationary_hand, &reference_observed[probe->left]))) {
+                    fprintf(stderr, "%s with %s failed Monado wave sample %u\n", paths[2*m], paths[2*m+1], i + 1);
+                    goto done;
+                }
+                if (!i) probe->stationary_hand = reference_observed[probe->left];
+            }
+            continue;
+        }
         if (!attachment_restored || captured.count != 6 || fabsf(captured.vertices[0].position[2] - right_heights[i]) > .01f ||
             fabsf(drawn[2].row[2][3] - right_heights[i]) > .01f ||
             fabsf(drawn[5].row[2][3] - 24) > .01f || fabsf(drawn[6].row[2][2] - .5f) > .001f)
             goto done;
-        for (unsigned arm = 0; arm < 6; arm += 3)
-            if (fabsf(length_between(arm, arm+1) - 12) > .01f ||
-                fabsf(length_between(arm+1, arm+2) - 10) > .01f) goto done;
         const float radians = .01745329252f;
         float pitch = right_pitch[i]*radians, yaw = right_yaw[i]*radians;
         const float expected_thumb[] = {cosf(pitch)*cosf(yaw), cosf(pitch)*sinf(yaw), -sinf(pitch)};
@@ -1350,6 +1377,10 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         }
     }
 
+    if (monado) {
+        ok = fgetc(file) == EOF && !ferror(file);
+        goto done;
+    }
     if (!impaired_wave(studio, relay, observer, &observer_address, 11800, sender_generation, file)) goto done;
     if (!read_stock_payload(file, last_pose) || !stock_wave_sample(last_pose, 11800, remote.index, sender_generation, 24) ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
@@ -1559,7 +1590,11 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     ok = fgetc(file) == EOF && !ferror(file);
 done:
     render_attachment = false;
-    if (!ok) fputs("Stock-server payload failed the wave, reset, slot reuse, visibility, map transition, tracking or teleport check\n", stderr);
+    if (monado) {
+        if (ok) puts("Monado tracking through the stock Sven relay and UDP replay drove the Gordon model and held Egon. "
+            "The right wrist rose and returned, the left held still, and both arms preserved their joint lengths.");
+        else fputs("The Monado wave failed the stock Sven relay or observer IK check.\n", stderr);
+    } else if (!ok) fputs("Stock-server payload failed the wave, reset, slot reuse, visibility, map transition, tracking or teleport check\n", stderr);
     else {
         puts("Stock Sven relay payloads drove a fixed-length Studio wave over UDP. Death restored stock animation, the real plugin reload resumed full wrist IK, and the reused slot rejected the previous player's pose.");
         puts("The stock window reset the hidden avatar, blocked a delayed pose and restored fixed-length arms from a fresh visible pose.");
@@ -1688,8 +1723,9 @@ int main(int argc, char **argv)
     bool steam = argc == 2 && !strcmp(argv[1], "--steam-peer");
     bool manual = argc == 2 && !strcmp(argv[1], "--manual-peer");
     bool stock_relay = argc >= 3 && (argc - 3) % 2 == 0 && !strcmp(argv[1], "--stock-relay");
+    bool stock_monado = argc == 5 && !strcmp(argv[1], "--stock-monado");
     bool stock_crowd = argc == 3 && !strcmp(argv[1], "--stock-crowd");
-    if (argc != 1 && !loopback && !listen && !steam && !manual && !stock_relay && !stock_crowd) return 1;
+    if (argc != 1 && !loopback && !listen && !steam && !manual && !stock_relay && !stock_monado && !stock_crowd) return 1;
     struct {
         void (*init)(void);
         void (*status)(NetStatus *);
@@ -1790,7 +1826,8 @@ int main(int argc, char **argv)
         WavePeer peer = listen ? WaveListen : steam ? WaveSteam : manual ? WaveManual : WaveIPv4;
         return loopback_wave(studio, &api, peer) ? 0 : 40;
     }
-    if (stock_relay) return stock_relay_wave(studio, argv[2], (unsigned)(argc - 3) / 2, argv + 3) ? 0 : 54;
+    if (stock_relay || stock_monado)
+        return stock_relay_wave(studio, argv[2], (unsigned)(argc - 3) / 2, argv + 3, stock_monado) ? 0 : 54;
     if (stock_crowd) return stock_crowd_wave(studio, argv[2]) ? 0 : 101;
     vr_avatar_capture_studio(&captured, NULL);
     remote.render_mode = 2;

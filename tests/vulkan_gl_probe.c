@@ -7,6 +7,10 @@
 #include <string.h>
 #include <unistd.h>
 #include "session.h"
+#ifdef SVENVR_HAVE_WORLD
+#include "pose_tracking.h"
+#include "pose_net.h"
+#endif
 
 static XrResult reject_vulkan;
 static unsigned vulkan_attempts, other_attempts;
@@ -323,6 +327,24 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, u
     return stage;
 }
 
+#ifdef SVENVR_HAVE_WORLD
+static bool record_remote_pose(const VrSession *vr, const char *path, unsigned stage)
+{
+    XrVector3f left = vr->views[0].pose.position, right = vr->views[1].pose.position;
+    XrVector3f head = {(left.x+right.x)*.5f, (left.y+right.y)*.5f, (left.z+right.z)*.5f};
+    VrTrackedPose sample;
+    char command[112];
+    if (!vr_pose_track_sample(vr->hands, vr->views[0].pose.orientation, head, false, 0, 26, &sample) ||
+        sample.mask != 3 ||
+        !vr_pose_format_command(command, sizeof(command), 4, sample.mask, sample.yaw,
+            sample.hands, sample.twist, sample.head_tilt, sample.wrist)) return false;
+    FILE *file = fopen(path, stage == RemoteAwaitPress ? "w" : "a");
+    if (!file) return false;
+    bool written = fprintf(file, "%s\n", command) > 0;
+    return fclose(file) == 0 && written;
+}
+#endif
+
 static bool begin_drawable_frame(VrSession *vr)
 {
     for (unsigned attempt = 0; attempt < 80 && !vr->stopping; ++attempt) {
@@ -549,7 +571,18 @@ int main(int argc, char **argv)
             continue;
         }
         if (input_stage < RemoteInputComplete) {
-            input_stage = check_remote_input(&vr, &remote_weapon, input_stage);
+            unsigned next_stage = check_remote_input(&vr, &remote_weapon, input_stage);
+#ifdef SVENVR_HAVE_WORLD
+            const char *pose_wave = getenv("SVENVR_PROBE_POSE_WAVE");
+            if (pose_wave && input_stage != next_stage && (next_stage == RemoteAwaitPress ||
+                    next_stage == RemoteAwaitDropout || next_stage == RemoteInputComplete) &&
+                !record_remote_pose(&vr, pose_wave, next_stage)) {
+                fputs("Could not record tracked grip pose for the stock relay.\n", stderr);
+                vr_end_frame(&vr, false, false);
+                goto done;
+            }
+#endif
+            input_stage = next_stage;
             vr_end_frame(&vr, false, false);
             SDL_Delay(10);
             continue;

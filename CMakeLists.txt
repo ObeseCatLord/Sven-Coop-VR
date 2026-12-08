@@ -38,7 +38,7 @@ if(SVENVR_BUILD_DESKTOP)
   endif()
   find_package(OpenGL REQUIRED)
   set(desktop_sources src/desktop_adapter.c src/aim_beam_gl.c src/scope_view.c src/locomotion.c src/menu_panel.c src/menu_keyboard.c src/external_keyboard.c src/avatar.c
-    src/avatar_ik.c src/pose_net.c src/session.c src/controls.c src/foveation.c src/eye_mask.c)
+    src/avatar_ik.c src/pose_net.c src/pose_tracking.c src/session.c src/controls.c src/foveation.c src/eye_mask.c)
   if(WIN32)
     add_library(svenvr_wgl STATIC src/session.c src/controls.c src/foveation.c src/eye_mask.c src/menu_keyboard.c)
     target_link_libraries(svenvr_wgl PUBLIC svenvr_openxr OpenGL::GL d3d11 dxgi dxguid)
@@ -308,7 +308,7 @@ if(Vulkan_FOUND)
           PkgConfig::SDL_PROBE OpenGL::GL OpenGL::GLX X11::X11 m)
         if(SVENVR_GLSLANG)
           target_sources(vulkan_gl_probe PRIVATE tests/vulkan_bsp_draw.c tests/studio_reference.c
-            src/vulkan_scene.c src/scope_view.c src/locomotion.c)
+            src/vulkan_scene.c src/scope_view.c src/locomotion.c src/pose_tracking.c src/pose_net.c)
           target_compile_definitions(vulkan_gl_probe PRIVATE SVENVR_HAVE_WORLD)
 
           add_executable(vulkan_projection_test tests/vulkan_projection.c src/session.c src/controls.c
