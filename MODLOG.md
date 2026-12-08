@@ -1103,3 +1103,8 @@
 
 - The adapter checks the connected map and the stock view callback to decide when it can subscribe to teammate poses. Spectator and scripted views can request IK even when directional gameplay input is disabled. Sending the local player's pose still uses the gameplay and focus checks.
 - The adapter regression reproduced the missing spectator subscription. It now verifies the first spectator subscription, a map unload with no pose requests, and subscription to the next loaded map. All 28 isolated tests passed and both Windows configurations built.
+
+## Clear the outgoing pose when Sven stops active movement
+
+- An inactive `CL_CreateMove` now stops the current pose stream. A spectator or other noninteractive stock view also stops the stream before the window swap, including frames with no movement callback. Receiving poses uses the existing viewer subscription.
+- The adapter regression verifies the immediate stop, one retry after 125 ms, no additional retries, and resumption by the next tracked sample. It also verifies the spectator transition without an input callback and confirms that the stock movement callback still runs.

@@ -1030,6 +1030,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     if (weapon_confirm != ConfirmIdle) cmd->buttons &= ~1u;
     int weapon_id = vr_avatar_active_weapon();
     if (!gameplay) {
+        if (!active) vr_pose_net_suspend(now);
         vr_scope_stick(&scope_stick, weapon_id, scope_zoomed(), false, (VrMoveAxes){NAN, NAN});
         vr_controls_backpack(&backpack, NULL, false, weapon_bits, weapon_id, backpack_weapon, now);
         head_crouched = false;
@@ -1683,6 +1684,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     poll_keyboard(win);
     /* Spectators and scripted cameras can draw teammates without gameplay input. */
     vr_avatar_poll(saw_refdef);
+    if (saw_refdef && !world_input) vr_pose_net_suspend(SDL_GetTicks());
     VrGameplayFeedback feedback = vr_avatar_take_feedback();
     if (!saw_refdef) {
         scripted_camera = false;

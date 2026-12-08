@@ -27,7 +27,7 @@ static void (*report)(void);
 static char printed[384];
 static Status current;
 static unsigned sends, stock_disconnects;
-static unsigned viewer_subscriptions;
+static unsigned viewer_subscriptions, pose_stops, pose_stops_at_swap, stock_moves;
 static Uint32 ticks = 1000;
 static const char *level = "";
 
@@ -45,7 +45,15 @@ Uint32 SDLCALL SDL_GetTicks(void) { return ticks; }
 static int stock_initialize(const void *engine, int version) { return engine && version == 7; }
 static void stock_disconnect(void) { ++stock_disconnects; }
 static void stock_refdef(void *params) { (void)params; }
-static void stock_swap(SDL_Window *window) { (void)window; }
+static void stock_swap(SDL_Window *window)
+{
+    (void)window;
+    pose_stops_at_swap = pose_stops;
+}
+static void stock_move(float time, void *command, int active)
+{
+    if (time > 0 && command && active == 0) ++stock_moves;
+}
 static const char *level_name(void) { return level; }
 static void get_status(Status *out) { *out = current; }
 static void print(const char *message) { snprintf(printed, sizeof(printed), "%s", message); }
@@ -61,6 +69,7 @@ static int send_command(const char *command)
 {
     ++sends;
     if (command && !strncmp(command, ".svenvrwatch 11 ", 16)) ++viewer_subscriptions;
+    if (command && !strcmp(command, ".svenvrpose stop")) ++pose_stops;
     return command != NULL;
 }
 
@@ -146,5 +155,34 @@ int main(void)
     vr_desktop_swap(NULL, stock_swap);
     if (viewer_subscriptions != 2) return 19;
     puts("The observer subscribes from spectator mode and resumes in the next loaded map.");
+
+    /* The engine can stop making active movement commands before the next
+       swap. Confirm the relay and seed a live stream on the selected peer. */
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    uint32_t command[52 / sizeof(uint32_t)] = {0};
+    if (!move) return 20;
+    vr_pose_net_accept_capability(ticks, 4);
+    vr_pose_net_send(ticks, 3, 0, hands, twist, head, wrist);
+    if (!vr_pose_net_status(ticks).recent_pose) return 21;
+    ++ticks;
+    move(.01f, command, 0);
+    if (pose_stops != 1 || vr_pose_net_status(ticks).recent_pose) return 22;
+    ticks += 124;
+    move(.01f, command, 0);
+    if (pose_stops != 1) return 23;
+    ++ticks;
+    move(.01f, command, 0);
+    ticks += 125;
+    move(.01f, command, 0);
+    if (pose_stops != 2 || stock_moves != 4) return 24;
+    vr_pose_net_send(ticks, 3, 0, hands, twist, head, wrist);
+    if (!vr_pose_net_status(ticks).recent_pose) return 25;
+    puts("Inactive movement stops the pose stream, retries once, and permits the next live pose.");
+    refdef(&camera);
+    ++ticks;
+    vr_desktop_swap(NULL, stock_swap);
+    if (pose_stops_at_swap != 3 || viewer_subscriptions != 2 ||
+        vr_pose_net_status(ticks).recent_pose) return 26;
+    puts("The spectator view stops sending before the swap even with no movement callback.");
     return 0;
 }
