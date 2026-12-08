@@ -2,10 +2,11 @@
 #define SVENVR_VULKAN_WORLD_H
 
 #include "vulkan_foveation.h"
+#include "world_brush.h"
 
 typedef struct {
     VkDevice device;
-    VkPipeline pipeline, translucent;
+    VkPipeline pipelines[VrBrushBlendCount];
     VkPipelineLayout layout;
 } VrVulkanWorld;
 
@@ -14,10 +15,10 @@ VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *
 void vr_vulkan_world_destroy(VrVulkanWorld *world);
 /* Start an eye pass with a shared vertex buffer and material atlas. */
 void vr_vulkan_world_bind(const VrVulkanWorld *world, VkCommandBuffer commands, VkExtent2D extent,
-    VkBuffer vertices, VkDescriptorSet atlas, bool translucent);
+    VkBuffer vertices, VkDescriptorSet atlas, VrBrushBlend blend);
 void vr_vulkan_world_matrix(const VrVulkanWorld *world, VkCommandBuffer commands, const float matrix[16]);
 void vr_vulkan_world_eye_origin(const VrVulkanWorld *world, VkCommandBuffer commands, const float origin[3]);
-void vr_vulkan_world_material(const VrVulkanWorld *world, VkCommandBuffer commands, float phase, float opacity);
+void vr_vulkan_world_material(const VrVulkanWorld *world, VkCommandBuffer commands, float phase, float opacity, bool additive);
 void vr_vulkan_world_fog(const VrVulkanWorld *world, VkCommandBuffer commands, const float fog[4]);
 void vr_vulkan_world_light(const VrVulkanWorld *world, VkCommandBuffer commands, const float light[4]);
 

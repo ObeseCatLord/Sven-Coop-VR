@@ -6,11 +6,15 @@
 
 enum { VrWorldMaxModels = 4096, VrWorldMaxBrushInstances = 1024 };
 
+typedef enum {
+    VrBrushOpaque, VrBrushAlpha, VrBrushAdditive, VrBrushBlendCount
+} VrBrushBlend;
+
 typedef struct {
     uint32_t entity, model;
     float origin[3], angles[3];
     float opacity;
-    bool translucent;
+    VrBrushBlend blend;
     int16_t contents;
 } VrBrushInstance;
 

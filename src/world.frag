@@ -60,6 +60,7 @@ vec3 surface_color()
     vec4 surface = texture(atlas, color_uv * texel);
     if (surface.a < 0.5)
         discard;
+    if (material.parameters.z > 0.0) return pow(surface.rgb, vec3(2.2));
     vec3 baked = vec3(0.0);
     if (layer_styles.x == 255u) {
         baked = texture(atlas, lightmap_uv * texel).rgb;
@@ -84,7 +85,8 @@ void main()
     vec3 color = surface_color();
     if (material.fog.w > 0) {
         float visibility = exp(-material.fog.w / max(gl_FragCoord.w, 0.000001));
-        color = mix(material.fog.xyz, color, visibility);
+        // Additive layers fade their own light contribution into the fog.
+        color = material.parameters.z > 0.0 ? color * visibility : mix(material.fog.xyz, color, visibility);
     }
     pixel = vec4(color, material.parameters.y);
 }

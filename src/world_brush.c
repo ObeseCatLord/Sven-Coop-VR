@@ -6,7 +6,7 @@
 bool vr_brush_capture(VrBrushFrame *frame, int type, const void *entity, const char *name)
 {
     enum {
-        NormalEntity = 0, TextureMode = 2, MaskedMode = 4, NoDraw = 128,
+        NormalEntity = 0, TextureMode = 2, MaskedMode = 4, AdditiveMode = 5, NoDraw = 128,
         SkinOffset = 0x2e8, EffectsOffset = 0x2ec, RenderModeOffset = 0x2f8, RenderAmountOffset = 0x2fc,
         RenderPoseOffset = 0xb48,
     };
@@ -24,12 +24,13 @@ bool vr_brush_capture(VrBrushFrame *frame, int type, const void *entity, const c
     memcpy(&brush.entity, state, sizeof(brush.entity));
     memcpy(&effects, state + EffectsOffset, sizeof(effects));
     memcpy(&mode, state + RenderModeOffset, sizeof(mode));
-    if (!brush.entity || (effects & NoDraw) || (mode && mode != MaskedMode && mode != TextureMode)) return false;
+    if (!brush.entity || (effects & NoDraw) ||
+        (mode && mode != MaskedMode && mode != TextureMode && mode != AdditiveMode)) return false;
     memcpy(&brush.contents, state + SkinOffset, sizeof(brush.contents));
-    if (mode == TextureMode) {
+    if (mode == TextureMode || mode == AdditiveMode) {
         int32_t amount;
         memcpy(&amount, state + RenderAmountOffset, sizeof(amount));
-        brush.translucent = true;
+        brush.blend = mode == AdditiveMode ? VrBrushAdditive : VrBrushAlpha;
         brush.opacity = fminf(1, fmaxf(0, amount / 255.0f));
     }
     memcpy(brush.origin, state + RenderPoseOffset, sizeof(brush.origin));
@@ -46,11 +47,12 @@ bool vr_brush_capture(VrBrushFrame *frame, int type, const void *entity, const c
     return true;
 }
 
-typedef struct { unsigned index; float depth; } BrushDepth;
+typedef struct { unsigned index; float depth; VrBrushBlend blend; } BrushDepth;
 
 static int compare_depth(const void *left, const void *right)
 {
     const BrushDepth *a = left, *b = right;
+    if (a->blend != b->blend) return a->blend < b->blend ? -1 : 1;
     if (a->depth > b->depth) return -1;
     if (a->depth < b->depth) return 1;
     return (a->index > b->index) - (a->index < b->index);
@@ -64,14 +66,15 @@ unsigned vr_brush_sort_translucent(unsigned order[VrWorldMaxBrushInstances], con
     unsigned count = 0;
     for (unsigned i = 0; i < frame->count; ++i) {
         const VrBrushInstance *brush = &frame->instances[i];
-        if (!brush->translucent || !(brush->opacity > 0) || !brush->model || brush->model >= models) continue;
+        if (brush->blend == VrBrushOpaque || !(brush->opacity > 0) ||
+            !brush->model || brush->model >= models) continue;
         float projection[16];
         vr_brush_projection(projection, matrix, brush);
         const float *center = centers[brush->model];
         float depth = projection[15];
         for (unsigned axis = 0; axis < 3; ++axis) depth += projection[3+axis*4]*center[axis];
         if (!isfinite(depth)) depth = 0;
-        entries[count++] = (BrushDepth){i, depth};
+        entries[count++] = (BrushDepth){i, depth, brush->blend};
     }
     qsort(entries, count, sizeof(*entries), compare_depth);
     for (unsigned i = 0; i < count; ++i) order[i] = entries[i].index;

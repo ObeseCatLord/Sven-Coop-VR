@@ -160,7 +160,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         if (alpha) {
             if (sscanf(alpha, "%f", &instance->opacity) != 1 ||
                 !(instance->opacity >= 0 && instance->opacity <= 1)) return false;
-            instance->translucent = true;
+            instance->blend = getenv("SVENVR_PROBE_BRUSH_ADDITIVE") ? VrBrushAdditive : VrBrushAlpha;
         }
         brushes.count = 1;
     }
