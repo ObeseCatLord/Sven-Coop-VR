@@ -7,41 +7,81 @@ static bool close_to(float actual, float expected)
 }
 
 static unsigned traces;
-static float wall;
+static float wall, side_wall, ceiling;
 
-static float trace_wall(float start[3], float end[3])
+static float trace_plane(float start, float end, float limit)
+{
+    if (start >= limit) return 0;
+    return end > limit ? (limit - start)/(end - start) : 1;
+}
+
+static float trace_walls(float start[3], float end[3])
 {
     ++traces;
-    float from = start[0] + .5f * start[1];
-    float to = end[0] + .5f * end[1];
-    if (from >= wall) return 0;
-    return to > wall ? (wall - from)/(to - from) : 1;
+    float oblique = trace_plane(start[0] + .5f*start[1], end[0] + .5f*end[1], wall);
+    float side = trace_plane(start[1], end[1], side_wall);
+    float cap = trace_plane(start[2], end[2], ceiling);
+    return fminf(oblique, fminf(side, cap));
 }
 
 static bool clip_head_views(void)
 {
     const float stock[] = {0, 0, 28};
     float eyes[2][3] = {{20, -1.2f, 28}, {20, 1.2f, 28}};
-    wall = 100;
-    if (vr_clip_stereo_view(stock, eyes, trace_wall) || traces != 3 ||
+    wall = side_wall = ceiling = 100;
+    if (vr_clip_stereo_view(stock, eyes, trace_walls) || traces != 11 ||
         !close_to(eyes[0][0], 20) || !close_to(eyes[1][0], 20))
         return false;
 
-    /* The oblique plane hits the right eye before the center or left eye. */
-    wall = 10;
-    if (!vr_clip_stereo_view(stock, eyes, trace_wall) || traces != 6 ||
-        !close_to(eyes[0][0], 8.4f) || !close_to(eyes[1][0], 8.4f) ||
-        !close_to(eyes[1][1] - eyes[0][1], 2.4f))
+    /* The oblique wall stops the lean and keeps both eyes at the requested crouch height. */
+    float oblique[2][3] = {{34, -1.2f, 20}, {34, 1.2f, 20}};
+    wall = 26;
+    if (!vr_clip_stereo_view(stock, oblique, trace_walls) ||
+        !(oblique[0][0] > 10 && oblique[0][0] < 15) ||
+        !close_to(oblique[0][0], oblique[1][0]) ||
+        !close_to(oblique[1][1] - oblique[0][1], 2.4f) ||
+        !close_to(oblique[0][2], 20) || !close_to(oblique[1][2], 20))
         return false;
 
-    wall = .4f;
-    if (!vr_clip_stereo_view(stock, eyes, trace_wall) || traces != 9 ||
-        !close_to(eyes[0][0], 0) || !close_to(eyes[1][0], 0) ||
-        vr_clip_stereo_view(stock, eyes, trace_wall) || traces != 9)
+    /* The original lean ray misses this wall. The radial clearance lets X keep moving. */
+    float parallel[2][3] = {{20, 7.8f, 28}, {20, 10.2f, 28}};
+    wall = 100;
+    side_wall = 20;
+    if (!vr_clip_stereo_view(stock, parallel, trace_walls) ||
+        !close_to(parallel[0][0], 20) || !close_to(parallel[1][0], 20) ||
+        !close_to((parallel[0][1] + parallel[1][1])*.5f, 8))
         return false;
-    eyes[0][1] = NAN;
-    return vr_clip_stereo_view(stock, eyes, trace_wall) && traces == 9 &&
-        close_to(eyes[0][1], 0) && close_to(eyes[1][2], 28);
+
+    /* Both margins apply at the corner without splitting the stereo pair. */
+    float corner[2][3] = {{30, 21.8f, 28}, {30, 24.2f, 28}};
+    wall = 24;
+    if (!vr_clip_stereo_view(stock, corner, trace_walls)) return false;
+    float x = corner[0][0], y = (corner[0][1] + corner[1][1])*.5f;
+    if (!(x > 0 && y > 0 && x + .5f*y < 12 && y <= 8.001f) ||
+        !close_to(x, corner[1][0]) || !close_to(corner[1][1] - corner[0][1], 2.4f))
+        return false;
+
+    wall = 100;
+    float tall[2][3] = {{4, -1.2f, 38.5f}, {4, 1.2f, 39.5f}};
+    ceiling = 34;
+    if (!vr_clip_stereo_view(stock, tall, trace_walls) ||
+        !close_to(tall[0][0], 4) || !close_to(tall[1][0], 4) ||
+        !close_to(tall[0][2], 32) || !close_to(tall[1][2], 33))
+        return false;
+
+    /* No new displacement if the safe gap is narrower than the wall margin. */
+    wall = .4f;
+    float tight[2][3] = {{20, -1.2f, 28}, {20, 1.2f, 28}};
+    if (!vr_clip_stereo_view(stock, tight, trace_walls) ||
+        !close_to(tight[0][0], 0) || !close_to(tight[1][0], 0) ||
+        !close_to(tight[1][1] - tight[0][1], 2.4f))
+        return false;
+
+    unsigned before = traces;
+    if (vr_clip_stereo_view(stock, tight, trace_walls) || traces != before) return false;
+    tight[0][1] = NAN;
+    return vr_clip_stereo_view(stock, tight, trace_walls) && traces == before &&
+        close_to(tight[0][1], 0) && close_to(tight[1][2], 28);
 }
 
 static bool room_scale(void)

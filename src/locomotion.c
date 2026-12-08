@@ -125,41 +125,115 @@ void vr_tracking_offset(float out[3], float x, float y, float z, float body_yaw)
     out[2] = GameUnitsPerMetre * y;
 }
 
+static float view_trace(VrViewTrace trace, const float from[3], const float to[3])
+{
+    float start[3] = {from[0], from[1], from[2]};
+    float end[3] = {to[0], to[1], to[2]};
+    float fraction = trace(start, end);
+    return fraction >= 0 && fraction <= 1 ? fraction : 0;
+}
+
+static float stereo_trace(VrViewTrace trace, const float from[3], const float to[3],
+    const float offsets[2][3])
+{
+    float fraction = view_trace(trace, from, to);
+    for (unsigned eye = 0; eye < 2 && fraction > 0; ++eye) {
+        float start[3], end[3];
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            start[axis] = from[axis] + offsets[eye][axis];
+            end[axis] = to[axis] + offsets[eye][axis];
+        }
+        fraction = fminf(fraction, view_trace(trace, start, end));
+    }
+    return fraction;
+}
+
+static bool head_wall_margin(VrViewTrace trace, float point[3], bool push)
+{
+    /* Lambda1VR's twelve-unit horizontal margin covers wide eye near planes. */
+    const float diagonal = 8.485281374f;
+    const float offsets[8][2] = {
+        {12,0},{diagonal,diagonal},{0,12},{-diagonal,diagonal},
+        {-12,0},{-diagonal,-diagonal},{0,-12},{diagonal,-diagonal},
+    };
+    bool clear = true;
+    for (unsigned ray = 0; ray < 8; ++ray) {
+        float end[3] = {point[0] + offsets[ray][0], point[1] + offsets[ray][1], point[2]};
+        float fraction = view_trace(trace, point, end);
+        if (fraction == 1) continue;
+        clear = false;
+        if (!push) return false;
+        if (fraction > 0) {
+            point[0] -= offsets[ray][0]*(1-fraction);
+            point[1] -= offsets[ray][1]*(1-fraction);
+        }
+    }
+    return clear;
+}
+
+static float clip_fraction(float fraction, float length)
+{
+    return fraction == 1 ? 1 : fmaxf(0, fraction - 1/length);
+}
+
 bool vr_clip_stereo_view(const float stock_origin[3], float eyes[2][3], VrViewTrace trace)
 {
-    float center[3], displacement[3];
+    float center[3], offsets[2][3];
     for (unsigned axis = 0; axis < 3; ++axis) {
         center[axis] = eyes[0][axis] + (eyes[1][axis] - eyes[0][axis]) * .5f;
-        displacement[axis] = center[axis] - stock_origin[axis];
+        for (unsigned eye = 0; eye < 2; ++eye)
+            offsets[eye][axis] = eyes[eye][axis] - center[axis];
     }
-    float length = hypotf(hypotf(displacement[0], displacement[1]), displacement[2]);
-    if (!isfinite(length)) {
+    float dx = center[0] - stock_origin[0], dy = center[1] - stock_origin[1];
+    float dz = center[2] - stock_origin[2], horizontal = hypotf(dx, dy);
+    if (!isfinite(horizontal) || !isfinite(dz)) {
         for (unsigned eye = 0; eye < 2; ++eye)
             for (unsigned axis = 0; axis < 3; ++axis)
                 eyes[eye][axis] = stock_origin[axis];
         return true;
     }
-    if (length <= .001f) return false;
 
-    /* A single fraction keeps the original eye separation at a wall. */
-    float fraction = 1;
-    for (unsigned ray = 0; ray < 3; ++ray) {
-        float start[3], end[3];
-        for (unsigned axis = 0; axis < 3; ++axis) {
-            end[axis] = ray < 2 ? eyes[ray][axis] : center[axis];
-            start[axis] = end[axis] - displacement[axis];
-        }
-        float hit = trace(start, end);
-        if (!(hit >= 0 && hit <= 1)) hit = 0;
-        fraction = fminf(fraction, hit);
+    /* Solve height before lean, so a wall does not pull a crouched view upwards. */
+    float base[3] = {stock_origin[0], stock_origin[1], center[2]};
+    if (fabsf(dz) > .001f) {
+        float height = stereo_trace(trace, stock_origin, base, offsets);
+        base[2] = stock_origin[2] + dz*clip_fraction(height, fabsf(dz));
     }
-    if (fraction == 1) return false;
+    float candidate[3] = {center[0], center[1], base[2]};
+    if (horizontal > .001f) {
+        float reach = stereo_trace(trace, base, candidate, offsets);
+        float along = clip_fraction(reach, horizontal);
+        float end[3] = {base[0]+dx*along, base[1]+dy*along, base[2]};
+        candidate[0] = end[0];
+        candidate[1] = end[1];
 
-    const float clearance = 1;
-    float correction = 1 - fmaxf(0, fraction - clearance/length);
+        /* Push away from adjacent walls, then check the stereo path again. */
+        bool clear = head_wall_margin(trace, candidate, true);
+        if (!clear) {
+            head_wall_margin(trace, candidate, true);
+            float x = candidate[0] - base[0], y = candidate[1] - base[1];
+            clear = x*dx + y*dy >= 0 && hypotf(x, y) <= horizontal &&
+                head_wall_margin(trace, candidate, false) && stereo_trace(trace, base, candidate, offsets) == 1;
+        }
+        if (!clear) {
+            /* In a tight corner keep the furthest reachable point on the original path. */
+            float low = 0, high = along;
+            for (unsigned i = 0; i < 6 && high > low; ++i) {
+                float mid = (low + high) * .5f;
+                float point[3] = {base[0]+dx*mid, base[1]+dy*mid, base[2]};
+                if (head_wall_margin(trace, point, false) && stereo_trace(trace, base, point, offsets) == 1)
+                    low = mid;
+                else high = mid;
+            }
+            candidate[0] = base[0]+dx*low;
+            candidate[1] = base[1]+dy*low;
+        }
+    }
+    if (candidate[0] == center[0] && candidate[1] == center[1] && candidate[2] == center[2])
+        return false;
     for (unsigned eye = 0; eye < 2; ++eye)
         for (unsigned axis = 0; axis < 3; ++axis)
-            eyes[eye][axis] -= displacement[axis] * correction;
+            eyes[eye][axis] += candidate[axis] - center[axis];
     return true;
 }
 
@@ -175,7 +249,7 @@ float vr_crouch_view_compensation(float head_delta, float standing_height, float
     if (!isfinite(head_delta) || !isfinite(standing_height) || !isfinite(view_height) ||
         head_delta >= 0 || view_height >= standing_height)
         return 0;
-    return fminf(-40 * head_delta, standing_height - view_height);
+    return fminf(-GameUnitsPerMetre * head_delta, standing_height - view_height);
 }
 
 VrJumpAction vr_quick_jump(VrQuickJump *jump, bool available, bool pressed, uint32_t now)
