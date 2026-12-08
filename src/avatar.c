@@ -507,7 +507,7 @@ void vr_avatar_init(void)
 {
     if (!enabled || !game_engine.server_command || !game_engine.add_command) return;
     const char *view = getenv("SVENVR_AVATAR");
-    viewing_requested = view && !strcmp(view, "1");
+    viewing_requested = view ? !strcmp(view, "1") : watch_gameplay;
     game_engine.add_command("svenvr_avatar", toggle_avatar);
 }
 

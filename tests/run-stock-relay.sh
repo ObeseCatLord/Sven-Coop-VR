@@ -5,8 +5,19 @@ if [[ -z ${SVENVR_TEST_ROOT:-} || $PWD != "${SVENVR_TEST_OUTPUT:-}" || -e /dev/d
     printf 'Run this test through scripts/run-isolated-test.sh.\n' >&2
     exit 2
 fi
-if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -x $1/svends_i686 ]]; then
-    printf 'Usage: %s /absolute/path/to/linux-sven [absolute/library/directory]\n' "$0" >&2
+windows=false
+executable=svends_i686
+if [[ ${1:-} == --windows ]]; then
+    shift
+    windows=true
+    executable=svends.exe
+    if [[ -z ${DISPLAY:-} ]] || ! command -v wine >/dev/null; then
+        printf 'The Windows server fixture requires Wine and the runner’s private X11 display.\n' >&2
+        exit 2
+    fi
+fi
+if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -x $1/$executable ]]; then
+    printf 'Usage: %s [--windows] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
     exit 2
 fi
 if [[ $# == 2 && ( $2 != /* || ! -d $2 ) ]]; then
@@ -19,7 +30,8 @@ if [[ ! -x $SVENVR_TEST_ROOT/build-linux/avatar_subscription_test ]]; then
     exit 2
 fi
 
-cat > line-buffer.c <<'C'
+if ! $windows; then
+    cat > line-buffer.c <<'C'
 #include <stdio.h>
 
 __attribute__((constructor)) static void line_buffer_output(void)
@@ -27,7 +39,8 @@ __attribute__((constructor)) static void line_buffer_output(void)
     setvbuf(stdout, NULL, _IOLBF, 0);
 }
 C
-cc -m32 -fPIC -shared line-buffer.c -o line-buffer.so
+    cc -m32 -fPIC -shared line-buffer.c -o line-buffer.so
+fi
 
 cp -as -- "$1" game
 cd game
@@ -45,63 +58,72 @@ sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRLabCaptureText(reci
 find svencoop/logs -type l -delete
 find . -maxdepth 2 -type l -name 'console*.log' -delete
 
-export LD_LIBRARY_PATH="$PWD${2:+:$2}"
-mkfifo ../console
-exec 7<>../console
-LD_PRELOAD=../line-buffer.so ./svends_i686 -nobreakpad -nomaster -port 27137 -maxplayers 4 \
-    +sv_lan 1 +developer 1 +map svencoop1 <&7 > ../server.log 2>&1 &
+server_args=(-nobreakpad -nomaster -port 27137 -maxplayers 4 +sv_lan 1 +developer 1 +map svencoop1)
+if $windows; then
+    export WINEPREFIX="$SVENVR_TEST_OUTPUT/wine" WINEDEBUG=-all
+    log="console-$(date +%F).log"
+    touch "$log"
+    wine ./svends.exe -console -condebug "${server_args[@]}" > ../wine.log 2>&1 &
+else
+    export LD_LIBRARY_PATH="$PWD${2:+:$2}"
+    log=../server.log
+    mkfifo ../console
+    exec 7<>../console
+    LD_PRELOAD=../line-buffer.so ./svends_i686 "${server_args[@]}" <&7 > "$log" 2>&1 &
+fi
 server=$!
 cleanup() {
     kill "$server" 2>/dev/null || true
     wait "$server" 2>/dev/null || true
+    if $windows; then wineserver -k 2>/dev/null || true; fi
 }
 trap cleanup EXIT
 
 map_started=false
-for ((attempt = 1; attempt <= 375; ++attempt)); do
-    if rg -q 'SvenVR subscription check lab (PASS|FAIL)|SvenVR budget test FAIL|SvenVR server relay lab FAIL|Failed to compile|Failed to load plugin' ../server.log; then
+for ((attempt = 1; attempt <= 475; ++attempt)); do
+    if rg -q 'SvenVR subscription check lab (PASS|FAIL)|SvenVR budget test FAIL|SvenVR server relay lab FAIL|Failed to compile|Failed to load plugin' "$log"; then
         break
     fi
     kill -0 "$server" 2>/dev/null || break
-    if ! $map_started && rg -q 'Started map "svencoop1"' ../server.log; then
+    if ! $windows && ! $map_started && rg -q 'Started map "svencoop1"' "$log"; then
         printf 'as_plugins\n' >&7
         map_started=true
     fi
-    if (( attempt == 25 )) && ! rg -q 'Allowed on "svencoop1"' ../server.log; then
+    if ! $windows && (( attempt == 25 )) && ! rg -q 'Allowed on "svencoop1"' "$log"; then
         printf 'map svencoop1\n' >&7
     fi
     sleep .2
 done
 
-if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" ../server.log &&
-   rg 'SvenVR budget test PASS' ../server.log &&
-   rg 'SvenVR server relay lab PASS' ../server.log &&
-   rg 'SvenVR death reset lab PASS' ../server.log &&
-   rg 'SvenVR subscription check lab PASS' ../server.log &&
+if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" "$log" &&
+   rg 'SvenVR budget test PASS' "$log" &&
+   rg 'SvenVR server relay lab PASS' "$log" &&
+   rg 'SvenVR death reset lab PASS' "$log" &&
+   rg 'SvenVR subscription check lab PASS' "$log" &&
    kill -0 "$server" 2>/dev/null; then
     cat "$SVENVR_TEST_ROOT/server/poses.as" "$SVENVR_TEST_ROOT/tests/server_reload.as" > "$plugin.next"
     sed -i '/RegisterHook(Hooks::Player::PlayerSpawn/a\    g_Scheduler.SetTimeout("SvenVRLabReloaded", 0.5f);' "$plugin.next"
     sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRLabCaptureReload(recipient, payload);
 }' "$plugin.next"
     mv -- "$plugin.next" "$plugin"
-    printf 'as_reloadplugin SvenVR\n' >&7
     for ((attempt = 1; attempt <= 80; ++attempt)); do
-        if rg -q 'SvenVR live reload lab (PASS|FAIL)|Failed to compile|Failed to load plugin' ../server.log; then
+        if rg -q 'SvenVR live reload lab (PASS|FAIL)|Failed to compile|Failed to load plugin' "$log"; then
             break
         fi
         kill -0 "$server" 2>/dev/null || break
         sleep .2
     done
-    if rg 'SvenVR live reload lab PASS' ../server.log && kill -0 "$server" 2>/dev/null; then
-        sed -n 's/^.* SvenVR test TextMsg: //p' ../server.log > ../server-pose-messages.txt
+    if rg 'SvenVR live reload lab PASS' "$log" && kill -0 "$server" 2>/dev/null; then
+        sed -n -e 's/\r$//' -e 's/^.* SvenVR test TextMsg: //p' "$log" > ../server-pose-messages.txt
         models=(
             svencoop/models/player/gordon/gordon.mdl svencoop/models/p_egon.mdl
             svencoop/models/player/barney/barney.mdl svencoop/models/p_2uzis.mdl
             svencoop/models/player/gina/gina.mdl svencoop/models/p_crossbow.mdl
         )
-        "$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test" --stock-relay ../server-pose-messages.txt "${models[@]}"
+        LD_LIBRARY_PATH="$PWD${2:+:$2}" "$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test" --stock-relay ../server-pose-messages.txt "${models[@]}"
         exit 0
     fi
 fi
-tail -n 100 ../server.log >&2
+if $windows; then tail -20 ../wine.log >&2; fi
+tail -n 100 "$log" >&2
 exit 1

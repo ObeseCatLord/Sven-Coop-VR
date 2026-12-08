@@ -1037,8 +1037,7 @@ static void poll_avatar(bool in_world)
 
 int main(int argc, char **argv)
 {
-    unsetenv("SVENVR_AVATAR");
-    if (setenv("SVENVR_VULKAN_WORLD", "1", 1) != 0) return 1;
+    if (setenv("SVENVR_AVATAR", "0", 1) || setenv("SVENVR_VULKAN_WORLD", "1", 1)) return 1;
     bool loopback = argc == 2 && !strcmp(argv[1], "--loopback");
     bool stock_relay = argc >= 3 && (argc - 3) % 2 == 0 && !strcmp(argv[1], "--stock-relay");
     if (argc != 1 && !loopback && !stock_relay) return 1;
@@ -1237,7 +1236,7 @@ int main(int argc, char **argv)
     poll_avatar(true);
     if (commands != 22 || strcmp(last_command, ".svenvrwatch 0")) return 10;
 
-    if (setenv("SVENVR_AVATAR", "1", 1)) return 41;
+    unsetenv("SVENVR_AVATAR");
     vr_avatar_init();
     poll_avatar(false);
     if (commands != 22) return 42;
@@ -1297,8 +1296,20 @@ int main(int argc, char **argv)
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - 26) > .01f) return 69;
 
+    /* Desktop monitoring still requires an explicit opt-in. */
+    vr_avatar_reset();
+    vr_avatar_prepare_engine(&api, 7, false);
+    vr_avatar_init();
+    poll_avatar(true);
+    if (commands != 44) return 70;
+    if (setenv("SVENVR_AVATAR", "1", 1)) return 41;
+    vr_avatar_init();
+    poll_avatar(true);
+    if (commands != 51) return 71;
+
     unsetenv("SVENVR_AVATAR");
     unsetenv("SVENVR_POSE_SERVER");
+    vr_avatar_reset();
     vr_avatar_prepare_engine(&api, 7, true);
     if (!vr_avatar_studio_interface(load_studio, 1, &interface, &engine, true)) return 15;
     studio = interface;

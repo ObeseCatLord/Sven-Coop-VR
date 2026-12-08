@@ -514,3 +514,9 @@
 
 - Linux and Windows clients accept a hostname and game port in `SVENVR_POSE_SERVER`. Startup resolves the name to IPv4 addresses. Pose transmission and model viewing stay tied to the configured port and the game’s current endpoint. Moving to another address clears the previous negotiation, subscription, and queued wrist poses.
 - The isolated tests checked localhost resolution, an unmatched peer, malformed endpoints, a hostname with two IPv4 addresses, and a reconnect before the next viewer poll. The stock server’s recorded pose messages traversed the UDP and Studio IK fixture using a hostname.
+
+## Windows dedicated-server relay and automatic VR viewing
+
+- An explicitly configured VR server now enables model viewing automatically for stereo clients. `SVENVR_AVATAR=0` starts with viewing off. A monitor-only client can still enable viewing in the console or set `SVENVR_AVATAR=1`.
+- The stock dedicated-server fixture now runs the Windows server under Wine as well as the native Linux server. Both passed the current and legacy wave delivery, death reset, subscription recovery and live plugin reload. The Linux observer fixture replayed the Windows server messages and verified fixed player and held-model joint lengths.
+- Both Windows build variants, the Linux build and all 20 isolated tests passed. The stock Linux client stopped at Steam initialization in the isolated runner. Live headset-to-headset verification still needs a signed-in Steam session.

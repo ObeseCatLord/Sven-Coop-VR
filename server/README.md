@@ -21,7 +21,7 @@ Samples waiting more than 300 ms are dropped. [Sven scheduler](https://wiki.sven
 
 ## Player-model IK
 
-Launch the observing client with `SVENVR_POSE_SERVER` set to the same server address and port. For a monitor-only observer, launch with `SVENVR_OPENXR=0`. Set `SVENVR_AVATAR=1` to start model viewing when you join the configured server. You can also enter `svenvr_avatar` after joining and return to the game. Use the same command to toggle viewing off or back on. The renderer applies incoming hand positions to compatible Studio v10 arm chains and blends back to the game animation when the pose stream stops. The client restores model viewing after reconnecting to the configured server or entering the next map. Switching model viewing off clears that preference.
+Launch the observing client with `SVENVR_POSE_SERVER` set to the same server address and port. Stereo VR clients start model viewing automatically after joining the configured server. Set `SVENVR_AVATAR=0` to start with viewing off. For a monitor-only observer, launch with `SVENVR_OPENXR=0 SVENVR_AVATAR=1` to start viewing automatically. You can also enter `svenvr_avatar` after joining and return to the game. Use the same command to toggle viewing off or back on. The renderer applies incoming hand positions to compatible Studio v10 arm chains and blends back to the game animation when the pose stream stops. The client restores model viewing after reconnecting to the configured server or entering the next map. Switching model viewing off clears that preference.
 
 Update both the plugin and client to recover model viewing after a live plugin reload. While in gameplay on the configured server, the client checks its subscription every four seconds. If the server has lost it, the client clears the old poses and subscribes with a new nonce. Delayed messages for the old subscription are rejected. Beam overlays still require the map to precache the beam sprite. [Sven plugin reload commands](https://wiki.svencoop.com/Running_Scripts#Console_commands)
 
@@ -53,6 +53,12 @@ The stock Sven 5.26 dedicated server ran a budget fixture with 31 synthetic send
 
 ```sh
 ./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-relay.sh" "/path/to/Sven Co-op"
+```
+
+The same relay fixture passes with the stock Windows Sven 5.26 dedicated server under Wine in the isolated runner. It checks both observer formats, death, subscription recovery and a live plugin reload. The Windows server’s captured messages go through the same Linux UDP and Studio observer fixture. [Sven server command API](https://sven-coop.github.io/CEngineFuncs)
+
+```sh
+./scripts/run-isolated-test.sh --x11 -- bash "$PWD/tests/run-stock-relay.sh" --windows "/path/to/Windows Sven Co-op"
 ```
 
 The initial wave is also replayed against Gordon with the Egon, Barney with dual Uzis, and Gina with the crossbow. The fixture starts from the installed player and weapon reference poses and reproduces the stock renderer’s bone merge. It checks that the player and weapon geometry moves, every bone transform stays rigid, and every parent-to-child length is preserved. The server’s death reset restores the original player and weapon matrices exactly. The fixture reads the models from the local game installation.

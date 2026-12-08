@@ -174,6 +174,14 @@ void SvenVRLabCheckDeath()
 void SvenVRLabCheckResetStable()
 {
     g_Game.AlertMessage(at_logged, "SvenVR subscription check lab PASS: reset viewer notified\n");
+    // The harness stages the replacement during this interval. Queue the command
+    // so the scheduler callback returns before the engine unloads this script.
+    g_Scheduler.SetTimeout("SvenVRLabReloadPlugin", 5.0f);
+}
+
+void SvenVRLabReloadPlugin()
+{
+    g_EngineFuncs.ServerCommand("as_reloadplugin SvenVR\n");
 }
 
 void SvenVRLabCaptureText(CBasePlayer@ recipient, const string& in payload)
