@@ -144,9 +144,11 @@ typedef struct {
 static EngineTable game_engine;
 static StudioTable studio_engine;
 static StudioInterface studio_client, studio_wrapped;
-static UserMessage stock_text_message, stock_weapon_message, stock_flashlight_message, stock_damage_message;
+static UserMessage stock_text_message, stock_weapon_message, stock_flashlight_message,
+    stock_damage_message, stock_geiger_message;
 static VrGameplayFeedback feedback;
 static uint32_t shot_at, damage_at;
+static unsigned geiger_range;
 static int active_weapon;
 static bool watch_gameplay, flashlight_on;
 static int subscription, last_subscription;
@@ -488,6 +490,7 @@ void vr_avatar_reset_local_hud(void)
 {
     active_weapon = 0;
     flashlight_on = false;
+    geiger_range = 0;
     feedback = (VrGameplayFeedback){0};
 }
 
@@ -495,6 +498,7 @@ VrGameplayFeedback vr_avatar_take_feedback(void)
 {
     VrGameplayFeedback result = feedback;
     uint32_t now = SDL_GetTicks();
+    result.geiger_range = geiger_range;
     if (now - shot_at > 250) result.shot = VrShotNone;
     if (now - damage_at > 250) result.damage = 0;
     feedback = (VrGameplayFeedback){0};
@@ -507,6 +511,7 @@ static int weapon_message(const char *name, int length, void *message)
     const unsigned char *data = message;
     if (data && length >= 11) {
         unsigned id = (unsigned)data[1] | (unsigned)data[2] << 8;
+        if (id == 0xffffu) geiger_range = 0;
         if (id == 0xffffu || (data[0] & 1 && id <= INT16_MAX))
             active_weapon = id == 0xffffu ? 0 : (int)id;
     }
@@ -538,6 +543,13 @@ static int damage_message(const char *name, int length, void *message)
         }
     }
     return stock_damage_message(name, length, message);
+}
+
+static int geiger_message(const char *name, int length, void *message)
+{
+    const unsigned char *distance = message;
+    if (distance && length == 1) geiger_range = (unsigned)*distance * 4;
+    return stock_geiger_message(name, length, message);
 }
 
 static void queue_shot(const GameEventArgs *args, VrShotCue cue)
@@ -610,6 +622,10 @@ static int hook_message(const char *name, UserMessage original)
     if (watch_gameplay && original && !strcmp(name, "Damage")) {
         stock_damage_message = original;
         return game_engine.hook_message(name, damage_message);
+    }
+    if (watch_gameplay && original && !strcmp(name, "Geiger")) {
+        stock_geiger_message = original;
+        return game_engine.hook_message(name, geiger_message);
     }
     return game_engine.hook_message(name, original);
 }

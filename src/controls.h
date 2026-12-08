@@ -41,6 +41,8 @@ typedef struct {
     bool pad_held[2], pad_gripped[2];
     uint32_t release_pending[2];
     VrActiveHaptic haptics[2];
+    uint32_t geiger_at;
+    bool geiger_pulsed;
 } VrControls;
 
 typedef struct {

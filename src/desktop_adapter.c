@@ -1409,7 +1409,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         menu_events(win, panel);
         if (!stereo || !vr.focused || menu_down)
             reset_controller_gestures();
-        if (haptic_play && vr.focused && !vr.stopping && (feedback.shot || feedback.damage)) {
+        if (haptic_play && vr.focused && !vr.stopping &&
+            (feedback.shot || feedback.damage || feedback.geiger_range || vr.controls.geiger_pulsed)) {
             float listener[3];
             for (unsigned axis = 0; axis < 3; ++axis)
                 listener[axis] = (eye_origins[0][axis] + eye_origins[1][axis]) * .5f;

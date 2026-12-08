@@ -675,3 +675,8 @@
 
 - Native world draws now stop the VR session if Vulkan reports device loss while waiting on an eye or scope fence or uploading the world or Studio atlas. A loss during foveated setup aborts the current startup before ordinary Vulkan is attempted. Recoverable foveation setup failures still allow ordinary stereo. [OpenXR foveation profile result codes](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrCreateFoveationProfileFB.html)
 - All 23 isolated tests passed. A Monado and Lavapipe probe submitted native stereo and scope frames on `svencoop1`. A second run injected one `VK_ERROR_DEVICE_LOST` at a render fence and confirmed that the probe stopped the native draw. Linux and both Windows builds passed. The fault injection did not access a hardware GPU.
+
+## Geiger controller feedback
+
+- The Sven 5.26 Linux client’s Geiger message callback at `0x0c9586` and the Windows callback at image address `0x10027010` both read one unsigned byte and multiply it by four. Sven VR wraps that message, forwards it to the stock client, and drives dominant-hand vibration from the reported distance. It uses Lambda1VR-PC’s strength bands and 50 ms pulse duration with a bounded timing interval independent of the stock audio. [Lambda1VR-PC Geiger haptics](https://github.com/ObeseCatLord/hlsdk-portable/blob/46340b7d599afab2bedd2ccfaeb7d0372e616e01/cl_dll/geiger.cpp#L172)
+- The isolated checks cover message forwarding, malformed data, HUD and death resets, near and far vibration rates, and panel cancellation. All 23 tests passed. Linux and both Windows builds passed. Live radiation cues on physical controllers remain unverified.

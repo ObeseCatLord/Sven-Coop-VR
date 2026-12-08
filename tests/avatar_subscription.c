@@ -29,7 +29,7 @@ static char first_command[40];
 static char second_command[40];
 
 typedef int (*TextMessage)(const char *, int, void *);
-static TextMessage receive_pose, receive_weapon, receive_flashlight, receive_damage;
+static TextMessage receive_pose, receive_weapon, receive_flashlight, receive_damage, receive_geiger;
 typedef struct { int flags, entity_index; } EventArgs;
 typedef void (*EventCallback)(EventArgs *);
 static EventCallback receive_shot, receive_unwrapped_event;
@@ -226,6 +226,7 @@ static int hook_message(const char *name, TextMessage callback)
     else if (!strcmp(name, "CurWeapon")) receive_weapon = callback;
     else if (!strcmp(name, "Flashlight")) receive_flashlight = callback;
     else if (!strcmp(name, "Damage")) receive_damage = callback;
+    else if (!strcmp(name, "Geiger")) receive_geiger = callback;
     else return 0;
     return 1;
 }
@@ -260,6 +261,27 @@ static void stock_shot(EventArgs *args)
 static int stock_damage(const char *name, int size, void *data)
 {
     return !strcmp(name, "Damage") && size == 18 && data ? 21 : 0;
+}
+
+static int stock_geiger(const char *name, int size, void *data)
+{
+    return !strcmp(name, "Geiger") && size >= 0 && data ? 23 : 0;
+}
+
+static bool check_geiger_messages(void)
+{
+    unsigned char packet[2] = {25, 255};
+    if (!receive_geiger || receive_geiger("Geiger", 1, packet) != 23 ||
+        vr_avatar_take_feedback().geiger_range != 100) return false;
+    if (receive_geiger("Geiger", sizeof(packet), packet) != 23 ||
+        vr_avatar_take_feedback().geiger_range != 100) return false;
+    vr_avatar_reset_local_hud();
+    if (vr_avatar_take_feedback().geiger_range) return false;
+    receive_geiger("Geiger", 1, packet + 1);
+    if (vr_avatar_take_feedback().geiger_range != 1020) return false;
+    unsigned char dead[11] = {0, 255, 255};
+    receive_weapon("CurWeapon", sizeof(dead), dead);
+    return !vr_avatar_take_feedback().geiger_range;
 }
 
 static bool check_gameplay_feedback(void (*hook)(const char *, EventCallback))
@@ -1273,6 +1295,7 @@ int main(int argc, char **argv)
     void (*hook_shot)(const char *, EventCallback);
     memcpy(&hook_shot, (const unsigned char *)wrapped_engine + 69 * sizeof(void *), sizeof(hook_shot));
     if (!hook_text("Damage", stock_damage) || !check_gameplay_feedback(hook_shot)) return 57;
+    if (!hook_text("Geiger", stock_geiger) || !check_geiger_messages()) return 76;
     vr_avatar_init();
     if (!toggle) return 2;
     toggle();

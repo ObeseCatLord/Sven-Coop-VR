@@ -799,8 +799,23 @@ static bool gameplay_haptics(VrControls *controls)
     /* A timed pulse naturally expires across the SDL tick wrap. */
     vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 0, false, &cue, origin, 0, UINT32_MAX-100);
     vr_controls_update_haptics(controls, XR_NULL_HANDLE, hands, true, true, 30);
-    return pulse_count == 7 && vibration[0].amplitude == .9f && vibration[0].duration == 120000000 &&
-        stop_count[0] == 1 && !controls->haptics[0].duration;
+    if (pulse_count != 7 || vibration[0].amplitude != .9f || vibration[0].duration != 120000000 ||
+        stop_count[0] != 1 || controls->haptics[0].duration) return false;
+
+    hands[1].aim_valid = true;
+    cue = (VrGameplayFeedback){.geiger_range = 600};
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 1, false, &cue, origin, 0, 1000);
+    if (pulse_count != 8 || vibration[1].amplitude != .04f || vibration[1].duration != 50000000) return false;
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 1, false, &cue, origin, 0, 1100);
+    if (pulse_count != 8) return false;
+    cue.geiger_range = 28;
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 1, false, &cue, origin, 0, 1100);
+    if (pulse_count != 9 || vibration[1].amplitude != .95f || vibration[1].duration != 50000000) return false;
+    vr_controls_update_haptics(controls, XR_NULL_HANDLE, hands, true, false, 1110);
+    if (stop_count[1] != 2 || controls->geiger_pulsed) return false;
+    cue.geiger_range = 1020;
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 1, false, &cue, origin, 0, 1120);
+    return pulse_count == 9 && !controls->geiger_pulsed;
 }
 
 static bool controller_profile_handoff(VrControls *controls)

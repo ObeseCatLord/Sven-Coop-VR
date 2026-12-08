@@ -370,6 +370,7 @@ static XrHapticActionInfo haptic_action(const VrControls *controls, unsigned han
 void vr_controls_update_haptics(VrControls *controls, XrSession session, const VrHand hands[2],
     bool focused, bool gameplay, uint32_t now)
 {
+    if (!focused || !gameplay) controls->geiger_pulsed = false;
     for (unsigned hand = 0; hand < 2; ++hand) {
         VrActiveHaptic *active = &controls->haptics[hand];
         if (now - active->started >= active->duration || !focused) {
@@ -382,6 +383,28 @@ void vr_controls_update_haptics(VrControls *controls, XrSession session, const V
             active->duration = 0;
         }
     }
+}
+
+static HapticPulse geiger_haptics(VrControls *controls, VrHand hand, unsigned range, uint32_t now)
+{
+    /* Lambda1VR's strength bands and pulse duration. Use a bounded cadence,
+       independent of the stock Geiger sound's random timing. */
+    static const struct { unsigned distance, strength; } bands[] = {
+        {50, 95}, {75, 90}, {100, 80}, {150, 60}, {200, 40},
+        {300, 28}, {500, 8}, {600, 4}, {800, 2},
+    };
+    if (!range || range > 800 || (!hand.aim_valid && !hand.grip_valid)) {
+        controls->geiger_pulsed = false;
+        return (HapticPulse){0};
+    }
+    unsigned band = 0;
+    while (range > bands[band].distance) ++band;
+    unsigned strength = bands[band].strength;
+    unsigned interval = 100 + (95 - strength) * 8;
+    if (controls->geiger_pulsed && now - controls->geiger_at < interval) return (HapticPulse){0};
+    controls->geiger_at = now;
+    controls->geiger_pulsed = true;
+    return (HapticPulse){50, strength / 100.0f};
 }
 
 static void apply_haptic(VrControls *controls, XrSession session, unsigned hand, HapticPulse cue,
@@ -438,7 +461,6 @@ void vr_controls_gameplay_haptics(VrControls *controls, XrSession session, const
         [VrShotHeavy] = {{120, .8f}, {0, 0}},
         [VrShotShotgun] = {{120, .9f}, {120, .75f}},
     };
-    if (!feedback->shot && !feedback->damage) return;
     HapticPulse pulse[2] = {0};
     pulse[dominant] = shots[feedback->shot].primary;
     if (braced) pulse[1 - dominant] = shots[feedback->shot].support;
@@ -451,6 +473,8 @@ void vr_controls_gameplay_haptics(VrControls *controls, XrSession session, const
                 (intensity[hand] == pulse[hand].amplitude && ms > pulse[hand].ms))
                 pulse[hand] = (HapticPulse){ms, intensity[hand]};
     }
+    HapticPulse geiger = geiger_haptics(controls, hands[dominant], feedback->geiger_range, now);
+    if (!pulse[dominant].ms) pulse[dominant] = geiger;
     for (unsigned hand = 0; hand < 2; ++hand)
         if (hands[hand].aim_valid || hands[hand].grip_valid)
             apply_haptic(controls, session, hand, pulse[hand], true, now);

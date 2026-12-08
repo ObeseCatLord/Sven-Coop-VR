@@ -9,6 +9,7 @@ typedef struct {
     VrShotCue shot;
     unsigned damage;
     float damage_origin[3];
+    unsigned geiger_range;
 } VrGameplayFeedback;
 
 #endif
