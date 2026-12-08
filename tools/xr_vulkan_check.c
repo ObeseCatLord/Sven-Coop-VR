@@ -18,6 +18,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+static const VkExtent2D menu_extent = {1280, 720};
+static const VkExtent2D scope_extent = {512, 512};
+#ifdef SVENVR_HAVE_WORLD
+static const VkExtent2D hud_extent = {960, 540};
+#endif
+
 static XrResult check_formats(XrSession session, VkFormat *format)
 {
     uint32_t count = 0;
@@ -53,6 +59,11 @@ typedef struct {
     VrVulkanEyeTargets targets;
     VrVulkanUpload upload;
 } CheckTarget;
+
+typedef struct {
+    VrVulkanEye image;
+    VrVulkanUpload upload;
+} CheckPanel;
 
 static bool read_color_images(VrVulkanEye *eye, XrSwapchain swapchain, VkFormat format, VkExtent2D extent)
 {
@@ -131,19 +142,42 @@ static XrSwapchainSubImage sub_image(const VrVulkanEye *eye)
         .imageRect.extent = {(int32_t)eye->extent.width, (int32_t)eye->extent.height}};
 }
 
-static bool upload_menu(VrVulkanUpload *upload, const VrVulkanEye *menu)
+static VkResult prepare_panel(CheckPanel *panel, const VrVulkanDevice *device,
+    XrSwapchain swapchain, VkFormat format, VkExtent2D size, bool hud)
 {
+    if (!read_color_images(&panel->image, swapchain, format, size)) return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult vk = vr_vulkan_upload_create(&panel->upload, device, size.width, size.height);
+    if (vk == VK_SUCCESS) vk = vr_vulkan_upload_stage(&panel->upload, device->binding.physicalDevice);
+    if (vk != VK_SUCCESS) return vk;
+    uint32_t *pixels = panel->upload.pixels;
+    for (uint32_t y = 0; y < size.height; ++y)
+        for (uint32_t x = 0; x < size.width; ++x) {
+            bool marker = y >= size.height / 2 && y < size.height * 5 / 8 && x < size.width / 4;
+            pixels[(size_t)y * size.width + x] = hud ? (marker ? UINT32_C(0xffffffff) : 0) : UINT32_C(0xff303030);
+        }
+    return VK_SUCCESS;
+}
+
+static void free_panel(CheckPanel *panel)
+{
+    vr_vulkan_upload_destroy(&panel->upload);
+    free(panel->image.images);
+}
+
+static bool upload_panel(CheckPanel *panel)
+{
+    const VrVulkanEye *image = &panel->image;
     uint32_t index;
-    XrResult status = vr_xr_wait_image(menu->handle, VrSwapchainWaitNs, &index);
+    XrResult status = vr_xr_wait_image(image->handle, VrSwapchainWaitNs, &index);
     if (status != XR_SUCCESS) {
-        fprintf(stderr, "Probe menu swapchain acquire or wait failed (OpenXR %d)\n", (int)status);
+        fprintf(stderr, "Probe panel swapchain acquire or wait failed (OpenXR %d)\n", (int)status);
         return false;
     }
-    VkResult vk = index < menu->count ? vr_vulkan_upload_submit(upload, menu->images[index].color) :
+    VkResult vk = index < image->count ? vr_vulkan_upload_submit(&panel->upload, image->images[index].color) :
         VK_ERROR_INITIALIZATION_FAILED;
-    status = vr_xr_release_image(menu->handle);
+    status = vr_xr_release_image(image->handle);
     if (vk != VK_SUCCESS || status != XR_SUCCESS)
-        fprintf(stderr, "Probe menu transfer or release failed (Vulkan %d, OpenXR %d)\n", (int)vk, (int)status);
+        fprintf(stderr, "Probe panel transfer or release failed (Vulkan %d, OpenXR %d)\n", (int)vk, (int)status);
     return vk == VK_SUCCESS && status == XR_SUCCESS;
 }
 
@@ -283,11 +317,11 @@ static void print_bound_sources(XrSession session, const VrControls *controls)
 }
 
 static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace local, XrSpace head,
-    const VrVulkanEye eyes[3], CheckTarget targets[3], const VrVulkanEye *menu,
-    VrVulkanUpload *menu_upload, const VrFoveation *profile, bool require_eye_tracking, VrControls *controls)
+    const VrVulkanEye eyes[3], CheckTarget targets[3], CheckPanel *menu, CheckPanel *hud, uint32_t max_layers,
+    const VrFoveation *profile, bool require_eye_tracking, VrControls *controls)
 {
     bool running = false, focused = false, submitted_stereo = false, submitted_menu = false;
-    bool submitted_eye_tracking = false;
+    bool submitted_eye_tracking = false, submitted_hud = false;
     ControllerSample sample = {0};
     if (controls) puts("Wake the headset and hold both controllers where they can be tracked.");
     if (require_eye_tracking) puts("Wear the headset and look into the display while the probe waits for valid gaze.");
@@ -352,7 +386,11 @@ static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace 
 
         bool controls_ready = !controls || (focused &&
             sample_controllers(&sample, controls, instance, session, local, frame.predictedDisplayTime, profile != NULL));
-        bool draw_stereo = !submitted_stereo || (require_eye_tracking && !submitted_eye_tracking);
+        bool draw_scope = !submitted_stereo || (require_eye_tracking && !submitted_eye_tracking);
+        /* Match gameplay's scope priority at a two-layer limit. Test the
+           HUD on its own stereo frame when it cannot accompany the scope. */
+        bool draw_stereo = draw_scope || !submitted_hud;
+        bool show_hud = draw_stereo && (!draw_scope || max_layers >= 3);
         bool tracked = false, drawn;
         if (draw_stereo) {
             const XrSwapchain foveated[2] = {eyes[0].handle, eyes[1].handle};
@@ -362,8 +400,9 @@ static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace 
                 draw_color(&targets[0], eyes[0].handle, (VkClearColorValue){.float32 = {.04f,.10f,.16f,1}}) &&
                 draw_color(&targets[1], eyes[1].handle, (VkClearColorValue){.float32 = {.04f,.10f,.16f,1}}) &&
                 (submitted_stereo || draw_color(&targets[2], eyes[2].handle,
-                    (VkClearColorValue){.float32 = {.10f,.20f,.32f,1}}));
-        } else drawn = submitted_menu || upload_menu(menu_upload, menu);
+                    (VkClearColorValue){.float32 = {.10f,.20f,.32f,1}})) &&
+                (!show_hud || submitted_hud || upload_panel(hud));
+        } else drawn = submitted_menu || upload_panel(menu);
 
         XrCompositionLayerProjectionView projection_views[2];
         for (unsigned i = 0; i < 2; ++i)
@@ -376,24 +415,34 @@ static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace 
             .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .subImage = sub_image(&eyes[2]),
             .pose = {.orientation = {.w = 1}, .position = {.z = -1}}, .size = {.width = .25f, .height = .25f}};
         XrCompositionLayerQuad panel = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = head,
-            .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .subImage = sub_image(menu),
+            .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .subImage = sub_image(&menu->image),
             .pose = {.orientation = {.w = 1}, .position = {.z = -2}},
-            .size = {.width = 2, .height = 2.f * menu->extent.height / menu->extent.width}};
-        const XrCompositionLayerBaseHeader *layers[2] = {
-            draw_stereo ? (const void *)&projection : (const void *)&panel, (const void *)&scope};
+            .size = {.width = 2, .height = 2.f * menu->image.extent.height / menu->image.extent.width}};
+        XrCompositionLayerQuad hud_quad = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = head,
+            .layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT,
+            .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .subImage = sub_image(&hud->image),
+            .pose = {.orientation = {.w = 1}, .position = {.y = -.20f, .z = -1.65f}},
+            .size = {.width = 1.25f, .height = 1.25f * hud->image.extent.height / hud->image.extent.width}};
+        const XrCompositionLayerBaseHeader *layers[3] = {draw_stereo ? (const void *)&projection : (const void *)&panel};
+        uint32_t layer_count = 1;
+        if (show_hud) layers[layer_count++] = (const void *)&hud_quad;
+        if (draw_scope) layers[layer_count++] = (const void *)&scope;
         end.layers = drawn ? layers : NULL;
-        end.layerCount = drawn ? (draw_stereo ? 2 : 1) : 0;
+        end.layerCount = drawn ? layer_count : 0;
         status = xrEndFrame(session, &end);
         if (status != XR_SUCCESS)
             fprintf(stderr, "Probe %s xrEndFrame failed (OpenXR %d)\n",
                 draw_stereo ? "stereo" : "menu", (int)status);
         if (!drawn || status != XR_SUCCESS) return false;
         if (draw_stereo) {
-            if (!submitted_stereo || tracked)
+            if (draw_scope && (!submitted_stereo || tracked))
                 printf("Submitted stereo and scope frame (%s)\n",
                     profile ? (tracked ? "eye-tracked foveation" : "fixed foveation") : "ordinary Vulkan");
-            submitted_stereo = true;
-            submitted_eye_tracking |= tracked;
+            if (show_hud && !submitted_hud) puts(draw_scope ? "Submitted alpha HUD alongside stereo and scope" :
+                "Submitted alpha HUD alongside stereo on a separate frame (two-layer limit)");
+            submitted_stereo |= draw_scope;
+            submitted_eye_tracking |= draw_scope && tracked;
+            submitted_hud |= show_hud;
             continue;
         }
         if (!submitted_menu) {
@@ -413,6 +462,8 @@ static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace 
         fputs(profile ? "Both hands must track on the native Steam Frame controller profile.\n" :
             "Both controllers must report aim and grip tracking in the same frame.\n", stderr);
         print_controllers(stderr, &sample);
+    } else if (submitted_stereo && !submitted_hud) {
+        fputs("No renderable stereo frame arrived for the alpha HUD check.\n", stderr);
     } else if (submitted_stereo) {
         fputs("No renderable floating menu frame arrived. Wake the headset and run the check again.\n", stderr);
     } else {
@@ -423,13 +474,12 @@ static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace 
 
 static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSession session,
     VrVulkanDevice *device, VkFormat format, const VkExtent2D extents[2], const XrSwapchain swapchains[5],
-    bool density, bool eye_tracking, bool require_eye_tracking, XrFoveationLevelFB strength, VrControls *controls)
+    uint32_t max_layers, bool density, bool eye_tracking, bool require_eye_tracking, XrFoveationLevelFB strength, VrControls *controls)
 {
     VrFoveation profile = {0};
     VrVulkanEye eyes[3] = {0};
     CheckTarget targets[3] = {0};
-    VrVulkanEye menu = {0};
-    VrVulkanUpload menu_upload = {0};
+    CheckPanel menu = {0}, hud = {0};
     XrSpace local = XR_NULL_HANDLE, head = XR_NULL_HANDLE;
     bool ok = false;
     if (density) {
@@ -447,20 +497,14 @@ static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSes
         fputs("The runtime did not create an eye-tracked foveation profile for this headset.\n", stderr);
         goto done;
     }
-    if (!read_color_images(&eyes[2], swapchains[3], format, (VkExtent2D){512,512})) goto done;
-    if (!read_color_images(&menu, swapchains[2], format, (VkExtent2D){1280,720})) {
-        fputs("Probe could not enumerate the menu swapchain images.\n", stderr);
+    if (!read_color_images(&eyes[2], swapchains[3], format, scope_extent)) goto done;
+    VkResult panel_result = prepare_panel(&menu, device, swapchains[2], format, menu_extent, false);
+    if (panel_result == VK_SUCCESS)
+        panel_result = prepare_panel(&hud, device, swapchains[4], format, hud_extent, true);
+    if (panel_result != VK_SUCCESS) {
+        fprintf(stderr, "Probe menu or HUD transfer setup failed (Vulkan %d)\n", (int)panel_result);
         goto done;
     }
-    VkResult menu_result = vr_vulkan_upload_create(&menu_upload, device, menu.extent.width, menu.extent.height);
-    if (menu_result == VK_SUCCESS) menu_result = vr_vulkan_upload_stage(&menu_upload, device->binding.physicalDevice);
-    if (menu_result != VK_SUCCESS) {
-        fprintf(stderr, "Probe menu transfer setup failed (Vulkan %d)\n", (int)menu_result);
-        goto done;
-    }
-    uint32_t *menu_pixels = menu_upload.pixels;
-    for (size_t i = 0; i < (size_t)menu.extent.width * menu.extent.height; ++i)
-        menu_pixels[i] = UINT32_C(0xff303030);
     for (unsigned i = 0; i < 3; ++i) {
         VkResult vk = prepare_target(&targets[i], device, &eyes[i], density && i < 2);
         if (vk != VK_SUCCESS) {
@@ -482,8 +526,8 @@ static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSes
         status = xrCreateReferenceSpace(session, &create, &head);
     }
     if (status != XR_SUCCESS) fprintf(stderr, "Probe reference space setup failed (OpenXR %d)\n", (int)status);
-    else ok = submit_probe_frames(instance, session, local, head, eyes, targets, &menu,
-        &menu_upload, density ? &profile : NULL, require_eye_tracking, controls);
+    else ok = submit_probe_frames(instance, session, local, head, eyes, targets, &menu, &hud,
+        max_layers, density ? &profile : NULL, require_eye_tracking, controls);
 done:
     vkDeviceWaitIdle(device->binding.device);
     if (head) xrDestroySpace(head);
@@ -494,8 +538,8 @@ done:
         if (density && i < 2) vr_vulkan_eye_destroy(&eyes[i]);
         else free(eyes[i].images);
     }
-    vr_vulkan_upload_destroy(&menu_upload);
-    free(menu.images);
+    free_panel(&hud);
+    free_panel(&menu);
     vr_foveation_destroy(&profile);
     return ok;
 }
@@ -575,24 +619,25 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
         if (result != XR_SUCCESS) goto done;
     }
     stage = "Vulkan menu swapchain";
-    result = check_swapchain(session, format, (VkExtent2D){1280, 720}, &swapchains[2]);
+    result = check_swapchain(session, format, menu_extent, &swapchains[2]);
     if (result != XR_SUCCESS) goto done;
     stage = "Vulkan scope swapchain";
-    result = check_swapchain(session, format, (VkExtent2D){512, 512}, &swapchains[3]);
+    result = check_swapchain(session, format, scope_extent, &swapchains[3]);
     if (result != XR_SUCCESS) goto done;
     puts(require_frame ? "Vulkan menu and scope swapchains: ready" :
         "Vulkan eye, menu and scope swapchains: ready");
 
     ready = true;
 #ifdef SVENVR_HAVE_WORLD
-    if (require_frame) {
+    if (submit_frame) {
         stage = "Vulkan HUD swapchain";
-        result = check_swapchain(session, format, (VkExtent2D){960, 540}, &swapchains[4]);
+        result = check_swapchain(session, format, hud_extent, &swapchains[4]);
         ready = result == XR_SUCCESS;
     }
     if (ready && submit_frame)
         ready = check_frame_submission(instance, system, session, &device, format, extents,
-            swapchains, require_frame, foveation.eye_tracked, require_eye_tracking, strength, controls);
+            swapchains, limits.graphicsProperties.maxLayerCount, require_frame, foveation.eye_tracked,
+            require_eye_tracking, strength, controls);
 #endif
 done:
     if (result != XR_SUCCESS) fprintf(stderr, "%s failed (OpenXR %d, Vulkan %d)\n", stage, (int)result, (int)vk);

@@ -1159,3 +1159,8 @@
 
 - The observer’s `svenvr_pose_status` reports the vertical range of each tracked wrist relative to its own shoulder. This measures the rendered arm independently of the number of packets received or player translation. The existing maximum arm-length change still reports whether the solver stretched a limb.
 - The UDP loopback test sends a six-unit right-hand wave beside a stationary left hand and checks both ranges. The test also checks that the replacement player in a reused slot starts with fresh ranges.
+
+## Submit an alpha HUD in the Steam Frame preflight
+
+- The Vulkan probe uploads and submits an alpha-blended HUD alongside stereo and the scope. When the runtime supports two layers, it checks the HUD and scope on separate stereo frames. Foveated stereo and the separate floating menu remain part of the strict check.
+- Isolated Monado and Lavapipe runs exercise both layer limits. The probe treats an injected HUD layer rejection as a failure. The Windows probe and the Sniper ARM64 probe built. The ARM64 executable and loader require glibc symbols through 2.17, and the executable loaded a mock OpenXR runtime under isolated QEMU. Physical Steam Frame density-map rendering remains open.
