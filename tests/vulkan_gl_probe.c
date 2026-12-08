@@ -36,6 +36,21 @@ XrResult XRAPI_CALL __wrap_xrEndFrame(XrSession session, const XrFrameEndInfo *i
     return __real_xrEndFrame(session, info);
 }
 
+static bool fail_profile_query, profile_query_failed;
+
+XrResult XRAPI_CALL __real_xrGetCurrentInteractionProfile(XrSession, XrPath, XrInteractionProfileState *);
+
+XrResult XRAPI_CALL __wrap_xrGetCurrentInteractionProfile(XrSession session, XrPath hand,
+    XrInteractionProfileState *state)
+{
+    XrResult result = __real_xrGetCurrentInteractionProfile(session, hand, state);
+    if (fail_profile_query && !profile_query_failed && result == XR_SUCCESS && state->interactionProfile) {
+        profile_query_failed = true;
+        return XR_ERROR_RUNTIME_FAILURE;
+    }
+    return result;
+}
+
 static unsigned vulkan_attempts, other_attempts;
 static VkFence defer_scope_fence;
 static XrSwapchain monitored_scope;
@@ -338,6 +353,10 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, V
     if (stage == RemoteAwaitNeutral && vr->controls.profiles[0] && vr->controls.profiles[1] &&
         right->trigger == 0 && right->squeeze == 0 && right->stick_active && !right->stick.x) {
         *neutral_height = head_height;
+        if (fail_profile_query) {
+            if (!profile_query_failed) return stage;
+            puts("OpenXR remote input: recovered both profiles after a failed query");
+        }
         puts("OpenXR remote input: initial controls released");
         fflush(stdout);
 #ifdef SVENVR_HAVE_WORLD
@@ -732,6 +751,7 @@ int main(int argc, char **argv)
     unsigned cinema_frames = 0;
     bool cinema_test = getenv("SVENVR_PROBE_CINEMA") != NULL && argc == 1 && !multisample;
     bool remote = getenv("SVENVR_PROBE_REMOTE_INPUT") != NULL;
+    fail_profile_query = getenv("SVENVR_PROBE_PROFILE_RETRY") != NULL;
     const char *wave_side = getenv("SVENVR_TEST_WAVE_HAND");
     unsigned wave_hand = wave_side && !strcmp(wave_side, "left") ? 0 : 1;
     unsigned input_stage = remote ? 0 : RemoteInputComplete, attempts = remote ? 500 : 40;

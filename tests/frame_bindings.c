@@ -18,6 +18,7 @@ static bool strict_probe, probe_session_loss;
 static unsigned probe_action_queries;
 static XrPath runtime_profiles[2];
 static XrResult sync_result = XR_SUCCESS, profile_result = XR_SUCCESS;
+static XrPath profile_failed_hand;
 static bool click_active = true, pad_click_active = true, analog_active;
 static unsigned inactive_click_hand, inactive_secondary_hand, inactive_touch_hand, pending_pose_source;
 static unsigned inactive_pose_source, located_poses;
@@ -210,6 +211,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetCurrentInteractionProfile(XrSession session,
     (void)session;
     if (hand < 1 || hand > 2) return XR_ERROR_PATH_UNSUPPORTED;
     if (profile_result != XR_SUCCESS) return profile_result;
+    if (hand == profile_failed_hand) return XR_ERROR_RUNTIME_FAILURE;
     state->interactionProfile = runtime_profiles[hand-1];
     return XR_SUCCESS;
 }
@@ -1316,6 +1318,46 @@ static bool controller_profile_handoff(VrControls *controls)
         !hands[0].stick_active && !hands[1].stick_active;
 }
 
+static bool controller_profile_query_retry(VrControls *controls)
+{
+    VrHand hands[2];
+    unsigned changed;
+    runtime_profiles[0] = controls->vive_profile;
+    selected = squeeze_pressed = keyboard_pressed = false;
+    stick_position = (XrVector2f){0};
+    if (!controls->vive_profile || vr_controls_update_profiles(controls, XR_NULL_HANDLE, &changed) != XR_SUCCESS ||
+        !read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) || !hands[0].stick_is_trackpad)
+        return false;
+
+    /* Lose only the event-time profile query as a controller replaces the Vive wand. */
+    runtime_profiles[0] = 204;
+    profile_failed_hand = controls->hands[0];
+    selected = squeeze_pressed = keyboard_pressed = true;
+    stick_position.y = .8f;
+    if (vr_controls_update_profiles(controls, XR_NULL_HANDLE, &changed) != XR_SUCCESS || changed ||
+        !read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !hands[0].aim_valid || !hands[0].grip_valid || !isnan(hands[0].trigger) ||
+        hands[0].keyboard || hands[0].stick_active || hands[1].trigger != 1 || !hands[1].stick_active)
+        return false;
+
+    profile_failed_hand = XR_NULL_PATH;
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        controls->profiles[0] != runtime_profiles[0] || hands[0].stick_is_trackpad ||
+        !isnan(hands[0].trigger) || !isnan(hands[0].squeeze) || hands[0].keyboard || hands[0].stick_active ||
+        hands[1].trigger != 1 || !hands[1].stick_active)
+        return false;
+
+    selected = squeeze_pressed = keyboard_pressed = false;
+    stick_position = (XrVector2f){0};
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].trigger != 0 || hands[0].squeeze != 0 || !hands[0].stick_active)
+        return false;
+    selected = keyboard_pressed = true;
+    stick_position.y = .8f;
+    return read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) &&
+        hands[0].trigger == 1 && hands[0].keyboard && hands[0].stick_active && hands[0].stick.y == .8f;
+}
+
 static bool pad_position_dropout(VrControls controls)
 {
     VrHand hands[2];
@@ -1661,6 +1703,7 @@ int main(void)
     if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].pad_left || hands[0].pad_gripped || hands[0].pad_right) return 33;
     if (!controller_profile_handoff(&controls)) return 46;
+    if (!controller_profile_query_retry(&controls)) return 73;
     profile_result = XR_ERROR_INSTANCE_LOST;
     unsigned changed;
     if (vr_controls_update_profiles(&controls, XR_NULL_HANDLE, &changed) != XR_ERROR_INSTANCE_LOST ||

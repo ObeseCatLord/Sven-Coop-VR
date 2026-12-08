@@ -39,6 +39,7 @@ typedef struct {
     XrPath hands[2];
     XrPath profiles[2];
     XrPath vive_profile;
+    unsigned profile_pending;
     XrSpace grip[2], aim[2];
     VrPadButton pad_button[2];
     bool pad_held[2], pad_gripped[2];

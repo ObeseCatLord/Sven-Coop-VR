@@ -309,7 +309,7 @@ if(Vulkan_FOUND)
           src/eye_mask.c src/menu_panel.c src/menu_keyboard.c)
         target_compile_definitions(vulkan_gl_probe PRIVATE SVENVR_HAVE_VULKAN)
         target_link_options(vulkan_gl_probe PRIVATE "-Wl,--wrap=xrCreateSession" "-Wl,--wrap=xrCreateSwapchain" "-Wl,--wrap=xrSyncActions" "-Wl,--wrap=xrEndFrame"
-          "-Wl,--wrap=vkBeginCommandBuffer"
+          "-Wl,--wrap=vkBeginCommandBuffer" "-Wl,--wrap=xrGetCurrentInteractionProfile"
           "-Wl,--wrap=vkWaitForFences" "-Wl,--wrap=xrAcquireSwapchainImage" "-Wl,--wrap=xrWaitSwapchainImage"
           "-Wl,--wrap=vkCreateFramebuffer" "-Wl,--wrap=vkQueueSubmit" "-Wl,--wrap=xrReleaseSwapchainImage")
         target_link_libraries(vulkan_gl_probe PRIVATE svenvr_vulkan_foveation

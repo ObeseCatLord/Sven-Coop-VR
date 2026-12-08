@@ -331,10 +331,12 @@ void vr_controls_clear_input(VrControls *controls)
     for (unsigned hand = 0; hand < 2; ++hand) clear_hand(controls, hand);
 }
 
-XrResult vr_controls_update_profiles(VrControls *controls, XrSession session, unsigned *changed)
+static XrResult refresh_profiles(VrControls *controls, XrSession session, unsigned pending, unsigned *changed)
 {
     *changed = 0;
     for (unsigned hand = 0; hand < 2; ++hand) {
+        unsigned bit = 1u << hand;
+        if (!(pending & bit)) continue;
         XrInteractionProfileState state = {.type = XR_TYPE_INTERACTION_PROFILE_STATE};
         XrResult result = xrGetCurrentInteractionProfile(session, controls->hands[hand], &state);
         if (vr_xr_session_lost(result)) {
@@ -342,15 +344,22 @@ XrResult vr_controls_update_profiles(VrControls *controls, XrSession session, un
             return result;
         }
         if (result != XR_SUCCESS) {
+            controls->profile_pending |= bit;
             clear_hand(controls, hand);
             continue;
         }
+        controls->profile_pending &= ~bit;
         if (state.interactionProfile == controls->profiles[hand]) continue;
         controls->profiles[hand] = state.interactionProfile;
         clear_hand(controls, hand);
-        *changed |= 1u << hand;
+        *changed |= bit;
     }
     return XR_SUCCESS;
+}
+
+XrResult vr_controls_update_profiles(VrControls *controls, XrSession session, unsigned *changed)
+{
+    return refresh_profiles(controls, session, 3, changed);
 }
 
 static VrPadButton pad_click(XrVector2f position, bool separate_stick)
@@ -369,10 +378,19 @@ XrResult vr_controls_read(VrControls *controls, XrSession session, XrSpace space
         .countActiveActionSets = 1, .activeActionSets = &active};
     memset(hands, 0, sizeof(*hands) * 2);
     XrResult status = xrSyncActions(session, &sync);
+    if (status == XR_SUCCESS && controls->profile_pending) {
+        unsigned changed;
+        status = refresh_profiles(controls, session, controls->profile_pending, &changed);
+    }
     for (unsigned hand = 0; hand < 2 && status == XR_SUCCESS; ++hand) {
         VrHand *out = &hands[hand];
         out->grip_valid = pose(controls, session, hand, VR_GRIP, space, time, &out->grip, out, &status);
         out->aim_valid = pose(controls, session, hand, VR_AIM, space, time, &out->aim, NULL, &status);
+        if (controls->profile_pending & (1u << hand)) {
+            /* Poses can still be tracked, but the stale profile cannot classify the inputs. */
+            out->trigger = out->squeeze = NAN;
+            continue;
+        }
         XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
             .action = controls->actions[VR_STICK], .subactionPath = controls->hands[hand]};
         XrActionStateVector2f stick = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
