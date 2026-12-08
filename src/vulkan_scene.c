@@ -147,6 +147,7 @@ static bool update_studio_atlas(VrSession *vr, struct VrVulkanScene *scene, cons
     VkResult status = atlas->device ? vr_vulkan_atlas_refresh(atlas, rgba, rows) :
         vr_vulkan_atlas_create(atlas, &vr->vulkan, VrStudioAtlasSize, VrStudioAtlasSize, rgba, scene->lighting);
     if (status != VK_SUCCESS) {
+        if (status == VK_ERROR_DEVICE_LOST) vr->stopping = true;
         if (!scene->warned_studio_atlas)
             vr_log("SvenVR: Studio texture upload failed (%d)\n", (int)status);
         scene->warned_studio_atlas = true;
@@ -158,6 +159,21 @@ static bool update_studio_atlas(VrSession *vr, struct VrVulkanScene *scene, cons
     }
     scene->studio_revision = revision;
     scene->studio_generation = studio->atlas_generation;
+    return true;
+}
+
+static bool wait_world_views(VrSession *vr, bool include_scope)
+{
+    VrVulkanUpload *uploads[] = {&vr->eyes[0].vk_upload, &vr->eyes[1].vk_upload, &vr->scope.vk_upload};
+    for (unsigned i = 0; i < (include_scope ? 3u : 2u); ++i) {
+        if (!uploads[i]->pending) continue;
+        VkResult status = vr_vulkan_upload_begin(uploads[i]);
+        if (status == VK_ERROR_DEVICE_LOST) {
+            vr_log("SvenVR: Vulkan device lost waiting for a world render fence\n");
+            vr->stopping = true;
+        }
+        if (status != VK_SUCCESS) return false;
+    }
     return true;
 }
 
@@ -174,10 +190,7 @@ static void update_studio(VrSession *vr, struct VrVulkanScene *scene, const VrSt
         vr_log("SvenVR: could not allocate dynamic Studio geometry\n");
         return;
     }
-    for (unsigned eye = 0; eye < 2; ++eye)
-        if (vr_vulkan_upload_begin(&vr->eyes[eye].vk_upload) != VK_SUCCESS) return;
-    if (vr->scope.vk_upload.pending && vr_vulkan_upload_begin(&vr->scope.vk_upload) != VK_SUCCESS)
-        return;
+    if (!wait_world_views(vr, true)) return;
     memcpy(scene->studio_mapped, studio->vertices, studio->count * sizeof(*studio->vertices));
     scene->studio_textured = update_studio_atlas(vr, scene, studio);
     if (!scene->studio_textured) {
@@ -737,6 +750,7 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
         mesh.atlas, scene->lighting);
     if (atlas != VK_SUCCESS) {
         vr_log("SvenVR: world atlas upload failed (%d)\n", (int)atlas);
+        if (atlas == VK_ERROR_DEVICE_LOST) vr->stopping = true;
         goto fail;
     }
     VkResult targets = VK_ERROR_FEATURE_NOT_PRESENT;
@@ -909,10 +923,7 @@ static bool update_lighting(VrSession *vr, struct VrVulkanScene *scene, const in
             vr_brush_world_rows(lighting.brush_rows[i], &brushes->instances[i]);
     if (!memcmp(scene->light_mapped, &lighting, sizeof(lighting))) return true;
     /* All three views share this uniform, so finish any outstanding reads before changing it. */
-    for (unsigned i = 0; i < 2; ++i)
-        if (vr_vulkan_upload_begin(&vr->eyes[i].vk_upload) != VK_SUCCESS) return false;
-    if (vr->scope.vk_upload.pending && vr_vulkan_upload_begin(&vr->scope.vk_upload) != VK_SUCCESS)
-        return false;
+    if (!wait_world_views(vr, true)) return false;
     memcpy(scene->light_mapped, &lighting, sizeof(lighting));
     return true;
 }
@@ -928,12 +939,7 @@ static void prepare_sprites(VrSession *vr, struct VrVulkanScene *scene, SpriteBa
     if (!rgba) return;
     VrVulkanAtlas *atlas = &scene->sprite_atlas;
     if (scene->sprite_revision != revision) {
-        if (atlas->device) {
-            for (unsigned eye = 0; eye < 2; ++eye)
-                if (vr_vulkan_upload_begin(&vr->eyes[eye].vk_upload) != VK_SUCCESS) return;
-            if (vr->scope.vk_upload.pending && vr_vulkan_upload_begin(&vr->scope.vk_upload) != VK_SUCCESS)
-                return;
-        }
+        if (atlas->device && !wait_world_views(vr, true)) return;
         VkResult status = atlas->device ? vr_vulkan_atlas_refresh(atlas, rgba, rows) :
             vr_vulkan_atlas_create(atlas, &vr->vulkan, VrSpriteAtlasSize, VrSpriteAtlasSize, rgba, scene->lighting);
         if (status != VK_SUCCESS) {
@@ -956,14 +962,13 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     if (scene->sky_atlas.device) vr_vulkan_atlas_retire_upload(&scene->sky_atlas);
     if (!update_lighting(vr, scene, light_styles, dynamic, brushes, sprites)) return false;
     update_studio(vr, scene, studio);
+    if (vr->stopping) return false;
     SpriteBatch sprite_batch = {0};
     prepare_sprites(vr, scene, &sprite_batch, sprites);
     if (vr->stopping) return false;
     if (scene->foveated && vr->foveation.eye_tracked) {
         /* The runtime may rewrite the density images when the profile changes. */
-        for (unsigned i = 0; i < 2; ++i) {
-            if (vr_vulkan_upload_begin(&vr->eyes[i].vk_upload) != VK_SUCCESS) return false;
-        }
+        if (!wait_world_views(vr, false)) return false;
         const XrSwapchain eyes[] = {vr->foveated_eyes[0].handle, vr->foveated_eyes[1].handle};
         bool tracked;
         XrResult status = vr_foveation_prepare_frame(&vr->foveation, vr->session, eyes, &tracked);

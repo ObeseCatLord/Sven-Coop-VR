@@ -670,3 +670,8 @@
 
 - After `svencoop2` loads, the stock-server fixture schedules one-hand loss, head-only tracking and recovery through the production pose command parser. The UDP replay checks the message sequence and hand masks, continuity on receipt, ongoing head tracking and fixed arm lengths in the Studio matrices. [Sven scheduler API](https://wiki.svencoop.com/Scheduler)
 - A fresh stock Linux client launch inside the software-only runner exited at Steam authentication before connecting to the LAN server. The dedicated-server fixture and UDP observer run independently of Steam login.
+
+## Vulkan loss during native and foveated rendering
+
+- Native world draws now stop the VR session if Vulkan reports device loss while waiting on an eye or scope fence or uploading the world or Studio atlas. A loss during foveated setup aborts the current startup before ordinary Vulkan is attempted. Recoverable foveation setup failures still allow ordinary stereo. [OpenXR foveation profile result codes](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrCreateFoveationProfileFB.html)
+- All 23 isolated tests passed. A Monado and Lavapipe probe submitted native stereo and scope frames on `svencoop1`. A second run injected one `VK_ERROR_DEVICE_LOST` at a render fence and confirmed that the probe stopped the native draw. Linux and both Windows builds passed. The fault injection did not access a hardware GPU.
