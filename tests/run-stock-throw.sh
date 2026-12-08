@@ -11,7 +11,16 @@ executable=svends_i686
 game_platform=linux
 suffix=so
 gamedll_key=gamedll_linux
-if [[ ${1:-} == --windows ]]; then
+windows_depot=
+if [[ ${1:-} == --windows || ${1:-} == --windows-depot ]]; then
+    if [[ $1 == --windows-depot ]]; then
+        if [[ ${2:-} != /* || ! -r $2/svends.exe ]]; then
+            printf 'Pass the absolute path to the Windows binary depot.\n' >&2
+            exit 2
+        fi
+        windows_depot=$2
+        shift
+    fi
     shift
     windows=true
     executable=svends.exe
@@ -23,10 +32,20 @@ if [[ ${1:-} == --windows ]]; then
         exit 2
     fi
 fi
+fixture=server_throw
+map=svencoop1
+result='THROW PROBE'
+if [[ ${1:-} == --ladder ]]; then
+    shift
+    fixture=server_ladder_hook
+    map=svencoop2
+    result='SvenVR ladder'
+fi
 if [[ $# -lt 3 || $# -gt 4 || $1 != /* || $2 != /* || $3 != /* ||
-      ! -r $1/$executable || ! -r $2 || ! -r $3/include/meta_api.h ]] ||
+      ! -d $1 || ! -r $2 || ! -r $3/include/meta_api.h ]] ||
+    [[ ! -r ${windows_depot:-$1}/$executable ]] ||
     { ! $windows && [[ ! -x $1/$executable ]]; }; then
-    printf 'Usage: %s [--windows] /path/to/Sven /path/to/metamod-library /path/to/Metamod-source [library-path]\n' "$0" >&2
+    printf 'Usage: %s [--windows | --windows-depot /path/to/depot] [--ladder] /path/to/Sven /path/to/metamod-library /path/to/Metamod-source [library-path]\n' "$0" >&2
     exit 2
 fi
 stock=$1
@@ -39,7 +58,7 @@ if $windows; then
 fi
 "${compiler[@]}" -shared -I"$SVENVR_TEST_ROOT/src" -I"$sdk" -I"$sdk/HLSDK/common" \
     -I"$sdk/HLSDK/dlls" -I"$sdk/HLSDK/engine" -I"$sdk/HLSDK/pm_shared" \
-    "$SVENVR_TEST_ROOT/tests/server_throw.cpp" -o "fixture.$suffix"
+    "$SVENVR_TEST_ROOT/tests/$fixture.cpp" -o "fixture.$suffix"
 if ! $windows; then
     cat > line-buffer.c <<'EOF'
 #include <stdio.h>
@@ -52,6 +71,9 @@ EOF
 fi
 
 cp -as -- "$stock" game
+if [[ -n $windows_depot ]]; then
+    cp -as --remove-destination -- "$windows_depot/." game/
+fi
 cd game
 mkdir -p svencoop/logs svencoop/scripts/plugins/SvenVR svencoop/addons/metamod/dlls
 sed "s@^$gamedll_key .*@$gamedll_key \"addons/metamod/dlls/metamod.$suffix\"@" \
@@ -65,11 +87,16 @@ cp "../fixture.$suffix" "svencoop/addons/metamod/dlls/fixture.$suffix"
 printf '%s addons/metamod/dlls/fixture.%s\n' "$game_platform" "$suffix" > svencoop/addons/metamod/plugins.ini
 printf 'gamedll dlls/server.%s\n' "$suffix" > svencoop/addons/metamod/config.ini
 cp "$SVENVR_TEST_ROOT/server/svenvr_plugins.txt" svencoop/default_plugins.txt
-cp "$SVENVR_TEST_ROOT/tests/server_throw.as" svencoop/scripts/plugins/SvenVR/poses.as
+if [[ $fixture == server_ladder_hook ]]; then
+    sed 's/const bool SvenVRTestSeparateLadder = false;/const bool SvenVRTestSeparateLadder = true;/' \
+        "$SVENVR_TEST_ROOT/tests/server_ladder.as" > svencoop/scripts/plugins/SvenVR/poses.as
+else
+    cp "$SVENVR_TEST_ROOT/tests/server_throw.as" svencoop/scripts/plugins/SvenVR/poses.as
+fi
 find svencoop/logs -type l -delete
 find . -maxdepth 2 -type l -name 'console*.log' -delete
 
-server_args=(-nobreakpad -nomaster -port 27137 -maxplayers 4 +sv_lan 1 +developer 1 +map svencoop1)
+server_args=(-nobreakpad -nomaster -port 27137 -maxplayers 4 +sv_lan 1 +developer 1 +map "$map")
 if $windows; then
     export WINEPREFIX="$SVENVR_TEST_OUTPUT/wine" WINEDEBUG=-all
     log="console-$(date +%F).log"
@@ -89,13 +116,18 @@ cleanup() {
 }
 trap cleanup EXIT
 for ((attempt = 0; attempt < 450; ++attempt)); do
-    if [[ -r $log ]] && rg -q 'THROW PROBE (PASS|FAIL)|compilation failed|Not allowed:' "$log"; then break; fi
+    if [[ -r $log ]] && rg -q "$result (PASS|FAIL)|compilation failed|Not allowed:" "$log"; then break; fi
     kill -0 "$server" 2>/dev/null || break
     sleep .2
 done
-if [[ ! -r $log ]] || ! rg 'THROW PROBE PASS' "$log"; then
+if [[ ! -r $log ]] || ! rg "$result PASS" "$log" ||
+    { [[ $fixture == server_ladder_hook ]] && ! rg -q 'SvenVR ladder hook PASS' "$log"; }; then
     if [[ -r $log ]]; then tail -n 65 "$log" >&2; fi
     if $windows; then tail -n 20 ../wine.log >&2; fi
     exit 1
 fi
-rg 'THROW FIXTURE: phase' "$log"
+if [[ $fixture == server_ladder_hook ]]; then
+    rg 'SvenVR ladder (displacement|hook PASS)' "$log"
+else
+    rg 'THROW FIXTURE: phase' "$log"
+fi

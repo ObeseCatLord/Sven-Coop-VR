@@ -1,3 +1,5 @@
+const bool SvenVRTestSeparateLadder = false;
+
 void PluginInit()
 {
     g_Module.ScriptInfo.SetAuthor("SvenVR test");
@@ -38,11 +40,13 @@ void TestLadder()
     Vector analog = LadderTrial(bot, 0, 0, 160, 0, analogAttached);
     g_Game.AlertMessage(at_logged, "SvenVR ladder displacement: forward %1, opposite %2, pitched %3, analog %4\n",
         first.ToString(), opposite.ToString(), pitched.ToString(), analog.ToString());
+    float expected = SvenVRTestSeparateLadder ? opposite.z : -opposite.z;
     if (!firstAttached || !oppositeAttached || !pitchedAttached || !analogAttached ||
-        first.z >= -1.0f || opposite.z <= 1.0f || pitched.z >= first.z - 1.0f || analog.Length() > 0.05f)
+        opposite.z <= 1.0f || abs(first.z - expected) > 0.05f ||
+        pitched.z >= -opposite.z - 1.0f || analog.Length() > 0.05f)
     {
         g_Game.AlertMessage(at_logged, "SvenVR ladder FAIL: stock movement contract changed\n");
         return;
     }
-    g_Game.AlertMessage(at_logged, "SvenVR ladder PASS: command angles steer climbing and direction buttons drive it\n");
+    g_Game.AlertMessage(at_logged, "SvenVR ladder PASS: expected steering and direction buttons drove climbing\n");
 }

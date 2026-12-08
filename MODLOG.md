@@ -1269,3 +1269,14 @@
 
 - On the stock Linux `svencoop2` server, a 50 ms forward-button command moved an attached bot down 7.5 units. Turning the command 180° moved it up 7.5 units. Adding 45° of pitch to the original command moved it down 10.61 units. Analog forward and vertical movement with the direction buttons released left it stationary. The isolated dedicated-server fixture checks these cases.
 - Stock Sven shares the command’s orientation between the weapon and the ladder. Lambda1VR-PC can carry separate climbing angles to compatible movement code. Independent ladder steering in Sven would need matching client prediction and server support. [Valve’s ladder movement](https://github.com/ValveSoftware/halflife/blob/master/pm_shared/pm_shared.c#L1939-L2089) · [Lambda1VR-PC ladder command](https://github.com/ObeseCatLord/xash3d-fwgs/blob/5ffb9ccd9228d5f10c44dae0f808c3793abc67f5/engine/client/vr/vr_client.c#L1765-L1810)
+
+## Isolate climbing angles from weapon angles inside stock movement
+
+- The stock Linux 5.26 server's Metamod `PM_Move` callback uses the 1,024-entity movement layout. The movement entity count is at `0x38250`, the command at `0x73a58`, and the model-trace callback at `0x84c3c`. The shipped Linux and Windows client binaries use the same movement fields and consult the ladder angles after returning from the ladder model trace.
+- In the dedicated-server fixture, the stock forward command with yaw 0° descended 7.5 units in 50 ms. Changing the movement angle to 180° only after the native ladder brush trace made the bot ascend 7.5 units. The incoming command stayed at yaw 0° and the post-movement hook restored the original angle. The other inputs exercised untouched stock movement on the ladder.
+- Reproduce the Linux server check with the existing 32-bit Metamod library and matching SDK checkout. This fixture exercises the movement hook locally. The production client and server still need to agree on a per-command ladder angle and apply it through prediction and authority.
+
+```sh
+./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-throw.sh" --ladder \
+  "/path/to/Sven Co-op" "/path/to/metamod.so" "/path/to/Sven-Metamod" "/path/to/32-bit-libraries"
+```
