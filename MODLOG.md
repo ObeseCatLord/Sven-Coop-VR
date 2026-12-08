@@ -386,3 +386,8 @@
 - Verified the stock Sven 5.26 IDs through a LAN server fixture that equipped the crossbow, sniper rifle, RPG, grenades, tripmines, satchels and snarks. The IDs already used by the adapter matched.
 - Adapted the aim-line placement used in the Lambda1VR PC port. Both rendering paths send the same upright OpenXR quad in tracking space. Its normal faces the eye midpoint. Scaling the quad with grip distance keeps the angular size used by the scope projection. The centered headset-relative layout remains available and serves as a fallback when tracking is unavailable.
 - All 19 isolated tests and the Linux and Windows builds passed. The simulated runtime accepted the aim-following scope layer with two native Vulkan eyes using Lavapipe. Physical-headset placement and live weapon zoom still need verification.
+
+## Circular scope lens
+
+- Adapted Lambda1VR’s circular scope mask and rim. The capture path sets the lens interior opaque even when Sven’s original framebuffer leaves its alpha clear. The native Vulkan path draws the rim and transparent corners after the zoomed scene and reticle. Both paths submit the scope with the OpenXR source alpha flag.
+- Linux and Windows builds and all 19 isolated tests passed. The OpenGL capture probe read back the interior, rim, reticle and corners. Simulated OpenXR accepted separate Vulkan scope and stereo layers on the CPU renderer. Headset compositing still needs verification.

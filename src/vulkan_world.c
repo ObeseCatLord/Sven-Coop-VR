@@ -1,4 +1,5 @@
 #include "vulkan_world.h"
+#include "scope_view.h"
 #include "bsp_world.h"
 #include "vr_world_vert.h"
 #include "vr_world_frag.h"
@@ -162,6 +163,14 @@ void vr_vulkan_world_sprite(const VrVulkanWorld *world, VkCommandBuffer commands
     vkCmdPushConstants(commands, world->layout, WorldPushStages, 16*sizeof(float), 4*sizeof(float), tile);
     vkCmdPushConstants(commands, world->layout, WorldPushStages, 20*sizeof(float), sizeof(material), &material);
     vkCmdPushConstants(commands, world->layout, WorldPushStages, 28*sizeof(float), sizeof(color), &color);
+}
+
+void vr_vulkan_world_scope_mask(const VrVulkanWorld *world, VkCommandBuffer commands)
+{
+    enum { ScopeMaskMode = 5 };
+    const struct { float inner_radius, opacity; uint32_t mode, extra; } material = {
+        .inner_radius = VR_SCOPE_RING_INNER, .mode = ScopeMaskMode};
+    vkCmdPushConstants(commands, world->layout, WorldPushStages, 20*sizeof(float), sizeof(material), &material);
 }
 
 void vr_vulkan_world_fog(const VrVulkanWorld *world, VkCommandBuffer commands, const float fog[4])

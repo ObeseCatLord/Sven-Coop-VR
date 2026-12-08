@@ -396,8 +396,14 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
         vr_vulkan_world_material(renderer, cmd, phase, NULL, 0);
         vr_vulkan_world_fog(renderer, cmd, (const float[4]){0});
         vr_vulkan_world_light(renderer, cmd, NULL);
-        if (eye == ScopeView) vkCmdDraw(cmd, ReticleVertices, 1, scene->reticle_first, 0);
-        else vkCmdDraw(cmd, AimDotVertices, 1, scene->reticle_first + ReticleVertices, 0);
+        if (eye == ScopeView) {
+            vkCmdDraw(cmd, ReticleVertices, 1, scene->reticle_first, 0);
+            vr_vulkan_world_scope_mask(renderer, cmd);
+            /* Reuse the aim dot's first quad, which covers clip space with the identity matrix. */
+            vkCmdDraw(cmd, 6, 1, scene->reticle_first + ReticleVertices, 0);
+        } else {
+            vkCmdDraw(cmd, AimDotVertices, 1, scene->reticle_first + ReticleVertices, 0);
+        }
     }
     return drawn;
 }

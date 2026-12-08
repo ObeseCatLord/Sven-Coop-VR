@@ -23,6 +23,7 @@
 #include "vulkan_scene.h"
 #endif
 #include "foveation.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +36,8 @@ static PFNGLFRAMEBUFFERTEXTURE2DPROC glFramebufferTexture2D;
 static PFNGLCHECKFRAMEBUFFERSTATUSPROC glCheckFramebufferStatus;
 static PFNGLBLITFRAMEBUFFERPROC glBlitFramebuffer;
 static PFNGLBINDBUFFERPROC glBindBuffer;
+static PFNGLACTIVETEXTUREPROC glActiveTexture;
+static PFNGLUSEPROGRAMPROC glUseProgram;
 
 static void (APIENTRY *wgl_proc(const char *name))(void)
 {
@@ -52,6 +55,8 @@ static bool load_gl(void)
     glCheckFramebufferStatus = (PFNGLCHECKFRAMEBUFFERSTATUSPROC)wgl_proc("glCheckFramebufferStatus");
     glBlitFramebuffer = (PFNGLBLITFRAMEBUFFERPROC)wgl_proc("glBlitFramebuffer");
     glBindBuffer = (PFNGLBINDBUFFERPROC)wgl_proc("glBindBuffer");
+    glActiveTexture = (PFNGLACTIVETEXTUREPROC)wgl_proc("glActiveTexture");
+    glUseProgram = (PFNGLUSEPROGRAMPROC)wgl_proc("glUseProgram");
     return glGenFramebuffers && glDeleteFramebuffers && glBindFramebuffer &&
         glFramebufferTexture2D && glCheckFramebufferStatus && glBlitFramebuffer && glBindBuffer;
 }
@@ -785,6 +790,76 @@ static void draw_marker(const VrImage *image, VrPanelHit hit, bool flipped, Mark
     glDisable(GL_SCISSOR_TEST);
 }
 
+static void scope_ring(float inside, float outside, float brightness, float opacity)
+{
+    enum { Segments = 64 };
+    const float step = 6.28318530718f/Segments;
+    glColor4f(brightness, brightness, brightness, opacity);
+    glBegin(GL_TRIANGLE_STRIP);
+    for (unsigned i = 0; i <= Segments; ++i) {
+        float x = cosf((i % Segments)*step), y = sinf((i % Segments)*step);
+        glVertex2f(inside*x, inside*y);
+        glVertex2f(outside*x, outside*y);
+    }
+    glEnd();
+}
+
+static void mask_scope(const VrImage *image)
+{
+    glPushAttrib(GL_ENABLE_BIT | GL_TEXTURE_BIT | GL_TRANSFORM_BIT | GL_VIEWPORT_BIT |
+        GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT | GL_POLYGON_BIT);
+    GLint program = 0;
+#ifdef _WIN32
+    if (glUseProgram)
+#endif
+    {
+        glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+        if (program) glUseProgram(0);
+    }
+    const GLenum disabled[] = {GL_DEPTH_TEST, GL_STENCIL_TEST, GL_ALPHA_TEST, GL_BLEND, GL_CULL_FACE,
+        GL_COLOR_LOGIC_OP, GL_SCISSOR_TEST, GL_FOG, GL_LIGHTING, GL_POLYGON_STIPPLE, GL_POLYGON_SMOOTH};
+    for (unsigned i = 0; i < sizeof(disabled)/sizeof(disabled[0]); ++i) glDisable(disabled[i]);
+    for (unsigned plane = 0; plane < 6; ++plane) glDisable(GL_CLIP_PLANE0 + plane);
+    glDisable(GL_TEXTURE_2D);
+#ifdef _WIN32
+    if (glActiveTexture)
+#endif
+    {
+        GLint units = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_UNITS, &units);
+        for (GLint unit = 0; unit < units; ++unit) {
+            glActiveTexture(GL_TEXTURE0 + unit);
+            glDisable(GL_TEXTURE_2D);
+            glDisable(GL_TEXTURE_1D);
+            glDisable(GL_TEXTURE_3D);
+            glDisable(GL_TEXTURE_CUBE_MAP);
+        }
+    }
+
+    glViewport(0, 0, image->width, image->height);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+
+    /* The stock renderer can leave arbitrary alpha, including inside the lens. */
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    scope_ring(VR_SCOPE_RING_INNER, 1, 0, 1);
+    scope_ring(1, 2, 0, 0);
+
+    glPopMatrix();
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    if (program) glUseProgram(program);
+    glPopAttrib();
+}
+
 #ifdef SVENVR_HAVE_WORLD
 static bool normalize_hud_alpha(unsigned char *pixels, size_t count)
 {
@@ -855,8 +930,10 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
             if (vr->keyboard.visible && !vr->keyboard.external) draw_keyboard(vr, image, flip);
             if (vr->panel_pointer.inside) draw_marker(image, vr->panel_pointer, flip, PanelPointer);
         }
-        if (image == &vr->scope)
+        if (image == &vr->scope) {
+            mask_scope(image);
             draw_marker(image, (VrPanelHit){.u = .5f, .v = .5f}, flip, ScopeReticle);
+        }
         if (image == &vr->eyes[0] || image == &vr->eyes[1]) {
             VrPanelHit dot = vr->aim_dot[image == &vr->eyes[1]];
             if (dot.inside) draw_marker(image, dot, flip, AimDot);
@@ -999,6 +1076,7 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     screen.subImage.swapchain = vr->panel.swapchain;
     screen.subImage.imageRect.extent = (XrExtent2Di){vr->panel.width, vr->panel.height};
     XrCompositionLayerQuad scope = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = vr->head,
+        .layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT,
         .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = {.orientation.w = 1,
             .position = {0, 0, -VR_SCOPE_DISTANCE_M}}, .size = {VR_SCOPE_WIDTH_M, VR_SCOPE_WIDTH_M}};
     if (vr->scope_placement.width > 0) {

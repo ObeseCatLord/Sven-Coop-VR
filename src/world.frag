@@ -30,6 +30,7 @@ const uint Additive = 1u;
 const uint SolidColor = 2u;
 const uint SpriteMode = 3u;
 const uint BeamMode = 4u;
+const uint ScopeMaskMode = 5u;
 const uint RemapColors = 1u << 16u;
 const uint RemapTexture = 1u << 17u;
 
@@ -203,6 +204,12 @@ vec3 surface_color()
 
 void main()
 {
+    if (material.mode_color.x == ScopeMaskMode) {
+        float radius = length(surface_position.xy);
+        if (radius < material.parameters.x) discard;
+        pixel = vec4(0, 0, 0, radius <= 1.0 ? 1.0 : 0.0);
+        return;
+    }
     bool beam = material.mode_color.x == BeamMode;
     if (material.mode_color.x == SpriteMode || beam) {
         vec2 uv = material_uv;

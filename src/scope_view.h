@@ -11,6 +11,7 @@
 
 #define VR_SCOPE_WIDTH_M .38f
 #define VR_SCOPE_DISTANCE_M 1.5f
+#define VR_SCOPE_RING_INNER .94f
 
 typedef struct {
     XrPosef pose;

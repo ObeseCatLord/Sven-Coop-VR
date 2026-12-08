@@ -166,6 +166,7 @@ int main(int argc, char **argv)
         return 1;
     }
     if (SDL_Init(SDL_INIT_VIDEO) < 0) return 2;
+    if (SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8) != 0) return 2;
     SDL_Window *window = SDL_CreateWindow("SvenVR Vulkan transport probe", 0, 0, 96, 80, SDL_WINDOW_OPENGL);
     SDL_GLContext context = window ? SDL_GL_CreateContext(window) : NULL;
     if (!context) return 3;
@@ -228,18 +229,27 @@ int main(int argc, char **argv)
                 goto done;
 #endif
             if (stereo_frames == 1) {
-                glClearColor(0, 1, 0, 1);
+                glClearColor(0, 1, 0, 0);
                 glClear(GL_COLOR_BUFFER_BIT);
+                unsigned char source[4];
+                glReadPixels(width/2, height/2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, source);
                 vr.scope_ready = vr_capture(&vr, &vr.scope, width, height);
-                if (!vr.scope_ready) goto done;
+                if (source[3] != 0 || !vr.scope_ready) goto done;
+
                 const unsigned char *pixels = vr.scope.vk_upload.pixels;
-                const unsigned char *dot = pixels + ((size_t)(vr.scope.height / 2) * vr.scope.width +
-                    vr.scope.width / 2) * 4;
-                const unsigned char *crosshair = dot + 10*4;
+                const unsigned char *center = pixels + ((size_t)(vr.scope.height/2)*vr.scope.width + vr.scope.width/2)*4;
+                const unsigned char *crosshair = center + 10*4;
                 const unsigned char *surround = crosshair + (size_t)vr.scope.width*10*4;
-                if (pixels[0] != 0 || pixels[1] != 255 || pixels[2] != 0 ||
-                    dot[0] < 230 || crosshair[0] < 230 || crosshair[1] < 230 ||
-                    crosshair[2] < 230 || surround[1] != 255 || surround[0] != 0) goto done;
+                const unsigned char *ring = center + ((size_t)vr.scope.width*48/100)*4;
+                if (pixels[0] || pixels[1] || pixels[2] || pixels[3] ||
+                    ring[0] || ring[1] || ring[2] || ring[3] != 255 ||
+                    center[0] < 230 || crosshair[0] < 230 || crosshair[1] < 230 ||
+                    crosshair[2] < 230 || crosshair[3] != 255 ||
+                    surround[1] != 255 || surround[0] || surround[3] != 255) {
+                    fputs("Scope capture did not preserve the opaque scene, reticle, and ring inside transparent corners.\n", stderr);
+                    goto done;
+                }
+                puts("Verified the scope's transparent corners, opaque scene and ring, and crosshair");
             }
             if (!vr_end_frame(&vr, eyes, false) ||
                 !top_down_pixels(&vr.eyes[0]) || !top_down_pixels(&vr.eyes[1]))
