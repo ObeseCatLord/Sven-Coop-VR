@@ -1406,3 +1406,8 @@
 
 - The observer remembers which subscription modes Sven accepted. A rejected command is retried on the next in-world poll with the same nonce. Previously queued modes keep their existing order for compatibility. A connection or sign-on reset discards the partial negotiation. A rejected subscription health check also retries on the next poll. [Valve client engine API](https://github.com/ValveSoftware/halflife/blob/master/engine/APIProxy.h)
 - The new regression injects failures partway through negotiation, on the health check, and on the final mode before a fresh sign-on. It passes on Linux and in isolated Wine. All 33 isolated tests passed.
+
+## Apply every announced tracking-origin change
+
+- The OpenXR session now keeps pending changes to the local tracking origin in display-time order. It clears the old input and panel anchor when the first frame reaches each change. Notices for the same instant share one reset, and notices for other reference spaces leave the local origin alone. [OpenXR reference-space changes](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrEventDataReferenceSpaceChangePending.html)
+- The regression queues two distinct changes and a duplicate before rendering either changed frame. Both distinct changes interrupt held input at the announced time. The frames between them can accept neutral input again. All 33 isolated tests passed, both Windows variants built, and simulated Monado submitted stereo, the scope, the HUD, and floating menus with software rendering.

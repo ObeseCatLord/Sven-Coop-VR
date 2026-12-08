@@ -11,7 +11,8 @@ static enum {
 static unsigned ended_empty;
 static unsigned swapchains_created, swapchains_counted, swapchains_destroyed;
 static bool focus_cycle;
-static XrEventDataReferenceSpaceChangePending origin_event;
+static XrEventDataReferenceSpaceChangePending origin_events[3];
+static unsigned origin_event_next, origin_event_count;
 static XrTime display_time;
 static XrResult wait_result = XR_SUCCESS, sync_result = XR_SUCCESS;
 static XrResult compositor_result = XR_SUCCESS;
@@ -22,9 +23,9 @@ XRAPI_ATTR XrResult XRAPI_CALL xrPollEvent(XrInstance instance, XrEventDataBuffe
 {
     (void)instance;
     static bool regain;
-    if (origin_event.type) {
-        memcpy(event, &origin_event, sizeof(origin_event));
-        origin_event.type = XR_TYPE_UNKNOWN;
+    if (origin_event_next < origin_event_count) {
+        const XrEventDataReferenceSpaceChangePending *change = &origin_events[origin_event_next++];
+        memcpy(event, change, sizeof(*change));
         return XR_SUCCESS;
     }
     if (!focus_cycle) return XR_EVENT_UNAVAILABLE;
@@ -246,24 +247,30 @@ static bool reference_space_change(void)
     expected = PANEL;
     trigger = 1;
 
-    origin_event = (XrEventDataReferenceSpaceChangePending){
+    origin_events[0] = (XrEventDataReferenceSpaceChangePending){
         .type = XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING, .session = vr.session,
         .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE, .changeTime = 10};
+    origin_event_next = 0;
+    origin_event_count = 1;
     display_time = 10;
-    if (!vr_begin_frame(&vr) || vr.local_origin_changed || vr.local_origin_pending ||
+    if (!vr_begin_frame(&vr) || vr.local_origin_changed || vr.local_origin_count ||
         vr.hands[1].trigger != 1 || !vr_end_frame(&vr, false, true)) return false;
 
-    origin_event.type = XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING;
-    origin_event.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
-    origin_event.changeTime = 20;
+    origin_events[0].referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+    origin_events[0].changeTime = 23;
+    origin_events[1] = origin_events[0];
+    origin_events[1].changeTime = 20;
+    origin_events[2] = origin_events[0];
+    origin_event_next = 0;
+    origin_event_count = 3;
     display_time = 19;
-    if (!vr_begin_frame(&vr) || vr.local_origin_changed || !vr.local_origin_pending ||
+    if (!vr_begin_frame(&vr) || vr.local_origin_changed || vr.local_origin_count != 2 ||
         vr.hands[1].trigger != 1 || !vr_end_frame(&vr, false, true)) return false;
 
     vr.panel_anchor.active = true;
     display_time = 20;
     unsigned synced = action_syncs;
-    if (!vr_begin_frame(&vr) || !vr.render || !vr.local_origin_changed || vr.local_origin_pending ||
+    if (!vr_begin_frame(&vr) || !vr.render || !vr.local_origin_changed || vr.local_origin_count != 1 ||
         vr.panel_anchor.active || !isnan(vr.hands[1].trigger) || action_syncs != synced ||
         !vr_end_frame(&vr, false, true)) return false;
 
@@ -271,7 +278,19 @@ static bool reference_space_change(void)
     if (!vr_begin_frame(&vr) || vr.local_origin_changed || !isnan(vr.hands[1].trigger) ||
         !vr_end_frame(&vr, false, true)) return false;
     trigger = 0;
-    return vr_begin_frame(&vr) && vr.hands[1].trigger == 0 && vr_end_frame(&vr, false, true);
+    ++display_time;
+    if (!vr_begin_frame(&vr) || vr.local_origin_changed || vr.hands[1].trigger != 0 ||
+        !vr_end_frame(&vr, false, true)) return false;
+
+    vr.panel_anchor.active = true;
+    ++display_time;
+    synced = action_syncs;
+    if (!vr_begin_frame(&vr) || !vr.render || !vr.local_origin_changed || vr.local_origin_count ||
+        vr.panel_anchor.active || !isnan(vr.hands[1].trigger) || action_syncs != synced ||
+        !vr_end_frame(&vr, false, true)) return false;
+    ++display_time;
+    return vr_begin_frame(&vr) && !vr.local_origin_changed && vr.hands[1].trigger == 0 &&
+        vr_end_frame(&vr, false, true);
 }
 
 static bool lost_controller_session(void)

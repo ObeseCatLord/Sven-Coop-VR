@@ -75,8 +75,9 @@ typedef struct {
 #endif
     VrPanelLayout panel_layout;
     VrPanelAnchor panel_anchor;
-    XrTime local_origin_change;
-    bool local_origin_pending, local_origin_changed;
+    XrTime *local_origin_changes;
+    size_t local_origin_count;
+    bool local_origin_changed;
     VrPanelHit panel_pointer, aim_dot[2];
     VrAimBeam aim_beam;
     float comfort_level;

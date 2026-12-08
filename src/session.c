@@ -636,7 +636,40 @@ void vr_session_destroy(VrSession *vr)
     if (vr->d3d_context) ID3D11DeviceContext_Release(vr->d3d_context);
     if (vr->d3d_device) ID3D11Device_Release(vr->d3d_device);
 #endif
+    free(vr->local_origin_changes);
     memset(vr, 0, sizeof(*vr));
+}
+
+static bool queue_local_origin_change(VrSession *vr, XrTime time)
+{
+    size_t count = vr->local_origin_count, index = 0;
+    while (index < count && vr->local_origin_changes[index] < time) ++index;
+    if (index < count && vr->local_origin_changes[index] == time) return true;
+    if (count >= SIZE_MAX / sizeof(XrTime)) return false;
+    XrTime *changes = realloc(vr->local_origin_changes, (count + 1) * sizeof(*changes));
+    if (!changes) return false;
+    memmove(changes + index + 1, changes + index, (count - index) * sizeof(*changes));
+    changes[index] = time;
+    vr->local_origin_changes = changes;
+    vr->local_origin_count = count + 1;
+    return true;
+}
+
+static bool apply_local_origin_changes(VrSession *vr)
+{
+    size_t due = 0;
+    while (due < vr->local_origin_count && vr->local_origin_changes[due] <= vr->time) ++due;
+    if (!due) return false;
+    vr->local_origin_count -= due;
+    if (vr->local_origin_count) {
+        memmove(vr->local_origin_changes, vr->local_origin_changes + due,
+            vr->local_origin_count * sizeof(*vr->local_origin_changes));
+    } else {
+        free(vr->local_origin_changes);
+        vr->local_origin_changes = NULL;
+    }
+    vr->panel_anchor.active = false;
+    return true;
 }
 
 bool vr_begin_frame(VrSession *vr)
@@ -655,9 +688,11 @@ bool vr_begin_frame(VrSession *vr)
         if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) vr->stopping = true;
         if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
             const XrEventDataReferenceSpaceChangePending *change = (const void *)&event;
-            if (change->session == vr->session && change->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) {
-                vr->local_origin_change = change->changeTime;
-                vr->local_origin_pending = true;
+            if (change->session == vr->session && change->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL &&
+                !queue_local_origin_change(vr, change->changeTime)) {
+                vr_log("SvenVR: could not record a pending OpenXR origin change\n");
+                vr->stopping = true;
+                break;
             }
         }
         if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
@@ -714,11 +749,8 @@ bool vr_begin_frame(VrSession *vr)
     if (!ok(vr, result, "xrBeginFrame") && result != XR_SESSION_LOSS_PENDING) goto no_frame;
     vr->begun = true;
     vr->time = state.predictedDisplayTime;
-    if (vr->local_origin_pending && vr->time >= vr->local_origin_change) {
-        vr->panel_anchor.active = false;
-        vr->local_origin_pending = false;
-        vr->local_origin_changed = input_interrupted = true;
-    }
+    vr->local_origin_changed = apply_local_origin_changes(vr);
+    input_interrupted |= vr->local_origin_changed;
     if (!state.shouldRender || result == XR_FRAME_DISCARDED || vr->stopping) {
         vr_controls_clear_input(&vr->controls);
         return true;
