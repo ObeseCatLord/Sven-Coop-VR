@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -z ${SVENVR_TEST_ROOT:-} || $PWD != "${SVENVR_TEST_OUTPUT:-}" || -e /dev/dri || -e /dev/nvidiactl ]]; then
+    printf 'Run this test through scripts/run-isolated-test.sh.\n' >&2
+    exit 2
+fi
+if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -x $1/svends_i686 ]]; then
+    printf 'Usage: %s /absolute/path/to/linux-sven [absolute/library/directory]\n' "$0" >&2
+    exit 2
+fi
+if [[ $# == 2 && ( $2 != /* || ! -d $2 ) ]]; then
+    printf 'The extra library directory must be an existing absolute path.\n' >&2
+    exit 2
+fi
+
+cat > line-buffer.c <<'C'
+#include <stdio.h>
+
+__attribute__((constructor)) static void line_buffer_output(void)
+{
+    setvbuf(stdout, NULL, _IOLBF, 0);
+}
+C
+cc -m32 -fPIC -shared line-buffer.c -o line-buffer.so
+
+cp -as -- "$1" game
+cd game
+plugin=svencoop/scripts/plugins/SvenVR/poses.as
+mkdir -p -- "$(dirname -- "$plugin")" svencoop/logs
+rm -f -- "$plugin" svencoop/default_plugins.txt
+cp -- "$SVENVR_TEST_ROOT/server/poses.as" "$plugin"
+cp -- "$SVENVR_TEST_ROOT/server/svenvr_plugins.txt" svencoop/default_plugins.txt
+cat "$SVENVR_TEST_ROOT/tests/server_relay.as" >> "$plugin"
+sed -i '/g_svenVrRelayTimer = g_Scheduler.SetInterval/a\    SvenVRTestRelayBudget();' "$plugin"
+sed -i '/^void SvenVRRelay()/,+1{/^{/a\    SvenVRTestRelayBots();
+}' "$plugin"
+find svencoop/logs -type l -delete
+find . -maxdepth 2 -type l -name 'console*.log' -delete
+
+export LD_LIBRARY_PATH="$PWD${2:+:$2}"
+mkfifo ../console
+exec 7<>../console
+LD_PRELOAD=../line-buffer.so ./svends_i686 -nobreakpad -nomaster -port 27137 -maxplayers 4 \
+    +sv_lan 1 +developer 1 +map svencoop1 <&7 > ../server.log 2>&1 &
+server=$!
+cleanup() {
+    kill "$server" 2>/dev/null || true
+    wait "$server" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+map_started=false
+for ((attempt = 1; attempt <= 375; ++attempt)); do
+    if rg -q 'SvenVR server relay lab PASS|SvenVR budget test FAIL|Failed to compile|Failed to load plugin' ../server.log; then
+        break
+    fi
+    kill -0 "$server" 2>/dev/null || break
+    if ! $map_started && rg -q 'Started map "svencoop1"' ../server.log; then
+        printf 'as_plugins\n' >&7
+        map_started=true
+    fi
+    if (( attempt == 25 )) && ! rg -q 'Allowed on "svencoop1"' ../server.log; then
+        printf 'map svencoop1\n' >&7
+    fi
+    sleep .2
+done
+
+if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" ../server.log &&
+   rg 'SvenVR budget test PASS' ../server.log &&
+   rg 'SvenVR server relay lab PASS' ../server.log; then
+    exit 0
+fi
+tail -n 100 ../server.log >&2
+exit 1

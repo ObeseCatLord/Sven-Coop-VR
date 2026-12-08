@@ -11,6 +11,12 @@ typedef enum {
 } VrMoveDirection;
 
 typedef struct { float forward, side; } VrMoveAxes;
+/* The GoldSrc usercmd_t button positions. */
+enum {
+    SVENVR_IN_JUMP = 1u << 1, SVENVR_IN_DUCK = 1u << 2,
+    SVENVR_IN_FORWARD = 1u << 3, SVENVR_IN_BACK = 1u << 4,
+    SVENVR_IN_MOVELEFT = 1u << 9, SVENVR_IN_MOVERIGHT = 1u << 10,
+};
 typedef enum { VR_JUMP_NONE, VR_JUMP_NORMAL, VR_JUMP_DUCK } VrJumpAction;
 typedef struct {
     uint32_t first_press;
@@ -20,6 +26,8 @@ typedef struct {
 
 VrMoveAxes vr_move_to_command(VrMoveAxes axes, float reference_yaw, float command_yaw);
 VrMoveAxes vr_move_stick(float forward, float side);
+uint16_t vr_move_buttons(uint16_t stock, VrMoveAxes stick);
+float vr_swim_upmove(float stock, int water_level, bool vr_duck, uint16_t buttons);
 float vr_turn_delta(float axis, float dt, bool smooth, bool *snap_held);
 float vr_comfort_step(float level, float strength, bool moving, float frame_seconds);
 void vr_turn_pivot(float x, float z, float radians, float *center_x, float *center_z);

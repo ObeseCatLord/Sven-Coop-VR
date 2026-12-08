@@ -23,7 +23,8 @@ typedef struct {
     float forward[3], right[3], up[3];
     float frametime, time;
     int intermission, paused, spectator;
-    unsigned char before_sim_origin[20];
+    int on_ground, water_level;
+    unsigned char before_sim_origin[12];
     float sim_origin[3];
     float view_height[3];
     unsigned char before_viewport[84];
@@ -32,6 +33,7 @@ typedef struct {
 } RefParams;
 _Static_assert(offsetof(RefParams, viewport) == 0xd0, "GoldSrc viewport ABI");
 _Static_assert(offsetof(RefParams, next_view) == 0xe0, "Sven 5.26 refdef ABI");
+_Static_assert(offsetof(RefParams, water_level) == 0x54, "GoldSrc water level ABI");
 _Static_assert(offsetof(RefParams, sim_origin) == 0x64, "GoldSrc simulation origin ABI");
 _Static_assert(offsetof(RefParams, view_height) == 0x70, "GoldSrc view-height ABI");
 
@@ -644,8 +646,9 @@ static void move(float frametime, UserCmd *cmd, int active)
     const VrHand *walk_hand = &vr.hands[roles.walk];
     const VrHand *duck_hand = &vr.hands[roles.duck];
     bool jump_pressed = roles.jump_second ? jump_hand->secondary : jump_hand->primary;
-    VrJumpAction jump_action = !one_hand && quick_crouch_jump ?
-        vr_quick_jump(&jump, jump_hand->aim_valid, jump_pressed, now) : VR_JUMP_NONE;
+    bool quick_jump_enabled = !one_hand && quick_crouch_jump && base.water_level < 2;
+    VrJumpAction jump_action = vr_quick_jump(&jump, quick_jump_enabled && jump_hand->aim_valid,
+                                           jump_pressed, now);
     XrVector3f head = head_position();
     XrVector3f forward = vr_tracking_rotate(vr.views[0].pose.orientation, (XrVector3f){0, 0, -1});
     bool over_shoulder = vr.position_tracked && dominant->grip_valid &&
@@ -676,6 +679,13 @@ static void move(float frametime, UserCmd *cmd, int active)
     const char *inventory = one_hand ? solo.inventory : control_layout == VR_LAYOUT_ALT ?
         select.inventory : vr_controls_inventory_step(&inventory_ready, turn_hand);
     if (inventory && client_command && !grab.consume_grip && !grab.command) client_command(inventory);
+    bool vr_jump = one_hand ? solo.jump : jump_action == VR_JUMP_NORMAL ||
+        (!quick_jump_enabled && jump_hand->aim_valid && jump_pressed);
+    bool vr_duck = solo.duck || jump_action == VR_JUMP_DUCK ||
+        (!one_hand && duck_hand->grip_valid && duck_hand->primary);
+    if (vr_jump) cmd->buttons |= SVENVR_IN_JUMP;
+    if (vr_duck) cmd->buttons |= SVENVR_IN_DUCK;
+    cmd->up = vr_swim_upmove(cmd->up, base.water_level, vr_duck, cmd->buttons);
     XrVector3f braced_aim;
     bool braced = vr_controls_brace_aim(&aim_brace, dominant, support, &braced_aim);
     float stock_yaw = cmd->angles[1] * pi/180;
@@ -703,9 +713,6 @@ static void move(float frametime, UserCmd *cmd, int active)
         bool secondary = one_hand ? solo.secondary : weapon.fire == VR_FIRE_SECONDARY ||
             (control_layout == VR_LAYOUT_DEFAULT && dominant->secondary);
         if (aim_valid && primary) cmd->buttons |= 1u; /* attack */
-        if (one_hand ? solo.jump : jump_action == VR_JUMP_NORMAL || (!quick_crouch_jump && jump_hand->aim_valid && jump_pressed))
-            cmd->buttons |= 1u << 1; /* jump */
-        if (solo.duck || jump_action == VR_JUMP_DUCK) cmd->buttons |= 1u << 2; /* duck */
         if (aim_valid && secondary) cmd->buttons |= 1u << 11; /* attack2 */
         if (weapon.reload || (!one_hand && dominant->bumper)) cmd->buttons |= 1u << 13; /* reload */
         if (one_hand ? solo.use : dominant->stick_click) cmd->buttons |= SVEN_USE_BUTTON;
@@ -739,11 +746,11 @@ static void move(float frametime, UserCmd *cmd, int active)
             float scale = get_cvar_float ? get_cvar_float("cl_movespeedkey") : 0;
             speed *= scale > 0 && scale <= 1 ? scale : .3f;
         }
+        if (speed > 0) cmd->buttons = vr_move_buttons(cmd->buttons, stick);
         cmd->forward += walk.forward * speed;
         cmd->side += walk.side * speed;
     }
     if (!one_hand) {
-        if (duck_hand->grip_valid && duck_hand->primary) cmd->buttons |= 1u << 2; /* duck */
         if (support->grip_valid &&
             (support->bumper || (control_layout == VR_LAYOUT_DEFAULT && support->trigger > .55f)))
             cmd->buttons |= SVEN_USE_BUTTON;
@@ -758,13 +765,12 @@ static void move(float frametime, UserCmd *cmd, int active)
         if (reach_with_weapon || reach_with_support) cmd->buttons |= SVEN_USE_BUTTON;
     }
     if (physical_crouch) {
-        const uint16_t duck = 1u << 2;
         bool before = head_crouched;
         head_crouched = vr_head_crouch(before, vr.position_tracked && centered,
             head_position().y - center_position.y);
-        if (head_crouched && !before && !(cmd->buttons & duck) && isfinite(standing_view_height))
+        if (head_crouched && !before && !(cmd->buttons & SVENVR_IN_DUCK) && isfinite(standing_view_height))
             head_drives_duck_view = true;
-        if (head_crouched) cmd->buttons |= duck;
+        if (head_crouched) cmd->buttons |= SVENVR_IN_DUCK;
         if (enable_trace && before != head_crouched)
             vr_log("SvenVR: physical crouch %s, head offset %.2f m\n",
                 head_crouched ? "pressed" : "released", head_position().y - center_position.y);

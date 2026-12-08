@@ -19,6 +19,31 @@ VrMoveAxes vr_move_stick(float forward, float side)
     return (VrMoveAxes){forward*magnitude/distance, side*magnitude/distance};
 }
 
+uint16_t vr_move_buttons(uint16_t stock, VrMoveAxes stick)
+{
+    const float threshold = .30f;
+    /* Discrete input follows the raw stick for ladders and map scripts.
+       Keep stock keyboard buttons authoritative on any axis they use. */
+    if (!(stock & (SVENVR_IN_FORWARD | SVENVR_IN_BACK))) {
+        if (stick.forward > threshold) stock |= SVENVR_IN_FORWARD;
+        else if (stick.forward < -threshold) stock |= SVENVR_IN_BACK;
+    }
+    if (!(stock & (SVENVR_IN_MOVELEFT | SVENVR_IN_MOVERIGHT))) {
+        if (stick.side > threshold) stock |= SVENVR_IN_MOVERIGHT;
+        else if (stick.side < -threshold) stock |= SVENVR_IN_MOVELEFT;
+    }
+    return stock;
+}
+
+float vr_swim_upmove(float stock, int water_level, bool vr_duck, uint16_t buttons)
+{
+    /* The stock jump button already swims up. An intentional VR crouch
+       supplies the missing downward axis when the player is underwater. */
+    if (water_level >= 2 && vr_duck && !(buttons & SVENVR_IN_JUMP) && stock == 0)
+        return -160;
+    return stock;
+}
+
 float vr_turn_delta(float axis, float dt, bool smooth, bool *snap_held)
 {
     if (!isfinite(axis)) return 0;

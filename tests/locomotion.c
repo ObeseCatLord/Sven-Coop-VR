@@ -124,5 +124,21 @@ int main(void)
         !close_to(vr_comfort_step(.4f, .7f, false, NAN), .4f) ||
         !close_to(vr_comfort_step(.4f, .7f, true, 20), .505f))
         return 15;
+    const VrMoveAxes raw_stick = vr_move_stick(1, 1);
+    const uint16_t cardinal = SVENVR_IN_FORWARD | SVENVR_IN_MOVERIGHT;
+    if (vr_move_buttons(1u, raw_stick) != (1u | cardinal) ||
+        vr_move_buttons(1u, (VrMoveAxes){-.7f, -.7f}) != (1u | SVENVR_IN_BACK | SVENVR_IN_MOVELEFT) ||
+        vr_move_buttons(SVENVR_IN_BACK, raw_stick) != (SVENVR_IN_BACK | SVENVR_IN_MOVERIGHT) ||
+        vr_move_buttons(0, (VrMoveAxes){.24f, -.24f}) != 0 ||
+        vr_move_buttons(SVENVR_IN_DUCK, (VrMoveAxes){NAN, 0}) != SVENVR_IN_DUCK)
+        return 16;
+
+    if (!close_to(vr_swim_upmove(0, 2, true, SVENVR_IN_DUCK), -160) ||
+        vr_swim_upmove(0, 1, true, SVENVR_IN_DUCK) != 0 ||
+        vr_swim_upmove(0, 3, false, SVENVR_IN_DUCK) != 0 ||
+        vr_swim_upmove(0, 3, true, SVENVR_IN_DUCK | SVENVR_IN_JUMP) != 0 ||
+        vr_swim_upmove(180, 3, true, SVENVR_IN_DUCK) != 180)
+        return 17;
+
     return 0;
 }

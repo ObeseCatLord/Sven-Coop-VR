@@ -18,7 +18,6 @@ Use a 32-bit C toolchain and matching OpenXR loader, OpenGL/GLX, SDL2 and X11 de
 cmake -S . -B build-linux -G Ninja \
   -DCMAKE_C_FLAGS=-m32 -DCMAKE_SHARED_LINKER_FLAGS=-m32
 cmake --build build-linux
-ctest --test-dir build-linux --output-on-failure
 ```
 
 With Steam and an OpenXR runtime running, launch from a separate local copy of your game installation.
@@ -64,6 +63,8 @@ Press and release the off-hand second face button to toggle Sven’s flashlight.
 Set `SVENVR_PHYSICAL_CROUCH=1` on Linux or Windows to crouch by lowering your headset. Recenter in your normal playing posture first. Lowering your head by 32 cm presses Sven’s normal crouch, and rising within 23 cm of the starting height releases it. Button crouch remains available.
 
 Press jump twice within 300 ms and hold the second press to crouch mid-jump, as in Lambda1VR. Set `SVENVR_QUICK_CROUCH_JUMP=0` to make every press a normal jump.
+
+The movement stick also sets Sven’s directional buttons for ladders and scripted controls such as vehicles. In water, press jump to ascend or use the crouch button to descend.
 
 ### Controller profiles
 
@@ -151,6 +152,14 @@ To run CTest through the sandbox, copy its test manifest into the writable scrat
   cp "$SVENVR_TEST_ROOT/build-linux/CTestTestfile.cmake" .
   ctest --output-on-failure
 '
+```
+
+The CTest suite includes a UDP loopback wave with packet loss and reordering. It checks that the observer's Studio mesh receives the pose, both arm segments retain their lengths, and stock animation returns after poses time out.
+
+Use the dedicated-server test to exercise the AngelScript scheduler and relay in the stock Linux Sven 5.26 server. It queues a pose for a synthetic sender and checks delivery to a bot viewer. It also checks the relay's bandwidth and update interval with 31 senders. Supply an optional second path if your server needs extra 32-bit libraries. The test writes its server log and temporary game tree under `.lab`.
+
+```sh
+./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-relay.sh" "/path/to/Sven Co-op"
 ```
 
 Run the desktop comfort-mask pixel check under the private software display.
