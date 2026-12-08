@@ -250,6 +250,30 @@ static bool adjusts_scope_zoom(void)
         vr_scope_stick(&state, 23, false, true, down);
 }
 
+static bool keeps_zoom_with_its_weapon(void)
+{
+    VrScopeZoom zoom = {0};
+    vr_scope_observe_zoom(&zoom, 6, 40, 70);
+    if (fabs(vr_scope_weapon_tangent(&zoom, 6, 70) - vr_scope_tangent(40, 70)) > 1e-8 ||
+        vr_scope_weapon_tangent(&zoom, 23, 70)) return false;
+    vr_scope_observe_zoom(&zoom, 23, 40, 70);
+    vr_scope_observe_zoom(&zoom, 23, 40, 70);
+    if (!zoom.stale || vr_scope_weapon_tangent(&zoom, 23, 70) || vr_scope_weapon_tangent(&zoom, 6, 70))
+        return false;
+    vr_scope_observe_zoom(&zoom, 23, 70, 70);
+    if (zoom.stale) return false;
+    vr_scope_observe_zoom(&zoom, 23, 40, 70);
+    if (vr_scope_weapon_tangent(&zoom, 23, 70) <= 0) return false;
+    vr_scope_observe_zoom(&zoom, 23, 20, 70);
+    if (fabs(vr_scope_weapon_tangent(&zoom, 23, 70) - vr_scope_tangent(20, 70)) > 1e-8) return false;
+    vr_scope_observe_zoom(&zoom, 0, 35, 70);
+    vr_scope_observe_zoom(&zoom, 23, 35, 70);
+    if (vr_scope_weapon_tangent(&zoom, 23, 70)) return false;
+    vr_scope_observe_zoom(&zoom, 42, 25, 70);
+    return fabs(vr_scope_weapon_tangent(&zoom, 42, 70) - vr_scope_tangent(25, 70)) < 1e-8 &&
+        vr_scope_weapon_tangent(&zoom, 42, 70) > 0;
+}
+
 int main(void)
 {
     double inset = VR_SCOPE_WIDTH_M / (2.0 * VR_SCOPE_DISTANCE_M);
@@ -281,5 +305,6 @@ int main(void)
     if (!aim_beam()) return 8;
     if (!follows_aim()) return 9;
     if (!adjusts_scope_zoom()) return 10;
+    if (!keeps_zoom_with_its_weapon()) return 12;
     return 0;
 }

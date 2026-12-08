@@ -109,7 +109,8 @@ static void (*real_transparent_triangles)(void);
 static bool scope_default_stable = true, scope_proximity_enabled = true;
 static VrScopeProximity scope_proximity;
 static float scope_origin[3], scope_angles[3];
-static float hud_fov, nominal_fov = 90;
+static VrScopeZoom scope_zoom;
+static float nominal_fov = 90;
 static bool capture_right;
 enum { ScopePass = 2 };
 static void *(*get_viewmodel)(void);
@@ -338,7 +339,7 @@ static void reset_controller_gestures(void)
 
 static bool scope_zoomed(void)
 {
-    return vr.scope.swapchain && vr_scope_tangent(hud_fov, nominal_fov) > 0;
+    return vr.scope.swapchain && vr_scope_weapon_tangent(&scope_zoom, vr_avatar_active_weapon(), nominal_fov) > 0;
 }
 
 static bool scoreboard_pressed(void)
@@ -611,7 +612,7 @@ static double prepare_scope(void)
     const VrHand *hand = &vr.hands[dominant_hand];
     vr.scope_placement = (VrScopePlacement){0};
     if (!vr.focused || !vr.scope.swapchain) return 0;
-    double tangent = vr_scope_tangent(hud_fov, nominal_fov);
+    double tangent = vr_scope_weapon_tangent(&scope_zoom, vr_avatar_active_weapon(), nominal_fov);
     if (tangent <= 0 || !vr_scope_origin(scope_origin, base.sim_origin, base.view_height)) return 0;
     float body = body_yaw();
     bool tracked_aim = hand->aim_valid && sample_weapon_aim(body, scope_angles);
@@ -636,7 +637,7 @@ static void prepare_aim_sight(void)
     const VrHand *hand = &vr.hands[dominant_hand];
     int weapon = vr_avatar_active_weapon();
     if (aim_sight == AimSightOff || !vr.focused || !hand->aim_valid || !trace_line ||
-        weapon <= 0 || weapon == SVEN_RPG_WEAPON || vr_scope_tangent(hud_fov, nominal_fov) > 0)
+        weapon <= 0 || weapon == SVEN_RPG_WEAPON || scope_zoomed())
         return;
 
     float shot[3], origin[3], point[3];
@@ -935,7 +936,7 @@ static void reset_hud(void)
     vr_avatar_reset_local_hud();
     weapon_bits = 0;
     backpack = (VrBackpack){0};
-    hud_fov = 0;
+    scope_zoom = (VrScopeZoom){0};
     scope_proximity = (VrScopeProximity){0};
     scope_stick = (VrScopeStick){0};
     world_input = false;
@@ -1188,7 +1189,8 @@ static void move(float frametime, UserCmd *cmd, int active)
         }
         const uint16_t attack2 = 1u << 11;
         VrScopeProximityInput proximity = {
-            .weapon = weapon_id, .distance = distance, .fov = hud_fov, .default_fov = nominal_fov,
+            .weapon = weapon_id, .distance = distance,
+            .fov = scope_zoom.weapon == weapon_id ? scope_zoom.fov : 0, .default_fov = nominal_fov,
             .braced = braced, .released = support->squeeze <= .55f,
             .can_toggle = !selection_active && !inventory && !grab.command && !grab.consume_grip &&
                 !(cmd->buttons & (1u | (1u << 13))),
@@ -1392,15 +1394,22 @@ static int update_client_data(void *data, float time)
         const unsigned char *bytes = data;
         memcpy(&weapon_bits, bytes + 0x18, sizeof(weapon_bits));
         unsigned char *fov = (unsigned char *)data + 0x1c;
-        memcpy(&hud_fov, fov, sizeof(hud_fov));
+        float stock_fov;
+        memcpy(&stock_fov, fov, sizeof(stock_fov));
+        nominal_fov = vr_scope_default_fov(get_cvar_float ? get_cvar_float("default_fov") : 90);
+        int weapon = vr_avatar_active_weapon();
+        int prior_scope_weapon = scope_zoom.weapon;
+        vr_scope_observe_zoom(&scope_zoom, weapon, stock_fov, nominal_fov);
+        bool zoomed = scope_zoomed();
+        if (!zoomed || prior_scope_weapon != scope_zoom.weapon)
+            scope_aim = (VrScopeAim){.stable = scope_default_stable, .switch_held = scope_aim.switch_held};
         if (enable_stereo && vr.focused && world_input && !scoreboard.visible &&
-            !vr.keyboard.visible && vr.scope.swapchain) {
-            nominal_fov = vr_scope_default_fov(get_cvar_float ? get_cvar_float("default_fov") : 90);
+            !vr.keyboard.visible && vr.scope.swapchain && (zoomed || scope_zoom.stale)) {
             /* Keep the engine culling frustum wide, including the peripheral passes. */
-            if (vr_scope_tangent(hud_fov, nominal_fov) > 0) memcpy(fov, &nominal_fov, sizeof(nominal_fov));
+            memcpy(fov, &nominal_fov, sizeof(nominal_fov));
         }
-        if (!scope_zoomed())
-            vr_scope_stick(&scope_stick, vr_avatar_active_weapon(), false, false, (VrMoveAxes){NAN, NAN});
+        if (!zoomed)
+            vr_scope_stick(&scope_stick, weapon, false, false, (VrMoveAxes){NAN, NAN});
     }
     return updated;
 }

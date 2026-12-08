@@ -44,6 +44,28 @@ double vr_scope_tangent(float hud_fov, float default_fov)
     return display_tangent * relative_fov;
 }
 
+void vr_scope_observe_zoom(VrScopeZoom *zoom, int weapon, float fov, float default_fov)
+{
+    if (vr_scope_tangent(fov, default_fov) <= 0) {
+        zoom->weapon = 0;
+        zoom->stale = false;
+    } else if (fov != zoom->fov) {
+        /* CurWeapon and the reset to default FOV can arrive in separate updates. */
+        zoom->weapon = weapon;
+        zoom->stale = false;
+    } else if (zoom->weapon != weapon) {
+        /* Repeated copies of the departing weapon's FOV cannot start a new scope. */
+        if (zoom->weapon > 0) zoom->stale = true;
+        zoom->weapon = 0;
+    }
+    zoom->fov = fov;
+}
+
+double vr_scope_weapon_tangent(const VrScopeZoom *zoom, int weapon, float default_fov)
+{
+    return weapon > 0 && zoom->weapon == weapon ? vr_scope_tangent(zoom->fov, default_fov) : 0;
+}
+
 enum { ScopeWidest = -1, ScopeTightest = 3 };
 
 bool vr_scope_stick(VrScopeStick *state, int weapon, bool scoped, bool adjust, VrMoveAxes axes)

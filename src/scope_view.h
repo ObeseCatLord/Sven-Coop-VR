@@ -27,6 +27,15 @@ float vr_scope_default_fov(float default_fov);
 double vr_scope_tangent(float hud_fov, float default_fov);
 
 typedef struct {
+    float fov;
+    int weapon;
+    bool stale;
+} VrScopeZoom;
+
+void vr_scope_observe_zoom(VrScopeZoom *zoom, int weapon, float fov, float default_fov);
+double vr_scope_weapon_tangent(const VrScopeZoom *zoom, int weapon, float default_fov);
+
+typedef struct {
     int weapon, step;
     bool zoom_ready, walk_blocked;
 } VrScopeStick;
