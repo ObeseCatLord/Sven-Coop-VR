@@ -542,6 +542,27 @@ static bool reach_use_gestures(void)
         !vr_controls_reach_use(&reach, true, head, (XrVector3f){NAN, 0, 0}, .35f);
 }
 
+static bool heading_at_vertical(void)
+{
+    const float half_radians = .00872664626f;
+    const float yaw = 60;
+    const float sin_yaw = sinf(yaw * half_radians), cos_yaw = cosf(yaw * half_radians);
+    const float pitches[] = {0, 89, 90, 91, -89, -90, -91};
+    for (unsigned i = 0; i < sizeof(pitches) / sizeof(pitches[0]); ++i) {
+        float sin_pitch = sinf(pitches[i] * half_radians);
+        float cos_pitch = cosf(pitches[i] * half_radians);
+        XrQuaternionf head = {sin_pitch*cos_yaw, cos_pitch*sin_yaw, -sin_pitch*sin_yaw, cos_pitch*cos_yaw};
+        float angles[3];
+        float pitch = pitches[i];
+        if (fabsf(pitch) > 90) pitch = copysignf(180 - fabsf(pitch), pitch);
+        if (!vr_controls_heading_angles(head, angles) || fabsf(angles[1] - yaw) > .01f ||
+            fabsf(angles[0] + pitch) > .01f || fabsf(angles[2]) > .01f) return false;
+        if (fabsf(pitches[i]) > 90 && (!vr_controls_aim_angles(head, NULL, 0, angles) ||
+            fabsf(remainderf(angles[1] - yaw - 180, 360)) > .01f)) return false;
+    }
+    return true;
+}
+
 static bool support_face_button(void)
 {
     const XrVector3f head = {0, 1.5f, 0};
@@ -1314,7 +1335,7 @@ int main(void)
         return 12;
     if (!weapon_gestures()) return 13;
     if (!support_face_button()) return 14;
-    if (!viewmodel_orientation()) return 15;
+    if (!viewmodel_orientation() || !heading_at_vertical()) return 15;
     if (!inventory_gestures() || !inventory_hold(false) || !inventory_hold(true) ||
         !inventory_confirmation()) return 16;
     if (!backpack_gestures()) return 17;

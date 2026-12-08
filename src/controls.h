@@ -78,6 +78,7 @@ VrChooserActions vr_controls_chooser(VrWeaponChooser *state, bool available, boo
 
 typedef struct { bool grip_down, engaged; } VrAimBrace;
 XrVector3f vr_tracking_rotate(XrQuaternionf orientation, XrVector3f vector);
+bool vr_controls_heading_angles(XrQuaternionf orientation, float angles[3]);
 bool vr_controls_aim_angles(XrQuaternionf aim, const XrVector3f *brace,
     float body_yaw, float angles[3]);
 void vr_controls_camera_punch(float punch[3], bool enabled, const float predicted[3], const float event[3]);

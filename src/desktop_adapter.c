@@ -253,11 +253,6 @@ static float body_yaw(void)
     return network_yaw * pi / 180 + turn_yaw - center_yaw;
 }
 
-static float yaw_from(XrVector3f aim)
-{
-    return atan2f(-aim.x, -aim.z);
-}
-
 static XrVector3f head_position(void)
 {
     XrVector3f a = vr.views[0].pose.position, b = vr.views[1].pose.position;
@@ -266,7 +261,8 @@ static XrVector3f head_position(void)
 
 static float pose_yaw(XrQuaternionf orientation)
 {
-    return yaw_from(vr_tracking_rotate(orientation, (XrVector3f){0, 0, -1}));
+    float angles[3];
+    return vr_controls_heading_angles(orientation, angles) ? angles[1] * pi / 180 : NAN;
 }
 
 static void request_flashlight(unsigned hand_index)
@@ -963,8 +959,9 @@ static void client_disconnect(void)
 
 static void transmit_pose(void)
 {
-    XrVector3f look = vr_tracking_rotate(vr.views[0].pose.orientation, (XrVector3f){0, 0, -1});
-    float head_yaw = yaw_from(look);
+    float head_angles[3];
+    if (!vr_controls_heading_angles(vr.views[0].pose.orientation, head_angles)) return;
+    float head_yaw = head_angles[1] * pi / 180;
     float body = centered ? body_yaw() :
         network_yaw * pi / 180 - head_yaw;
     float facing = body + head_yaw;
@@ -989,9 +986,8 @@ static void transmit_pose(void)
         wrist[i][0] = (int)lroundf(angles[0]);
         wrist[i][1] = (int)lroundf(remainderf(angles[1], 360));
     }
-    float angles[3];
-    if (isfinite(facing) && vr_controls_viewmodel_angles(vr.views[0].pose.orientation, NULL, 0, angles)) {
-        const int head_tilt[2] = {(int)lroundf(angles[0]), (int)lroundf(angles[2])};
+    if (isfinite(facing)) {
+        const int head_tilt[2] = {-(int)lroundf(head_angles[0]), (int)lroundf(head_angles[2])};
         vr_pose_net_send(SDL_GetTicks(), mask, (int)lroundf(remainderf(facing * 180 / pi, 360)),
                          hands, twist, head_tilt, wrist);
     }
@@ -1483,13 +1479,7 @@ static void update_panel_anchor(bool stereo, bool watch_only)
     previous_watch_only = watch_only;
     bool place = !stereo && !scoreboard.visible && !panel_follow_head && vr.position_tracked;
     XrVector3f head = head_position();
-    XrQuaternionf orientation = vr.views[0].pose.orientation;
-    XrVector3f forward = vr_tracking_rotate(orientation, (XrVector3f){0, 0, -1});
-    float yaw = yaw_from(forward);
-    if (forward.x*forward.x + forward.z*forward.z <= .01f) {
-        XrVector3f right = vr_tracking_rotate(orientation, (XrVector3f){1, 0, 0});
-        yaw = atan2f(-right.z, right.x);
-    }
+    float yaw = pose_yaw(vr.views[0].pose.orientation);
     vr_panel_anchor_update(&vr.panel_anchor, place, (float[3]){head.x, head.y, head.z},
         yaw, centered ? center_yaw : NAN);
 }

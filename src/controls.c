@@ -607,8 +607,8 @@ XrVector3f vr_tracking_rotate(XrQuaternionf q, XrVector3f p)
                        p.z+q.w*t.z+q.x*t.y-q.y*t.x};
 }
 
-bool vr_controls_aim_angles(XrQuaternionf aim, const XrVector3f *brace,
-    float body_yaw, float angles[3])
+static bool tracking_angles(XrQuaternionf aim, const XrVector3f *brace,
+    float body_yaw, float heading_min, float angles[3])
 {
     float q_length = hypotf(hypotf(aim.x, aim.y), hypotf(aim.z, aim.w));
     if (!isfinite(q_length) || fabsf(q_length - 1) > .01f || !isfinite(body_yaw))
@@ -619,7 +619,7 @@ bool vr_controls_aim_angles(XrQuaternionf aim, const XrVector3f *brace,
     float horizontal = hypotf(look.x, look.z);
     float length = hypotf(horizontal, look.y);
     if (!isfinite(length) || length < .001f) return false;
-    float yaw = horizontal > .0001f ? atan2f(-look.x, -look.z) : atan2f(-right.z, right.x);
+    float yaw = horizontal > heading_min ? atan2f(-look.x, -look.z) : atan2f(-right.z, right.x);
 
     XrVector3f flat_right = {cosf(yaw), 0, -sinf(yaw)};
     XrVector3f flat_up = {-flat_right.z * look.y / length, horizontal / length,
@@ -631,6 +631,19 @@ bool vr_controls_aim_angles(XrQuaternionf aim, const XrVector3f *brace,
     angles[1] = (body_yaw + yaw) * degrees;
     angles[2] = -atan2f(up_dot, right_dot) * degrees;
     return true;
+}
+
+bool vr_controls_aim_angles(XrQuaternionf aim, const XrVector3f *brace,
+    float body_yaw, float angles[3])
+{
+    return tracking_angles(aim, brace, body_yaw, .0001f, angles);
+}
+
+bool vr_controls_heading_angles(XrQuaternionf orientation, float angles[3])
+{
+    /* Use the right axis within about six degrees of vertical. The projected
+       forward direction becomes unstable there and can reverse at the pole. */
+    return tracking_angles(orientation, NULL, 0, .10f, angles);
 }
 
 void vr_controls_camera_punch(float punch[3], bool enabled, const float predicted[3], const float event[3])

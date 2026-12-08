@@ -1062,3 +1062,9 @@
 
 - The floating menu and built-in keyboard accept either tracked controller. The weapon hand has priority when both rays hit the panel. A held trigger keeps its pointer until release or tracking loss. On handoff, Sven VR releases any queued mouse drag at the last position and clears the keyboard repeat latch, so an already-held trigger cannot click.
 - All 28 isolated tests passed, including handoff, drag ownership, and trigger rearming. Simulated Monado Index input passed tracking loss and recovery and submitted stereo, scope and menu frames through Lavapipe. The stock server UDP replay preserved lengths across 101 player rigs and 35 arm-attached models. Both Windows adapter variants built, and the new previews passed Linux software submission and repeated Windows installation.
+
+## Keep tracked heading stable near vertical
+
+- The pose sender, recentering, movement heading and floating panel now share a heading calculation that uses the headset’s right axis within about six degrees of vertical. This avoids reversing the remote player’s heading when the forward axis crosses overhead. Weapon and eye rendering still use the actual aim angles. The regression covers looking through both vertical directions at a nonzero yaw.
+- All 28 isolated tests passed, and the stock Linux relay preserved arm lengths across 101 player rigs and 35 arm-attached models under delay, loss and reordering. Both Windows configurations and Steam Linux built. The packaged Linux probe submitted stereo, scope and menu frames with software Vulkan, and the Windows installer preserved the stock SDL library through repeated installation.
+- A fresh private X11 launch reproduced the same Steam initialization failure in the unmodified and modded Linux clients before they could join a LAN server. The current build still needs an authenticated headset-to-headset session.
