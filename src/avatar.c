@@ -45,7 +45,8 @@ typedef struct {
     void *before_transforms[9];
     VrBoneMatrix *(*bone_transform)(void);
     VrBoneMatrix *(*light_transform)(void);
-    void *before_setup[2];
+    void *alias_transform;
+    const VrBoneMatrix *(*rotation_matrix)(void);
     void (*setup_model)(int, void **, void **);
     void *before_points[4];
     void (*draw_points)(void);
@@ -110,6 +111,7 @@ static bool mirror_weapon;
 static const StudioHeader *active_header;
 #ifdef SVENVR_HAVE_WORLD
 static VrStudioFrame *studio_frame;
+static const void *studio_viewmodel;
 static const void *selected_submodel;
 #endif
 static RemotePose poses[PlayerSlots+1];
@@ -346,9 +348,10 @@ static int draw_player(int flags, PlayerState *state)
 }
 
 #ifdef SVENVR_HAVE_WORLD
-void vr_avatar_capture_studio(VrStudioFrame *frame)
+void vr_avatar_capture_studio(VrStudioFrame *frame, const void *viewmodel)
 {
     studio_frame = frame;
+    studio_viewmodel = frame ? viewmodel : NULL;
     active_header = NULL;
     selected_submodel = NULL;
 }
@@ -363,16 +366,24 @@ static void capture_studio_points(void)
 {
     if (!studio_frame || !active_header || !selected_submodel) return;
     const EntityPrefix *entity = studio_engine.current_entity();
-    /* The first slice draws world-owned opaque models only. */
-    if (!entity || entity->index <= 0 || (const void *)entity == tracked_weapon) return;
+    if (!entity || (const void *)entity == hidden_weapon) return;
+    bool viewmodel = (const void *)entity == studio_viewmodel;
+    if (!viewmodel && entity->index <= 0) return;
     uint32_t render_mode;
     memcpy(&render_mode, (const unsigned char *)entity + 0x2f8, sizeof(render_mode));
     if (render_mode) return;
     const StudioHeader *header = active_header;
     enum { MaxStudioFile = 32 * 1024 * 1024 };
     if (header->length < 244 || header->length > MaxStudioFile) return;
+    const VrBoneMatrix *bones = studio_engine.bone_transform();
+    VrBoneMatrix mirrored[VR_STUDIO_BONES];
+    bool left_handed = (const void *)entity == tracked_weapon ? mirror_weapon :
+        viewmodel_hand && viewmodel_hand->value > 0;
+    if (viewmodel && left_handed && studio_engine.rotation_matrix &&
+        vr_studio_mirror_pose(mirrored, bones, (unsigned)header->bones, studio_engine.rotation_matrix()))
+        bones = mirrored;
     vr_studio_append(studio_frame, header, (size_t)header->length, selected_submodel,
-        studio_engine.bone_transform(), (unsigned)header->bones);
+        bones, (unsigned)header->bones);
 }
 #endif
 
@@ -474,7 +485,7 @@ static void draw_points(void)
 void vr_avatar_bind_viewmodel(const void *engine, int version, bool tracked_stereo)
 {
     viewmodel_hand = NULL;
-    if (!engine || version != ClientApiVersion || !tracked_stereo) return;
+    if (!engine || version != ClientApiVersion) return;
     const unsigned char *table = engine;
     FindCvar find;
     RegisterCvar register_cvar;
@@ -483,7 +494,7 @@ void vr_avatar_bind_viewmodel(const void *engine, int version, bool tracked_ster
     memcpy(&register_cvar, table + RegisterVariableSlot*sizeof(void *), sizeof(register_cvar));
     if (find) viewmodel_hand = find("cl_righthand");
     /* The stock renderer looks up the cvar once after the client's HUD_Init. */
-    if (!viewmodel_hand && find && register_cvar)
+    if (tracked_stereo && !viewmodel_hand && find && register_cvar)
         viewmodel_hand = register_cvar("cl_righthand", "0", 0);
 }
 

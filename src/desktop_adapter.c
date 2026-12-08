@@ -66,6 +66,7 @@ static float hud_fov, nominal_fov = 90;
 static bool capture_right;
 enum { ScopePass = 2 };
 static void *(*get_viewmodel)(void);
+static bool enable_tracked_viewmodel;
 static TraceLine trace_line;
 #ifdef SVENVR_HAVE_WORLD
 static const char *(*get_level_name)(void);
@@ -239,7 +240,7 @@ static void eye_camera(RefParams *params, unsigned index)
 static void track_viewmodel(void)
 {
     const VrHand *hand = &vr.hands[dominant_hand];
-    if (!get_viewmodel || !vr.focused || !vr.position_tracked ||
+    if (!enable_tracked_viewmodel || !get_viewmodel || !vr.focused || !vr.position_tracked ||
         !hand->grip_valid || !hand->aim_valid) return;
 
     float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
@@ -364,7 +365,7 @@ static void refdef(RefParams *params)
     if (native_frame) {
         /* Capture animated geometry during the stock desktop pass. */
         studio_frame.count = 0;
-        vr_avatar_capture_studio(&studio_frame);
+        vr_avatar_capture_studio(&studio_frame, get_viewmodel ? get_viewmodel() : NULL);
         params->next_view = 0;
     }
 #endif
@@ -377,6 +378,8 @@ static int initialize(const void *engine, int version)
         vr_pose_net_bind(engine);
         vr_avatar_init();
         get_viewmodel = NULL;
+        const char *track_model = getenv("SVENVR_TRACKED_VIEWMODEL");
+        enable_tracked_viewmodel = !track_model || strcmp(track_model, "0");
         get_cvar_float = NULL;
         trace_line = NULL;
 #ifdef SVENVR_HAVE_WORLD
@@ -391,16 +394,13 @@ static int initialize(const void *engine, int version)
 #ifdef SVENVR_HAVE_WORLD
             memcpy(&get_level_name, (const unsigned char *)engine + 74*sizeof(void *), sizeof(get_level_name));
 #endif
-            const char *track_model = getenv("SVENVR_TRACKED_VIEWMODEL");
-            if (!track_model || strcmp(track_model, "0")) {
-                /* GetViewModel in the stock Sven 5.26 i386 client table. */
-                memcpy(&get_viewmodel, (const unsigned char *)engine + 52*sizeof(void *),
-                       sizeof(get_viewmodel));
-            }
+            /* GetViewModel in the stock Sven 5.26 i386 client table. */
+            memcpy(&get_viewmodel, (const unsigned char *)engine + 52*sizeof(void *),
+                   sizeof(get_viewmodel));
         }
         const char *stereo = getenv("SVENVR_STEREO");
         const char *openxr = getenv("SVENVR_OPENXR");
-        bool tracked_stereo = get_viewmodel && stereo && !strcmp(stereo, "1") &&
+        bool tracked_stereo = enable_tracked_viewmodel && get_viewmodel && stereo && !strcmp(stereo, "1") &&
             (!openxr || strcmp(openxr, "0"));
         vr_avatar_bind_viewmodel(engine, version, tracked_stereo);
     }
@@ -779,7 +779,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     }
     eye = -1;
 #ifdef SVENVR_HAVE_WORLD
-    vr_avatar_capture_studio(NULL);
+    vr_avatar_capture_studio(NULL, NULL);
     native_frame = false;
     brushes.count = 0;
 #endif

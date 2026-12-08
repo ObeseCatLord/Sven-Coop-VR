@@ -36,7 +36,8 @@ typedef struct {
     void *before_transforms[9];
     VrBoneMatrix *(*bone_transform)(void);
     VrBoneMatrix *(*light_transform)(void);
-    void *before_setup[2];
+    void *alias_transform;
+    const VrBoneMatrix *(*rotation_matrix)(void);
     void (*setup_model)(int, void **, void **);
     void *before_points[4];
     void (*draw_points)(void);
@@ -107,6 +108,7 @@ static VrBoneMatrix stock[] = {
     {{{1,0,0,0}, {0,1,0,0}, {0,0,1,29}}},
 };
 static VrBoneMatrix world[8], light[8], drawn[8], drawn_light[8];
+static VrBoneMatrix weapon_root;
 static const StudioApi *wrapped;
 static Entity remote = {.index = 2, .player = 1};
 static unsigned char weapon[0xb60];
@@ -194,6 +196,7 @@ static const Entity *current_entity(void)
 }
 static VrBoneMatrix *bone_transform(void) { return world; }
 static VrBoneMatrix *light_transform(void) { return light; }
+static const VrBoneMatrix *rotation_matrix(void) { return &weapon_root; }
 static void set_header(const void *header) { (void)header; }
 static void setup_model(int part, void **bodypart, void **submodel)
 {
@@ -224,6 +227,14 @@ static int draw_model(int flags)
     memcpy(&drawn_viewmodel, weapon + 0xb48, sizeof(drawn_viewmodel));
     memcpy(drawn_angles, weapon + 0x2cc, sizeof(drawn_angles));
     drawn_hand = hand_cvar.value;
+    if (drawing_weapon && (flags & 1)) {
+        const float *position = drawn_viewmodel.origin;
+        weapon_root = (VrBoneMatrix){.row = {{1,0,0,position[0]},
+            {0,1,0,position[1]}, {0,0,1,position[2]}}};
+        world[2] = weapon_root;
+        world[2].row[1][3] += 4;
+        draw_player(flags, NULL);
+    }
     return flags;
 }
 
@@ -339,9 +350,9 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
             !deliver_datagram(relay, &observer_address, observer, payload)) goto done;
         ticks += 85;
         captured.count = 0;
-        vr_avatar_capture_studio(&captured);
+        vr_avatar_capture_studio(&captured, NULL);
         simulate_render(studio);
-        vr_avatar_capture_studio(NULL);
+        vr_avatar_capture_studio(NULL, NULL);
         if (captured.count != 3 || fabsf(captured.vertices[0].position[2] - wrist_z[i]) > .01f)
             goto done;
         if (fabsf(drawn[2].row[2][3] - wrist_z[i]) > .01f ||
@@ -439,7 +450,7 @@ int main(int argc, char **argv)
         strcmp(last_command, ".svenvrwatch 5 11800")) return 9;
 
     StudioApi engine = {.current_entity = current_entity, .bone_transform = bone_transform,
-        .light_transform = light_transform, .setup_model = setup_model,
+        .light_transform = light_transform, .rotation_matrix = rotation_matrix, .setup_model = setup_model,
         .set_header = set_header, .draw_points = draw_points};
     void *interface = NULL;
     if (!receive_pose || !vr_avatar_studio_interface(load_studio, 1, &interface, &engine, true))
@@ -573,23 +584,36 @@ int main(int argc, char **argv)
     drawing_weapon = true;
     if (studio->draw_model(2) != 2 || memcmp(&drawn_viewmodel, &stock_pose, sizeof(stock_pose)) || drawn_hand != .25f)
         return 17;
+    memcpy(world, stock, sizeof(stock));
+    vr_avatar_capture_studio(&captured, weapon);
     for (unsigned eye = 0; eye < 2; ++eye) {
+        captured.count = 0;
         if (studio->draw_model(1) != 1 || memcmp(&drawn_viewmodel, &pose, sizeof(pose)) ||
             memcmp(drawn_angles, pose.angles, sizeof(drawn_angles)) ||
             memcmp(weapon + 0xb48, &stock_pose, sizeof(stock_pose)) ||
             memcmp(weapon + 0x2cc, stock_angles, sizeof(stock_angles)) ||
             drawn_hand != 1 || hand_cvar.value != .25f || strcmp(hand_cvar.string, "0.25") || hand_cvar.flags != 7)
             return 18;
+        if (captured.count != 3 || captured.vertices[0].position[0] != pose.origin[0] ||
+            captured.vertices[0].position[1] != pose.origin[1] - 4)
+            return 44;
     }
     vr_avatar_set_viewmodel(weapon, &pose, false);
+    captured.count = 0;
     if (studio->draw_model(1) != 1 || drawn_hand != 0 || hand_cvar.value != .25f) return 37;
+    if (captured.count != 3 || captured.vertices[0].position[1] != pose.origin[1] + 4) return 45;
+    captured.count = 0;
     vr_avatar_hide_viewmodel(weapon);
     drawn_hand = -1;
     if (studio->draw_model(1) != 1 || drawn_hand != -1 || hand_cvar.value != .25f) return 38;
     if (studio->draw_model(3) != 2 || drawn_hand != .25f) return 39;
+    if (captured.count) return 46;
     vr_avatar_hide_viewmodel(NULL);
     vr_avatar_set_viewmodel(NULL, NULL, false);
     if (studio->draw_model(1) != 1 || memcmp(&drawn_viewmodel, &stock_pose, sizeof(stock_pose)))
         return 19;
+    if (captured.count != 3 || captured.vertices[0].position[1] != stock_pose.origin[1] - 4) return 47;
+    vr_avatar_capture_studio(NULL, NULL);
+    vr_studio_frame_destroy(&captured);
     return 0;
 }

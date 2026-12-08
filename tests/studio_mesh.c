@@ -66,6 +66,14 @@ int main(void)
         {.row = {{1,0,0,0},{0,1,0,0},{0,0,1,0}}},
         {.row = {{1,0,0,10},{0,1,0,0},{0,0,1,0}}},
     };
+    const VrBoneMatrix yawed = {.row = {{0,-1,0,2},{1,0,0,3},{0,0,1,4}}};
+    VrBoneMatrix reflected[2], already_mirrored[2];
+    if (!vr_studio_mirror_pose(reflected, bones, 2, &yawed) ||
+        reflected[0].row[0][3] != 4 || reflected[1].row[0][3] != -6 ||
+        reflected[0].row[0][0] != -1 || reflected[0].row[2][2] != 1 ||
+        vr_studio_mirror_pose(already_mirrored, reflected, 2, &yawed))
+        return 4;
+
     VrStudioFrame frame = {0};
     int status = 2;
     if (!vr_studio_append(&frame, data, sizeof(data), empty, bones, 2) || frame.count)

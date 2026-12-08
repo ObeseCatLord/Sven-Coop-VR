@@ -13,7 +13,7 @@ int vr_avatar_studio_interface(VrStudioInit original, int version, void **interf
     const void *engine, bool viewmodel);
 #ifdef SVENVR_HAVE_WORLD
 #include "studio_mesh.h"
-void vr_avatar_capture_studio(VrStudioFrame *frame);
+void vr_avatar_capture_studio(VrStudioFrame *frame, const void *viewmodel);
 #endif
 void vr_avatar_bind_viewmodel(const void *engine, int version, bool tracked_stereo);
 void vr_avatar_hide_viewmodel(void *entity);

@@ -13,6 +13,36 @@ typedef struct {
     unsigned vertex_count, normal_count;
 } ModelVertices;
 
+bool vr_studio_mirror_pose(VrBoneMatrix *out, const VrBoneMatrix *bones, unsigned count,
+    const VrBoneMatrix *entity)
+{
+    if (!bones || !entity || count < 1 || count > VR_STUDIO_BONES) return false;
+    const float (*root)[4] = bones[0].row;
+    float determinant = root[0][0]*(root[1][1]*root[2][2] - root[1][2]*root[2][1]) -
+        root[0][1]*(root[1][0]*root[2][2] - root[1][2]*root[2][0]) +
+        root[0][2]*(root[1][0]*root[2][1] - root[1][1]*root[2][0]);
+    /* A negative determinant means the renderer already mirrored the pose. */
+    if (!(determinant > 0)) return false;
+    float side[3], origin[3];
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        side[axis] = entity->row[axis][1];
+        origin[axis] = entity->row[axis][3];
+    }
+    float length = sqrtf(side[0]*side[0] + side[1]*side[1] + side[2]*side[2]);
+    if (!isfinite(length) || length < .001f) return false;
+    for (unsigned axis = 0; axis < 3; ++axis) side[axis] /= length;
+    for (unsigned i = 0; i < count; ++i) {
+        for (unsigned column = 0; column < 4; ++column) {
+            float distance = 0;
+            for (unsigned axis = 0; axis < 3; ++axis)
+                distance += side[axis] * (bones[i].row[axis][column] - (column == 3 ? origin[axis] : 0));
+            for (unsigned axis = 0; axis < 3; ++axis)
+                out[i].row[axis][column] = bones[i].row[axis][column] - 2*side[axis]*distance;
+        }
+    }
+    return true;
+}
+
 static uint32_t le32(const unsigned char *p)
 {
     return (uint32_t)p[0] | (uint32_t)p[1]<<8 | (uint32_t)p[2]<<16 | (uint32_t)p[3]<<24;
