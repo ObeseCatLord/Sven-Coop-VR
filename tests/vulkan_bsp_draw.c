@@ -166,7 +166,7 @@ static bool check_native_scope_draw_fallback(VrSession *vr, const float matrices
     bool scoped = vr->scope_ready;
     bool submitted = vr_end_frame(vr, stereo, false);
     if (!submitted || !stereo || scoped || vr->stopping || probe_view_begin_failures != prior_failures + 1 ||
-        vr_vulkan_scope_prepare(vr)) {
+        vr_vulkan_scope_prepare(vr, 0)) {
         fputs("A native scope command failure did not preserve stereo and select lens capture.\n", stderr);
         return false;
     }
@@ -300,7 +300,24 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
         if (!vr_game_map_path(path, resolved)) return false;
         path = resolved;
     }
-    if (!vr_vulkan_scene_prepare(vr, path, 0)) return false;
+    bool retry_startup_eyes = getenv("SVENVR_PROBE_EYE_STARTUP_RETRY") != NULL;
+    if (retry_startup_eyes) {
+        unsigned failures = probe_rejected_framebuffers;
+        probe_reject_framebuffer = true;
+        bool prepared = vr_vulkan_scene_prepare(vr, path, 0);
+        probe_reject_framebuffer = false;
+        if (prepared || vr->stopping || probe_rejected_framebuffers == failures) return false;
+        struct VrVulkanScene *scene = vr->native_scene;
+        if (vr_vulkan_scene_prepare(vr, path, 999) ||
+            !vr_capture(vr, &vr->panel, 0, width, drawable_height) ||
+            !vr_end_frame(vr, false, true) ||
+            !vr_vulkan_scene_prepare(vr, path, 1000) || vr->native_scene != scene ||
+            !vr_begin_frame(vr)) {
+            fputs("Could not recover eye targets after initial allocation failure.\n", stderr);
+            return false;
+        }
+        puts("Recovered stereo targets after initial allocation failure without reloading the map");
+    } else if (!vr_vulkan_scene_prepare(vr, path, 0)) return false;
     float matrices[2][16], origins[2][3];
     float yaw = yaw_degrees * .01745329252f, pitch = pitch_degrees * .01745329252f;
     float zoom_matrix[16], scope_origin[3];
@@ -314,15 +331,27 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
     float far_plane = vr_world_far_clip(zmax);
     bool captured_scope = getenv("SVENVR_PROBE_CAPTURED_SCOPE") != NULL;
     bool scoped = !captured_scope && getenv("SVENVR_PROBE_NATIVE_SCOPE") != NULL;
-    if (scoped && (!vr_vulkan_scope_prepare(vr) ||
-        !vr_world_scope_projection(zoom_matrix, scope_origin, pitch, yaw, .025f, far_plane))) return false;
+    bool retry_scope = scoped && getenv("SVENVR_PROBE_SCOPE_TARGET_RETRY");
+    if (retry_scope) {
+        unsigned failures = probe_rejected_framebuffers;
+        probe_reject_framebuffer = true;
+        bool prepared = vr_vulkan_scope_prepare(vr, 1000);
+        probe_reject_framebuffer = false;
+        if (prepared || vr->stopping || probe_rejected_framebuffers == failures ||
+            vr_vulkan_scope_prepare(vr, 1999)) {
+            fputs("Could not defer native scope allocation retry.\n", stderr);
+            return false;
+        }
+    }
+    if (scoped && !vr_world_scope_projection(zoom_matrix, scope_origin, pitch, yaw, .025f, far_plane)) return false;
+    if (scoped && !retry_scope && !vr_vulkan_scope_prepare(vr, 0)) return false;
     if (captured_scope) {
         /* Fail native target validation without submitting invalid Vulkan work. */
         int scope_width = vr->scope.width;
         vr->scope.width = 0;
-        bool native_scope = vr_vulkan_scope_prepare(vr);
+        bool native_scope = vr_vulkan_scope_prepare(vr, 0);
         vr->scope.width = scope_width;
-        if (native_scope || vr->stopping || vr_vulkan_scope_prepare(vr) ||
+        if (native_scope || vr->stopping || vr_vulkan_scope_prepare(vr, 0) ||
             !capture_test_lens(vr, width, drawable_height)) return false;
     }
     float eye_right[2][3], eye_up[2][3], eye_forward[2][3];
@@ -348,6 +377,18 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
             tanf(view->fov.angleLeft), tanf(view->fov.angleRight), tanf(view->fov.angleDown),
             tanf(view->fov.angleUp), 2, far_plane))
             return false;
+    }
+    if (retry_scope) {
+        if (!capture_test_lens(vr, width, drawable_height) ||
+            !vr_vulkan_scene_draw(vr, matrices, origins, NULL, NULL, NULL,
+                NULL, scope_origin, 2.0f, 0, NULL, NULL, NULL) ||
+            !vr_end_frame(vr, true, false) ||
+            vr_vulkan_upload_begin(&vr->scope.vk_upload, VrVulkanUploadWaitNs) != VK_SUCCESS ||
+            !vr_vulkan_scope_prepare(vr, 2000) || !vr_begin_frame(vr)) {
+            fputs("Could not submit the captured lens and recover its native target.\n", stderr);
+            return false;
+        }
+        puts("Submitted the captured lens during allocation failure and recovered its native target");
     }
     VrBrushFrame brushes = {0};
     const char *brush = getenv("SVENVR_PROBE_BRUSH");

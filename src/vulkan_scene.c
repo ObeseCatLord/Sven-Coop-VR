@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 
 enum { ScopeView = 2, SceneViewCount = 3, ReticleVertices = 24, AimDotVertices = 12, AimBeamVertices = 6, SpriteQuadVertices = 6 };
+enum { TargetRetryMs = 1000 };
 enum { MaxTranslucentDraws = VrWorldMaxBrushInstances + VrStudioMaxFrameVertices/3 + VrSpriteMaxInstances };
 
 struct VrVulkanScene {
@@ -56,7 +57,8 @@ struct VrVulkanScene {
     char map_sky[VrSkyNameSize], attempted_sky[VrSkyNameSize], active_sky[VrSkyNameSize];
     uint32_t sky_width, sky_height;
     bool has_sky_portals, has_map_sky;
-    bool tried_scope, scope_capture_only;
+    bool tried_scope, scope_retry, scope_capture_only;
+    uint32_t last_scope_attempt;
     VrVulkanAttachments attachments[SceneViewCount];
     VrVulkanEyeTargets targets[SceneViewCount];
     VrVulkanWorld renderer[SceneViewCount];
@@ -723,24 +725,35 @@ static bool eye_targets_ready(const struct VrVulkanScene *scene)
     return scene->renderer[0].pipelines[VrBrushOpaque] && scene->renderer[1].pipelines[VrBrushOpaque];
 }
 
-bool vr_vulkan_scope_prepare(VrSession *vr)
+static bool target_allocation_failed(VkResult result)
+{
+    return result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY;
+}
+
+bool vr_vulkan_scope_prepare(VrSession *vr, uint32_t now)
 {
     struct VrVulkanScene *scene = vr->native_scene;
     if (!scene || !scene->models || !eye_targets_ready(scene) || !vr->scope.swapchain || scene->scope_capture_only)
         return false;
-    if (!scene->tried_scope) {
+    if (!scene->tried_scope || (scene->scope_retry && now - scene->last_scope_attempt >= TargetRetryMs)) {
+        bool retrying = scene->scope_retry;
         scene->tried_scope = true;
+        scene->last_scope_attempt = now;
         VkResult result = VK_ERROR_FORMAT_NOT_SUPPORTED;
         for (unsigned samples = scene->targets[0].samples; samples; samples >>= 1) {
             result = prepare_eye(vr, scene, ScopeView, false, samples);
             if (result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST) break;
             free_target(scene, ScopeView);
         }
+        scene->scope_retry = target_allocation_failed(result);
         if (result != VK_SUCCESS) {
             free_target(scene, ScopeView);
             if (result == VK_ERROR_DEVICE_LOST) vr->stopping = true;
-            vr_log("SvenVR: native scope target unavailable (%d)%s\n", (int)result,
-                result == VK_ERROR_DEVICE_LOST ? "" : ", using OpenGL capture for the scope");
+            if (!retrying || !scene->scope_retry)
+                vr_log("SvenVR: native scope target unavailable (%d)%s\n", (int)result,
+                    result == VK_ERROR_DEVICE_LOST ? "" : ", using OpenGL capture for the scope");
+        } else if (retrying) {
+            vr_log("SvenVR: recovered the native Vulkan scope on the current map\n");
         }
     }
     return scene->renderer[ScopeView].pipelines[VrBrushOpaque] != VK_NULL_HANDLE;
@@ -793,7 +806,7 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now)
     if (scene && !strcmp(scene->path, path)) {
         if (scene->models) {
             if (eye_targets_ready(scene)) return true;
-            if (scene->eye_retry_started && now - scene->last_eye_retry < 1000) return false;
+            if (scene->eye_retry_started && now - scene->last_eye_retry < TargetRetryMs) return false;
             scene->eye_retry_started = true;
             scene->last_eye_retry = now;
             VkResult result = prepare_targets(vr, scene, false);
@@ -876,7 +889,13 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now)
     if (targets != VK_SUCCESS) {
         targets = prepare_targets(vr, scene, false);
         if (targets == VK_ERROR_DEVICE_LOST) vr->stopping = true;
-        if (targets != VK_SUCCESS) goto fail;
+        if (targets != VK_SUCCESS && !target_allocation_failed(targets)) goto fail;
+        if (targets != VK_SUCCESS) {
+            scene->eye_retry_started = true;
+            scene->last_eye_retry = now;
+            vr_log("SvenVR: native eye allocation failed (%d), using OpenGL capture until retry\n",
+                (int)targets);
+        }
     }
     scene->models = mesh.models;
     scene->model_centers = mesh.model_centers;
@@ -898,7 +917,7 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now)
         vr_log("SvenVR: loaded %u animated BSP liquid surfaces (%u triangles)\n",
             mesh.liquid_faces, mesh.liquid_triangles);
     vr_bsp_world_destroy(&mesh);
-    return true;
+    return targets == VK_SUCCESS;
 fail:
     if (scene->atlas.staging.pending) vkDeviceWaitIdle(device);
     free_resources(device, scene);

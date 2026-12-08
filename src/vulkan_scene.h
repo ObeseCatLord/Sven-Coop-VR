@@ -11,7 +11,7 @@
 bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now);
 /* Replace the current eye targets after retiring their render fences. */
 bool vr_vulkan_scene_rebuild_ordinary_eyes(VrSession *vr);
-bool vr_vulkan_scope_prepare(VrSession *vr);
+bool vr_vulkan_scope_prepare(VrSession *vr, uint32_t now);
 bool vr_vulkan_scene_set_sky(VrSession *vr, const char *name);
 bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     const float origins[2][3], const VrBrushFrame *brushes, const VrSpriteFrame *sprites, const VrStudioFrame *studio,

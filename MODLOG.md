@@ -1185,3 +1185,10 @@
 - The Linux and Windows client now share the live grip-to-relay conversion and pose command formatter with the Monado fixture. The fixture raises and lowers the virtual right hand while the left hand stays in place.
 - Stock Sven 5.26 parsed the captured commands for a test bot and forwarded all three poses through the production AngelScript relay. The recorded compact messages drove the observer over UDP loopback. The Gordon wrist rose and returned with the Egon attached, the other hand held still, and every joint retained its original length.
 - The fixture ran in the private software-rendered environment. Live transmission between two Steam-authenticated Sven clients remains unverified on the current preview.
+
+## Recover native eyes and the zoomed scope after initial allocation pressure
+
+- Out-of-memory results while allocating the initial stereo targets keep the decoded scene. The current map retries the targets at most once per second and uses the capture renderer in the meantime.
+- Scope allocation has a separate retry interval. It preserves native stereo and the captured lens while it waits. Device loss stops the session and permanently unsupported scope targets use capture.
+- With simulated Monado and Lavapipe, the installed `svencoop1` map submitted a panel after the injected startup failure, recovered the eye targets, submitted the captured lens after the scope failure, and recovered the native scope at 1× and 4× MSAA. The existing in-flight eye and submit-failure regressions also passed, as did all 28 isolated tests. The Windows adapter compiled.
+- Sven's stock Linux launcher ran the packaged Vulkan preflight and submitted stereo, the scope, the alpha HUD, and the floating menu. Its gameplay launch reached a Steam initialization failure in the isolated environment. Steam Frame's FEX runtime and physical foveation remain unverified. [Valve's Steam Frame compatibility guide](https://partner.steamgames.com/doc/steamhardware/steamframe/compatibility)

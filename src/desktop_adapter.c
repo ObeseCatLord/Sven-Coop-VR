@@ -778,7 +778,7 @@ static void refdef(RefParams *params)
     float far_plane = vr_world_far_clip(movevars ? movevars->zmax : 0);
     native_frame = prepare_native_frame(far_plane);
     if (native_frame && scope_tangent > 0) {
-        native_scope = vr_vulkan_scope_prepare(&vr) &&
+        native_scope = vr_vulkan_scope_prepare(&vr, SDL_GetTicks()) &&
             vr_world_scope_projection(native_scope_matrix, scope_origin,
                 scope_angles[0] * pi/180, scope_angles[1] * pi/180, (float)scope_tangent, far_plane);
     }
