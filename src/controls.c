@@ -341,6 +341,58 @@ const char *vr_controls_inventory_step(bool *ready, const VrHand *hand)
     return hand->stick.y > 0 ? "invprev" : "invnext";
 }
 
+bool vr_controls_backpack_zone(XrVector3f head, XrVector3f forward, XrVector3f hand)
+{
+    float x = hand.x - head.x, y = hand.y - head.y, z = hand.z - head.z;
+    float distance = x*x + y*y + z*z;
+    float horizontal = hypotf(x, z), heading = hypotf(forward.x, forward.z);
+    return distance <= .40f*.40f && horizontal > .001f && heading > .001f &&
+        x*forward.x + z*forward.z < -.5f * horizontal * heading;
+}
+
+VrBackpackAction vr_controls_backpack(VrBackpack *state, const VrHand *hand, bool in_zone,
+    bool owned, bool active, bool crowbar, uint32_t now)
+{
+    VrBackpackAction action = {0};
+    bool tracking = hand && hand->grip_valid && isfinite(hand->squeeze);
+    bool released = !tracking || hand->squeeze <= .55f;
+    if (state->held) {
+        action.consume_grip = true;
+        state->equipped |= crowbar;
+        if (released) {
+            state->held = false;
+            state->restore = state->equipped ? crowbar : owned;
+        }
+    }
+    if (!tracking || !active) {
+        state->armed = state->hovered = false;
+        return action;
+    }
+    if (state->restore) {
+        if (!owned || (!state->equipped && now-state->selected_at >= 750u)) state->restore = false;
+        else if (crowbar) {
+            state->restore = false;
+            action.command = "lastinv";
+        }
+        if (action.command) return action;
+    }
+    bool ready = !state->held && !state->restore && in_zone && owned && !crowbar;
+    action.pulse = ready && !state->hovered;
+    state->hovered = ready;
+    if (released) state->armed = true;
+    if (hand->squeeze > .75f && state->armed) {
+        state->armed = false;
+        if (ready) {
+            state->selected_at = now;
+            state->held = action.consume_grip = true;
+            state->equipped = false;
+            action.command = "weapon_crowbar";
+            action.pulse = true;
+        }
+    }
+    return action;
+}
+
 bool vr_controls_button_released(VrButtonState *state, bool available, bool pressed)
 {
     if (!available) {

@@ -47,6 +47,15 @@ VrWeaponActions vr_controls_weapon(VrWeaponInput *input, const VrHand *hand,
 
 const char *vr_controls_inventory_step(bool *ready, const VrHand *hand);
 
+typedef struct {
+    uint32_t selected_at;
+    bool armed, held, equipped, restore, hovered;
+} VrBackpack;
+typedef struct { const char *command; bool consume_grip, pulse; } VrBackpackAction;
+bool vr_controls_backpack_zone(XrVector3f head, XrVector3f forward, XrVector3f hand);
+VrBackpackAction vr_controls_backpack(VrBackpack *state, const VrHand *hand, bool in_zone,
+    bool owned, bool active, bool crowbar, uint32_t now);
+
 typedef enum { VR_BUTTON_WAIT_RELEASE, VR_BUTTON_UP, VR_BUTTON_DOWN } VrButtonState;
 bool vr_controls_button_released(VrButtonState *state, bool available, bool pressed);
 

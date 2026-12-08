@@ -41,7 +41,7 @@ typedef struct {
 } UserCmd;
 _Static_assert(offsetof(UserCmd, buttons) == 30, "GoldSrc usercmd ABI");
 _Static_assert(offsetof(UserCmd, impulse) == 32, "Sven 5.26 usercmd impulse ABI");
-enum { SVEN_FLASHLIGHT_IMPULSE = 100 };
+enum { SVEN_FLASHLIGHT_IMPULSE = 100, SVEN_CROWBAR_WEAPON = 1 };
 
 typedef int (*Initialize)(const void *, int);
 typedef void (*CalcRefdef)(RefParams *);
@@ -105,6 +105,8 @@ static VrQuickJump jump;
 static VrAimBrace aim_brace;
 static VrWeaponInput weapon_input;
 static bool inventory_ready;
+static VrBackpack backpack;
+static uint32_t weapon_bits;
 static VrButtonState flashlight_button;
 static bool flashlight_pending;
 static unsigned dominant_hand = 1;
@@ -392,7 +394,10 @@ static void refdef(RefParams *params)
 
 static int initialize(const void *engine, int version)
 {
-    int result = real_initialize(vr_avatar_prepare_engine(engine, version), version);
+    const char *stereo = getenv("SVENVR_STEREO");
+    const char *openxr = getenv("SVENVR_OPENXR");
+    bool vr_gameplay = stereo && !strcmp(stereo, "1") && (!openxr || strcmp(openxr, "0"));
+    int result = real_initialize(vr_avatar_prepare_engine(engine, version, vr_gameplay), version);
     if (result) {
         vr_pose_net_bind(engine);
         vr_avatar_init();
@@ -420,11 +425,7 @@ static int initialize(const void *engine, int version)
             memcpy(&get_viewmodel, (const unsigned char *)engine + 52*sizeof(void *),
                    sizeof(get_viewmodel));
         }
-        const char *stereo = getenv("SVENVR_STEREO");
-        const char *openxr = getenv("SVENVR_OPENXR");
-        bool tracked_stereo = enable_tracked_viewmodel && get_viewmodel && stereo && !strcmp(stereo, "1") &&
-            (!openxr || strcmp(openxr, "0"));
-        vr_avatar_bind_viewmodel(engine, version, tracked_stereo);
+        vr_avatar_bind_viewmodel(engine, version, enable_tracked_viewmodel && get_viewmodel && vr_gameplay);
     }
     return result;
 }
@@ -438,6 +439,9 @@ static void reset_hud(void)
 {
     vr_avatar_reset();
     vr_pose_net_reset();
+    vr_avatar_reset_weapon();
+    weapon_bits = 0;
+    backpack = (VrBackpack){0};
     hud_fov = 0;
     world_input = false;
     vr.comfort_level = 0;
@@ -491,7 +495,12 @@ static void move(float frametime, UserCmd *cmd, int active)
     real_move(frametime, cmd, active);
     comfort_moving = false;
     bool gameplay = active && vr.focused && world_input && vr.running && !menu_down && vr.render;
+    uint32_t now = SDL_GetTicks();
+    int weapon_id = vr_avatar_active_weapon();
+    bool crowbar_owned = (weapon_bits & (UINT32_C(1) << SVEN_CROWBAR_WEAPON)) != 0;
+    bool crowbar_active = weapon_id == SVEN_CROWBAR_WEAPON;
     if (!gameplay) {
+        vr_controls_backpack(&backpack, NULL, false, crowbar_owned, false, crowbar_active, now);
         head_crouched = false;
         aim_brace = (VrAimBrace){.grip_down = true};
         reset_controller_gestures();
@@ -501,12 +510,20 @@ static void move(float frametime, UserCmd *cmd, int active)
     if (!seen_stereo) return;
     const VrHand *support = &vr.hands[1-dominant_hand];
     const VrHand *dominant = &vr.hands[dominant_hand];
-    uint32_t now = SDL_GetTicks();
     VrJumpAction jump_action = quick_crouch_jump ?
         vr_quick_jump(&jump, dominant->aim_valid, dominant->primary, now) : VR_JUMP_NONE;
-    VrWeaponActions weapon = vr_controls_weapon(&weapon_input, dominant, trigger_consumed, now);
+    XrVector3f forward = vr_tracking_rotate(vr.views[0].pose.orientation, (XrVector3f){0, 0, -1});
+    bool over_shoulder = vr.position_tracked && dominant->grip_valid &&
+        vr_controls_backpack_zone(head_position(), forward, dominant->grip.position);
+    VrBackpackAction grab = vr_controls_backpack(&backpack, dominant, over_shoulder,
+        crowbar_owned, client_command && weapon_id > 0, crowbar_active, now);
+    if (grab.command) client_command(grab.command);
+    if (grab.pulse) vr_controls_pulse(&vr.controls, vr.session, dominant_hand);
+    VrHand weapon_hand = *dominant;
+    if (grab.consume_grip) weapon_hand.grip_valid = false;
+    VrWeaponActions weapon = vr_controls_weapon(&weapon_input, &weapon_hand, trigger_consumed, now);
     const char *inventory = vr_controls_inventory_step(&inventory_ready, dominant);
-    if (inventory && client_command) client_command(inventory);
+    if (inventory && client_command && !grab.consume_grip && !grab.command) client_command(inventory);
     XrVector3f braced_aim;
     bool braced = vr_controls_brace_aim(&aim_brace, dominant, support, &braced_aim);
     float stock_yaw = cmd->angles[1] * pi/180;
@@ -618,8 +635,10 @@ static int hud_redraw(float time, int intermission)
 static int update_client_data(void *data, float time)
 {
     int updated = real_update_client_data(data, time);
-    /* HUD_UpdateClientData writes a floating-point FOV at 0x1c on both clients. */
+    /* Sven's GoldSrc client_data_t stores its weapon flags immediately before the FOV. */
     if (updated && data) {
+        const unsigned char *bytes = data;
+        memcpy(&weapon_bits, bytes + 0x18, sizeof(weapon_bits));
         unsigned char *fov = (unsigned char *)data + 0x1c;
         memcpy(&hud_fov, fov, sizeof(hud_fov));
         if (enable_stereo && vr.focused && world_input && vr.scope.swapchain &&

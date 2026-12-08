@@ -107,7 +107,9 @@ typedef struct {
 static EngineTable game_engine;
 static StudioTable studio_engine;
 static StudioInterface studio_client, studio_wrapped;
-static UserMessage stock_text_message;
+static UserMessage stock_text_message, stock_weapon_message;
+static int active_weapon;
+static bool watch_weapon;
 static int subscription, active_slot;
 static bool enabled, viewing_requested, traced_pose, traced_mesh;
 static unsigned char *tracked_weapon;
@@ -308,17 +310,48 @@ static int text_message(const char *name, int length, void *message)
     return stock_text_message ? stock_text_message(name, length, message) : 1;
 }
 
-static int hook_message(const char *name, UserMessage original)
+int vr_avatar_active_weapon(void)
 {
-    if (strcmp(name, "TextMsg") != 0) return game_engine.hook_message(name, original);
-    stock_text_message = original;
-    return game_engine.hook_message(name, text_message);
+    return active_weapon;
 }
 
-const void *vr_avatar_prepare_engine(const void *engine, int version)
+void vr_avatar_reset_weapon(void)
 {
-    enabled = getenv("SVENVR_POSE_SERVER") && engine && version == ClientApiVersion;
-    if (!enabled) return engine;
+    active_weapon = 0;
+}
+
+static int weapon_message(const char *name, int length, void *message)
+{
+    /* Sven 5.26 CurWeapon has a state byte, signed short ID and two 32-bit ammo fields. */
+    const unsigned char *data = message;
+    if (data && length >= 11) {
+        unsigned id = (unsigned)data[1] | (unsigned)data[2] << 8;
+        if (id == 0xffffu || (data[0] & 1 && id <= INT16_MAX))
+            active_weapon = id == 0xffffu ? 0 : (int)id;
+    }
+    return stock_weapon_message(name, length, message);
+}
+
+static int hook_message(const char *name, UserMessage original)
+{
+    if (enabled && !strcmp(name, "TextMsg")) {
+        stock_text_message = original;
+        return game_engine.hook_message(name, text_message);
+    }
+    if (watch_weapon && original && !strcmp(name, "CurWeapon")) {
+        stock_weapon_message = original;
+        return game_engine.hook_message(name, weapon_message);
+    }
+    return game_engine.hook_message(name, original);
+}
+
+const void *vr_avatar_prepare_engine(const void *engine, int version, bool monitor_weapon)
+{
+    bool compatible = engine && version == ClientApiVersion;
+    enabled = compatible && getenv("SVENVR_POSE_SERVER");
+    watch_weapon = compatible && monitor_weapon;
+    vr_avatar_reset_weapon();
+    if (!enabled && !watch_weapon) return engine;
     memcpy(&game_engine, engine, sizeof(game_engine));
     static EngineTable wrapped;
     wrapped = game_engine;

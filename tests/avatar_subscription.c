@@ -22,7 +22,7 @@ static char first_command[40];
 static char second_command[40];
 
 typedef int (*TextMessage)(const char *, int, void *);
-static TextMessage receive_pose;
+static TextMessage receive_pose, receive_weapon;
 
 typedef struct {
     int index, player;
@@ -185,9 +185,35 @@ static int server_command(const char *command)
 
 static int hook_message(const char *name, TextMessage callback)
 {
-    if (strcmp(name, "TextMsg") != 0) return 0;
-    receive_pose = callback;
+    if (!strcmp(name, "TextMsg")) receive_pose = callback;
+    else if (!strcmp(name, "CurWeapon")) receive_weapon = callback;
+    else return 0;
     return 1;
+}
+
+static int stock_weapon(const char *name, int size, void *data)
+{
+    return !strcmp(name, "CurWeapon") && size >= 0 && data ? 17 : 0;
+}
+
+static bool check_weapon_messages(void)
+{
+    unsigned char message[11] = {1, 1, 2};
+    if (!receive_weapon || receive_weapon("CurWeapon", sizeof(message), message) != 17 ||
+        vr_avatar_active_weapon() != 513) return false;
+    message[0] = 2;
+    message[1] = 1;
+    message[2] = 0;
+    receive_weapon("CurWeapon", sizeof(message), message);
+    if (vr_avatar_active_weapon() != 513) return false;
+    message[0] = 1;
+    receive_weapon("CurWeapon", sizeof(message)-1, message);
+    if (vr_avatar_active_weapon() != 513) return false;
+    receive_weapon("CurWeapon", sizeof(message), message);
+    if (vr_avatar_active_weapon() != 1) return false;
+    message[1] = message[2] = 255;
+    receive_weapon("CurWeapon", sizeof(message), message);
+    return vr_avatar_active_weapon() == 0;
 }
 
 static const Entity *current_entity(void)
@@ -451,10 +477,11 @@ int main(int argc, char **argv)
     if (setenv("SVENVR_POSE_SERVER", "127.0.0.1:27137", 1) != 0) return 1;
     connection_port = htons(27137);
     vr_pose_net_bind(&api);
-    const void *wrapped_engine = vr_avatar_prepare_engine(&api, 7);
+    const void *wrapped_engine = vr_avatar_prepare_engine(&api, 7, true);
     int (*hook_text)(const char *, TextMessage);
     memcpy(&hook_text, (const unsigned char *)wrapped_engine + 18 * sizeof(void *), sizeof(hook_text));
     hook_text("TextMsg", NULL);
+    if (!hook_text("CurWeapon", stock_weapon) || !check_weapon_messages()) return 48;
     vr_avatar_init();
     if (!toggle) return 2;
     toggle();
@@ -599,7 +626,7 @@ int main(int argc, char **argv)
     if (commands != 17 || strncmp(last_command, ".svenvrwatch 5 ", 15)) return 43;
     unsetenv("SVENVR_AVATAR");
     unsetenv("SVENVR_POSE_SERVER");
-    vr_avatar_prepare_engine(&api, 7);
+    vr_avatar_prepare_engine(&api, 7, true);
     if (!vr_avatar_studio_interface(load_studio, 1, &interface, &engine, true)) return 15;
     studio = interface;
     VrViewmodelPose pose = {{15, 8, 3}, {10, 90, -15}};

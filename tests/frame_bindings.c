@@ -218,6 +218,50 @@ static bool inventory_gestures(void)
     return !vr_controls_inventory_step(&ready, NULL) && !ready;
 }
 
+static bool backpack_gestures(void)
+{
+    const XrVector3f head = {0, 1.7f, 0}, forward = {0, 0, -1};
+    if (!vr_controls_backpack_zone(head, forward, (XrVector3f){.12f, 1.6f, .24f}) ||
+        vr_controls_backpack_zone(head, forward, (XrVector3f){0, 1.6f, -.24f}) ||
+        vr_controls_backpack_zone(head, forward, (XrVector3f){0, 1.7f, .41f}) ||
+        vr_controls_backpack_zone(head, (XrVector3f){0, 1, 0}, (XrVector3f){0, 1.7f, .2f}))
+        return false;
+    VrBackpack state = {0};
+    VrHand hand = {.grip_valid = true, .squeeze = 0};
+    VrBackpackAction action = vr_controls_backpack(&state, &hand, true, true, true, false, 0);
+    if (!action.pulse || action.command || action.consume_grip) return false;
+    hand.squeeze = 1;
+    action = vr_controls_backpack(&state, &hand, true, true, true, false, 50);
+    if (!action.command || strcmp(action.command, "weapon_crowbar") || !action.consume_grip) return false;
+    action = vr_controls_backpack(&state, &hand, false, true, true, true, 100);
+    if (action.command || !action.consume_grip) return false;
+    hand.squeeze = 0;
+    action = vr_controls_backpack(&state, &hand, false, true, true, true, 115);
+    if (!action.command || strcmp(action.command, "lastinv") || !action.consume_grip) return false;
+    if (vr_controls_backpack(&state, &hand, false, true, true, true, 125).command) return false;
+
+    vr_controls_backpack(&state, &hand, true, true, true, false, 200);
+    hand.squeeze = 1;
+    if (!vr_controls_backpack(&state, &hand, true, true, true, false, 210).command) return false;
+    hand.squeeze = 0;
+    if (vr_controls_backpack(&state, &hand, false, true, true, false, 225).command) return false;
+    action = vr_controls_backpack(&state, &hand, false, true, true, true, 300);
+    if (!action.command || strcmp(action.command, "lastinv")) return false;
+
+    vr_controls_backpack(&state, &hand, true, false, true, false, 400);
+    hand.squeeze = 1;
+    action = vr_controls_backpack(&state, &hand, true, false, true, false, 410);
+    if (action.command || action.pulse || action.consume_grip) return false;
+    hand.squeeze = 0;
+    vr_controls_backpack(&state, &hand, true, true, true, false, 500);
+    hand.squeeze = 1;
+    if (!vr_controls_backpack(&state, &hand, true, true, true, false, 510).command) return false;
+    vr_controls_backpack(&state, &hand, true, true, true, true, 520);
+    vr_controls_backpack(&state, NULL, false, true, false, true, 530);
+    action = vr_controls_backpack(&state, &hand, true, true, true, true, 1450);
+    return action.command && !strcmp(action.command, "lastinv");
+}
+
 static bool flashlight_release(void)
 {
     VrButtonState state = VR_BUTTON_WAIT_RELEASE;
@@ -310,5 +354,6 @@ int main(void)
     if (!flashlight_release()) return 14;
     if (!viewmodel_orientation()) return 15;
     if (!inventory_gestures()) return 16;
+    if (!backpack_gestures()) return 17;
     return 0;
 }
