@@ -21,7 +21,7 @@ static float analog_value;
 static XrVector2f stick_position = {.5f, -.5f}, pad_position;
 static unsigned profiles_seen;
 static bool profile_valid = true;
-enum { ProfileCount = 18 };
+enum { ProfileCount = 19 };
 static const char *const expected_profiles[ProfileCount] = {
     "/interaction_profiles/oculus/touch_controller",
     "/interaction_profiles/valve/index_controller",
@@ -41,6 +41,7 @@ static const char *const expected_profiles[ProfileCount] = {
     "/interaction_profiles/bytedance/pico_neo3_controller",
     "/interaction_profiles/bytedance/pico4_controller",
     "/interaction_profiles/bytedance/pico_ultra_controller_bd",
+    "/interaction_profiles/khr/generic_controller",
 };
 
 XRAPI_ATTR XrResult XRAPI_CALL xrStringToPath(XrInstance instance, const char *name, XrPath *path)
@@ -86,7 +87,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSuggestInteractionProfileBindings(XrInstance in
     profiles_seen |= 1u << index;
     enum { Grip = 1, Aim = 2, Trigger = 4, Squeeze = 8, Stick = 16, Click = 32,
         Primary = 64, Secondary = 128, Menu = 256, Haptic = 512, Pad = 1024, Bumper = 2048,
-        Keyboard = 4096, Scoreboard = 8192 };
+        Keyboard = 4096, Scoreboard = 8192, TriggerClick = 16384, SqueezeClick = 32768 };
     unsigned bound[2] = {0};
     for (uint32_t i = 0; i < info->countSuggestedBindings; ++i) {
         const XrActionSuggestedBinding *binding = &info->suggestedBindings[i];
@@ -99,15 +100,18 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSuggestInteractionProfileBindings(XrInstance in
         if (!strcmp(action, "aim_pose") && !strcmp(component, "/input/aim/pose")) mask = Aim;
         if ((!strcmp(action, "trigger") && !strcmp(component, "/input/trigger/value")) ||
             (!strcmp(action, "trigger_click") && !strcmp(component, "/input/select/click"))) mask = Trigger;
-        if ((!strcmp(action, "squeeze") && !strcmp(component, "/input/squeeze/value")) ||
-            (!strcmp(action, "squeeze_click") && !strcmp(component, "/input/squeeze/click"))) mask = Squeeze;
+        if (!strcmp(action, "trigger_click") && !strcmp(component, "/input/trigger/click")) mask = TriggerClick;
+        if (!strcmp(action, "squeeze") && !strcmp(component, "/input/squeeze/value")) mask = Squeeze;
+        if (!strcmp(action, "squeeze_click") && !strcmp(component, "/input/squeeze/click")) mask = SqueezeClick;
         if (!strcmp(action, "stick") && (!strcmp(component, "/input/thumbstick") ||
             !strcmp(component, "/input/trackpad"))) mask = Stick;
         if (!strcmp(action, "stick_click") && !strcmp(component, "/input/thumbstick/click")) mask = Click;
         if (!strcmp(action, "primary") && (!strcmp(component, "/input/a/click") ||
-            !strcmp(component, "/input/x/click") || !strcmp(component, "/input/dpad_down/click"))) mask = Primary;
+            !strcmp(component, "/input/x/click") || !strcmp(component, "/input/dpad_down/click") ||
+            !strcmp(component, "/input/primary/click"))) mask = Primary;
         if (!strcmp(action, "secondary") && (!strcmp(component, "/input/b/click") ||
-            !strcmp(component, "/input/y/click") || !strcmp(component, "/input/dpad_right/click"))) mask = Secondary;
+            !strcmp(component, "/input/y/click") || !strcmp(component, "/input/dpad_right/click") ||
+            !strcmp(component, "/input/secondary/click"))) mask = Secondary;
         if (!strcmp(action, "menu") && (!strcmp(component, "/input/menu/click") ||
             !strcmp(component, "/input/view/click"))) mask = Menu;
         if (!strcmp(action, "haptic") && !strcmp(component, "/output/haptic")) mask = Haptic;
@@ -122,14 +126,17 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSuggestInteractionProfileBindings(XrInstance in
         bound[right] |= mask;
     }
     unsigned both = Grip | Aim | Trigger | Haptic;
-    if (index != 4) both |= Squeeze | Stick;
+    if (index != 4) both |= Stick | (index == 2 || index == 3 || index == 7 ? SqueezeClick : Squeeze);
     if (index == 2 || index == 3) both |= Pad;
     if (index != 3 && index != 4) both |= Click;
     if (index != 2 && index != 3 && index != 4) both |= Primary | Secondary;
     if (index == 5 || index == 7) both |= Bumper;
     if (index == 5) both |= Keyboard | Scoreboard;
+    if (index == 1 || index == 3 || index == 5 || index == 7 || (index >= 15 && index <= 17))
+        both |= TriggerClick;
+    if (index == 5 || (index >= 15 && index <= 17)) both |= SqueezeClick;
     if ((bound[0] & both) != both || (bound[1] & both) != both ||
-        (index != 1 && !(bound[0] & Menu)) ||
+        (index != 1 && index != 18 && !(bound[0] & Menu)) ||
         ((index == 2 || index == 3 || index == 4 || index == 5 || index == 6 || index == 15) &&
             !(bound[1] & Menu)))
         profile_valid = false;
@@ -878,14 +885,16 @@ int main(void)
     XrExtensionProperties offered[] = {
         {.extensionName = "XR_BD_controller_interaction"},
         {.extensionName = SVENVR_FRAME_EXTENSION},
+        {.extensionName = "XR_KHR_generic_controller"},
         {.extensionName = SVENVR_FRAME_EXTENSION},
         {.extensionName = "XR_IGNORED_unrelated"},
     };
     const char *enabled[VR_PROFILE_EXTENSION_COUNT];
     unsigned extensions = vr_controller_extensions(offered, sizeof(offered)/sizeof(*offered));
-    if (extensions != (VR_PROFILE_FRAME | VR_PROFILE_PICO) ||
-        vr_controller_request(extensions, enabled) != 2 ||
-        strcmp(enabled[0], SVENVR_FRAME_EXTENSION) || strcmp(enabled[1], "XR_BD_controller_interaction"))
+    if (extensions != (VR_PROFILE_FRAME | VR_PROFILE_PICO | VR_PROFILE_GENERIC) ||
+        vr_controller_request(extensions, enabled) != 3 ||
+        strcmp(enabled[0], SVENVR_FRAME_EXTENSION) || strcmp(enabled[1], "XR_BD_controller_interaction") ||
+        strcmp(enabled[2], "XR_KHR_generic_controller"))
         return 27;
 
     VrAimBrace brace = {0};
@@ -974,6 +983,15 @@ int main(void)
         interrupted.trigger_blocked || interrupted.grip_blocked) return 44;
     analog_active = false;
     click_active = true;
+    selected = squeeze_pressed = true;
+    analog_active = true;
+    analog_value = .5f;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].trigger != .5f || hands[1].squeeze != .5f) return 47;
+    analog_active = false;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].trigger != 1 || hands[1].squeeze != 1) return 48;
+    selected = squeeze_pressed = false;
 
     tracked_position = false;
     if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||

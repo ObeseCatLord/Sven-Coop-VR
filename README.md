@@ -116,8 +116,12 @@ positional tracking. Haptics are sent to the active hand.
 | Vive Cosmos | Left X and Y, right A and B, grip clicks, shoulder buttons and left Menu |
 | PICO Neo3, 4 and 4 Ultra | Left X and Y, right A and B, analog grips and thumbsticks. Use Menu or both stick clicks where the runtime reserves Menu. |
 
-Runtime-reserved buttons can remain unavailable. Both stick clicks work as the
-menu shortcut. The generic OpenXR Simple Controller profile supplies tracked
+Runtime-reserved buttons can remain unavailable. Click both sticks to open the
+menu on controllers with clickable sticks. The Khronos Generic
+Controller profile provides both tracked poses, full stick movement, two face
+actions per hand, and haptics when the runtime advertises it. SteamVR can use
+it to remap Steam Frame controls when native bindings are unavailable. The
+Khronos Simple Controller profile supplies tracked
 pointing and Select for clicking or firing. It has no movement axes. Set
 `SVENVR_TRACE=1` to see the profile OpenXR selected for each hand. After a
 controller disconnects or its actions become inactive, release any held trigger,

@@ -32,40 +32,48 @@ typedef struct {
 #define THUMBSTICK [VR_STICK] = "/input/thumbstick", [VR_STICK_CLICK] = "/input/thumbstick/click"
 #define HAPTIC [VR_HAPTIC] = "/output/haptic"
 #define TRIGGER [VR_TRIGGER] = "/input/trigger/value"
+#define TRIGGER_CLICK [VR_TRIGGER_CLICK] = "/input/trigger/click"
 #define SQUEEZE [VR_SQUEEZE] = "/input/squeeze/value"
 #define GRIP_CLICK [VR_SQUEEZE_CLICK] = "/input/squeeze/click"
 #define MENU [VR_MENU] = "/input/menu/click"
 #define LEFT_FACES [VR_PRIMARY] = "/input/x/click", [VR_SECONDARY] = "/input/y/click"
 #define RIGHT_FACES [VR_PRIMARY] = "/input/a/click", [VR_SECONDARY] = "/input/b/click"
 #define TOUCH_BASE POSES, THUMBSTICK, TRIGGER, SQUEEZE, HAPTIC
-#define COSMOS_BASE POSES, THUMBSTICK, TRIGGER, GRIP_CLICK, HAPTIC, [VR_BUMPER] = "/input/shoulder/click"
+#define COSMOS_BASE POSES, THUMBSTICK, TRIGGER, TRIGGER_CLICK, GRIP_CLICK, HAPTIC, [VR_BUMPER] = "/input/shoulder/click"
+#define ANALOG_WITH_CLICKS TOUCH_BASE, TRIGGER_CLICK, GRIP_CLICK
 
 static const char *const frame_left[VR_ACTION_COUNT] = {
-    TOUCH_BASE, [VR_PRIMARY] = "/input/dpad_down/click", [VR_SECONDARY] = "/input/dpad_right/click",
+    ANALOG_WITH_CLICKS, [VR_PRIMARY] = "/input/dpad_down/click", [VR_SECONDARY] = "/input/dpad_right/click",
     [VR_MENU] = "/input/view/click", [VR_BUMPER] = "/input/bumper/click",
     [VR_KEYBOARD] = "/input/dpad_up/click", [VR_SCOREBOARD] = "/input/dpad_left/click",
 };
 static const char *const frame_right[VR_ACTION_COUNT] = {
-    TOUCH_BASE, RIGHT_FACES, MENU, [VR_BUMPER] = "/input/bumper/click",
+    ANALOG_WITH_CLICKS, RIGHT_FACES, MENU, [VR_BUMPER] = "/input/bumper/click",
     [VR_KEYBOARD] = "/input/y/click", [VR_SCOREBOARD] = "/input/x/click",
 };
 static const char *const touch_left[VR_ACTION_COUNT] = {TOUCH_BASE, LEFT_FACES, MENU};
 static const char *const touch_right[VR_ACTION_COUNT] = {TOUCH_BASE, RIGHT_FACES};
 static const char *const reverb_right[VR_ACTION_COUNT] = {TOUCH_BASE, RIGHT_FACES, MENU};
+static const char *const pico_left[VR_ACTION_COUNT] = {ANALOG_WITH_CLICKS, LEFT_FACES, MENU};
+static const char *const pico_right[VR_ACTION_COUNT] = {ANALOG_WITH_CLICKS, RIGHT_FACES};
+static const char *const pico_neo3_right[VR_ACTION_COUNT] = {ANALOG_WITH_CLICKS, RIGHT_FACES, MENU};
 static const char *const cosmos_left[VR_ACTION_COUNT] = {COSMOS_BASE, LEFT_FACES, MENU};
 static const char *const cosmos_right[VR_ACTION_COUNT] = {COSMOS_BASE, RIGHT_FACES};
-static const char *const index_bindings[VR_ACTION_COUNT] = {TOUCH_BASE, RIGHT_FACES};
+static const char *const index_bindings[VR_ACTION_COUNT] = {TOUCH_BASE, TRIGGER_CLICK, RIGHT_FACES};
 static const char *const wmr_bindings[VR_ACTION_COUNT] = {
     POSES, THUMBSTICK, TRIGGER, GRIP_CLICK, MENU, HAPTIC,
     [VR_PAD_POSITION] = "/input/trackpad", [VR_PAD_CLICK] = "/input/trackpad/click",
 };
 static const char *const vive_bindings[VR_ACTION_COUNT] = {
-    POSES, TRIGGER, GRIP_CLICK, MENU, HAPTIC,
+    POSES, TRIGGER, TRIGGER_CLICK, GRIP_CLICK, MENU, HAPTIC,
     [VR_STICK] = "/input/trackpad", [VR_TRACKPAD_TOUCH] = "/input/trackpad/touch",
     [VR_PAD_CLICK] = "/input/trackpad/click",
 };
 static const char *const simple_bindings[VR_ACTION_COUNT] = {
     POSES, MENU, HAPTIC, [VR_TRIGGER_CLICK] = "/input/select/click",
+};
+static const char *const generic_bindings[VR_ACTION_COUNT] = {
+    TOUCH_BASE, [VR_PRIMARY] = "/input/primary/click", [VR_SECONDARY] = "/input/secondary/click",
 };
 
 static const Profile profiles[] = {
@@ -84,15 +92,17 @@ static const Profile profiles[] = {
     {"/interaction_profiles/meta/touch_controller_rift_cv1", touch_left, touch_right, 0, true},
     {"/interaction_profiles/meta/touch_controller_quest_1_rift_s", touch_left, touch_right, 0, true},
     {"/interaction_profiles/meta/touch_controller_quest_2", touch_left, touch_right, 0, true},
-    {"/interaction_profiles/bytedance/pico_neo3_controller", touch_left, reverb_right, VR_PROFILE_PICO, true},
-    {"/interaction_profiles/bytedance/pico4_controller", touch_left, touch_right, VR_PROFILE_PICO, true},
-    {"/interaction_profiles/bytedance/pico_ultra_controller_bd", touch_left, touch_right, VR_PROFILE_PICO_ULTRA, false},
+    {"/interaction_profiles/bytedance/pico_neo3_controller", pico_left, pico_neo3_right, VR_PROFILE_PICO, true},
+    {"/interaction_profiles/bytedance/pico4_controller", pico_left, pico_right, VR_PROFILE_PICO, true},
+    {"/interaction_profiles/bytedance/pico_ultra_controller_bd", pico_left, pico_right, VR_PROFILE_PICO_ULTRA, false},
+    {"/interaction_profiles/khr/generic_controller", generic_bindings, generic_bindings, VR_PROFILE_GENERIC, false},
 };
 
 static const char *const profile_extensions[VR_PROFILE_EXTENSION_COUNT] = {
     SVENVR_FRAME_EXTENSION, "XR_EXT_hp_mixed_reality_controller",
     "XR_HTC_vive_cosmos_controller_interaction", "XR_FB_touch_controller_pro",
     "XR_META_touch_controller_plus", "XR_BD_controller_interaction", "XR_BD_ultra_controller_interaction",
+    "XR_KHR_generic_controller",
 };
 
 unsigned vr_controller_extensions(const XrExtensionProperties *properties, uint32_t count)
@@ -237,15 +247,14 @@ static bool button(VrControls *controls, XrSession session, unsigned hand, VrAct
 static float analog_or_click(const VrControls *controls, XrSession session, unsigned hand,
     VrAction analog_action, VrAction click_action)
 {
-    XrActionStateBoolean click = button_state(controls, session, hand, click_action);
-    if (click.isActive && click.currentState) return 1;
     XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
         .action = controls->actions[analog_action], .subactionPath = controls->hands[hand]};
     XrActionStateFloat value = {.type = XR_TYPE_ACTION_STATE_FLOAT};
     if (xrGetActionStateFloat(session, &info, &value) == XR_SUCCESS && value.isActive)
         return value.currentState;
     /* Gesture latches require an active input to report a release. */
-    return click.isActive ? 0 : NAN;
+    XrActionStateBoolean click = button_state(controls, session, hand, click_action);
+    return click.isActive ? (float)click.currentState : NAN;
 }
 
 static float rearm_analog(VrControls *controls, unsigned hand, VrAction action, float value)
