@@ -241,6 +241,14 @@ To run CTest through the sandbox, copy its test manifest into the writable scrat
 
 The CTest suite includes a UDP loopback wave with packet loss and reordering. It checks that the observer's Studio mesh receives the pose, both arm segments retain their lengths, and stock animation returns after poses time out. The client tests also verify that a remote player’s head blends back into the tracked pose after a packet gap.
 
+To check ordinary-server sign-on, run the stock and modded Linux clients against the same unmodified LAN dedicated server in private X11. The test requires the server to log both players entering the map and the modded client to submit stereo frames through simulated Monado. Exit status 77 means that both clients stopped at Steam initialization before joining. The runner's private home and namespaces can prevent Steam initialization even while Steam is open on the desktop.
+
+```sh
+SVENVR_LAVAPIPE_ICD=/path/to/lvp_icd.json ./scripts/run-isolated-test.sh --x11 -- \
+  bash "$PWD/tests/run-stock-client.sh" "/path/to/Sven Co-op" \
+  /path/to/monado32/openxr_monado-dev.json /path/to/32-bit-libraries "$HOME/.steam/sdk32"
+```
+
 Use the dedicated-server test to exercise the AngelScript scheduler and relay in the stock Linux Sven 5.26 server. It queues a wave for a synthetic sender, checks both current and legacy viewers, and records the current viewer’s messages. The test replays the full-wrist messages over UDP loopback through the client’s Studio IK path. It verifies wrist rotation, fixed arm and held-model lengths, recovery under simulated delay, jitter, loss and reordering, and rejection of a delayed pose after death. It also checks the relay’s bandwidth and update interval with 31 senders. Build the Linux tests first. Supply an optional second path if your server needs extra 32-bit libraries. Pass `--keep-output` if you need the server log or the temporary game tree after the run.
 
 ```sh
