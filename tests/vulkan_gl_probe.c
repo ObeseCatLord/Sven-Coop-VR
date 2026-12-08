@@ -131,7 +131,8 @@ static bool check_native_capture_fallback(VrSession *vr, int width, int height)
 
 #endif
 
-enum { RemoteInputComplete = 4 };
+enum { RemoteAwaitNeutral, RemoteAwaitPress, RemoteAwaitDropout, RemoteAwaitRecovery,
+    RemoteAwaitRelease, RemoteInputComplete };
 
 static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, unsigned stage)
 {
@@ -140,7 +141,7 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, u
         return stage;
     uint32_t now = SDL_GetTicks();
 
-    if (stage == 1) {
+    if (stage == RemoteAwaitDropout) {
         if (right->aim_valid || right->grip_valid || !isnan(right->trigger) || !isnan(right->squeeze))
             return stage;
         VrWeaponActions action = vr_controls_weapon(weapon, right, false, now);
@@ -148,10 +149,15 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, u
             return stage;
         puts("OpenXR remote input: detected inactive right hand without an attack or reload");
         fflush(stdout);
-        return 2;
+        return RemoteAwaitRecovery;
     }
     if (!right->aim_valid || !right->grip_valid) return stage;
-    if (stage == 0 && right->trigger > .8f && right->squeeze > .8f && left->stick.y > .6f &&
+    if (stage == RemoteAwaitNeutral && right->trigger == 0 && right->squeeze == 0) {
+        puts("OpenXR remote input: initial controls released");
+        fflush(stdout);
+        return RemoteAwaitPress;
+    }
+    if (stage == RemoteAwaitPress && right->trigger > .8f && right->squeeze > .8f && left->stick.y > .6f &&
         right->grip.position.y > left->grip.position.y + .15f) {
         XrPath index = XR_NULL_PATH;
         if (XR_FAILED(xrStringToPath(vr->instance, "/interaction_profiles/valve/index_controller", &index)))
@@ -164,16 +170,17 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, u
         if (vr_controls_weapon(weapon, right, false, now).fire != VR_FIRE_PRIMARY) return stage;
         puts("OpenXR remote input: detected a raised hand, trigger, grip and stick on the Index profile");
         fflush(stdout);
-        return 1;
+        return RemoteAwaitDropout;
     }
-    if (stage == 2 && right->trigger > .8f && right->squeeze > .8f) {
+    if (stage == RemoteAwaitRecovery && (right->trigger > .8f || isnan(right->trigger)) &&
+        (right->squeeze > .8f || isnan(right->squeeze))) {
         VrWeaponActions action = vr_controls_weapon(weapon, right, false, now);
         if (action.fire || action.reload || weapon->grip_down) return stage;
         puts("OpenXR remote input: recovered tracking with held inputs still blocked");
         fflush(stdout);
-        return 3;
+        return RemoteAwaitRelease;
     }
-    if (stage == 3 && right->trigger < .1f && right->squeeze < .1f && fabsf(left->stick.y) < .05f) {
+    if (stage == RemoteAwaitRelease && right->trigger < .1f && right->squeeze < .1f && fabsf(left->stick.y) < .05f) {
         VrWeaponActions action = vr_controls_weapon(weapon, right, false, now);
         if (action.fire || action.reload || weapon->trigger_blocked || weapon->grip_blocked)
             return stage;

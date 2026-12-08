@@ -12,6 +12,9 @@ static unsigned frame_profiles;
 static unsigned fallback_bindings;
 static bool touch_active, touched, selected, pad_active, pad_pressed, sample_pose, tracked_position, invalid_pose;
 static bool squeeze_pressed, keyboard_pressed, scoreboard_pressed;
+static bool keyboard_active = true;
+static XrPath runtime_profiles[2];
+static XrResult sync_result = XR_SUCCESS;
 static bool click_active = true, pad_click_active = true, analog_active;
 static unsigned inactive_pose_source, located_poses;
 static float analog_value;
@@ -182,6 +185,15 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSyncActions(XrSession session, const XrActionsS
 {
     (void)session;
     (void)info;
+    return sync_result;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrGetCurrentInteractionProfile(XrSession session, XrPath hand,
+    XrInteractionProfileState *state)
+{
+    (void)session;
+    if (hand < 1 || hand > 2) return XR_ERROR_PATH_UNSUPPORTED;
+    state->interactionProfile = runtime_profiles[hand-1];
     return XR_SUCCESS;
 }
 
@@ -255,7 +267,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateBoolean(XrSession session,
         state->isActive = click_active;
         state->currentState = squeeze_pressed;
     }
-    if (!strcmp(name, "keyboard") && info->subactionPath == 1) {
+    if (keyboard_active && !strcmp(name, "keyboard") && info->subactionPath == 1) {
         state->isActive = XR_TRUE;
         state->currentState = keyboard_pressed;
     }
@@ -791,6 +803,47 @@ static bool gameplay_haptics(VrControls *controls)
         stop_count[0] == 1 && !controls->haptics[0].duration;
 }
 
+static bool controller_profile_handoff(VrControls *controls)
+{
+    VrHand hands[2];
+    runtime_profiles[0] = 201;
+    runtime_profiles[1] = 202;
+    selected = squeeze_pressed = keyboard_pressed = scoreboard_pressed = pad_pressed = false;
+    if (vr_controls_update_profiles(controls, XR_NULL_HANDLE) != 3 ||
+        !vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands))
+        return false;
+
+    runtime_profiles[0] = 203;
+    selected = squeeze_pressed = keyboard_pressed = scoreboard_pressed = true;
+    if (vr_controls_update_profiles(controls, XR_NULL_HANDLE) != 1 ||
+        !vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !isnan(hands[0].trigger) || !isnan(hands[0].squeeze) || hands[0].keyboard ||
+        !hands[0].aim_valid || hands[1].trigger != 1 || hands[1].squeeze != 1 || !hands[1].scoreboard)
+        return false;
+    if (vr_controls_update_profiles(controls, XR_NULL_HANDLE)) return false;
+
+    keyboard_active = click_active = false;
+    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
+    keyboard_active = click_active = true;
+    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].keyboard || !isnan(hands[0].trigger)) return false;
+
+    selected = squeeze_pressed = keyboard_pressed = false;
+    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
+    selected = squeeze_pressed = keyboard_pressed = true;
+    if (!vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !hands[0].keyboard || hands[0].trigger != 1 || hands[0].squeeze != 1)
+        return false;
+
+    sync_result = XR_SESSION_NOT_FOCUSED;
+    if (vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !isnan(hands[0].trigger) || !isnan(hands[1].squeeze) || hands[0].aim_valid)
+        return false;
+    sync_result = XR_SUCCESS;
+    return vr_controls_read(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) &&
+        isnan(hands[0].trigger) && isnan(hands[1].squeeze) && !hands[0].keyboard && !hands[1].scoreboard;
+}
+
 int main(void)
 {
     if (!camera_recoil()) return 34;
@@ -953,5 +1006,5 @@ int main(void)
     pad_pressed = true;
     if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].pad_left || hands[0].pad_gripped || hands[0].pad_right) return 33;
-    return 0;
+    return controller_profile_handoff(&controls) ? 0 : 46;
 }

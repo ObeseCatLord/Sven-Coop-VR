@@ -20,7 +20,6 @@ cleanup() {
     wait "$probe" "$sender" 2>/dev/null || true
 }
 trap cleanup EXIT
-printf '%s\n' '{"left":{"thumbstick":[0,0.8]},"right":{"trigger_value":1,"squeeze_value":1,"pose":[0,0,0,1,0.2,1.65,-0.5]}}' >&7
 wait_for_input() {
     local message=$1 i
     for ((i=0; i<125; ++i)); do
@@ -31,7 +30,9 @@ wait_for_input() {
     return 1
 }
 
-if ! { wait_for_input 'detected a raised hand' &&
+if ! { wait_for_input 'initial controls released' &&
+    printf '%s\n' '{"left":{"thumbstick":[0,0.8]},"right":{"trigger_value":1,"squeeze_value":1,"pose":[0,0,0,1,0.2,1.65,-0.5]}}' >&7 &&
+    wait_for_input 'detected a raised hand' &&
     printf '%s\n' '{"right":{"active":false}}' >&7 &&
     wait_for_input 'detected inactive right hand' &&
     printf '%s\n' '{"right":{"active":true}}' >&7 &&

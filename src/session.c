@@ -621,18 +621,20 @@ bool vr_begin_frame(VrSession *vr)
     XrResult result;
     while ((result = xrPollEvent(vr->instance, &event)) == XR_SUCCESS) {
         if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) vr->stopping = true;
-        if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED)
-            vr_controls_clear_input(&vr->controls);
-        if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED && getenv("SVENVR_TRACE")) {
-            for (unsigned hand = 0; hand < 2; ++hand) {
-                XrInteractionProfileState profile = {.type = XR_TYPE_INTERACTION_PROFILE_STATE};
-                uint32_t count = 0;
-                char name[XR_MAX_PATH_LENGTH];
-                if (XR_SUCCEEDED(xrGetCurrentInteractionProfile(vr->session,
-                        vr->controls.hands[hand], &profile)) && profile.interactionProfile &&
-                    XR_SUCCEEDED(xrPathToString(vr->instance, profile.interactionProfile,
-                        sizeof(name), &count, name)))
-                    vr_log("SvenVR: %s controller %s\n", hand ? "right" : "left", name);
+        if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
+            const XrEventDataInteractionProfileChanged *change = (const void *)&event;
+            if (change->session == vr->session) {
+                unsigned changed = vr_controls_update_profiles(&vr->controls, vr->session);
+                if (changed && getenv("SVENVR_TRACE")) {
+                    for (unsigned hand = 0; hand < 2; ++hand) {
+                        XrPath path = vr->controls.profiles[hand];
+                        if (!(changed & (1u << hand)) || !path) continue;
+                        uint32_t count = 0;
+                        char name[XR_MAX_PATH_LENGTH];
+                        if (xrPathToString(vr->instance, path, sizeof(name), &count, name) == XR_SUCCESS)
+                            vr_log("SvenVR: %s controller %s\n", hand ? "right" : "left", name);
+                    }
+                }
             }
         }
         if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
@@ -668,6 +670,7 @@ bool vr_begin_frame(VrSession *vr)
     vr->position_tracked = false;
     if (!state.shouldRender || result == XR_FRAME_DISCARDED || vr->stopping) {
         memset(vr->hands, 0, sizeof(vr->hands));
+        vr_controls_clear_input(&vr->controls);
         return true;
     }
     XrViewLocateInfo locate = {.type = XR_TYPE_VIEW_LOCATE_INFO, .displayTime = vr->time,

@@ -219,14 +219,18 @@ static XrActionStateBoolean button_state(const VrControls *controls, XrSession s
     XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
         .action = controls->actions[action], .subactionPath = controls->hands[hand]};
     XrActionStateBoolean value = {.type = XR_TYPE_ACTION_STATE_BOOLEAN};
-    if (XR_FAILED(xrGetActionStateBoolean(session, &info, &value)))
+    if (xrGetActionStateBoolean(session, &info, &value) != XR_SUCCESS)
         return (XrActionStateBoolean){0};
     return value;
 }
 
-static bool button(const VrControls *controls, XrSession session, unsigned hand, VrAction action)
+static bool button(VrControls *controls, XrSession session, unsigned hand, VrAction action)
 {
     XrActionStateBoolean state = button_state(controls, session, hand, action);
+    uint32_t bit = 1u << action;
+    if ((controls->release_pending[hand] & bit) && state.isActive && !state.currentState)
+        controls->release_pending[hand] &= ~bit;
+    if (controls->release_pending[hand] & bit) return false;
     return state.isActive && state.currentState;
 }
 
@@ -244,13 +248,43 @@ static float analog_or_click(const VrControls *controls, XrSession session, unsi
     return click.isActive ? 0 : NAN;
 }
 
+static float rearm_analog(VrControls *controls, unsigned hand, VrAction action, float value)
+{
+    uint32_t bit = 1u << action;
+    if (!(controls->release_pending[hand] & bit)) return value;
+    if (!(value >= 0 && value < .25f)) return NAN;
+    controls->release_pending[hand] &= ~bit;
+    return value;
+}
+
+static void clear_hand(VrControls *controls, unsigned hand)
+{
+    controls->pad_button[hand] = VR_PAD_NONE;
+    controls->pad_held[hand] = true;
+    controls->pad_gripped[hand] = false;
+    controls->release_pending[hand] = (1u << VR_ACTION_COUNT) - 1;
+}
+
 void vr_controls_clear_input(VrControls *controls)
 {
+    for (unsigned hand = 0; hand < 2; ++hand) clear_hand(controls, hand);
+}
+
+unsigned vr_controls_update_profiles(VrControls *controls, XrSession session)
+{
+    unsigned changed = 0;
     for (unsigned hand = 0; hand < 2; ++hand) {
-        controls->pad_button[hand] = VR_PAD_NONE;
-        controls->pad_held[hand] = true;
-        controls->pad_gripped[hand] = false;
+        XrInteractionProfileState state = {.type = XR_TYPE_INTERACTION_PROFILE_STATE};
+        if (xrGetCurrentInteractionProfile(session, controls->hands[hand], &state) != XR_SUCCESS) {
+            clear_hand(controls, hand);
+            continue;
+        }
+        if (state.interactionProfile == controls->profiles[hand]) continue;
+        controls->profiles[hand] = state.interactionProfile;
+        clear_hand(controls, hand);
+        changed |= 1u << hand;
     }
+    return changed;
 }
 
 static VrPadButton pad_click(XrVector2f position, bool separate_stick)
@@ -270,6 +304,8 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
     memset(hands, 0, sizeof(*hands) * 2);
     if (xrSyncActions(session, &sync) != XR_SUCCESS) {
         vr_controls_clear_input(controls);
+        for (unsigned hand = 0; hand < 2; ++hand)
+            hands[hand].trigger = hands[hand].squeeze = NAN;
         return false;
     }
     for (unsigned hand = 0; hand < 2; ++hand) {
@@ -285,8 +321,10 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
             if (!touch_state.isActive || touch_state.currentState)
                 out->stick = stick.currentState;
         }
-        out->trigger = analog_or_click(controls, session, hand, VR_TRIGGER, VR_TRIGGER_CLICK);
-        out->squeeze = analog_or_click(controls, session, hand, VR_SQUEEZE, VR_SQUEEZE_CLICK);
+        out->trigger = rearm_analog(controls, hand, VR_TRIGGER,
+            analog_or_click(controls, session, hand, VR_TRIGGER, VR_TRIGGER_CLICK));
+        out->squeeze = rearm_analog(controls, hand, VR_SQUEEZE,
+            analog_or_click(controls, session, hand, VR_SQUEEZE, VR_SQUEEZE_CLICK));
         out->stick_click = button(controls, session, hand, VR_STICK_CLICK);
         out->primary = button(controls, session, hand, VR_PRIMARY);
         out->secondary = button(controls, session, hand, VR_SECONDARY);
