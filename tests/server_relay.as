@@ -4,8 +4,8 @@ void SvenVRTestRelayBudget()
 {
     const uint slots = 33; // A viewer and 31 senders, with the unused zero slot.
     Vector limit(-80, -80, -55);
-    string largest = SvenVRModelPayload(99999, 32, 99999, 32767, 3, -180, 4,
-        limit, limit, -180, -180, -90, -180);
+    string largest = SvenVRModelPayload(99999, 32, 99999, 32767, 3, -180, 5,
+        limit, limit, -180, -180, -90, -180, -90, -180, -90, -180);
     uint cost = largest.Length() + 4;
     array<uint> counts(slots, 0), lastDelivery(slots, 0);
     uint cursor = 1, longestGap = 0, highestBytes = 0;
@@ -54,7 +54,8 @@ void SvenVRTestRelayBudget()
 }
 
 bool g_svenVrTickSeen = false;
-EHandle g_labSender, g_labViewer;
+EHandle g_labSender, g_labViewer, g_labLegacy;
+uint g_labLegacyPoses = 0;
 void SvenVRTestRelayBots()
 {
     if (g_svenVrTickSeen)
@@ -62,13 +63,15 @@ void SvenVRTestRelayBots()
     g_svenVrTickSeen = true;
     CBasePlayer@ sender = g_PlayerFuncs.CreateBot("SvenVR Lab Sender");
     CBasePlayer@ viewer = g_PlayerFuncs.CreateBot("SvenVR Lab Viewer");
-    if (sender is null || viewer is null)
+    CBasePlayer@ legacy = g_PlayerFuncs.CreateBot("SvenVR Lab Legacy");
+    if (sender is null || viewer is null || legacy is null)
     {
         g_Game.AlertMessage(at_logged, "SvenVR server relay lab bots unavailable\n");
         return;
     }
     g_labSender = EHandle(sender);
     g_labViewer = EHandle(viewer);
+    g_labLegacy = EHandle(legacy);
     g_Scheduler.SetTimeout("SvenVRLabQueueWave", 0.5f);
 }
 
@@ -76,16 +79,23 @@ void SvenVRLabQueueWave()
 {
     CBasePlayer@ sender = cast<CBasePlayer@>(g_labSender.GetEntity());
     CBasePlayer@ viewer = cast<CBasePlayer@>(g_labViewer.GetEntity());
-    if (sender is null || viewer is null || !sender.IsAlive() || !viewer.IsConnected())
+    CBasePlayer@ legacy = cast<CBasePlayer@>(g_labLegacy.GetEntity());
+    if (sender is null || viewer is null || legacy is null || !sender.IsAlive() ||
+        !viewer.IsConnected() || !legacy.IsConnected())
     {
         g_Game.AlertMessage(at_logged, "SvenVR server relay lab bots not active\n");
         return;
     }
     g_EntityFuncs.SetOrigin(viewer, sender.pev.origin + Vector(16, 0, 0));
+    g_EntityFuncs.SetOrigin(legacy, sender.pev.origin + Vector(-16, 0, 0));
+    uint oldAudience = legacy.entindex();
+    g_svenVrViewers[oldAudience] = g_labLegacy;
+    g_svenVrNonce[oldAudience] = 11801;
+    g_svenVrMode[oldAudience] = 7;
     const uint slot = sender.entindex(), audience = viewer.entindex();
     g_svenVrViewers[audience] = g_labViewer;
     g_svenVrNonce[audience] = 11800;
-    g_svenVrMode[audience] = 7;
+    g_svenVrMode[audience] = 8;
     g_svenVrGeneration[slot] = 7;
     uint serial = ++g_svenVrSerial;
     g_svenVrSequence[slot] = int(serial);
@@ -99,6 +109,11 @@ void SvenVRLabQueueWave()
     sample.rightTwist = 30;
     sample.pitch = 30;
     sample.fullHead = true;
+    sample.wrists = true;
+    sample.leftPitch = -20;
+    sample.leftYaw = 35;
+    sample.rightPitch = serial == 1 ? 0 : (serial == 2 ? -25 : 15);
+    sample.rightYaw = serial == 1 ? -45 : (serial == 2 ? 50 : 10);
     g_Scheduler.SetTimeout("SvenVRLabCheckWave", 0.2f);
 }
 
@@ -117,7 +132,12 @@ void SvenVRLabCheckWave()
         SvenVRLabQueueWave();
         return;
     }
-    g_Game.AlertMessage(at_logged, "SvenVR server relay lab PASS: queued wave sent to viewer slot\n");
+    if (g_labLegacyPoses != 3)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR server relay lab FAIL: legacy viewer did not receive three old-format poses\n");
+        return;
+    }
+    g_Game.AlertMessage(at_logged, "SvenVR server relay lab PASS: queued wave sent in both current and legacy formats\n");
     sender.TakeDamage(null, null, sender.pev.max_health * 10, DMG_SLASH);
     g_Scheduler.SetTimeout("SvenVRLabCheckDeath", 0.2f);
 }
@@ -135,7 +155,10 @@ void SvenVRLabCheckDeath()
 
 void SvenVRLabCaptureText(CBasePlayer@ recipient, const string& in payload)
 {
+    CBasePlayer@ legacy = cast<CBasePlayer@>(g_labLegacy.GetEntity());
+    if (legacy !is null && recipient is legacy && payload.Find("SVIK4 11801 ") == 0)
+        ++g_labLegacyPoses;
     CBasePlayer@ viewer = cast<CBasePlayer@>(g_labViewer.GetEntity());
-    if (viewer !is null && recipient is viewer && (payload.Find("SVIK4 ") == 0 || payload.Find("SVIZ ") == 0))
+    if (viewer !is null && recipient is viewer && (payload.Find("SVIK5 ") == 0 || payload.Find("SVIZ ") == 0))
         g_Game.AlertMessage(at_logged, "SvenVR test TextMsg: %1\n", payload);
 }

@@ -19,7 +19,7 @@ static unsigned commands;
 static char last_command[40];
 static char previous_command[40];
 static char oldest_command[40];
-static char earliest_command[40];
+static char earliest_command[40], mode2_command[40];
 static char first_command[40];
 static char second_command[40];
 
@@ -191,6 +191,7 @@ static int add_command(const char *name, void (*callback)(void))
 static int server_command(const char *command)
 {
     ++commands;
+    memcpy(mode2_command, earliest_command, sizeof(mode2_command));
     memcpy(earliest_command, oldest_command, sizeof(earliest_command));
     memcpy(oldest_command, first_command, sizeof(oldest_command));
     memcpy(first_command, second_command, sizeof(first_command));
@@ -422,7 +423,7 @@ static bool impaired_wave(const StudioInterface *studio, int relay, int observer
             bool raised = (sample >= FirstRise && sample < FirstFall) ||
                 (sample >= SecondRise && sample < Samples - 1);
             hands[1][2] = raised ? 26 : 20;
-            vr_pose_net_send(ticks, 3, 0, hands, twist, head);
+            vr_pose_net_send(ticks, 3, 0, hands, twist, head, NULL);
             char command[96];
             for (;;) {
                 if (receive_datagram(relay, command, sizeof(command)) < 0)
@@ -511,12 +512,12 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
     ticks += 300;
     vr_avatar_poll(true);
     int nonce;
-    if (sscanf(last_command, ".svenvrwatch 7 %d", &nonce) != 1) goto done;
+    if (sscanf(last_command, ".svenvrwatch 8 %d", &nonce) != 1) goto done;
 
     const int twist[2] = {0, 30}, head[2] = {30, 0};
     int hands[2][3] = {{8, -8, 24}, {8, 8, 20}};
     char command[96], payload[128];
-    vr_pose_net_send(ticks, 3, 0, hands, twist, head);
+    vr_pose_net_send(ticks, 3, 0, hands, twist, head, NULL);
     const char *initial[] = {".svenvrpose 0", ".svenvrpose 0 3", ".svenvrpose 1 3 0 8 -8 24 8 8 20"};
     for (unsigned i = 0; i < sizeof(initial)/sizeof(initial[0]); ++i)
         if (receive_datagram(relay, command, sizeof(command)) < 0 || strcmp(command, initial[i])) goto done;
@@ -526,7 +527,7 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
     for (unsigned i = 0; i < sizeof(wrist_z)/sizeof(wrist_z[0]); ++i) {
         ticks += 85;
         hands[1][2] = wrist_z[i];
-        vr_pose_net_send(ticks, 3, 0, hands, twist, head);
+        vr_pose_net_send(ticks, 3, 0, hands, twist, head, NULL);
         if (receive_datagram(relay, command, sizeof(command)) < 0 ||
             strncmp(command, ".svenvrpose 3 ", 14)) goto done;
         /* Match the real relay's full-pose envelope. It prepends the
@@ -712,10 +713,11 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     memcpy(attached_stock, stock, sizeof(attached_stock));
     render_attachment = true;
     const float right_heights[] = {20, 26, 20};
+    const float right_pitch[] = {0, -25, 15}, right_yaw[] = {-45, 50, 10};
     for (unsigned i = 0; i < sizeof(right_heights)/sizeof(*right_heights); ++i) {
         int nonce, slot, generation, sequence;
         if (!read_stock_payload(file, last_pose) ||
-            sscanf(last_pose, "\002SVIK4 %d %d %d %d", &nonce, &slot, &generation, &sequence) != 4 ||
+            sscanf(last_pose, "\002SVIK5 %d %d %d %d", &nonce, &slot, &generation, &sequence) != 4 ||
             nonce != 11800 || slot < 1 || slot > 64 || generation != 7 || sequence != (int)i + 1 ||
             (i != 0 && slot != remote.index))
             goto done;
@@ -734,6 +736,15 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         for (unsigned arm = 0; arm < 6; arm += 3)
             if (fabsf(length_between(arm, arm+1) - 12) > .01f ||
                 fabsf(length_between(arm+1, arm+2) - 10) > .01f) goto done;
+        const float radians = .01745329252f;
+        float pitch = right_pitch[i]*radians, yaw = right_yaw[i]*radians;
+        const float expected_thumb[] = {cosf(pitch)*cosf(yaw), cosf(pitch)*sinf(yaw), -sinf(pitch)};
+        const float cp = cosf(pitch), sp = sinf(pitch), cy = cosf(yaw), sy = sinf(yaw);
+        const float cr = .86602540378f, sr = .5f;
+        const float expected_fingers[] = {cr*sp*cy + sr*sy, cr*sp*sy - sr*cy, cr*cp};
+        for (unsigned axis = 0; axis < 3; ++axis)
+            if (fabsf(drawn[2].row[axis][2] - expected_thumb[axis]) > .001f ||
+                fabsf(drawn[2].row[axis][0] - expected_fingers[axis]) > .001f) goto done;
         float held_span[3];
         for (unsigned axis = 0; axis < 3; ++axis) {
             held_span[axis] = attached_drawn[2].row[axis][3] - attached_drawn[1].row[axis][3];
@@ -755,7 +766,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     ok = !memcmp(drawn, stock, sizeof(stock)) && fgetc(file) == EOF && !ferror(file);
 done:
     if (!ok) fputs("Stock-server payload failed the client wave or death reset check\n", stderr);
-    else puts("Stock Sven relay payloads drove a fixed-length Studio wave and held-model motion over UDP. Death restored stock animation.");
+    else puts("Stock Sven relay payloads drove a fixed-length Studio wave with full wrist rotation and held-model motion over UDP. Death restored stock animation.");
     vr_studio_frame_destroy(&captured);
     if (observer >= 0) close(observer);
     if (relay >= 0) close(relay);
@@ -811,26 +822,27 @@ int main(int argc, char **argv)
 
     configured_peer = true;
     toggle();
-    if (commands != 6 || strcmp(earliest_command, ".svenvrwatch 2 10000") ||
-        strcmp(oldest_command, ".svenvrwatch 3 10000") || strcmp(first_command, ".svenvrwatch 4 10000") || strcmp(second_command, ".svenvrwatch 5 10000") ||
-        strcmp(previous_command, ".svenvrwatch 6 10000") || strcmp(last_command, ".svenvrwatch 7 10000")) return 4;
+    if (commands != 7 || strcmp(mode2_command, ".svenvrwatch 2 10000") ||
+        strcmp(earliest_command, ".svenvrwatch 3 10000") || strcmp(oldest_command, ".svenvrwatch 4 10000") ||
+        strcmp(first_command, ".svenvrwatch 5 10000") || strcmp(second_command, ".svenvrwatch 6 10000") ||
+        strcmp(previous_command, ".svenvrwatch 7 10000") || strcmp(last_command, ".svenvrwatch 8 10000")) return 4;
     vr_avatar_reset();
     poll_avatar(false);
-    if (commands != 6) return 5;
+    if (commands != 7) return 5;
     poll_avatar(true);
-    if (commands != 12 || strcmp(earliest_command, ".svenvrwatch 2 10600") ||
-        strcmp(last_command, ".svenvrwatch 7 10600")) return 6;
+    if (commands != 14 || strcmp(mode2_command, ".svenvrwatch 2 10600") ||
+        strcmp(last_command, ".svenvrwatch 8 10600")) return 6;
 
     configured_peer = false;
     poll_avatar(true);
     poll_avatar(true);
-    if (commands != 12) return 7;
+    if (commands != 14) return 7;
     configured_peer = true;
     poll_avatar(false);
-    if (commands != 12) return 8;
+    if (commands != 14) return 8;
     poll_avatar(true);
-    if (commands != 18 || strcmp(earliest_command, ".svenvrwatch 2 11800") ||
-        strcmp(last_command, ".svenvrwatch 7 11800")) return 9;
+    if (commands != 21 || strcmp(mode2_command, ".svenvrwatch 2 11800") ||
+        strcmp(last_command, ".svenvrwatch 8 11800")) return 9;
 
     StudioApi engine = {.model_extradata = model_extradata, .get_model_by_index = get_model_by_index,
         .current_entity = current_entity, .bone_transform = bone_transform,
@@ -968,14 +980,14 @@ int main(int argc, char **argv)
     toggle();
     vr_avatar_reset();
     poll_avatar(true);
-    if (commands != 19 || strcmp(last_command, ".svenvrwatch 0")) return 10;
+    if (commands != 22 || strcmp(last_command, ".svenvrwatch 0")) return 10;
 
     if (setenv("SVENVR_AVATAR", "1", 1)) return 41;
     vr_avatar_init();
     poll_avatar(false);
-    if (commands != 19) return 42;
+    if (commands != 22) return 42;
     poll_avatar(true);
-    if (commands != 25 || strncmp(last_command, ".svenvrwatch 7 ", 15)) return 43;
+    if (commands != 29 || strncmp(last_command, ".svenvrwatch 8 ", 15)) return 43;
     unsetenv("SVENVR_AVATAR");
     unsetenv("SVENVR_POSE_SERVER");
     vr_avatar_prepare_engine(&api, 7, true);

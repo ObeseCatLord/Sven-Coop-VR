@@ -59,7 +59,7 @@ trap cleanup EXIT
 
 map_started=false
 for ((attempt = 1; attempt <= 375; ++attempt)); do
-    if rg -q 'SvenVR death reset lab PASS|SvenVR budget test FAIL|Failed to compile|Failed to load plugin' ../server.log; then
+    if rg -q 'SvenVR death reset lab PASS|SvenVR budget test FAIL|SvenVR server relay lab FAIL|Failed to compile|Failed to load plugin' ../server.log; then
         break
     fi
     kill -0 "$server" 2>/dev/null || break

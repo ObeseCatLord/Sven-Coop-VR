@@ -708,7 +708,7 @@ static void transmit_pose(void)
     XrVector3f tracking_center = calibrated ? center_position : head_position();
     float eye_height = calibrated ? base.view_height[2] + crouch_compensation : 26;
     int hands[2][3] = {{0}};
-    int twist[2] = {0};
+    int twist[2] = {0}, wrist[2][2] = {{0}};
     int mask = 0;
     for (unsigned i = 0; i < 2; ++i) {
         if (!vr.hands[i].grip_valid) continue;
@@ -718,16 +718,18 @@ static void transmit_pose(void)
                            grip.z - tracking_center.z, body);
         point[2] += eye_height;
         if (!vr_pose_hand_offset(point, hands[i])) continue;
-        mask |= 1 << i;
         float angles[3];
-        if (vr_controls_viewmodel_angles(vr.hands[i].grip.orientation, NULL, 0, angles))
-            twist[i] = (int)lroundf(angles[2]);
+        if (!vr_controls_aim_angles(vr.hands[i].grip.orientation, NULL, body, angles)) continue;
+        mask |= 1 << i;
+        twist[i] = (int)lroundf(angles[2]);
+        wrist[i][0] = (int)lroundf(angles[0]);
+        wrist[i][1] = (int)lroundf(remainderf(angles[1], 360));
     }
     float angles[3];
     if (isfinite(facing) && vr_controls_viewmodel_angles(vr.views[0].pose.orientation, NULL, 0, angles)) {
         const int head_tilt[2] = {(int)lroundf(angles[0]), (int)lroundf(angles[2])};
         vr_pose_net_send(SDL_GetTicks(), mask, (int)lroundf(remainderf(facing * 180 / pi, 360)),
-                         hands, twist, head_tilt);
+                         hands, twist, head_tilt, wrist);
     }
 }
 

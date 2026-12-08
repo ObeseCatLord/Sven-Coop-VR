@@ -27,7 +27,7 @@ Update both the plugin and the observing client to use player-relative hand pose
 
 Updated stereo senders include physical leaning and crouching in their hand offsets. If one controller loses tracking while the other keeps sending, the observer blends that arm back to the stock animation over 110 ms. If no pose packets arrive, the pose expires after 350 ms. A wrist that resumes tracking blends back in over 85 ms. A second tracking loss during that blend starts from the wrist’s current blend weight, with the original arm lengths preserved.
 
-Update the sender, server plugin, and observer to see wrist twist. The controller’s roll twists the hand and its attached bones around the solved forearm without moving the wrist. Clients continue to exchange position-only poses when wrist twist is unavailable.
+Update the sender, server plugin, and observer to see full wrist rotation from both grip poses. Pitch, yaw and roll turn the hand and its attached bones around the solved wrist. The forearm and upper arm retain their lengths. Older versions continue to use their supported pose format, including the earlier wrist-twist format.
 
 Update the sender, plugin, and observer to see head pitch and roll as well as yaw. The observer limits the motion and rotates the head and its descendants around the stock neck pivot. The head can keep moving when both controllers lose tracking and blends back to the stock animation when headset poses stop. Older senders and servers continue to provide heading-only motion.
 

@@ -132,6 +132,33 @@ static int articulated_attachment(void)
     return 0;
 }
 
+static int wrist_orientation(void)
+{
+    const int parents[] = {-1, 0, 1, 2, 3};
+    const VrBoneMatrix stock[] = {at(0,0,0), at(0,0,15), at(12,0,15), at(22,0,15), at(26,0,15)};
+    VrBoneMatrix world[5], light[5];
+    const float radians = .01745329252f;
+    /* Nearly vertical grip headings on both sides of the yaw wrap still take the short arc. */
+    for (unsigned left = 0; left < 2; ++left) {
+        memcpy(world, stock, sizeof(world));
+        memcpy(light, stock, sizeof(light));
+        VrWristRotation before = vr_wrist_rotation(left, -89*radians, 179*radians, 45*radians);
+        VrWristRotation after = vr_wrist_rotation(left, -89*radians, -179*radians, 45*radians);
+        VrWristRotation between = vr_wrist_interpolate(before, after, .5f);
+        if (!vr_wrist_apply(world, light, parents, 5, 3, between, 1) ||
+            memcmp(world, light, sizeof(world)) || memcmp(world, stock, 3*sizeof(*world)) ||
+            distance(&world[3], &stock[3]) > .0001f ||
+            fabsf(distance(&world[4], &world[3]) - 4) > .0001f ||
+            fabsf(world[3].row[2][2] - (left ? -.9998477f : .9998477f)) > .0001f)
+            return 20;
+        float hand_dot = 0;
+        for (unsigned row = 0; row < 3; ++row)
+            hand_dot += (world[4].row[row][3] - world[3].row[row][3])*world[3].row[row][0];
+        if (fabsf(hand_dot - 4) > .0001f) return 21;
+    }
+    return 0;
+}
+
 int main(void)
 {
     const int parents[] = {-1, 0, 1, 2, 3, 0};
@@ -178,5 +205,6 @@ int main(void)
         return 12;
     int result = preserves_skeleton();
     if (!result) result = head_heading();
-    return result ? result : articulated_attachment();
+    if (!result) result = articulated_attachment();
+    return result ? result : wrist_orientation();
 }

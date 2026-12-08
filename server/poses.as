@@ -7,6 +7,7 @@ array<int> g_svenVrGeneration;
 array<float> g_svenVrNextPose;
 array<float> g_svenVrNextCapability;
 array<float> g_svenVrNextHeadCapability;
+array<float> g_svenVrNextWristCapability;
 array<bool> g_svenVrReported;
 array<bool> g_svenVrAccepted;
 int g_svenVrSprite = 0;
@@ -21,7 +22,8 @@ class SvenVRPoseSample
     uint serial = 0;
     float received;
     int mask, yaw, leftTwist, rightTwist, pitch, roll;
-    bool extended, fullHead;
+    bool extended, fullHead, wrists;
+    int leftPitch, leftYaw, rightPitch, rightYaw;
     Vector left, right;
 }
 
@@ -55,6 +57,7 @@ void MapInit()
     g_svenVrNextPose.resize(0);
     g_svenVrNextCapability.resize(0);
     g_svenVrNextHeadCapability.resize(0);
+    g_svenVrNextWristCapability.resize(0);
     g_svenVrReported.resize(0);
     g_svenVrAccepted.resize(0);
     g_svenVrViewers.resize(g_Engine.maxClients + 1);
@@ -65,6 +68,7 @@ void MapInit()
     g_svenVrNextPose.resize(g_Engine.maxClients + 1);
     g_svenVrNextCapability.resize(g_Engine.maxClients + 1);
     g_svenVrNextHeadCapability.resize(g_Engine.maxClients + 1);
+    g_svenVrNextWristCapability.resize(g_Engine.maxClients + 1);
     g_svenVrReported.resize(g_Engine.maxClients + 1);
     g_svenVrAccepted.resize(g_Engine.maxClients + 1);
     const uint slots = g_svenVrViewers.length();
@@ -96,7 +100,7 @@ void SvenVRWatch(const CCommand@ args)
     if (slot <= 0 || uint(slot) >= g_svenVrViewers.length())
         return;
     int mode, nonce;
-    if (args.ArgC() == 3 && SvenVRInt(args[1], 2, 7, mode) &&
+    if (args.ArgC() == 3 && SvenVRInt(args[1], 2, 8, mode) &&
         SvenVRInt(args[2], 10000, 99999, nonce))
     {
         bool alreadyViewing = g_svenVrViewers[slot].GetEntity() is player && g_svenVrNonce[slot] == nonce;
@@ -249,6 +253,7 @@ HookReturnCode SvenVRDisconnect(CBasePlayer@ player)
     g_svenVrNextPose[slot] = 0;
     g_svenVrNextCapability[slot] = 0;
     g_svenVrNextHeadCapability[slot] = 0;
+    g_svenVrNextWristCapability[slot] = 0;
     g_svenVrReported[slot] = false;
     g_svenVrAccepted[slot] = false;
     return HOOK_CONTINUE;
@@ -256,15 +261,18 @@ HookReturnCode SvenVRDisconnect(CBasePlayer@ player)
 
 string SvenVRModelPayload(int nonce, int slot, int generation,
     int sequence, int mask, int yaw, int version, const Vector& in left, const Vector& in right,
-    int leftTwist, int rightTwist, int pitch, int roll)
+    int leftTwist, int rightTwist, int pitch, int roll,
+    int leftPitch = 0, int leftYaw = 0, int rightPitch = 0, int rightYaw = 0)
 {
     string payload = "SVIK" + version + " " + nonce + " " + slot + " " + generation + " " +
         sequence + " " + mask + " " + yaw + " " + int(left.x) + " " + int(left.y) + " " +
         int(left.z) + " " + int(right.x) + " " + int(right.y) + " " + int(right.z);
     if (version >= 3)
         payload += " " + leftTwist + " " + rightTwist;
-    if (version == 4)
+    if (version >= 4)
         payload += " " + pitch + " " + roll;
+    if (version == 5)
+        payload += " " + leftPitch + " " + leftYaw + " " + rightPitch + " " + rightYaw;
     return payload;
 }
 
@@ -323,12 +331,14 @@ void SvenVRRelay()
             {
                 int version = 2;
                 if (mode == 2) version = 1;
+                else if (mode >= 8 && sample.wrists) version = 5;
                 else if (mode >= 5 && sample.fullHead) version = 4;
                 else if (mode >= 4 && sample.extended) version = 3;
                 Vector anchor = version == 1 ? origin : Vector(0, 0, 0);
                 string payload = SvenVRModelPayload(g_svenVrNonce[i], slot, g_svenVrGeneration[slot],
                     g_svenVrSequence[slot], sample.mask, sample.yaw, version, anchor + sample.left,
-                    anchor + sample.right, sample.leftTwist, sample.rightTwist, sample.pitch, sample.roll);
+                    anchor + sample.right, sample.leftTwist, sample.rightTwist, sample.pitch, sample.roll,
+                    sample.leftPitch, sample.leftYaw, sample.rightPitch, sample.rightYaw);
                 // Header, destination, and C string terminator.
                 remaining = SvenVRBudgetAfter(remaining, payload.Length() + 4);
                 if (remaining < 0) break;
@@ -387,7 +397,17 @@ void SvenVRPose(const CCommand@ args)
         }
         return;
     }
-    bool fullHead = argc == 14 && args[1] == "3";
+    if (argc == 3 && args[1] == "0" && args[2] == "4")
+    {
+        if (g_Engine.time >= g_svenVrNextWristCapability[slot])
+        {
+            SvenVRText(sender, "SVCP4");
+            g_svenVrNextWristCapability[slot] = g_Engine.time + 0.75f;
+        }
+        return;
+    }
+    bool wrists = argc == 18 && args[1] == "4";
+    bool fullHead = wrists || (argc == 14 && args[1] == "3");
     bool extended = fullHead || (argc == 12 && args[1] == "2");
     if ((!extended && (argc != 10 || args[1] != "1")) || g_Engine.time < g_svenVrNextPose[slot])
         return;
@@ -400,6 +420,10 @@ void SvenVRPose(const CCommand@ args)
                      !SvenVRInt(args[11], -180, 180, rightTwist)))
         return;
     if (fullHead && (!SvenVRInt(args[12], -90, 90, pitch) || !SvenVRInt(args[13], -180, 180, roll)))
+        return;
+    int leftPitch = 0, leftYaw = 0, rightPitch = 0, rightYaw = 0;
+    if (wrists && (!SvenVRInt(args[14], -90, 90, leftPitch) || !SvenVRInt(args[15], -180, 180, leftYaw) ||
+                   !SvenVRInt(args[16], -90, 90, rightPitch) || !SvenVRInt(args[17], -180, 180, rightYaw)))
         return;
     array<Vector> hands(2);
     for (int i = 0; i < 2; ++i)
@@ -439,4 +463,9 @@ void SvenVRPose(const CCommand@ args)
     sample.roll = roll;
     sample.extended = extended;
     sample.fullHead = fullHead;
+    sample.wrists = wrists;
+    sample.leftPitch = leftPitch;
+    sample.leftYaw = leftYaw;
+    sample.rightPitch = rightPitch;
+    sample.rightYaw = rightYaw;
 }

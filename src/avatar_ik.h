@@ -15,6 +15,12 @@ enum { VR_ATTACHMENT_JOINTS = 7 };
 typedef struct { int bone; VrBoneMatrix before, after; } VrAttachmentJoint;
 bool vr_attachment_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
     const VrAttachmentJoint joints[], unsigned joint_count);
+typedef struct { float x, y, z, w; } VrWristRotation;
+VrWristRotation vr_wrist_rotation(bool left, float pitch, float yaw, float roll);
+VrWristRotation vr_wrist_interpolate(VrWristRotation from, VrWristRotation to, float blend);
+bool vr_wrist_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
+    int hand, VrWristRotation rotation, float blend);
+
 typedef struct { float pitch, roll; } VrHeadTilt;
 
 /* Angles are radians. Zero tilt weight preserves the stock pitch and roll. */

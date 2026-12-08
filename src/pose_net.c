@@ -48,8 +48,8 @@ static struct in_addr host;
 static uint16_t port;
 static uint32_t last_send;
 static bool enabled;
-static bool confirmed[2];
-static uint32_t confirmed_at[2];
+static bool confirmed[3];
+static uint32_t confirmed_at[3];
 static uint32_t last_probe;
 static bool probed;
 
@@ -94,7 +94,7 @@ bool vr_pose_net_peer(void)
 
 void vr_pose_net_accept_capability(uint32_t now_ms, unsigned version)
 {
-    if ((version != 2 && version != 3) || !vr_pose_net_peer()) return;
+    if (version < 2 || version > 4 || !vr_pose_net_peer()) return;
     confirmed[version-2] = true;
     confirmed_at[version-2] = now_ms;
 }
@@ -113,20 +113,23 @@ bool vr_pose_hand_offset(const float point[3], int hand[3])
 }
 
 void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3],
-    const int twist[2], const int head_tilt[2])
+    const int twist[2], const int head_tilt[2],
+    const int wrist[2][2])
 {
     if (now_ms - last_send < 85u || !vr_pose_net_peer()) return;
     last_send = now_ms;
-    char command[96];
+    char command[112];
     if (!probed || now_ms - last_probe >= 1000u) {
         api.send_unreliable(".svenvrpose 0");
         api.send_unreliable(".svenvrpose 0 3");
+        if (wrist) api.send_unreliable(".svenvrpose 0 4");
         last_probe = now_ms;
         probed = true;
     }
     unsigned version = 1;
     if (confirmed[0] && now_ms - confirmed_at[0] < 2500u) version = 2;
     if (confirmed[1] && now_ms - confirmed_at[1] < 2500u) version = 3;
+    if (wrist && confirmed[2] && now_ms - confirmed_at[2] < 2500u) version = 4;
     if (!mask && version < 3) return;
     int written = snprintf(command, sizeof(command), ".svenvrpose %u %d %d %d %d %d %d %d %d",
         version, mask, yaw, hands[0][0], hands[0][1], hands[0][2], hands[1][0], hands[1][1], hands[1][2]);
@@ -137,9 +140,16 @@ void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3],
         if (extra < 0 || (size_t)extra >= available) return;
         written += extra;
     }
-    if (version == 3) {
+    if (version >= 3) {
         size_t available = sizeof(command) - (size_t)written;
         int extra = snprintf(command + written, available, " %d %d", head_tilt[0], head_tilt[1]);
+        if (extra < 0 || (size_t)extra >= available) return;
+        written += extra;
+    }
+    if (version == 4) {
+        size_t available = sizeof(command) - (size_t)written;
+        int extra = snprintf(command + written, available, " %d %d %d %d",
+            wrist[0][0], wrist[0][1], wrist[1][0], wrist[1][1]);
         if (extra < 0 || (size_t)extra >= available) return;
     }
     api.send_unreliable(command);

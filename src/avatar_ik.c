@@ -1,4 +1,5 @@
 #include "avatar_ik.h"
+#include "view_axes.h"
 #include <math.h>
 #include <stddef.h>
 
@@ -294,6 +295,65 @@ bool vr_attachment_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int 
         if (lights && lights != bones) transform_attachment(&lights[bone], &deltas[branch[bone]]);
     }
     return true;
+}
+
+static VrWristRotation rotation_from_axes(const VrVec3 axes[3])
+{
+    /* Convert a column basis through its largest quaternion component. */
+    const VrVec3 x = axes[0], y = axes[1], z = axes[2];
+    const float component[] = {1+x.x-y.y-z.z, 1-x.x+y.y-z.z, 1-x.x-y.y+z.z, 1+x.x+y.y+z.z};
+    unsigned largest = 0;
+    for (unsigned i = 1; i < 4; ++i)
+        if (component[i] > component[largest]) largest = i;
+    const float v = .5f*sqrtf(component[largest]), d = 4*v;
+    switch (largest) {
+    case 0: return (VrWristRotation){v, (y.x+x.y)/d, (x.z+z.x)/d, (y.z-z.y)/d};
+    case 1: return (VrWristRotation){(y.x+x.y)/d, v, (z.y+y.z)/d, (z.x-x.z)/d};
+    case 2: return (VrWristRotation){(x.z+z.x)/d, (z.y+y.z)/d, v, (x.y-y.x)/d};
+    default: return (VrWristRotation){(y.z-z.y)/d, (z.x-x.z)/d, (x.y-y.x)/d, v};
+    }
+}
+
+VrWristRotation vr_wrist_rotation(bool left, float pitch, float yaw, float roll)
+{
+    float right[3], up[3], forward[3];
+    vr_world_view_axes(pitch, yaw, roll, right, up, forward);
+    float side = left ? -1 : 1;
+    /* Bip01 +X points toward the fingers. Its thumb is toward +Z on the right hand. */
+    const VrVec3 axes[] = {{up[0], up[1], up[2]},
+        {side*right[0], side*right[1], side*right[2]},
+        {side*forward[0], side*forward[1], side*forward[2]}};
+    return rotation_from_axes(axes);
+}
+
+VrWristRotation vr_wrist_interpolate(VrWristRotation from, VrWristRotation to, float blend)
+{
+    float sign = from.x*to.x + from.y*to.y + from.z*to.z + from.w*to.w < 0 ? -1.f : 1.f;
+    float weight = blend*sign;
+    VrWristRotation q = {(1-blend)*from.x + weight*to.x, (1-blend)*from.y + weight*to.y,
+        (1-blend)*from.z + weight*to.z, (1-blend)*from.w + weight*to.w};
+    float inverse = 1/hypotf(hypotf(q.x, q.y), hypotf(q.z, q.w));
+    return (VrWristRotation){q.x*inverse, q.y*inverse, q.z*inverse, q.w*inverse};
+}
+
+bool vr_wrist_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
+    int hand, VrWristRotation rotation, float blend)
+{
+    if (count < 1 || count > VR_STUDIO_BONES || hand < 0 || hand >= count ||
+        !(blend > 0 && blend <= 1)) return false;
+    VrVec3 axes[3];
+    if (!rigid_basis(&bones[hand], axes)) return false;
+    VrWristRotation q = vr_wrist_interpolate(rotation_from_axes(axes), rotation, blend);
+    VrAttachmentJoint joint = {.bone = hand, .before = bones[hand], .after = bones[hand]};
+    const float x = q.x, y = q.y, z = q.z, w = q.w;
+    const float rows[3][3] = {
+        {1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w)},
+        {2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w)},
+        {2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)},
+    };
+    for (unsigned i = 0; i < 3; ++i)
+        for (unsigned j = 0; j < 3; ++j) joint.after.row[i][j] = rows[i][j];
+    return vr_attachment_apply(bones, lights, parents, count, &joint, 1);
 }
 
 static unsigned head_tilt(Shift turns[3], VrVec3 forward, VrVec3 pivot,

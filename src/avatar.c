@@ -100,6 +100,8 @@ _Static_assert(sizeof(StudioHeader) == 148 && sizeof(StudioBone) == 112, "Studio
 typedef struct {
     VrVec3 previous, target;
     float previous_twist, twist;
+    VrWristRotation previous_rotation, rotation;
+    float previous_orientation, orientation;
     uint32_t received, lost, regained;
     float loss_from, recovery_from;
     bool valid, fading;
@@ -163,7 +165,7 @@ static void subscribe_avatar(void)
     subscription = (int)(SDL_GetPerformanceCounter() % 90000) + 10000;
     char command[40];
     /* Older plugins retain the newest mode they understand. */
-    for (int mode = 2; mode <= 7; ++mode) {
+    for (int mode = 2; mode <= 8; ++mode) {
         snprintf(command, sizeof(command), ".svenvrwatch %d %d", mode, subscription);
         game_engine.server_command(command);
     }
@@ -209,6 +211,18 @@ static float hand_twist(const RemoteHand *hand, uint32_t now)
     return hand->previous_twist + blend * remainderf(hand->twist - hand->previous_twist, 360);
 }
 
+static float wrist_orientation_weight(const RemoteHand *hand, uint32_t now)
+{
+    float blend = fminf(1, (now - hand->received) / (float)PoseIntervalMs);
+    return hand->previous_orientation + blend*(hand->orientation - hand->previous_orientation);
+}
+
+static VrWristRotation wrist_rotation(const RemoteHand *hand, uint32_t now)
+{
+    float blend = fminf(1, (now - hand->received) / (float)PoseIntervalMs);
+    return vr_wrist_interpolate(hand->previous_rotation, hand->rotation, blend);
+}
+
 static float hand_weight(const RemoteHand *hand, uint32_t now)
 {
     if (!hand->valid) return 0;
@@ -251,7 +265,7 @@ static int text_message(const char *name, int length, void *message)
 {
     const char *text = message;
     if (text && length == 7 && !memcmp(text, "\002SVCP", 5) && !text[6] &&
-        (text[5] == '2' || text[5] == '3')) {
+        (text[5] >= '2' && text[5] <= '4')) {
         vr_pose_net_accept_capability(SDL_GetTicks(), (unsigned)(text[5] - '0'));
         return 1;
     }
@@ -275,16 +289,20 @@ static int text_message(const char *name, int length, void *message)
         return 1;
     }
     if (text && length >= 8 && length <= 128 && text[0] == 2 &&
-        memcmp(text + 1, "SVIK", 4) == 0 && text[5] >= '1' && text[5] <= '4' &&
+        memcmp(text + 1, "SVIK", 4) == 0 && text[5] >= '1' && text[5] <= '5' &&
         text[6] == ' ' && memchr(text+1, '\0', (size_t)length-1) == text+length-1) {
-        bool relative = text[5] >= '2', extended = text[5] >= '3', head_tracking = text[5] == '4';
-        int v[16] = {0};
-        if (!subscription || !vr_pose_net_peer() || !parse(text + 6, v, head_tracking ? 16 : (extended ? 14 : 12)) ||
+        bool relative = text[5] >= '2', extended = text[5] >= '3', head_tracking = text[5] >= '4';
+        bool wrists = text[5] == '5';
+        int v[20] = {0};
+        int fields = wrists ? 20 : head_tracking ? 16 : extended ? 14 : 12;
+        if (!subscription || !vr_pose_net_peer() || !parse(text + 6, v, fields) ||
             v[0] != subscription || v[1] < 1 || v[1] > PlayerSlots ||
             v[2] < 1 || v[3] < 0 || v[3] > 32767 || v[4] < (head_tracking ? 0 : 1) || v[4] > 3 ||
             v[5] < -180 || v[5] > 180 || v[12] < -180 || v[12] > 180 ||
             v[13] < -180 || v[13] > 180 || v[14] < -90 || v[14] > 90 ||
-            v[15] < -180 || v[15] > 180)
+            v[15] < -180 || v[15] > 180 ||
+            v[16] < -90 || v[16] > 90 || v[17] < -180 || v[17] > 180 ||
+            v[18] < -90 || v[18] > 90 || v[19] < -180 || v[19] > 180)
             return 1;
 
         for (unsigned i = 6; i < 12; ++i)
@@ -315,6 +333,12 @@ static int text_message(const char *name, int length, void *message)
                     hand->previous = hand->target;
                     hand->twist = hand_twist(hand, now);
                     hand->previous_twist = hand->twist;
+                    if (wrist_orientation_weight(hand, now) > 0) {
+                        hand->rotation = wrist_rotation(hand, now);
+                        hand->previous_rotation = hand->rotation;
+                        hand->orientation = wrist_orientation_weight(hand, now);
+                        hand->previous_orientation = hand->orientation;
+                    }
                     hand->loss_from = hand_weight(hand, now);
                     hand->lost = now;
                     hand->fading = true;
@@ -330,8 +354,18 @@ static int text_message(const char *name, int length, void *message)
             bool recovering = hand->valid && (hand->fading || now-hand->received >= PoseTimeoutMs);
             float recovery_from = recovering ? hand_weight(hand, now) : hand->valid ? hand->recovery_from : 1;
             uint32_t regained = recovering || !hand->valid ? now : hand->regained;
+            const float radians = .01745329252f;
+            float old_weight = continuous ? wrist_orientation_weight(hand, now) : (float)wrists;
+            VrWristRotation rotation = {.w = 1};
+            if (wrists)
+                rotation = vr_wrist_rotation(i == 0, v[16+i*2]*radians, v[17+i*2]*radians, twist*radians);
+            else if (old_weight > 0)
+                rotation = wrist_rotation(hand, now);
+            VrWristRotation old_rotation = continuous && old_weight > 0 ? wrist_rotation(hand, now) : rotation;
             *hand = (RemoteHand){.previous = previous, .target = target, .received = now, .valid = true,
-                .previous_twist = previous_twist, .twist = twist, .regained = regained, .recovery_from = recovery_from};
+                .previous_twist = previous_twist, .twist = twist, .regained = regained, .recovery_from = recovery_from,
+                .previous_rotation = old_rotation, .rotation = rotation,
+                .previous_orientation = old_weight, .orientation = (float)wrists};
         }
         pose->generation = v[2];
         pose->retired = false;
@@ -698,6 +732,9 @@ static void draw_points(void)
         unsigned start = i * ArmJoints;
         VrArmChain arm = {indices[start], indices[start+1], indices[start+2]};
         if (vr_arm_apply(world, light, parents, header->bones, arm, target, pole, blend, twist)) {
+            float orientation = wrist_orientation_weight(hand, now)*blend;
+            if (orientation > 0)
+                vr_wrist_apply(world, light, parents, header->bones, arm.hand, wrist_rotation(hand, now), orientation);
             for (unsigned j = start; j < start + ArmJoints; ++j)
                 remember_joint(player, j, indices[j], original, world);
             solved = true;
