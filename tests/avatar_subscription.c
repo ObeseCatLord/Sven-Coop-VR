@@ -1306,7 +1306,8 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     int sender_generation = 0;
     float low_wrist = 0;
     VrBoneMatrix stationary_hand;
-    for (unsigned i = 0; i < sizeof(right_heights)/sizeof(*right_heights); ++i) {
+    const unsigned wave_samples = sizeof(right_heights) / sizeof(*right_heights);
+    for (unsigned i = 0; i < wave_samples + monado; ++i) {
         int fields[20];
         if (!read_stock_payload(file, last_pose) ||
             !vr_pose_unpack(last_pose, strlen(last_pose) + 1, fields) ||
@@ -1326,6 +1327,18 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
             if (fabsf(length_between(arm, arm+1) - 12) > .01f ||
                 fabsf(length_between(arm+1, arm+2) - 10) > .01f) goto done;
         if (monado) {
+            if (i == 2) {
+                if (fields[4] != 0 || abs(fields[14]) < 15 ||
+                    same_transform(&drawn[6], &stock[6]) || memcmp(drawn, stock, 6 * sizeof(*drawn)) ||
+                    memcmp(attached_drawn, attached_stock, 6 * sizeof(*attached_drawn))) {
+                    fprintf(stderr, "Head-only sample: mask %d, pitch %d, head stationary %d, stock arms %d, stock weapon %d.\n",
+                        fields[4], fields[14], same_transform(&drawn[6], &stock[6]),
+                        !memcmp(drawn, stock, 6 * sizeof(*drawn)),
+                        !memcmp(attached_drawn, attached_stock, 6 * sizeof(*attached_drawn)));
+                    goto done;
+                }
+                continue;
+            }
             float wrist = drawn[2].row[2][3];
             if (!attachment_restored || captured.count != 6 || fields[4] != 3 ||
                 fabsf(captured.vertices[0].position[2] - wrist) > .01f) goto done;
@@ -1340,7 +1353,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
             }
             for (unsigned m = 0; m < model_count; ++m) {
                 WaveModel *probe = &models[m];
-                if (!observe_model(studio, probe, i) ||
+                if (!observe_model(studio, probe, i == 3 ? 2 : i) ||
                     (i && !same_transform(&probe->stationary_hand, &reference_observed[probe->left]))) {
                     fprintf(stderr, "%s with %s failed Monado wave sample %u\n", paths[2*m], paths[2*m+1], i + 1);
                     goto done;
@@ -1592,7 +1605,7 @@ done:
     render_attachment = false;
     if (monado) {
         if (ok) puts("Monado tracking through the stock Sven relay and UDP replay drove the Gordon model and held Egon. "
-            "The right wrist rose and returned, the left held still, and both arms preserved their joint lengths.");
+            "The right wrist rose and returned, the left held still during tracking, and both arms preserved their joint lengths. Position loss restored the stock arms and held model.");
         else fputs("The Monado wave failed the stock Sven relay or observer IK check.\n", stderr);
     } else if (!ok) fputs("Stock-server payload failed the wave, reset, slot reuse, visibility, map transition, tracking or teleport check\n", stderr);
     else {

@@ -45,7 +45,7 @@ void SvenVRMonadoNext()
     }
     if (g_monadoSample == g_monadoCommands.length())
     {
-        g_Game.AlertMessage(at_logged, "SvenVR Monado relay PASS: forwarded all three tracked poses\n");
+        g_Game.AlertMessage(at_logged, "SvenVR Monado relay PASS: forwarded the wave and position loss\n");
         return;
     }
     if (g_monadoSample == 0)

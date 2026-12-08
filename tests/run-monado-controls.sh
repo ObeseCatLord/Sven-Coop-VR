@@ -41,7 +41,7 @@ check_crouch() {
 }
 
 if ! { wait_for_input 'initial controls released' && check_crouch &&
-    printf '%s\n' '{"left":{"thumbstick":[0,0.8]},"right":{"thumbstick":[0.8,0],"trigger_value":1,"squeeze_value":1,"a_click":true,"linear_velocity":[-1,0.5,-2],"pose":[0,0,0,1,0.2,1.65,-0.5]}}' >&7 &&
+    printf '%s\n' '{"head":{"pose":[0.173648,0,0,0.984808,0,1.6,0]},"left":{"thumbstick":[0,0.8]},"right":{"thumbstick":[0.8,0],"trigger_value":1,"squeeze_value":1,"a_click":true,"linear_velocity":[-1,0.5,-2],"pose":[0,0,0,1,0.2,1.65,-0.5]}}' >&7 &&
     wait_for_input 'detected a raised hand' &&
     printf '%s\n' '{"right":{"active":false}}' >&7 &&
     wait_for_input 'detected inactive right hand' &&
@@ -49,7 +49,7 @@ if ! { wait_for_input 'initial controls released' && check_crouch &&
     wait_for_input 'recovered tracking with held inputs still blocked' &&
     printf '%s\n' '{"left":{"thumbstick":[0,0]},"right":{"thumbstick":[0,0],"trigger_value":0,"squeeze_value":0,"a_click":false}}' >&7 &&
     wait_for_input 'detected trigger, grip and stick release' &&
-    printf '%s\n' '{"right":{"thumbstick":[0.8,0],"pose":[0,0,0,1,0.2,1.3,-0.5]}}' >&7 &&
+    printf '%s\n' '{"head":{"pose":[0,0,0,1,0,1.6,0]},"right":{"thumbstick":[0.8,0],"pose":[0,0,0,1,0.2,1.3,-0.5]}}' >&7 &&
     wait "$probe" && rg -q 'recovered stick movement after centering' probe.log; }; then
     tail -n 35 probe.log sender.log >&2
     exit 1

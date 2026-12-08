@@ -414,13 +414,25 @@ static bool record_remote_pose(const VrSession *vr, const char *path, unsigned s
     XrVector3f head = {(left.x+right.x)*.5f, (left.y+right.y)*.5f, (left.z+right.z)*.5f};
     VrTrackedPose sample;
     char command[112];
-    if (!vr_pose_track_sample(vr->hands, vr->views[0].pose.orientation, head, false, 0, 26, &sample) ||
+    if (!vr->position_tracked ||
+        !vr_pose_track_sample(vr->hands, vr->views[0].pose.orientation, &head, false, 0, 26, &sample) ||
         sample.mask != 3 ||
         !vr_pose_format_command(command, sizeof(command), 4, sample.mask, sample.yaw,
             sample.hands, sample.twist, sample.head_tilt, sample.wrist)) return false;
     FILE *file = fopen(path, stage == RemoteAwaitPress ? "w" : "a");
     if (!file) return false;
     bool written = fprintf(file, "%s\n", command) > 0;
+    if (written && stage == RemoteAwaitDropout) {
+        /* The controllers still track while the headset loses its position reference. */
+        VrTrackedPose missing_position;
+        written = vr_pose_track_sample(vr->hands, vr->views[0].pose.orientation, NULL,
+                false, 0, 26, &missing_position) &&
+            missing_position.mask == 0 && sample.yaw == missing_position.yaw &&
+            !memcmp(sample.head_tilt, missing_position.head_tilt, sizeof(sample.head_tilt)) &&
+            vr_pose_format_command(command, sizeof(command), 4, missing_position.mask, missing_position.yaw,
+                missing_position.hands, missing_position.twist, missing_position.head_tilt, missing_position.wrist) &&
+            fprintf(file, "%s\n", command) > 0;
+    }
     return fclose(file) == 0 && written;
 }
 #endif
