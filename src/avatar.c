@@ -242,12 +242,14 @@ void vr_avatar_format_pose_status(char *out, size_t size)
     const char *peer = net.connection ? "matched" : net.configured ? "waiting for match" : "unconfigured";
     const char *viewer = !viewing_requested || !net.configured ? "off" :
         subscription ? "requested" : "waiting";
+    const char *throws = !net.throws_enabled ? "off" : net.throws_confirmed ? "confirmed" : "waiting for server";
     snprintf(out, size, "SvenVR pose status: endpoint %s, relay capability %u, sender %s\n"
         "Viewer %s, fresh players %u, samples received %u, wrist samples applied %u\n"
-        "Left wrist samples %u, right wrist samples %u, max arm length delta %.5f units\n", peer,
+        "Left wrist samples %u, right wrist samples %u, max arm length delta %.5f units\n"
+        "Physical grenade server support %s\n", peer,
         net.capability, net.recent_pose ? "recent pose attempt" : "idle", viewer, fresh_players,
         received_samples, applied_wrist_samples,
-        applied_hand_samples[0], applied_hand_samples[1], max_arm_length_delta);
+        applied_hand_samples[0], applied_hand_samples[1], max_arm_length_delta, throws);
 }
 
 static void subscribe_avatar(void)

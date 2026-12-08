@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "desktop_adapter.h"
 #include "pose_net.h"
+#include <SDL_timer.h>
 #include <arpa/inet.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,7 +47,7 @@ static int send_command(const char *command)
 
 int main(void)
 {
-    if (unsetenv("SVENVR_POSE_SERVER")) return 1;
+    if (unsetenv("SVENVR_POSE_SERVER") || unsetenv("SVENVR_SERVER_THROWS")) return 1;
     struct {
         void (*init)(void);
         void (*status)(Status *);
@@ -67,7 +68,8 @@ int main(void)
     share();
     report();
     if (!strstr(printed, "endpoint matched") || !strstr(printed, "Viewer waiting") ||
-        !strstr(printed, "Left wrist samples 0, right wrist samples 0, max arm length delta 0.00000 units"))
+        !strstr(printed, "Left wrist samples 0, right wrist samples 0, max arm length delta 0.00000 units") ||
+        !strstr(printed, "Physical grenade server support off"))
         return 5;
     vr_pose_net_send(1000, 3, 0, hands, twist, head, NULL);
     if (!sends) return 6;
@@ -85,6 +87,20 @@ int main(void)
         !strstr(printed, "Viewer off")) return 9;
     vr_pose_net_send(1400, 3, 0, hands, twist, head, NULL);
     if (sends != previous) return 10;
+    if (setenv("SVENVR_SERVER_THROWS", "1", 1) || !initialize(symbols, 7)) return 11;
+    share();
+    report();
+    if (!strstr(printed, "Physical grenade server support waiting for server")) return 12;
+    uint32_t now = SDL_GetTicks();
+    const int wrist[2][2] = {{0}};
+    vr_pose_net_accept_capability(now, 4);
+    vr_pose_net_send(now, 3, 0, hands, twist, head, wrist);
+    vr_pose_net_accept_throw(now);
+    report();
+    if (!strstr(printed, "Physical grenade server support confirmed")) return 13;
+    disconnect();
+    report();
+    if (!strstr(printed, "Physical grenade server support waiting for server")) return 14;
     puts("Console actions and disconnect control pose traffic on the current endpoint.");
     return 0;
 }

@@ -280,10 +280,14 @@ void vr_pose_net_accept_throw(uint32_t now_ms)
     throw_confirmed = true;
 }
 
+static bool throw_is_confirmed(uint32_t now_ms)
+{
+    return throw_confirmed && now_ms - throw_confirmed_at < PoseCapabilityMs;
+}
+
 bool vr_pose_net_throw_ready(uint32_t now_ms)
 {
-    return throw_opt_in && vr_pose_net_connection() && throw_confirmed &&
-        now_ms - throw_confirmed_at < PoseCapabilityMs;
+    return throw_opt_in && vr_pose_net_connection() && throw_is_confirmed(now_ms);
 }
 
 VrPoseNetStatus vr_pose_net_status(uint32_t now)
@@ -291,6 +295,7 @@ VrPoseNetStatus vr_pose_net_status(uint32_t now)
     uint32_t peer = vr_pose_net_connection();
     return (VrPoseNetStatus){.connection = peer, .capability = capability(now),
         .configured = vr_pose_net_configured(),
+        .throws_enabled = throw_opt_in, .throws_confirmed = peer && throw_is_confirmed(now),
         .recent_pose = pose_state == PoseLive && now - last_pose < PoseVisibleMs};
 }
 

@@ -15,7 +15,7 @@ uint32_t vr_pose_net_connection(void);
 typedef struct {
     uint32_t connection;
     unsigned capability;
-    bool configured, recent_pose;
+    bool configured, recent_pose, throws_enabled, throws_confirmed;
 } VrPoseNetStatus;
 VrPoseNetStatus vr_pose_net_status(uint32_t now);
 void vr_pose_net_accept_capability(uint32_t now_ms, unsigned version);

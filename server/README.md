@@ -40,7 +40,7 @@ Update both the viewer and the plugin to get compact full-wrist poses. The viewe
 
 The native throw module extends Sven’s stock hand grenade for clients that explicitly enable the feature. It can move the stock projectile to the throwing hand and apply two-thirds of tracked hand velocity plus player velocity, as Lambda1VR does. Sven still handles the pin, ammunition, damage, fuse, and ownership. The module uses the game’s release command for the hand sample. It accepts a single fresh throw from the releasing player, checks the hand’s distance and the path from the player’s eye, and keeps the stock launch if it cannot attribute one new grenade to that release. [Lambda1VR-PC stock grenade adaptation](https://github.com/ObeseCatLord/SevenKewp/blob/2bd506a9ead4a969d3cac34cd7bae07eab39500b/dlls/weapon/CHandGrenade.cpp#L174-L198)
 
-Install the pose relay and Sven Metamod interface 5:18 on the Sven 5.26 server. Put the matching i386 module in `svencoop/addons/metamod/dlls/`. Add the matching line to `svencoop/addons/metamod/plugins.ini` and restart the server. [Sven Metamod](https://github.com/metamod-svencoop/metamod)
+Install the pose relay and Sven Metamod interface 5:18 on the Sven 5.26 server. The tested Windows x86 Metamod package comes from release `v20261206b`. Put the SvenVR module in `svencoop/addons/metamod/dlls/`. Add the matching line to `svencoop/addons/metamod/plugins.ini` and restart the server. [Sven Metamod](https://github.com/metamod-svencoop/metamod) · [Tested Metamod release](https://github.com/hzqst/metamod-fallguys/releases/tag/v20261206b)
 
 ```text
 linux addons/metamod/dlls/svenvr_throw.so
@@ -54,13 +54,16 @@ cmake -S server -B build-server -DSVENVR_METAMOD_SOURCE=/path/to/metamod -DCMAKE
 cmake --build build-server
 ```
 
-Launch the VR client with `SVENVR_SERVER_THROWS=1` and follow the pose-sharing setup above. The client waits for the pose relay and native throw module to confirm support on the selected connection. The feature currently has stock Linux dedicated-server coverage with injected movement commands. An authenticated headset match and the Windows module’s in-game launch still need verification.
+Launch the VR client with `SVENVR_SERVER_THROWS=1` and follow the pose-sharing setup above. The client waits for the pose relay and native throw module to confirm support on the selected connection. Run `svenvr_pose_status` to check for `Physical grenade server support confirmed`. This confirms the server’s reply. The full path from the headset through an authenticated Steam connection still needs verification.
 
-The Linux throw fixture runs the stock server with an isolated bot. It exercises the native throw module with a matching release, malformed data, a tag on the preceding held command, an expired grant, and an obstructed hand path.
+The throw fixture runs the stock Linux or Windows 5.26 dedicated server with an isolated bot. It injects a sample at the native movement-command callback and checks a matching release, malformed data, a tag on the preceding held command, an expired grant, and an obstructed hand path. The Windows fixture uses Wine and the runner’s private X11 display.
 
 ```sh
 ./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-throw.sh" \
   "/path/to/Sven Co-op" /path/to/metamod.so /path/to/metamod-source
+
+./scripts/run-isolated-test.sh --x11 -- bash "$PWD/tests/run-stock-throw.sh" --windows \
+  "/path/to/Windows Sven Co-op" /path/to/metamod.dll /path/to/metamod-source
 ```
 
 ## Player-model IK
