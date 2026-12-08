@@ -88,6 +88,10 @@ if(TARGET svenvr_win)
   install(FILES scripts/install-windows.py README.md DESTINATION . COMPONENT windows-steam)
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT SVENVR_BUILD_DESKTOP)
+  install(TARGETS svenvr_xr_info RUNTIME DESTINATION . COMPONENT frame-probe)
+endif()
+
 include(CTest)
 if(BUILD_TESTING AND NOT WIN32)
   find_package(Python3 QUIET COMPONENTS Interpreter)

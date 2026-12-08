@@ -10,6 +10,19 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
     VrFoveationExtensions foveation, XrFoveationLevelFB strength, VrControls *controls);
 #endif
 
+static const char *process_architecture(void)
+{
+#if defined(__aarch64__) || defined(_M_ARM64)
+    return "ARM64";
+#elif defined(__i386__) || defined(_M_IX86)
+    return "x86";
+#elif defined(__x86_64__) || defined(_M_X64)
+    return "x86-64";
+#else
+    return "unknown";
+#endif
+}
+
 static bool has_extension(const XrExtensionProperties *extensions, uint32_t count, const char *name)
 {
     for (uint32_t i = 0; i < count; ++i)
@@ -53,6 +66,7 @@ int main(int argc, char **argv)
     bool require_vulkan = mode != Info || check_controllers;
     const char *vulkan = "XR_KHR_vulkan_enable2";
     printf("SvenVR OpenXR capability check (%u-bit process)\n", (unsigned)(8*sizeof(void *)));
+    printf("Process architecture: %s\n", process_architecture());
     uint32_t count = 0;
     const char *stage = "xrEnumerateInstanceExtensionProperties";
     XrResult result = xrEnumerateInstanceExtensionProperties(NULL, 0, &count, NULL);
@@ -116,8 +130,10 @@ int main(int argc, char **argv)
     }
     bool ready = true;
     if (require_frame) {
-#if !defined(__i386__) && !defined(_M_IX86)
-        fputs("Run the 32-bit x86 check in the same compatibility environment as Sven.\n", stderr);
+#if defined(__aarch64__) && defined(__linux__)
+        puts("Native Steam Frame runtime check. Run the i386 probe separately to check Sven’s compatibility environment.");
+#elif !defined(__i386__) && !defined(_M_IX86)
+        fputs("Use the ARM64 Linux or i386 probe for the Steam Frame check.\n", stderr);
         ready = false;
 #endif
         if (!use_foveation) {
