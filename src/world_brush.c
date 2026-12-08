@@ -57,39 +57,28 @@ bool vr_brush_capture(VrBrushFrame *frame, int type, const void *entity, const c
     return true;
 }
 
-typedef struct { unsigned index; float depth; unsigned rank; } BrushDepth;
-
 static int compare_depth(const void *left, const void *right)
 {
-    const BrushDepth *a = left, *b = right;
-    if (a->rank != b->rank) return a->rank < b->rank ? -1 : 1;
+    const VrTranslucentDraw *a = left, *b = right;
     if (a->depth > b->depth) return -1;
     if (a->depth < b->depth) return 1;
-    return (a->index > b->index) - (a->index < b->index);
+    if (a->blend != b->blend) return a->blend < b->blend ? -1 : 1;
+    if (a->type != b->type) return a->type < b->type ? -1 : 1;
+    return (a->first > b->first) - (a->first < b->first);
 }
 
-unsigned vr_brush_sort_translucent(unsigned order[VrWorldMaxBrushInstances], const VrBrushFrame *frame,
-    const float matrix[16], const float (*centers)[3], unsigned models)
+void vr_sort_translucent(VrTranslucentDraw draws[], unsigned count)
 {
-    if (!frame) return 0;
-    BrushDepth entries[VrWorldMaxBrushInstances];
-    unsigned count = 0;
-    for (unsigned i = 0; i < frame->count; ++i) {
-        const VrBrushInstance *brush = &frame->instances[i];
-        if (brush->blend == VrBrushOpaque || !(brush->opacity > 0) ||
-            !brush->model || brush->model >= models) continue;
-        float projection[16];
-        vr_brush_projection(projection, matrix, brush);
-        const float *center = centers[brush->model];
-        float depth = projection[15];
-        for (unsigned axis = 0; axis < 3; ++axis) depth += projection[3+axis*4]*center[axis];
-        if (!isfinite(depth)) depth = 0;
-        /* GoldSrc draws solid-color translucency before textured blends. */
-        entries[count++] = (BrushDepth){i, depth, brush->solid_color ? 0 : brush->blend};
-    }
-    qsort(entries, count, sizeof(*entries), compare_depth);
-    for (unsigned i = 0; i < count; ++i) order[i] = entries[i].index;
-    return count;
+    if (count > 1) qsort(draws, count, sizeof(*draws), compare_depth);
+}
+
+float vr_brush_view_depth(const VrBrushInstance *brush, const float matrix[16], const float center[3])
+{
+    float projection[16];
+    vr_brush_projection(projection, matrix, brush);
+    float depth = projection[15];
+    for (unsigned axis = 0; axis < 3; ++axis) depth += projection[3+axis*4]*center[axis];
+    return depth;
 }
 
 static void brush_axes(float axes[3][3], const VrBrushInstance *instance)

@@ -1517,7 +1517,7 @@ int main(int argc, char **argv)
             return 18;
         if (captured.count != 3 || captured.vertices[0].position[0] != pose.origin[0] ||
             captured.vertices[0].position[1] != pose.origin[1] - 4 ||
-            captured.vertices[0].light_uv[0] != 1)
+            captured.vertices[0].light_uv[VrStudioDrawGroup] >= 0)
             return 44;
     }
     vr_avatar_set_viewmodel(weapon, &pose, false);

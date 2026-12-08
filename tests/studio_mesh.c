@@ -101,7 +101,7 @@ static bool check_materials(VrStudioFrame *frame, unsigned char model_data[Lengt
     if (!vr_studio_append(frame, model_data, Length, model, bones, 2, skin, 0, colors)) return false;
     for (unsigned i = glow_start; i < frame->count; ++i) {
         const VrWorldVertex *vertex = &frame->vertices[i];
-        if (vertex->light_uv[VrStudioOpacity] != VrStudioMaterialGlow || vertex->light_uv[VrStudioViewmodel] ||
+        if (vertex->light_uv[VrStudioOpacity] != VrStudioMaterialGlow || vertex->light_uv[VrStudioDrawGroup] ||
             vertex->animation != (VrStudioRemapTexture | colors) || vertex->uv[0] != 10 || vertex->uv[1] != 0 || vertex->light_stride != 0 ||
             vertex->light_styles[0] != 128 || vertex->light_styles[1] != 128 ||
             vertex->light_styles[2] != 255 || vertex->light_styles[3] != 1)
@@ -113,13 +113,13 @@ static bool check_materials(VrStudioFrame *frame, unsigned char model_data[Lengt
         return false;
     vr_studio_mark_entity(frame, start, 2, 128, true);
     if (vr_studio_vertex_blend(&frame->vertices[start], true, &opacity) != VrBrushAlpha ||
-        opacity != 128.f/255 || !frame->vertices[start].light_uv[VrStudioViewmodel] ||
+        opacity != 128.f/255 || frame->vertices[start].light_uv[VrStudioDrawGroup] >= 0 ||
         vr_studio_vertex_blend(&frame->vertices[glow_start], true, &opacity) != VrBrushAdditive ||
         opacity != 128.f/255)
         return false;
     vr_studio_mark_entity(frame, start, 5, 64, false);
     if (vr_studio_vertex_blend(&frame->vertices[start], false, &opacity) != VrBrushAdditive ||
-        opacity != 64.f/255 || frame->vertices[start].light_uv[VrStudioViewmodel])
+        opacity != 64.f/255 || frame->vertices[start].light_uv[VrStudioDrawGroup] <= 0)
         return false;
     vr_studio_mark_entity(frame, start, 2, 0, false);
     if (frame->count != start) return false;

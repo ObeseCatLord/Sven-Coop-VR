@@ -79,20 +79,22 @@ int main(void)
     if (!vr_brush_capture(&frame, 0, entity, "*51") || frame.instances[0].blend != VrBrushAlpha ||
         !frame.instances[0].solid_color || memcmp(frame.instances[0].color, color, sizeof(color)) ||
         !close_to(frame.instances[0].opacity, 128/255.0f)) return 13;
-    VrBrushFrame depth_test = {.count = 7, .instances = {
-        {.model = 1, .origin = {2,0,0}, .blend = VrBrushAlpha, .opacity = .5f},
-        {.model = 2, .origin = {8,0,0}, .blend = VrBrushAlpha, .opacity = .75f},
-        {.model = 3, .origin = {12,0,0}, .blend = VrBrushAlpha},
-        {.model = 3, .origin = {32,0,0}},
-        {.model = 3, .origin = {100,0,0}, .blend = VrBrushAdditive, .opacity = .75f},
-        {.model = 3, .origin = {120,0,0}, .blend = VrBrushAdditive},
-        {.model = 3, .solid_color = true, .blend = VrBrushAlpha, .opacity = .5f},
-    }};
-    float centers[4][3] = {{0}, {10,0,0}, {0}, {0}};
     const float forward_x[16] = {[3] = 1};
-    unsigned order[VrWorldMaxBrushInstances];
-    if (vr_brush_sort_translucent(order, &depth_test, forward_x, centers, 4) != 4 ||
-        order[0] != 6 || order[1] != 0 || order[2] != 1 || order[3] != 4) return 10;
+    VrBrushInstance window = {.origin = {2,0,0}, .angles = {0,90,0}};
+    float depth = vr_brush_view_depth(&window, forward_x, (const float[3]){0,-8,0});
+    if (!close_to(depth, 10)) return 10;
+    VrTranslucentDraw draws[] = {
+        {.type = VrTranslucentBrush, .depth = depth, .blend = VrBrushAlpha},
+        {.type = VrTranslucentStudio, .depth = 12, .blend = VrBrushAlpha, .first = 3},
+        {.type = VrTranslucentSprite, .depth = 14, .blend = VrBrushAdditive},
+        {.type = VrTranslucentStudio, .depth = 12, .blend = VrBrushAlpha},
+        {.type = VrTranslucentSprite, .depth = 12, .blend = VrBrushAdditive},
+    };
+    vr_sort_translucent(draws, sizeof(draws)/sizeof(*draws));
+    if (draws[0].type != VrTranslucentSprite || draws[1].type != VrTranslucentStudio ||
+        draws[1].first || draws[2].type != VrTranslucentStudio || draws[2].first != 3 ||
+        draws[3].type != VrTranslucentSprite || draws[4].type != VrTranslucentBrush)
+        return 16;
     mode = 0;
     float nan = NAN;
     memcpy(entity + 0x2f8, &mode, sizeof(mode));

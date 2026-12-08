@@ -15,7 +15,8 @@ typedef struct {
 } VrStudioTexture;
 
 /* Studio vertices use these light_uv channels instead of BSP lightmaps. */
-enum { VrStudioViewmodel, VrStudioOpacity };
+/* The signed group ID identifies one captured submodel. Negative IDs are viewmodels. */
+enum { VrStudioDrawGroup, VrStudioOpacity };
 /* Signed opacity selects alpha or additive blending. Zero means opaque. */
 enum { VrStudioMaterialGlow = -2 };
 /* The two low bytes of a Studio vertex's animation field carry the hue values. */

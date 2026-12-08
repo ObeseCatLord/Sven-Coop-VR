@@ -32,7 +32,15 @@ void vr_brush_projection(float out[16], const float view_projection[16], const V
 void vr_brush_world_rows(float out[3][4], const VrBrushInstance *instance);
 void vr_brush_local_vector(float out[3], const float vector[3], const VrBrushInstance *instance);
 void vr_brush_local_point(float out[3], const float point[3], const VrBrushInstance *instance);
-unsigned vr_brush_sort_translucent(unsigned order[VrWorldMaxBrushInstances], const VrBrushFrame *frame,
-    const float matrix[16], const float (*centers)[3], unsigned models);
+float vr_brush_view_depth(const VrBrushInstance *brush, const float matrix[16], const float center[3]);
+
+typedef enum { VrTranslucentBrush, VrTranslucentStudio, VrTranslucentSprite } VrTranslucentType;
+typedef struct {
+    VrTranslucentType type;
+    uint32_t first, count;
+    float depth, opacity;
+    VrBrushBlend blend;
+} VrTranslucentDraw;
+void vr_sort_translucent(VrTranslucentDraw draws[], unsigned count);
 
 #endif

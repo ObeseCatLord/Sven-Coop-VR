@@ -641,3 +641,8 @@
 
 - Native Vulkan captures animated Studio models across Sven’s extended map coordinates. The observer accepts legacy absolute wrist coordinates across the same range and retains its near-body check for stale poses. Player-relative packets retain their local offset limits. [Sven’s extended map limits](https://wiki.svencoop.com/Change_log/5.0#Game_engine)
 - All 23 isolated tests passed. Tests move a player near the coordinate limit on two axes, apply both pose formats to the Studio mesh, check fixed arm lengths, and reject an invalid coordinate. A software Vulkan probe submitted the installed Gordon mesh at the extended coordinates to stereo and the scope using the `svencoop1` BSP as a fixture. Linux, both Windows configurations, and the Steam Sniper payload built.
+
+## Shared transparency ordering in native Vulkan
+
+- Translucent and additive brushes, Studio submodels, and sprites share one back-to-front sort for each eye and the scope. The sort uses view depth and breaks ties by blend mode and stable draw order. Opaque geometry still supplies the depth buffer. Particle and tracer effects keep their batched passes. [Lambda1VR translucent entity ordering](https://github.com/Team-Beef-Studios/xash3d-fwgs/blob/d9072f27e868c11fdb669722c5c027d4f9a85640/ref/gl/gl_rmain.c#L91) · [Khronos transparency ordering](https://docs.vulkan.org/samples/latest/samples/extensions/rasterization_order_attachment_access/README.html)
+- All 23 isolated tests passed. A software OpenXR probe drew the stock `svencoop1` window, a translucent Gordon model and a sprite in both eyes and the scope. The draw log reversed the window and model order when their relative depth switched. Linux, both Windows configurations, and the Steam Sniper payload built.

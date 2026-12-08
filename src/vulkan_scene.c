@@ -12,6 +12,7 @@
 #include <string.h>
 
 enum { ScopeView = 2, SceneViewCount = 3, ReticleVertices = 24, AimDotVertices = 12, AimBeamVertices = 6, SpriteQuadVertices = 6 };
+enum { MaxTranslucentDraws = VrWorldMaxBrushInstances + VrStudioMaxFrameVertices/3 + VrSpriteMaxInstances };
 
 struct VrVulkanScene {
     char path[VrGamePathSize];
@@ -53,6 +54,7 @@ struct VrVulkanScene {
     VrVulkanAttachments attachments[SceneViewCount];
     VrVulkanEyeTargets targets[SceneViewCount];
     VrVulkanWorld renderer[SceneViewCount];
+    VrTranslucentDraw translucent[MaxTranslucentDraws];
 };
 
 static void overlay_rect(VrWorldVertex *out, float width, float height, float color)
@@ -199,18 +201,19 @@ static bool draw_brush(struct VrVulkanScene *scene, const VrVulkanWorld *rendere
     vr_brush_local_point(local_eye, origin, instance);
     vr_vulkan_world_eye_origin(renderer, cmd, local_eye, instance->alternate_texture ? -animation_tick-1 : animation_tick);
     vr_vulkan_world_material(renderer, cmd, time, instance, instance->wave_height);
+    VrFlashlight local = {0};
     if (light && light->range > 0) {
-        VrFlashlight local = {.range = light->range};
+        local.range = light->range;
         vr_brush_local_point(local.origin, light->origin, instance);
         vr_brush_local_vector(local.direction, light->direction, instance);
-        vr_vulkan_world_light(renderer, cmd, &local);
     }
+    vr_vulkan_world_light(renderer, cmd, &local);
     vkCmdDraw(cmd, mesh->count, 1, mesh->first, instance_index+1);
     return true;
 }
 
 static void draw_studio(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
-    const float matrix[16], const float origin[3], const VrStudioFrame *studio, float phase, VrBrushBlend blend)
+    const float matrix[16], const float origin[3], const VrStudioFrame *studio, float phase)
 {
     if (!scene->studio_count) return;
     const VrVulkanWorld *renderer = &scene->renderer[eye];
@@ -221,32 +224,61 @@ static void draw_studio(struct VrVulkanScene *scene, unsigned eye, VkCommandBuff
         float next_opacity = 0;
         if (i < scene->studio_count) {
             const VrWorldVertex *vertex = &studio->vertices[i];
-            bool visible = eye != ScopeView || !vertex->light_uv[VrStudioViewmodel];
+            bool visible = eye != ScopeView || vertex->light_uv[VrStudioDrawGroup] >= 0;
             float amount;
-            if (visible && vr_studio_vertex_blend(vertex, scene->studio_textured, &amount) == blend)
+            if (visible && vr_studio_vertex_blend(vertex, scene->studio_textured, &amount) == VrBrushOpaque)
                 next_opacity = amount;
         }
         if (next_opacity == opacity) continue;
         if (opacity > 0) {
             if (!bound) {
                 VkDescriptorSet atlas = scene->studio_textured ? scene->studio_atlas.descriptor : scene->atlas.descriptor;
-                vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->studio_vertices, atlas, blend);
+                vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->studio_vertices, atlas, VrBrushOpaque);
                 vr_vulkan_world_matrix(renderer, cmd, matrix);
                 vr_vulkan_world_eye_origin(renderer, cmd, origin, 0);
+                vr_vulkan_world_material(renderer, cmd, phase, NULL, 0);
                 bound = true;
             }
-            const VrBrushInstance material = {.blend = blend, .opacity = opacity};
-            vr_vulkan_world_material(renderer, cmd, phase, &material, 0);
             vkCmdDraw(cmd, i-first, 1, first, 0);
         }
         first = i;
         opacity = next_opacity;
     }
-    if (blend != VrBrushOpaque && bound && !scene->reported_studio_blends[blend]) {
-        vr_log("SvenVR: drew %s Studio geometry with depth testing\n",
-            blend == VrBrushAdditive ? "additive" : "alpha-blended");
-        scene->reported_studio_blends[blend] = true;
+}
+
+static unsigned collect_studio(const struct VrVulkanScene *scene, const VrStudioFrame *studio,
+    const float matrix[16], unsigned eye, VrTranslucentDraw *draws)
+{
+    unsigned count = 0;
+    uint32_t first = 0;
+    while (first < scene->studio_count) {
+        const VrWorldVertex *vertex = &studio->vertices[first];
+        float group = vertex->light_uv[VrStudioDrawGroup], opacity;
+        VrBrushBlend blend = vr_studio_vertex_blend(vertex, scene->studio_textured, &opacity);
+        uint32_t end = first + 3;
+        while (end < scene->studio_count) {
+            float next_opacity;
+            const VrWorldVertex *next = &studio->vertices[end];
+            if (next->light_uv[VrStudioDrawGroup] != group ||
+                vr_studio_vertex_blend(next, scene->studio_textured, &next_opacity) != blend ||
+                next_opacity != opacity) break;
+            end += 3;
+        }
+        if (blend != VrBrushOpaque && (eye != ScopeView || group >= 0)) {
+            float near = INFINITY, far = -INFINITY;
+            for (uint32_t i = first; i < end; ++i) {
+                const float *point = studio->vertices[i].position;
+                float depth = matrix[15] + matrix[3]*point[0] + matrix[7]*point[1] + matrix[11]*point[2];
+                near = fminf(near, depth);
+                far = fmaxf(far, depth);
+            }
+            float depth = near*.5f + far*.5f;
+            if (isfinite(depth))
+                draws[count++] = (VrTranslucentDraw){VrTranslucentStudio, first, end-first, depth, opacity, blend};
+        }
+        first = end;
     }
+    return count;
 }
 
 static void draw_aim_beam(const struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
@@ -270,27 +302,80 @@ typedef struct {
     const VrSpriteAsset *assets[VrSpriteMaxInstances];
 } SpriteBatch;
 
-typedef struct { unsigned index, spans; float depth; VrSpriteDraw info; } SpriteOrder;
-
-static int sprite_order(const void *left, const void *right)
+static void draw_sprite(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
+    const float matrix[16], const float origin[3], const SpriteBatch *batch, unsigned index,
+    unsigned spans, const VrSpriteDraw *info, float phase)
 {
-    const SpriteOrder *a = left, *b = right;
-    if (a->depth > b->depth) return -1;
-    if (a->depth < b->depth) return 1;
-    return (a->index > b->index) - (a->index < b->index);
+    const VrVulkanWorld *renderer = &scene->renderer[eye];
+    const VrSpriteInstance *sprite = &batch->frame->instances[index];
+    bool drew_sprite = false;
+    for (unsigned j = 0; j < spans; ++j) {
+        float projection[16];
+        VrBeamSpan beam, *span = NULL;
+        if (sprite->beam.active) {
+            bool valid = sprite->beam.shape == VrBeamFollow ?
+                vr_beam_trail_span(&beam, sprite, batch->frame->trail + sprite->beam.trail_first, origin, j) :
+                vr_beam_span(&beam, sprite, origin, phase, j, spans);
+            if (!valid) continue;
+            span = &beam;
+            vr_model_view_projection(projection, matrix, span->origin, span->axes);
+        } else {
+            vr_model_view_projection(projection, matrix, info->origin, info->axes);
+        }
+        vr_vulkan_world_matrix(renderer, cmd, projection);
+        vr_vulkan_world_sprite(renderer, cmd, info->tile, sprite->opacity, sprite->tint, info->blend, span);
+        vkCmdDraw(cmd, SpriteQuadVertices, 1, scene->sprite_first, 0);
+        drew_sprite = true;
+    }
+    if (!drew_sprite) return;
+    if (sprite->beam.shape == VrBeamFollow && !scene->reported_trails) {
+        scene->reported_trails = true;
+        vr_log("SvenVR: drew native beam-follow trails with depth testing\n");
+    }
+    if (sprite->beam.shape != VrBeamPoint && sprite->beam.shape != VrBeamFollow && !scene->reported_circle_beams) {
+        scene->reported_circle_beams = true;
+        vr_log("SvenVR: drew native circular beam effects with depth testing\n");
+    }
+    if (sprite->beam.transient && sprite->beam.shape == VrBeamPoint && !scene->reported_temp_beams) {
+        scene->reported_temp_beams = true;
+        vr_log("SvenVR: drew native temporary point beams with depth testing\n");
+    }
+    if (sprite->beam.active && !sprite->beam.transient && !scene->reported_beams) {
+        scene->reported_beams = true;
+        vr_log("SvenVR: drew native world beams with depth testing\n");
+    }
+    if (sprite->temporary && !scene->reported_temp_sprites) {
+        scene->reported_temp_sprites = true;
+        vr_log("SvenVR: drew native temporary sprites with depth testing\n");
+    }
+    if (!sprite->temporary && !sprite->beam.active && !scene->reported_sprites) {
+        scene->reported_sprites = true;
+        vr_log("SvenVR: drew native world sprites with depth testing\n");
+    }
 }
 
-static void draw_sprites(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
+static unsigned prepare_sprite_draws(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
     const float matrix[16], const float origin[3], const SpriteBatch *batch, float phase,
-    const float fog[4], bool opaque)
+    VrSpriteDraw infos[VrSpriteMaxInstances], VrTranslucentDraw draws[VrSpriteMaxInstances])
 {
-    if (!batch->frame) return;
-    SpriteOrder order[VrSpriteMaxInstances];
+    if (!batch->frame) return 0;
     unsigned count = 0;
+    bool bound = false;
     for (unsigned i = 0; i < batch->frame->count; ++i) {
         const VrSpriteInstance *sprite = &batch->frame->instances[i];
         unsigned spans = sprite->beam.active ? vr_beam_span_count(sprite) : 1;
-        if (!spans) continue;
+        VrSpriteDraw *info = &infos[i];
+        if (!spans || !vr_sprite_draw_info(info, batch->assets[i], sprite, origin, matrix, phase))
+            continue;
+        if (info->blend == VrBrushOpaque) {
+            if (!bound) {
+                vr_vulkan_world_bind(&scene->renderer[eye], cmd, scene->targets[eye].extent,
+                    scene->vertices, scene->sprite_atlas.descriptor, VrBrushOpaque);
+                bound = true;
+            }
+            draw_sprite(scene, eye, cmd, matrix, origin, batch, i, spans, info, phase);
+            continue;
+        }
         float depth = matrix[15];
         for (unsigned axis = 0; axis < 3; ++axis) {
             float center = sprite->origin[axis];
@@ -302,69 +387,85 @@ static void draw_sprites(struct VrVulkanScene *scene, unsigned eye, VkCommandBuf
             }
             depth += matrix[4*axis+3]*center;
         }
-        VrSpriteDraw info;
-        if (isfinite(depth) && vr_sprite_draw_info(&info, batch->assets[i], sprite, origin, matrix, phase) &&
-            (info.blend == VrBrushOpaque) == opaque)
-            order[count++] = (SpriteOrder){.index = i, .spans = spans, .depth = depth, .info = info};
+        if (isfinite(depth))
+            draws[count++] = (VrTranslucentDraw){VrTranslucentSprite, i, spans, depth, 0, info->blend};
     }
-    if (!count) return;
-    if (!opaque) qsort(order, count, sizeof(order[0]), sprite_order);
+    return count;
+}
+
+static unsigned draw_translucent(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
+    const float matrix[16], const float origin[3], const VrBrushFrame *brushes,
+    const VrStudioFrame *studio, const SpriteBatch *sprites, float phase, int animation_tick,
+    const VrFlashlight *light)
+{
+    VrTranslucentDraw *order = scene->translucent;
+    VrSpriteDraw infos[VrSpriteMaxInstances];
+    unsigned count = prepare_sprite_draws(scene, eye, cmd, matrix, origin, sprites, phase, infos, order);
+    count += collect_studio(scene, studio, matrix, eye, order + count);
+    if (brushes) {
+        for (unsigned i = 0; i < brushes->count; ++i) {
+            const VrBrushInstance *brush = &brushes->instances[i];
+            if (brush->blend == VrBrushOpaque || !(brush->opacity > 0) || !brush->model ||
+                brush->model >= scene->model_count || !scene->models[brush->model].count) continue;
+            float depth = vr_brush_view_depth(brush, matrix, scene->model_centers[brush->model]);
+            if (isfinite(depth))
+                order[count++] = (VrTranslucentDraw){VrTranslucentBrush, i, 0, depth, 0, brush->blend};
+        }
+    }
+    vr_sort_translucent(order, count);
     const VrVulkanWorld *renderer = &scene->renderer[eye];
     VrBrushBlend bound = VrBrushBlendCount;
-    vr_vulkan_world_fog(renderer, cmd, fog);
+    VrTranslucentType bound_type = VrTranslucentBrush;
+    VkDescriptorSet studio_atlas = scene->studio_textured ? scene->studio_atlas.descriptor : scene->atlas.descriptor;
+    unsigned drawn = 0;
     for (unsigned i = 0; i < count; ++i) {
-        const VrSpriteInstance *sprite = &batch->frame->instances[order[i].index];
-        const VrSpriteDraw *info = &order[i].info;
-        if (bound != info->blend) {
-            bound = info->blend;
-            vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices,
-                scene->sprite_atlas.descriptor, bound);
-        }
-        bool drew_sprite = false;
-        for (unsigned j = 0; j < order[i].spans; ++j) {
-            float projection[16];
-            VrBeamSpan beam, *span = NULL;
-            if (sprite->beam.active) {
-                bool valid = sprite->beam.shape == VrBeamFollow ?
-                    vr_beam_trail_span(&beam, sprite, batch->frame->trail + sprite->beam.trail_first, origin, j) :
-                    vr_beam_span(&beam, sprite, origin, phase, j, order[i].spans);
-                if (!valid) continue;
-                span = &beam;
-                vr_model_view_projection(projection, matrix, span->origin, span->axes);
-            } else {
-                vr_model_view_projection(projection, matrix, info->origin, info->axes);
+        const VrTranslucentDraw *draw = &order[i];
+        if (bound != draw->blend || bound_type != draw->type) {
+            VkBuffer vertices = draw->type == VrTranslucentStudio ? scene->studio_vertices : scene->vertices;
+            VkDescriptorSet atlas = draw->type == VrTranslucentBrush ? scene->atlas.descriptor :
+                draw->type == VrTranslucentStudio ? studio_atlas : scene->sprite_atlas.descriptor;
+            vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, vertices, atlas, draw->blend);
+            bound = draw->blend;
+            bound_type = draw->type;
+            if (bound_type == VrTranslucentStudio) {
+                vr_vulkan_world_matrix(renderer, cmd, matrix);
+                vr_vulkan_world_eye_origin(renderer, cmd, origin, 0);
             }
-            vr_vulkan_world_matrix(renderer, cmd, projection);
-            vr_vulkan_world_sprite(renderer, cmd, info->tile, sprite->opacity, sprite->tint, bound, span);
-            vkCmdDraw(cmd, SpriteQuadVertices, 1, scene->sprite_first, 0);
-            drew_sprite = true;
         }
-        if (!drew_sprite) continue;
-        if (sprite->beam.shape == VrBeamFollow && !scene->reported_trails) {
-            scene->reported_trails = true;
-            vr_log("SvenVR: drew native beam-follow trails with depth testing\n");
+        switch (draw->type) {
+        case VrTranslucentBrush: {
+            const VrBrushInstance *brush = &brushes->instances[draw->first];
+            if (!draw_brush(scene, renderer, cmd, matrix, origin, brush, light, phase, animation_tick, draw->first))
+                break;
+            ++drawn;
+            bool additive = bound == VrBrushAdditive;
+            bool *reported = additive ? &scene->reported_additive : brush->solid_color ?
+                &scene->reported_solid_color : &scene->reported_translucent;
+            if (!*reported) {
+                const char *mode = additive ? "additive" : brush->solid_color ? "solid-color translucent" : "translucent";
+                vr_log("SvenVR: drew depth-sorted %s brushes\n", mode);
+                *reported = true;
+            }
+            break;
         }
-        if (sprite->beam.shape != VrBeamPoint && sprite->beam.shape != VrBeamFollow && !scene->reported_circle_beams) {
-            scene->reported_circle_beams = true;
-            vr_log("SvenVR: drew native circular beam effects with depth testing\n");
+        case VrTranslucentStudio: {
+            const VrBrushInstance material = {.blend = bound, .opacity = draw->opacity};
+            vr_vulkan_world_material(renderer, cmd, phase, &material, 0);
+            vkCmdDraw(cmd, draw->count, 1, draw->first, 0);
+            if (!scene->reported_studio_blends[bound]) {
+                vr_log("SvenVR: drew %s Studio geometry with depth testing\n",
+                    bound == VrBrushAdditive ? "additive" : "alpha-blended");
+                scene->reported_studio_blends[bound] = true;
+            }
+            break;
         }
-        if (sprite->beam.transient && sprite->beam.shape == VrBeamPoint && !scene->reported_temp_beams) {
-            scene->reported_temp_beams = true;
-            vr_log("SvenVR: drew native temporary point beams with depth testing\n");
-        }
-        if (sprite->beam.active && !sprite->beam.transient && !scene->reported_beams) {
-            scene->reported_beams = true;
-            vr_log("SvenVR: drew native world beams with depth testing\n");
-        }
-        if (sprite->temporary && !scene->reported_temp_sprites) {
-            scene->reported_temp_sprites = true;
-            vr_log("SvenVR: drew native temporary sprites with depth testing\n");
-        }
-        if (!sprite->temporary && !sprite->beam.active && !scene->reported_sprites) {
-            scene->reported_sprites = true;
-            vr_log("SvenVR: drew native world sprites with depth testing\n");
+        case VrTranslucentSprite:
+            draw_sprite(scene, eye, cmd, matrix, origin, sprites, draw->first, draw->count,
+                &infos[draw->first], phase);
+            break;
         }
     }
+    return drawn;
 }
 
 static void draw_particles(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
@@ -411,34 +512,9 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
             if (instance->blend == VrBrushOpaque) drawn += draw_brush(scene, renderer, cmd, matrix, origin, instance, light, phase, animation_tick, i);
         }
     }
-    draw_studio(scene, eye, cmd, matrix, origin, studio, phase, VrBrushOpaque);
-    draw_sprites(scene, eye, cmd, matrix, origin, sprites, phase, fog, true);
-    unsigned order[VrWorldMaxBrushInstances];
-    unsigned translucent = vr_brush_sort_translucent(order, brushes, matrix, scene->model_centers, scene->model_count);
-    if (translucent) {
-        VrBrushBlend bound = VrBrushOpaque;
-        for (unsigned i = 0; i < translucent; ++i) {
-            const VrBrushInstance *instance = &brushes->instances[order[i]];
-            if (bound != instance->blend) {
-                bound = instance->blend;
-                vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices,
-                    scene->atlas.descriptor, bound);
-            }
-            bool additive = bound == VrBrushAdditive;
-            if (!draw_brush(scene, renderer, cmd, matrix, origin, instance, light, phase, animation_tick, order[i])) continue;
-            ++drawn;
-            bool *reported = additive ? &scene->reported_additive : instance->solid_color ?
-                &scene->reported_solid_color : &scene->reported_translucent;
-            if (!*reported) {
-                const char *mode = additive ? "additive" : instance->solid_color ? "solid-color translucent" : "translucent";
-                vr_log("SvenVR: drew depth-sorted %s brushes\n", mode);
-                *reported = true;
-            }
-        }
-    }
-    draw_studio(scene, eye, cmd, matrix, origin, studio, phase, VrBrushAlpha);
-    draw_studio(scene, eye, cmd, matrix, origin, studio, phase, VrBrushAdditive);
-    draw_sprites(scene, eye, cmd, matrix, origin, sprites, phase, fog, false);
+    draw_studio(scene, eye, cmd, matrix, origin, studio, phase);
+    drawn += draw_translucent(scene, eye, cmd, matrix, origin, brushes, studio, sprites,
+        phase, animation_tick, light);
     draw_particles(scene, eye, cmd, matrix, origin, fog, false);
     draw_particles(scene, eye, cmd, matrix, origin, fog, true);
     if (beam && beam->valid) draw_aim_beam(scene, eye, cmd, matrix, origin, beam, phase, fog);

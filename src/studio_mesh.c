@@ -170,9 +170,10 @@ void vr_studio_mark_entity(VrStudioFrame *frame, uint32_t first, unsigned mode, 
         return;
     }
     float opacity = fminf(amount / 255.0f, 1);
+    float group = (viewmodel ? -1.f : 1.f) * (first/3 + 1);
     for (uint32_t i = first; i < frame->count; ++i) {
         float *flags = frame->vertices[i].light_uv;
-        flags[VrStudioViewmodel] = viewmodel;
+        flags[VrStudioDrawGroup] = group;
         if (mode != NormalMode)
             flags[VrStudioOpacity] = mode == AdditiveMode || flags[VrStudioOpacity] == VrStudioMaterialGlow ?
                 -opacity : opacity;
