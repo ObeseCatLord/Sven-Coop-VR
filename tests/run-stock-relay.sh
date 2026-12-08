@@ -53,7 +53,7 @@ cat "$SVENVR_TEST_ROOT/tests/server_relay.as" >> "$plugin"
 sed -i '/g_svenVrSprite = g_Game.PrecacheModel/a\    SvenVRTestRelayBudget();' "$plugin"
 sed -i '/^void SvenVRRelay()/,+1{/^{/a\    SvenVRTestRelayBots();
 }' "$plugin"
-sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRLabCaptureText(recipient, payload);
+sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRLabCaptureText(recipient, payload, reliable);
 }' "$plugin"
 find svencoop/logs -type l -delete
 find . -maxdepth 2 -type l -name 'console*.log' -delete
@@ -81,7 +81,7 @@ trap cleanup EXIT
 
 map_started=false
 for ((attempt = 1; attempt <= 475; ++attempt)); do
-    if rg -q 'SvenVR subscription check lab (PASS|FAIL)|SvenVR budget test FAIL|SvenVR server relay lab FAIL|Failed to compile|Failed to load plugin' "$log"; then
+    if rg -q 'SvenVR subscription check lab (PASS|FAIL)|SvenVR budget test FAIL|SvenVR capability lab FAIL|SvenVR server relay lab FAIL|Failed to compile|Failed to load plugin' "$log"; then
         break
     fi
     kill -0 "$server" 2>/dev/null || break
@@ -97,6 +97,7 @@ done
 
 if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" "$log" &&
    rg 'SvenVR budget test PASS' "$log" &&
+   rg 'SvenVR capability lab PASS' "$log" &&
    rg 'SvenVR server relay lab PASS' "$log" &&
    rg 'SvenVR death reset lab PASS' "$log" &&
    rg 'SvenVR subscription check lab PASS' "$log" &&

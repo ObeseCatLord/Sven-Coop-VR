@@ -57,6 +57,7 @@ bool g_svenVrTickSeen = false;
 EHandle g_labSender, g_labViewer, g_labLegacy;
 uint g_labLegacyPoses = 0;
 uint g_labInvalidSubscriptions = 0;
+uint g_labLegacyCapabilities = 0, g_labWristCapabilities = 0;
 void SvenVRTestRelayBots()
 {
     if (g_svenVrTickSeen)
@@ -73,6 +74,16 @@ void SvenVRTestRelayBots()
     g_labSender = EHandle(sender);
     g_labViewer = EHandle(viewer);
     g_labLegacy = EHandle(legacy);
+    int slot = sender.entindex();
+    for (int repeat = 0; repeat < 2; ++repeat)
+        for (int version = 2; version <= 4; ++version)
+            SvenVRSendCapability(sender, slot, version);
+    if (g_labLegacyCapabilities != 2 || g_labWristCapabilities != 1)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR capability lab FAIL: unexpected replies or reliability\n");
+        return;
+    }
+    g_Game.AlertMessage(at_logged, "SvenVR capability lab PASS: reliable wrist response and distinct probe rate limits\n");
     g_Scheduler.SetTimeout("SvenVRLabQueueWave", 0.5f);
 }
 
@@ -184,8 +195,13 @@ void SvenVRLabReloadPlugin()
     g_EngineFuncs.ServerCommand("as_reloadplugin SvenVR\n");
 }
 
-void SvenVRLabCaptureText(CBasePlayer@ recipient, const string& in payload)
+void SvenVRLabCaptureText(CBasePlayer@ recipient, const string& in payload, bool reliable)
 {
+    if (recipient is g_labSender.GetEntity())
+    {
+        if (!reliable && (payload == "SVCP2" || payload == "SVCP3")) ++g_labLegacyCapabilities;
+        if (reliable && payload == "SVCP4") ++g_labWristCapabilities;
+    }
     CBasePlayer@ legacy = cast<CBasePlayer@>(g_labLegacy.GetEntity());
     if (legacy !is null && recipient is legacy && payload.Find("SVIK4 11801 ") == 0)
         ++g_labLegacyPoses;

@@ -55,12 +55,12 @@ static bool connected;
 static bool confirmed[3];
 static uint32_t confirmed_at[3];
 static uint32_t last_probe;
-static bool probed;
+static bool probed, sent;
 
 void vr_pose_net_reset(void)
 {
     connected = false;
-    last_send = 0;
+    sent = false;
     memset(confirmed, 0, sizeof(confirmed));
     probed = false;
 }
@@ -155,8 +155,11 @@ uint32_t vr_pose_net_connection(void)
 void vr_pose_net_accept_capability(uint32_t now_ms, unsigned version)
 {
     if (version < 2 || version > 4 || !vr_pose_net_connection()) return;
-    confirmed[version-2] = true;
-    confirmed_at[version-2] = now_ms;
+    /* Newer relays also accept every earlier sender format. */
+    for (unsigned i = 0; i <= version-2; ++i) {
+        confirmed[i] = true;
+        confirmed_at[i] = now_ms;
+    }
 }
 
 bool vr_pose_hand_offset(const float point[3], int hand[3])
@@ -176,20 +179,25 @@ void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3],
     const int twist[2], const int head_tilt[2],
     const int wrist[2][2])
 {
-    if (!vr_pose_net_connection() || now_ms - last_send < 85u) return;
+    if (!vr_pose_net_connection() || (sent && now_ms - last_send < 85u)) return;
     last_send = now_ms;
-    char command[112];
-    if (!probed || now_ms - last_probe >= 1000u) {
-        api.send_unreliable(".svenvrpose 0");
-        api.send_unreliable(".svenvrpose 0 3");
-        if (wrist) api.send_unreliable(".svenvrpose 0 4");
-        last_probe = now_ms;
-        probed = true;
-    }
+    sent = true;
     unsigned version = 1;
     if (confirmed[0] && now_ms - confirmed_at[0] < 2500u) version = 2;
     if (confirmed[1] && now_ms - confirmed_at[1] < 2500u) version = 3;
     if (wrist && confirmed[2] && now_ms - confirmed_at[2] < 2500u) version = 4;
+
+    if (!probed || now_ms - last_probe >= 1000u) {
+        /* A current relay needs one probe. Keep the older probes for discovery and downgrade. */
+        if (version < 4) {
+            api.send_unreliable(".svenvrpose 0");
+            api.send_unreliable(".svenvrpose 0 3");
+        }
+        if (wrist) api.send_unreliable(".svenvrpose 0 4");
+        last_probe = now_ms;
+        probed = true;
+    }
+    char command[112];
     if (!mask && version < 3) return;
     int written = snprintf(command, sizeof(command), ".svenvrpose %u %d %d %d %d %d %d %d %d",
         version, mask, yaw, hands[0][0], hands[0][1], hands[0][2], hands[1][0], hands[1][1], hands[1][2]);

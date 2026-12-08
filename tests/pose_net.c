@@ -141,6 +141,23 @@ int main(int argc, char **argv)
     if (!rejoined || first == rejoined || sends != prior + 1 ||
         strcmp(last_command, ".svenvrpose 1 3 35 15 6 14 19 -8 35")) return 20;
 
+    /* A modern reply refreshes every supported format. Subsequent probes use
+       only v4; if it disappears, discovery switches back to the old sequence. */
+    vr_pose_net_reset();
+    unsigned old_probes = probes, old_head = head_probes, old_wrist = wrist_probes;
+    vr_pose_net_send(0, 3, 35, hands, twist, head, wrist);
+    if (probes != old_probes+1 || head_probes != old_head+1 || wrist_probes != old_wrist+1 ||
+        strcmp(last_command, ".svenvrpose 1 3 35 15 6 14 19 -8 35")) return 25;
+    vr_pose_net_accept_capability(10, 4);
+    vr_pose_net_send(85, 0, 35, hands, twist, head, NULL);
+    if (strcmp(last_command, ".svenvrpose 3 0 35 15 6 14 19 -8 35 -90 42 32 -40")) return 26;
+    vr_pose_net_send(1000, 3, 35, hands, twist, head, wrist);
+    if (probes != old_probes+1 || head_probes != old_head+1 || wrist_probes != old_wrist+2 ||
+        strcmp(last_command, ".svenvrpose 4 3 35 15 6 14 19 -8 35 -90 42 32 -40 -90 180 89 -170")) return 27;
+    vr_pose_net_send(2510, 3, 35, hands, twist, head, wrist);
+    if (probes != old_probes+2 || head_probes != old_head+2 || wrist_probes != old_wrist+3 ||
+        strcmp(last_command, ".svenvrpose 1 3 35 15 6 14 19 -8 35")) return 28;
+
     const char *const invalid_endpoints[] = {"localhost", ":27015", "localhost:0",
         "localhost:65536", "localhost:+27015", "localhost:27015x", "[::1]:27015"};
     for (unsigned i = 0; i < sizeof(invalid_endpoints)/sizeof(*invalid_endpoints); ++i) {

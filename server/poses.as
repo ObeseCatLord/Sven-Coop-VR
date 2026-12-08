@@ -6,8 +6,6 @@ array<int> g_svenVrSequence;
 array<int> g_svenVrGeneration;
 array<float> g_svenVrNextPose;
 array<float> g_svenVrNextCapability;
-array<float> g_svenVrNextHeadCapability;
-array<float> g_svenVrNextWristCapability;
 array<bool> g_svenVrReported;
 array<bool> g_svenVrAccepted;
 int g_svenVrSprite = 0;
@@ -65,8 +63,6 @@ void SvenVRInitializeRelay()
     g_svenVrGeneration.resize(0);
     g_svenVrNextPose.resize(0);
     g_svenVrNextCapability.resize(0);
-    g_svenVrNextHeadCapability.resize(0);
-    g_svenVrNextWristCapability.resize(0);
     g_svenVrReported.resize(0);
     g_svenVrAccepted.resize(0);
     g_svenVrViewers.resize(g_Engine.maxClients + 1);
@@ -75,9 +71,7 @@ void SvenVRInitializeRelay()
     g_svenVrSequence.resize(g_Engine.maxClients + 1);
     g_svenVrGeneration.resize(g_Engine.maxClients + 1);
     g_svenVrNextPose.resize(g_Engine.maxClients + 1);
-    g_svenVrNextCapability.resize(g_Engine.maxClients + 1);
-    g_svenVrNextHeadCapability.resize(g_Engine.maxClients + 1);
-    g_svenVrNextWristCapability.resize(g_Engine.maxClients + 1);
+    g_svenVrNextCapability.resize((g_Engine.maxClients + 1) * 3);
     g_svenVrReported.resize(g_Engine.maxClients + 1);
     g_svenVrAccepted.resize(g_Engine.maxClients + 1);
     const uint slots = g_svenVrViewers.length();
@@ -274,9 +268,8 @@ HookReturnCode SvenVRDisconnect(CBasePlayer@ player)
     g_svenVrGeneration[slot] = 0;
     g_svenVrSequence[slot] = 0;
     g_svenVrNextPose[slot] = 0;
-    g_svenVrNextCapability[slot] = 0;
-    g_svenVrNextHeadCapability[slot] = 0;
-    g_svenVrNextWristCapability[slot] = 0;
+    for (int i = 0; i < 3; ++i)
+        g_svenVrNextCapability[slot * 3 + i] = 0;
     g_svenVrReported[slot] = false;
     g_svenVrAccepted[slot] = false;
     return HOOK_CONTINUE;
@@ -394,11 +387,21 @@ void SvenVRRelay()
     }
 }
 
+void SvenVRSendCapability(CBasePlayer@ sender, int slot, int version)
+{
+    const int index = slot * 3 + version - 2;
+    if (g_Engine.time < g_svenVrNextCapability[index])
+        return;
+    g_svenVrNextCapability[index] = g_Engine.time + 0.75f;
+    // The current reply confirms all three capabilities. A lost reply must not drop wrist tracking.
+    SvenVRText(sender, "SVCP" + version, version == 4);
+}
+
 void SvenVRPose(const CCommand@ args)
 {
     CBasePlayer@ sender = g_ConCommandSystem.GetCurrentPlayer();
     int argc = args.ArgC();
-    if (sender is null || !sender.IsAlive())
+    if (sender is null || !sender.IsAlive() || argc < 2)
         return;
     // A live plugin reload does not call MapInit. Model poses need no precache.
     if (g_svenVrViewers.length() == 0)
@@ -406,31 +409,12 @@ void SvenVRPose(const CCommand@ args)
     int slot = sender.entindex();
     if (slot <= 0 || uint(slot) >= g_svenVrNextPose.length())
         return;
-    if (argc == 2 && args[1] == "0")
+    if (args[1] == "0")
     {
-        if (g_Engine.time >= g_svenVrNextCapability[slot])
-        {
-            SvenVRText(sender, "SVCP2");
-            g_svenVrNextCapability[slot] = g_Engine.time + 0.75f;
-        }
-        return;
-    }
-    if (argc == 3 && args[1] == "0" && args[2] == "3")
-    {
-        if (g_Engine.time >= g_svenVrNextHeadCapability[slot])
-        {
-            SvenVRText(sender, "SVCP3");
-            g_svenVrNextHeadCapability[slot] = g_Engine.time + 0.75f;
-        }
-        return;
-    }
-    if (argc == 3 && args[1] == "0" && args[2] == "4")
-    {
-        if (g_Engine.time >= g_svenVrNextWristCapability[slot])
-        {
-            SvenVRText(sender, "SVCP4");
-            g_svenVrNextWristCapability[slot] = g_Engine.time + 0.75f;
-        }
+        if (argc == 2)
+            SvenVRSendCapability(sender, slot, 2);
+        else if (argc == 3 && (args[2] == "3" || args[2] == "4"))
+            SvenVRSendCapability(sender, slot, atoi(args[2]));
         return;
     }
     bool wrists = argc == 18 && args[1] == "4";
