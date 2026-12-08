@@ -98,7 +98,7 @@ Set `SVENVR_ROOM_SCALE=1` to walk the player body by walking in your tracked spa
 
 Press jump twice within 300 ms and hold the second press to crouch mid-jump, as in Lambda1VR. Set `SVENVR_QUICK_CROUCH_JUMP=0` to make every press a normal jump.
 
-The movement stick also sets Sven’s directional buttons for ladders and scripted controls such as vehicles. In water, press jump to ascend or use the crouch button to descend.
+The movement stick also sets Sven’s directional buttons for ladders and scripted controls such as vehicles. While swimming, look up or down and push forward to steer vertically. Your weapon still follows the controller. Jump and button crouch override look steering to ascend or descend. Set `SVENVR_SWIM_LOOK=0` to restore water steering from the weapon’s pitch.
 
 ### Controller profiles
 

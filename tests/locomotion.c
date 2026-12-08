@@ -181,10 +181,25 @@ static bool lean_limit(void)
     return close_to(x, .6f) && close_to(z, -.8f);
 }
 
+static bool swim_steering(void)
+{
+    const VrMoveAxes forward = {1, 0};
+    const VrMoveAxes back = {-1, 0};
+    const VrMoveAxes side = {0, 1};
+    return close_to(vr_swim_steering(forward, forward, .5f, 30, 0), 1) &&
+        close_to(vr_swim_steering(back, back, .5f, 30, 0), -1) &&
+        close_to(vr_swim_steering(forward, side, -.5f, 0, 0), -.5f) &&
+        close_to(vr_swim_steering(side, side, .5f, 0, 30), .5f) &&
+        close_to(vr_swim_steering(forward, forward, 0, -30, 0), -.5f) &&
+        close_to(vr_swim_steering((VrMoveAxes){0}, (VrMoveAxes){0}, 1, 30, 0), 0) &&
+        close_to(vr_swim_steering(forward, forward, NAN, 30, 0), 0);
+}
+
 int main(void)
 {
     if (!one_hand_movement()) return 21;
     if (!lean_limit()) return 22;
+    if (!swim_steering()) return 23;
     if (!room_scale()) return 19;
     const float quarter = 1.57079632679f;
     VrMoveAxes forward = vr_move_to_command((VrMoveAxes){1, 0}, 0, quarter);

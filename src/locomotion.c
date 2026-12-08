@@ -109,6 +109,18 @@ float vr_swim_upmove(float stock, int water_level, bool vr_duck, uint16_t button
     return stock;
 }
 
+float vr_swim_steering(VrMoveAxes stick, VrMoveAxes command, float head_up,
+    float command_pitch, float command_roll)
+{
+    if (!isfinite(head_up) || !isfinite(command_pitch) || !isfinite(command_roll)) return 0;
+    const float radians = .0174532925199433f;
+    float pitch = command_pitch * radians, roll = command_roll * radians;
+    /* Sven projects forward and side along the shot angles before adding upmove.
+       Cancel that vertical motion for the VR stick, then steer from the headset. */
+    float gun_up = -sinf(pitch)*command.forward - sinf(roll)*cosf(pitch)*command.side;
+    return fmaxf(-1, fminf(1, head_up))*stick.forward - gun_up;
+}
+
 float vr_turn_delta(float axis, float dt, float degrees, bool smooth, bool *snap_held)
 {
     if (!isfinite(axis)) {

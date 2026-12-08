@@ -204,6 +204,7 @@ static unsigned dominant_hand = 1;
 static VrMoveDirection move_direction;
 static VrRoomScale room_motion;
 static bool room_scale;
+static bool swim_look = true;
 static float positional_factor;
 static float lean_radius;
 static bool lean_paused;
@@ -1053,6 +1054,11 @@ static void move(float frametime, UserCmd *cmd, int active)
         if (speed > 0) cmd->buttons = vr_move_buttons(cmd->buttons, stick);
         cmd->forward += walk.forward * speed;
         cmd->side += walk.side * speed;
+        if (swim_look && base.water_level >= 2) {
+            bool manual_depth = cmd->up != 0 || (cmd->buttons & (SVENVR_IN_JUMP | SVENVR_IN_DUCK));
+            float head_up = manual_depth ? 0 : forward.y;
+            cmd->up += speed * vr_swim_steering(analog, walk, head_up, cmd->angles[0], cmd->angles[2]);
+        }
     }
     if (!one_hand) {
         if (support->grip_valid &&
@@ -1578,6 +1584,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         smooth_turn = turn && !strcmp(turn, "smooth");
         const char *physical_walk = getenv("SVENVR_ROOM_SCALE");
         room_scale = physical_walk && !strcmp(physical_walk, "1");
+        const char *swim_direction = getenv("SVENVR_SWIM_LOOK");
+        swim_look = !swim_direction || strcmp(swim_direction, "0");
         positional_factor = float_setting("SVENVR_POSITIONAL_FACTOR", 1, .25f, 2);
         lean_radius = float_setting("SVENVR_LEAN_RADIUS", 0, 0, 2);
         turn_degrees = float_setting("SVENVR_TURN_ANGLE", smooth_turn ? 15 : 30, 0, 180);
