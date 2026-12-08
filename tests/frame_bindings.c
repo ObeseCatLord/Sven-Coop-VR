@@ -339,6 +339,58 @@ static bool viewmodel_orientation(void)
         !vr_controls_aim_angles((XrQuaternionf){0}, NULL, 0, shot);
 }
 
+static bool one_hand_controls(void)
+{
+    VrOneHandInput input = {0};
+    VrHand hand = {.aim_valid = true, .stick_active = true};
+    VrOneHandActions actions = vr_controls_one_hand(&input, &hand, false, 100);
+    if (actions.speed != 240 || actions.jump || actions.duck || actions.secondary) return false;
+
+    hand.stick_click = true;
+    actions = vr_controls_one_hand(&input, &hand, false, 110);
+    if (!actions.jump || actions.duck || actions.use) return false;
+    actions = vr_controls_one_hand(&input, &hand, false, 360);
+    if (!actions.jump || !actions.duck) return false;
+    actions = vr_controls_one_hand(&input, &hand, true, 361);
+    if (actions.jump || actions.duck || actions.use || actions.speed) return false;
+
+    hand.stick_click = false;
+    hand.primary = hand.secondary = true;
+    actions = vr_controls_one_hand(&input, &hand, true, 370);
+    if (actions.secondary || actions.speed) return false;
+    hand.primary = false;
+    hand.stick.y = .9f;
+    actions = vr_controls_one_hand(&input, &hand, true, 380);
+    if (!actions.inventory || strcmp(actions.inventory, "invprev") || actions.speed) return false;
+    actions = vr_controls_one_hand(&input, &hand, true, 381);
+    if (actions.inventory || actions.speed) return false;
+    hand.stick_click = true;
+    actions = vr_controls_one_hand(&input, &hand, true, 390);
+    if (!actions.use || actions.jump || actions.inventory) return false;
+
+    actions = vr_controls_one_hand(&input, &hand, false, 400);
+    if (actions.speed || actions.jump || actions.duck || actions.secondary || actions.use) return false;
+    hand.stick_click = hand.secondary = false;
+    hand.stick.y = 0;
+    if (vr_controls_one_hand(&input, &hand, false, 410).speed != 400) return false;
+    hand.stick_click = true;
+    actions = vr_controls_one_hand(&input, &hand, false, 420);
+    if (actions.jump || !actions.duck) return false;
+    actions = vr_controls_one_hand(&input, &hand, false, 670);
+    if (!actions.jump || !actions.duck) return false;
+
+    vr_controls_one_hand(&input, NULL, false, 680);
+    hand.primary = hand.secondary = true;
+    hand.stick.y = .9f;
+    actions = vr_controls_one_hand(&input, &hand, false, 690);
+    if (actions.speed || actions.jump || actions.duck || actions.secondary) return false;
+    hand.primary = hand.secondary = hand.stick_click = false;
+    hand.stick.y = 0;
+    vr_controls_one_hand(&input, &hand, false, 700);
+    hand.secondary = true;
+    return vr_controls_one_hand(&input, &hand, false, 710).secondary;
+}
+
 int main(void)
 {
     VrControls controls = {0};
@@ -392,5 +444,6 @@ int main(void)
     if (!inventory_gestures()) return 16;
     if (!backpack_gestures()) return 17;
     if (!reach_use_gestures()) return 18;
+    if (!one_hand_controls()) return 19;
     return 0;
 }

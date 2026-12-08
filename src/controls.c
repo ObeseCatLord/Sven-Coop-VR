@@ -321,6 +321,7 @@ VrWeaponActions vr_controls_weapon(VrWeaponInput *input, const VrHand *hand,
         input->grip_down = true;
     }
 
+    actions.shifted = input->grip_down && now - input->grip_pressed >= reload_window_ms;
     if (trigger_consumed || !isfinite(hand->trigger)) {
         input->fire = VR_FIRE_NONE;
         input->trigger_blocked = true;
@@ -329,8 +330,7 @@ VrWeaponActions vr_controls_weapon(VrWeaponInput *input, const VrHand *hand,
         input->trigger_blocked = false;
     } else if (hand->trigger > .55f && !input->trigger_blocked && input->fire == VR_FIRE_NONE) {
         /* Keep the attack selected at trigger press until the player releases it. */
-        input->fire = input->grip_down && now - input->grip_pressed >= reload_window_ms ?
-            VR_FIRE_SECONDARY : VR_FIRE_PRIMARY;
+        input->fire = actions.shifted ? VR_FIRE_SECONDARY : VR_FIRE_PRIMARY;
     }
     actions.fire = input->fire;
     return actions;
@@ -348,6 +348,59 @@ const char *vr_controls_inventory_step(bool *ready, const VrHand *hand)
     if (!*ready || x >= .55f || y <= .60f) return NULL;
     *ready = false;
     return hand->stick.y > 0 ? "invprev" : "invnext";
+}
+
+VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
+    bool shifted, uint32_t now)
+{
+    enum { Face1 = 1, Face2 = 2, Stick = 4, JumpDelayMs = 250 };
+    VrOneHandActions action = {0};
+    if (!hand || !hand->aim_valid) {
+        input->buttons = 0;
+        input->blocked = Face1 | Face2 | Stick;
+        input->shifted = input->inventory_ready = input->duck_toggled = false;
+        input->wait_center = true;
+        return action;
+    }
+
+    unsigned buttons = (hand->primary ? Face1 : 0) | (hand->secondary ? Face2 : 0) |
+        (hand->stick_click ? Stick : 0);
+    if (shifted != input->shifted) {
+        /* Require another press before a held button can change jobs. */
+        input->blocked |= input->buttons;
+        input->inventory_ready = false;
+        input->wait_center = true;
+    }
+    input->blocked &= buttons;
+    buttons &= ~input->blocked;
+    unsigned pressed = buttons & ~input->buttons;
+    input->buttons = buttons;
+    input->shifted = shifted;
+    if (shifted) {
+        if (pressed & Face1) input->duck_first = !input->duck_first;
+        if (pressed & Face2) input->running = !input->running;
+        action.use = (buttons & Stick) != 0;
+        if (!action.use)
+            action.inventory = vr_controls_inventory_step(&input->inventory_ready, hand);
+        else input->inventory_ready = false;
+        return action;
+    }
+
+    if (pressed & Face1) input->duck_toggled = !input->duck_toggled;
+    if (pressed & Stick) {
+        input->stick_pressed = now;
+        input->duck_toggled = false;
+    }
+    bool stick = (buttons & Stick) != 0;
+    bool late = stick && now - input->stick_pressed >= JumpDelayMs;
+    action.jump = stick && (!input->duck_first || late);
+    action.duck = input->duck_toggled || (stick && (input->duck_first || late));
+    action.secondary = (buttons & Face2) != 0;
+
+    if (hand->stick_active && fabsf(hand->stick.x) < .30f && fabsf(hand->stick.y) < .30f)
+        input->wait_center = false;
+    if (!input->wait_center) action.speed = input->running ? 400 : 240;
+    return action;
 }
 
 bool vr_controls_backpack_zone(XrVector3f head, XrVector3f forward, XrVector3f hand)

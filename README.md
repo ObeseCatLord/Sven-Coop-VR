@@ -71,6 +71,31 @@ On PipeWire systems where FMOD crashes while enumerating audio devices, install 
 
 Set `SVENVR_TRACE=1` for renderer diagnostics. Set `SVENVR_STEREO=1` only when testing the experimental two-view path locally. If the game does not complete both passes, the adapter uses the panel.
 
+### One-controller mode
+
+Set `SVENVR_CONTROLS=one-hand` on Linux or Windows. Use `SVENVR_HANDEDNESS=left`
+for the left controller. The thumbstick moves relative to your head by default,
+and you turn physically. `SVENVR_MOVE_DIRECTION` can still select head, hand or
+body-relative movement. The thumbstick also scrolls when a menu is open.
+
+| Weapon-hand input | Action |
+| --- | --- |
+| Trigger or second face button | Primary or secondary fire, respectively |
+| Tap grip | Reload |
+| Click stick | Jump, then crouch if held for 250 ms |
+| First face button | Toggle crouch |
+| Hold grip for 200 ms and move stick up or down | Cycle weapons |
+| Hold grip and click stick | Use |
+| Hold grip and press first or second face button | Swap the jump and crouch order, or toggle faster movement, respectively |
+| Grip and both face buttons | Toggle menu |
+| Grip, first face button and stick click | Toggle keyboard |
+| Grip, second face button and stick click | Hold for scoreboard |
+| Bumper, or grip and bumper | Toggle flashlight, or hold for push-to-talk, where the controller has a bumper |
+
+The two-hand mode remains the default. In one-controller mode, releasing the
+grip after cycling weapons requires returning the stick to center before it
+moves the player again.
+
 ## Optional multiplayer pose server
 
 See the [server setup](server/README.md) for the built-in AngelScript plugin, sender configuration, and viewer opt-in.
