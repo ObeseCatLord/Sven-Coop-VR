@@ -90,7 +90,8 @@ _Static_assert(sizeof(StudioHeader) == 148 && sizeof(StudioBone) == 112, "Studio
 typedef struct {
     VrVec3 previous, target;
     float previous_twist, twist;
-    uint32_t received, lost;
+    uint32_t received, lost, regained;
+    float loss_from, recovery_from;
     bool valid, fading;
 } RemoteHand;
 
@@ -186,6 +187,22 @@ static float hand_twist(const RemoteHand *hand, uint32_t now)
     return hand->previous_twist + blend * remainderf(hand->twist - hand->previous_twist, 360);
 }
 
+static float hand_weight(const RemoteHand *hand, uint32_t now)
+{
+    if (!hand->valid) return 0;
+    uint32_t age = now - hand->received;
+    if (age >= PoseTimeoutMs) return 0;
+    float timeout = (PoseTimeoutMs - age) / (float)PoseFadeMs;
+    if (hand->fading) {
+        uint32_t elapsed = now - hand->lost;
+        if (elapsed >= PoseFadeMs) return 0;
+        float remaining = (PoseFadeMs - elapsed) / (float)PoseFadeMs;
+        return fminf(timeout, hand->loss_from * remaining);
+    }
+    float recovery = fminf(1, (now - hand->regained) / (float)PoseIntervalMs);
+    return fminf(timeout, hand->recovery_from + (1 - hand->recovery_from) * recovery);
+}
+
 static float pose_yaw(const RemotePose *pose, uint32_t now)
 {
     float fraction = fminf(1, (now - pose->received) / (float)PoseIntervalMs);
@@ -244,7 +261,7 @@ static int text_message(const char *name, int length, void *message)
         if (same_generation && gap < PoseHalfSequenceMs && (ahead == 0 || ahead >= 16384))
             return 1;
         bool same = same_generation && gap < PoseTimeoutMs;
-        if (!same || pose->relative != relative) memset(pose->hands, 0, sizeof(pose->hands));
+        if (!same_generation || pose->relative != relative) memset(pose->hands, 0, sizeof(pose->hands));
         for (unsigned i = 0; i < 2; ++i) {
             RemoteHand *hand = &pose->hands[i];
             if (!(v[4] & (1 << i))) {
@@ -253,6 +270,7 @@ static int text_message(const char *name, int length, void *message)
                     hand->previous = hand->target;
                     hand->twist = hand_twist(hand, now);
                     hand->previous_twist = hand->twist;
+                    hand->loss_from = hand_weight(hand, now);
                     hand->lost = now;
                     hand->fading = true;
                 }
@@ -264,8 +282,11 @@ static int text_message(const char *name, int length, void *message)
             VrVec3 previous = continuous ? hand_target(hand, now) : target;
             float twist = (float)v[12+i];
             float previous_twist = continuous ? hand_twist(hand, now) : twist;
+            bool recovering = hand->valid && (hand->fading || now-hand->received >= PoseTimeoutMs);
+            float recovery_from = recovering ? hand_weight(hand, now) : hand->valid ? hand->recovery_from : 1;
+            uint32_t regained = recovering || !hand->valid ? now : hand->regained;
             *hand = (RemoteHand){.previous = previous, .target = target, .received = now, .valid = true,
-                .previous_twist = previous_twist, .twist = twist};
+                .previous_twist = previous_twist, .twist = twist, .regained = regained, .recovery_from = recovery_from};
         }
         pose->generation = v[2];
         pose->sequence = v[3];
@@ -481,14 +502,8 @@ static void draw_points(void)
     bool solved = false;
     for (unsigned i = 0; i < 2; ++i) {
         const RemoteHand *hand = &pose->hands[i];
-        uint32_t age = now - hand->received;
-        if (!hand->valid || age >= PoseTimeoutMs) continue;
-        float blend = fminf(1, (PoseTimeoutMs - age) / (float)PoseFadeMs);
-        if (hand->fading) {
-            uint32_t lost_age = now - hand->lost;
-            if (lost_age >= PoseFadeMs) continue;
-            blend = fminf(blend, (PoseFadeMs - lost_age) / (float)PoseFadeMs);
-        }
+        float blend = hand_weight(hand, now);
+        if (blend <= 0) continue;
         float side = i ? 1 : -1;
         VrVec3 target = hand_target(hand, now);
         target.x += render_origin.x;

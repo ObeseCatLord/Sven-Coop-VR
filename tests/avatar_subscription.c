@@ -382,7 +382,32 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
     if (n < 0 || (size_t)n >= sizeof(payload) ||
         !deliver_datagram(relay, &observer_address, observer, payload)) goto done;
     simulate_render(studio);
-    ok = fabsf(drawn[2].row[2][3] - 26) <= .01f;
+    if (memcmp(drawn, stock, 6*sizeof(*stock))) goto done;
+    ticks += 42;
+    simulate_render(studio);
+    float wrist = drawn[2].row[2][3];
+    if (!(wrist > stock[2].row[2][3] && wrist < 26) ||
+        fabsf(length_between(0, 1) - 12) > .01f || fabsf(length_between(1, 2) - 10) > .01f) goto done;
+
+    /* Losing the wrist again during recovery starts its fade from the current
+       blend. It must not snap to the most recent tracked target. */
+    n = snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 7 5 1 0 8 -8 24 0 0 0 0 0 30 0", nonce);
+    if (n < 0 || (size_t)n >= sizeof(payload) ||
+        !deliver_datagram(relay, &observer_address, observer, payload)) goto done;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - wrist) > .01f) goto done;
+    ticks += 55;
+    simulate_render(studio);
+    if (!(drawn[2].row[2][3] < wrist && drawn[2].row[2][3] > stock[2].row[2][3]) ||
+        fabsf(length_between(0, 1) - 12) > .01f || fabsf(length_between(1, 2) - 10) > .01f) goto done;
+
+    n = snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 7 6 3 0 8 -8 24 8 8 26 0 30 30 0", nonce);
+    if (n < 0 || (size_t)n >= sizeof(payload) ||
+        !deliver_datagram(relay, &observer_address, observer, payload)) goto done;
+    ticks += 85;
+    simulate_render(studio);
+    ok = fabsf(drawn[2].row[2][3] - 26) <= .01f &&
+        fabsf(length_between(0, 1) - 12) <= .01f && fabsf(length_between(1, 2) - 10) <= .01f;
 done:
     vr_studio_frame_destroy(&captured);
     if (sender_socket >= 0) close(sender_socket);

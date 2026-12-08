@@ -19,7 +19,7 @@ Launch the observing client with `SVENVR_POSE_SERVER` set to the same server add
 
 Update both the plugin and the observing client to use player-relative hand poses. The observer anchors the hands to the player’s current rendered position, so they follow the body between network updates. Older servers and observers continue using the world-space format. Existing senders work with either relay format.
 
-Updated stereo senders include physical leaning and crouching in their hand offsets. If one controller loses tracking while the other keeps sending, the observer blends that arm back to the stock animation over 110 ms. If both controllers stop sending, the pose expires after 350 ms.
+Updated stereo senders include physical leaning and crouching in their hand offsets. If one controller loses tracking while the other keeps sending, the observer blends that arm back to the stock animation over 110 ms. If no pose packets arrive, the pose expires after 350 ms. A wrist that resumes tracking blends back in over 85 ms. A second tracking loss during that blend starts from the wrist’s current blend weight, with the original arm lengths preserved.
 
 Update the sender, server plugin, and observer to see wrist twist. The controller’s roll twists the hand and its attached bones around the solved forearm without moving the wrist. Clients continue to exchange position-only poses when wrist twist is unavailable.
 
@@ -31,7 +31,7 @@ The beam overlay remains available through `cmd .svenvrwatch 1` for clients with
 
 A smoke test on a stock Sven 5.26 LAN dedicated server forwarded a synthetic wave to a second game client. The observer logged application of the pose to the remote player’s Studio mesh.
 
-The `avatar_loopback` test runs the current client sender and observer over real UDP loopback with a test relay and synthetic Studio skeleton. It verifies wrist motion, head pitch, fixed arm lengths, restoration of stock animation after a timeout, and rejection of late packets even after the pose has expired. A fresh packet resumes tracking. Run it through the repository’s GPU-isolated test runner.
+The `avatar_loopback` test runs the current client sender and observer over real UDP loopback with a test relay and synthetic Studio skeleton. It verifies wrist motion, head pitch, fixed arm lengths, restoration of stock animation after a timeout, and rejection of late packets even after the pose has expired. It also checks gradual recovery and a second tracking loss during recovery. Run it through the repository’s GPU-isolated test runner.
 
 ```sh
 ./scripts/run-isolated-test.sh -- "$PWD/build-linux/avatar_subscription_test" --loopback
