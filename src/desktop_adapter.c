@@ -1,5 +1,6 @@
 #include "diagnostics.h"
 #include "desktop_adapter.h"
+#include "weapon_inventory.h"
 #include "aim_beam_gl.h"
 #include "session.h"
 #include "external_keyboard.h"
@@ -64,6 +65,7 @@ typedef struct {
 } UserCmd;
 _Static_assert(offsetof(UserCmd, buttons) == 30, "GoldSrc usercmd ABI");
 _Static_assert(offsetof(UserCmd, impulse) == 32, "Sven 5.26 usercmd impulse ABI");
+_Static_assert(offsetof(UserCmd, weapon) == 33, "Sven 5.26 usercmd weapon selection ABI");
 _Static_assert(offsetof(UserCmd, impact_index) == 36 && offsetof(UserCmd, impact_position) == 40 &&
     sizeof(UserCmd) == 52, "Sven 5.26 usercmd impact ABI");
 enum { SVEN_FLASHLIGHT_IMPULSE = 100, SVEN_USE_BUTTON = 1u << 5 };
@@ -98,7 +100,7 @@ static bool ladder_enabled, ladder_hand_aim;
 static int (*real_update_client_data)(void *, float);
 static float (*get_cvar_float)(const char *);
 static float (*get_client_maxspeed)(void);
-static int (*client_command)(const char *);
+static int (*client_command)(const char *), (*server_command)(const char *);
 static void (*console_print)(const char *);
 static double scope_tangent;
 static VrScopeAim scope_aim;
@@ -232,7 +234,8 @@ static VrInventorySelection inventory_selection;
 static uint32_t inventory_hold_ms = 150;
 static bool inventory_up_next;
 static VrBackpack backpack;
-static int backpack_weapon = SVENVR_WEAPON_CROWBAR;
+static const char *backpack_weapon_name = "weapon_crowbar";
+static const void *weapon_slots;
 static uint32_t weapon_bits;
 static VrSupportButton support_button;
 static bool flashlight_pending;
@@ -929,6 +932,7 @@ static int initialize(const void *engine, int version)
         get_cvar_float = NULL;
         get_client_maxspeed = NULL;
         client_command = NULL;
+        server_command = NULL;
         console_print = NULL;
         trace_line = NULL;
 #ifdef SVENVR_HAVE_WORLD
@@ -949,6 +953,7 @@ static int initialize(const void *engine, int version)
             }
             /* pfnClientCmd queues stock inventory commands on the local client. */
             memcpy(&client_command, (const unsigned char *)engine + 20*sizeof(void *), sizeof(client_command));
+            memcpy(&server_command, (const unsigned char *)engine + 19*sizeof(void *), sizeof(server_command));
             memcpy(&console_print, (const unsigned char *)engine + 30*sizeof(void *), sizeof(console_print));
             memcpy(&get_cvar_float, (const unsigned char *)engine + 15*sizeof(void *), sizeof(get_cvar_float));
             /* GetClientMaxspeed returns the current player-specific limit from Sven. */
@@ -1060,6 +1065,17 @@ static bool keyboard_pressed(void)
             (!one_hand || hand->primary));
 }
 
+static int backpack_owned_weapon(void)
+{
+    if (!backpack_weapon_name) return 0;
+    if (weapon_slots && server_command) return vr_weapon_inventory_find(weapon_slots, backpack_weapon_name);
+    if (!strcmp(backpack_weapon_name, "weapon_crowbar") && (weapon_bits & (1u << SVENVR_WEAPON_CROWBAR)))
+        return SVENVR_WEAPON_CROWBAR;
+    if (!strcmp(backpack_weapon_name, "weapon_pipewrench") && (weapon_bits & (1u << SVENVR_WEAPON_PIPEWRENCH)))
+        return SVENVR_WEAPON_PIPEWRENCH;
+    return 0;
+}
+
 static void move(float frametime, UserCmd *cmd, int active)
 {
     comfort_moving = false;
@@ -1073,11 +1089,14 @@ static void move(float frametime, UserCmd *cmd, int active)
     real_move(frametime, cmd, active);
     if (weapon_confirm != ConfirmIdle) cmd->buttons &= ~1u;
     int weapon_id = vr_avatar_active_weapon();
+    int backpack_weapon = backpack_owned_weapon();
+    const char *owned_weapon = backpack_weapon ? backpack_weapon_name : NULL;
+    bool backpack_selected = backpack_weapon && weapon_id == backpack_weapon;
     if (!gameplay) {
         if (!active) vr_pose_net_suspend(now);
         if (scope_proximity.stage == VrProximityApproach) scope_proximity.stage = VrProximityIdle;
         vr_scope_stick(&scope_stick, weapon_id, scope_zoomed(), false, (VrMoveAxes){NAN, NAN});
-        vr_controls_backpack(&backpack, NULL, false, weapon_bits, weapon_id, backpack_weapon, now);
+        vr_controls_backpack(&backpack, NULL, false, owned_weapon, backpack_selected, weapon_id > 0, now);
         head_crouched = false;
         crouch_view = (VrCrouchView){0};
         aim_brace = (VrAimBrace){.grip_down = true};
@@ -1107,11 +1126,16 @@ static void move(float frametime, UserCmd *cmd, int active)
         room_motion.valid = false;
     }
     XrVector3f forward = vr_tracking_rotate(vr.views[0].pose.orientation, (XrVector3f){0, 0, -1});
-    bool over_shoulder = backpack_weapon && vr.position_tracked && dominant->grip_valid &&
+    bool over_shoulder = backpack_weapon_name && vr.position_tracked && dominant->grip_valid &&
         vr_controls_backpack_zone(head, forward, dominant->grip.position, control_layout != VR_LAYOUT_ALT2);
     VrBackpackAction grab = vr_controls_backpack(&backpack, client_command ? dominant : NULL,
-        over_shoulder, weapon_bits, weapon_id, backpack_weapon, now);
-    if (grab.command) client_command(grab.command);
+        over_shoulder, owned_weapon, backpack_selected, weapon_id > 0, now);
+    if (grab.command) {
+        if (grab.command == owned_weapon && weapon_slots && server_command) {
+            /* Sven's HUD uses the stock classname command and prediction's weapon byte. */
+            if (server_command(grab.command) && !cmd->weapon) cmd->weapon = (uint8_t)backpack_weapon;
+        } else client_command(grab.command);
+    }
     if (grab.pulse) vr_controls_pulse(&vr.controls, vr.session, dominant_hand, SDL_GetTicks());
     VrHand weapon_hand = *dominant;
     if (grab.consume_grip || (one_hand && dominant->bumper)) weapon_hand.grip_valid = false;
@@ -1225,7 +1249,7 @@ static void move(float frametime, UserCmd *cmd, int active)
             }
         }
     }
-    bool backpack_melee = backpack.held && backpack.equipped && weapon_id == backpack_weapon;
+    bool backpack_melee = backpack.held && backpack.equipped && backpack_selected;
     bool swing_ready = physical_melee && aim_valid && vr.position_tracked && dominant->grip_valid &&
         !selection_active && !inventory_selection.pending && !inventory &&
         !grab.command && (!grab.consume_grip || backpack_melee) && !over_shoulder &&
@@ -1471,6 +1495,11 @@ static int update_client_data(void *data, float time)
 void vr_desktop_set_event_punch(const void *angles)
 {
     event_punch_angles = angles;
+}
+
+void vr_desktop_set_weapon_slots(const void *slots)
+{
+    weapon_slots = slots;
 }
 
 void *vr_desktop_client_export(const char *name, void *address)
@@ -2019,7 +2048,9 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const char *haptics = getenv("SVENVR_GAMEPLAY_HAPTICS");
         gameplay_haptics = !haptics || strcmp(haptics, "0");
         const char *melee = getenv("SVENVR_PHYSICAL_MELEE");
-        backpack_weapon = vr_controls_backpack_weapon(getenv("SVENVR_BACKPACK_WEAPON"));
+        const char *backpack_setting = getenv("SVENVR_BACKPACK_WEAPON");
+        if (backpack_setting && *backpack_setting)
+            backpack_weapon_name = vr_weapon_command_name(backpack_setting) ? backpack_setting : NULL;
         physical_melee = !melee || strcmp(melee, "0");
         const char *grenade = getenv("SVENVR_PHYSICAL_GRENADE");
         physical_grenade = !grenade || strcmp(grenade, "0");

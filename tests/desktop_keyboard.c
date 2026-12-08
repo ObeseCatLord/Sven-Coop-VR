@@ -3,6 +3,7 @@
 #include "avatar.h"
 #include "external_keyboard.h"
 #include "session.h"
+#include "weapon_inventory.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,9 +37,14 @@ static float menu_x[2] = {-.5f, 3}, menu_trigger[2];
 static SDL_MouseButtonEvent menu_buttons[4];
 static unsigned menu_button_count, menu_haptic_count;
 static XrPath menu_haptic_hand;
+static bool backpack_fixture;
+static float backpack_squeeze;
+static int backpack_active_weapon;
+static unsigned backpack_draws, backpack_returns, backpack_wrong_commands;
+static const char backpack_classname[] = "weapon_custom_42";
 
 Uint32 SDLCALL SDL_GetTicks(void) { return scope_time; }
-int vr_avatar_active_weapon(void) { return scope_fixture ? 23 : 0; }
+int vr_avatar_active_weapon(void) { return backpack_fixture ? backpack_active_weapon : scope_fixture ? 23 : 0; }
 void vr_avatar_begin_scope_sample(bool enabled) { stock_lens_enabled = enabled; }
 bool vr_avatar_scope_sample(float center[3], float *diameter)
 {
@@ -172,6 +178,11 @@ bool vr_begin_frame(VrSession *vr)
         walk->stick_active = true;
         walk->stick = (XrVector2f){.y = 1};
     }
+    if (backpack_fixture) {
+        vr->position_tracked = true;
+        vr->hands[1].grip.position = (XrVector3f){.12f, 0, .24f};
+        vr->hands[1].squeeze = backpack_squeeze;
+    }
     return true;
 }
 
@@ -264,7 +275,7 @@ typedef struct {
     float angles[3], forward, side, up;
     unsigned char light, pad;
     uint16_t buttons;
-    unsigned char impulse, remaining[19];
+    unsigned char impulse, weapon, remaining[18];
 } TestMove;
 
 _Static_assert(sizeof(TestRefdef) == 0xe8, "Sven test refdef ABI");
@@ -527,6 +538,76 @@ static int test_scope_release(void)
 
 static int chat_initialize(const void *engine, int version) { return engine && version == 7; }
 
+static int backpack_server_command(const char *command)
+{
+    if (!strcmp(command, backpack_classname)) ++backpack_draws;
+    else ++backpack_wrong_commands;
+    return 1;
+}
+
+static int backpack_client_command(const char *command)
+{
+    if (!strcmp(command, "lastinv")) ++backpack_returns;
+    else ++backpack_wrong_commands;
+    return 1;
+}
+
+static int test_backpack_inventory(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_CONTROLS", "default", 1) ||
+        setenv("SVENVR_HANDEDNESS", "right", 1) || setenv("SVENVR_BACKPACK_WEAPON", backpack_classname, 1))
+        return 1;
+    const void *symbols[134] = {[19] = (void *)backpack_server_command, [20] = (void *)backpack_client_command};
+    int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)chat_initialize);
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!initialize || !refdef || !move || !initialize(symbols, 7)) return 2;
+    static struct {
+        unsigned char records[SvenWeaponRecords][SvenWeaponRecordSize];
+        uint32_t slots[SvenWeaponSlots][SvenWeaponPositions];
+    } weapons;
+    enum { CustomId = 42, PistolId = 2 };
+    memcpy(weapons.records[CustomId], backpack_classname, sizeof(backpack_classname));
+    memcpy(weapons.records[CustomId] + 0x9c, &(uint32_t){CustomId}, 4);
+    uint32_t custom_record = (uint32_t)(uintptr_t)weapons.records[CustomId];
+    vr_desktop_set_weapon_slots(weapons.slots);
+    stereo_dropout = backpack_fixture = true;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    vr_desktop_swap(window, swap);
+    static const struct {
+        bool holding, owns;
+        int active;
+        unsigned draws, returns;
+    } steps[] = {
+        {false, false, PistolId, 0, 0}, {true, false, PistolId, 0, 0},
+        {true, true, PistolId, 0, 0}, {false, true, PistolId, 0, 0},
+        {true, true, PistolId, 1, 0}, {true, true, CustomId, 1, 0},
+        {false, true, CustomId, 1, 1}, {false, true, PistolId, 1, 1},
+        {true, true, PistolId, 2, 1}, {true, true, CustomId, 2, 1},
+        {false, false, PistolId, 2, 1}, {true, false, PistolId, 2, 1},
+    };
+    for (unsigned i = 0; i < sizeof(steps) / sizeof(*steps); ++i) {
+        backpack_active_weapon = steps[i].active;
+        backpack_squeeze = steps[i].holding ? 1 : 0;
+        weapons.slots[8][22] = steps[i].owns ? custom_record : 0;
+        scope_time = 20 * i;
+        if (!draw_stereo(refdef)) return 3;
+        vr_desktop_swap(window, swap);
+        TestMove command = {0};
+        unsigned draws_before = backpack_draws;
+        move(.01f, &command, 1);
+        if (backpack_draws != steps[i].draws || backpack_returns != steps[i].returns || backpack_wrong_commands ||
+            command.weapon != (draws_before < steps[i].draws ? CustomId : 0)) {
+            fprintf(stderr, "Backpack step %u drew %u weapons and returned %u (unexpected commands %u).\n",
+                i, backpack_draws, backpack_returns, backpack_wrong_commands);
+            return 4;
+        }
+    }
+    puts("An owned custom weapon used Sven's ordinary selection command and returned on grip release.");
+    return 0;
+}
+
 static void *fixture_viewmodel(void)
 {
     static char model;
@@ -642,6 +723,7 @@ static int test_external_text_retry(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--backpack-inventory")) return test_backpack_inventory();
     if (argc == 2 && !strcmp(argv[1], "--scope-mount")) return test_scope_mount(false);
     if (argc == 2 && !strcmp(argv[1], "--scope-stock-mount")) return test_scope_mount(true);
     if (argc == 2 && !strcmp(argv[1], "--walk-heading")) return test_walk_heading(false);

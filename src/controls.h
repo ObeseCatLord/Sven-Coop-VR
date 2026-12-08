@@ -148,11 +148,10 @@ typedef struct {
     bool armed, held, equipped, restore, hovered;
 } VrBackpack;
 typedef struct { const char *command; bool consume_grip, pulse; } VrBackpackAction;
-int vr_controls_backpack_weapon(const char *name);
 bool vr_controls_backpack_zone(XrVector3f head, XrVector3f forward, XrVector3f hand, bool wide);
 bool vr_controls_hand_at_head(XrVector3f head, XrQuaternionf orientation, XrVector3f hand);
 VrBackpackAction vr_controls_backpack(VrBackpack *state, const VrHand *hand, bool in_zone,
-    uint32_t weapons, int active_weapon, int backpack_weapon, uint32_t now);
+    const char *owned_weapon, bool selected, bool has_active_weapon, uint32_t now);
 
 typedef struct { bool armed, held; } VrUseReach;
 bool vr_controls_reach_use(VrUseReach *state, bool available, XrVector3f head, XrVector3f grip,

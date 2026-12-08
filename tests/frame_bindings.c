@@ -541,62 +541,60 @@ static bool backpack_gestures(void)
         vr_controls_backpack_zone(head, forward, (XrVector3f){0, 1.7f, .41f}, false) ||
         vr_controls_backpack_zone(head, (XrVector3f){0, 1, 0}, (XrVector3f){0, 1.7f, .2f}, false))
         return false;
-    const int crowbar = SVENVR_WEAPON_CROWBAR, wrench = SVENVR_WEAPON_PIPEWRENCH;
-    const int pistol = 2;
-    const uint32_t owns_crowbar = UINT32_C(1) << crowbar, owns_wrench = UINT32_C(1) << wrench;
+    const char *crowbar = "weapon_crowbar", *wrench = "weapon_pipewrench";
     VrBackpack state = {0};
     VrHand hand = {.grip_valid = true, .squeeze = 0};
-    VrBackpackAction action = vr_controls_backpack(&state, &hand, true, owns_crowbar, pistol, crowbar, 0);
+    VrBackpackAction action = vr_controls_backpack(&state, &hand, true, crowbar, false, true, 0);
     if (!action.pulse || action.command || action.consume_grip) return false;
     hand.squeeze = 1;
-    action = vr_controls_backpack(&state, &hand, true, owns_crowbar, pistol, crowbar, 50);
+    action = vr_controls_backpack(&state, &hand, true, crowbar, false, true, 50);
     if (!action.command || strcmp(action.command, "weapon_crowbar") || !action.consume_grip) return false;
-    action = vr_controls_backpack(&state, &hand, false, owns_crowbar, crowbar, crowbar, 100);
+    action = vr_controls_backpack(&state, &hand, false, crowbar, true, true, 100);
     if (action.command || !action.consume_grip) return false;
     hand.squeeze = 0;
-    action = vr_controls_backpack(&state, &hand, false, owns_crowbar, crowbar, crowbar, 115);
+    action = vr_controls_backpack(&state, &hand, false, crowbar, true, true, 115);
     if (!action.command || strcmp(action.command, "lastinv") || !action.consume_grip) return false;
-    if (vr_controls_backpack(&state, &hand, false, owns_crowbar, crowbar, crowbar, 125).command) return false;
+    if (vr_controls_backpack(&state, &hand, false, crowbar, true, true, 125).command) return false;
 
-    vr_controls_backpack(&state, &hand, true, owns_crowbar, pistol, crowbar, 200);
+    vr_controls_backpack(&state, &hand, true, crowbar, false, true, 200);
     hand.squeeze = 1;
-    if (!vr_controls_backpack(&state, &hand, true, owns_crowbar, pistol, crowbar, 210).command) return false;
+    if (!vr_controls_backpack(&state, &hand, true, crowbar, false, true, 210).command) return false;
     hand.squeeze = 0;
-    if (vr_controls_backpack(&state, &hand, false, owns_crowbar, pistol, crowbar, 225).command) return false;
-    action = vr_controls_backpack(&state, &hand, false, owns_crowbar, crowbar, crowbar, 300);
+    if (vr_controls_backpack(&state, &hand, false, crowbar, false, true, 225).command) return false;
+    action = vr_controls_backpack(&state, &hand, false, crowbar, true, true, 300);
     if (!action.command || strcmp(action.command, "lastinv")) return false;
 
-    vr_controls_backpack(&state, &hand, true, owns_wrench, pistol, crowbar, 400);
+    vr_controls_backpack(&state, &hand, true, NULL, false, true, 400);
     hand.squeeze = 1;
-    action = vr_controls_backpack(&state, &hand, true, owns_wrench, pistol, crowbar, 410);
+    action = vr_controls_backpack(&state, &hand, true, NULL, false, true, 410);
     if (action.command || action.pulse || action.consume_grip) return false;
     hand.squeeze = 0;
-    vr_controls_backpack(&state, &hand, true, owns_crowbar, pistol, crowbar, 500);
+    vr_controls_backpack(&state, &hand, true, crowbar, false, true, 500);
     hand.squeeze = 1;
-    if (!vr_controls_backpack(&state, &hand, true, owns_crowbar, pistol, crowbar, 510).command) return false;
-    vr_controls_backpack(&state, &hand, true, owns_crowbar, crowbar, crowbar, 520);
-    vr_controls_backpack(&state, NULL, false, owns_crowbar, crowbar, crowbar, 530);
-    action = vr_controls_backpack(&state, &hand, true, owns_crowbar, crowbar, crowbar, 1450);
+    if (!vr_controls_backpack(&state, &hand, true, crowbar, false, true, 510).command) return false;
+    vr_controls_backpack(&state, &hand, true, crowbar, true, true, 520);
+    vr_controls_backpack(&state, NULL, false, crowbar, true, true, 530);
+    action = vr_controls_backpack(&state, &hand, true, crowbar, true, true, 1450);
     if (!action.command || strcmp(action.command, "lastinv")) return false;
 
     XrVector3f beside_shoulder = {.30f, 1.7f, .12f};
     if (!vr_controls_backpack_zone(head, forward, beside_shoulder, true) ||
-        vr_controls_backpack_zone(head, forward, beside_shoulder, false) ||
-        vr_controls_backpack_weapon(NULL) != crowbar ||
-        vr_controls_backpack_weapon("weapon_pipewrench") != wrench ||
-        vr_controls_backpack_weapon("off") != 0) return false;
+        vr_controls_backpack_zone(head, forward, beside_shoulder, false)) return false;
 
     state = (VrBackpack){0};
     hand.squeeze = 0;
-    action = vr_controls_backpack(&state, &hand, true, owns_crowbar, pistol, wrench, 1500);
+    action = vr_controls_backpack(&state, &hand, true, NULL, false, true, 1500);
     if (action.command || action.pulse) return false;
     hand.squeeze = 1;
-    action = vr_controls_backpack(&state, &hand, true, owns_wrench, pistol, 0, 1510);
+    action = vr_controls_backpack(&state, &hand, true, NULL, false, true, 1510);
     if (action.command || action.pulse || action.consume_grip) return false;
-    action = vr_controls_backpack(&state, &hand, true, owns_wrench, pistol, wrench, 1520);
+    hand.squeeze = 0;
+    vr_controls_backpack(&state, &hand, true, wrench, false, true, 1515);
+    hand.squeeze = 1;
+    action = vr_controls_backpack(&state, &hand, true, wrench, false, true, 1520);
     if (!action.command || strcmp(action.command, "weapon_pipewrench") || !action.consume_grip) return false;
     hand.squeeze = 0;
-    action = vr_controls_backpack(&state, &hand, false, owns_wrench, wrench, wrench, 1530);
+    action = vr_controls_backpack(&state, &hand, false, wrench, true, true, 1530);
     return action.command && !strcmp(action.command, "lastinv") && action.consume_grip;
 }
 
