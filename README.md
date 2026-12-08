@@ -248,7 +248,7 @@ To run CTest through the sandbox, copy its test manifest into the writable scrat
 
 The CTest suite includes a UDP loopback wave with packet loss and reordering. It checks that the observer's Studio mesh receives the pose, both arm segments retain their lengths, and stock animation returns after poses time out. The client tests also verify that a remote player’s head blends back into the tracked pose after a packet gap.
 
-To check ordinary-server sign-on, run the stock and modded Linux clients against the same unmodified LAN dedicated server in private X11. The test requires the server to log both players entering the map and the modded client to submit stereo frames through simulated Monado. Exit status 77 means that both clients stopped at Steam initialization before joining. The runner's private home and namespaces can prevent Steam initialization even while Steam is open on the desktop.
+To check ordinary-server sign-on, run the stock and modded Linux clients against the same unmodified LAN dedicated server in private X11. The test requires the server to log both players entering the map and the modded client to submit stereo frames through simulated Monado. Exit status 77 means that both clients stopped at Steam initialization before joining. Steamworks checks for a running Steam process. The runner's private PID namespace hides the desktop Steam process even if its PID file is available. Sven’s dedicated server can still run LAN fixtures in the sandbox. [Steamworks initialization](https://partner.steamgames.com/doc/api/steam_api) · [Sven LAN servers](https://wiki.svencoop.com/Running_a_server/Starting_a_server)
 
 ```sh
 SVENVR_LAVAPIPE_ICD=/path/to/lvp_icd.json ./scripts/run-isolated-test.sh --x11 -- \
@@ -291,9 +291,11 @@ To drive the avatar from the same simulated controller, capture a low–high–l
 SVENVR_LAVAPIPE_ICD=/path/to/lvp_icd.json ./scripts/run-isolated-test.sh --x11 -- bash -ceu '
   SVENVR_PROBE_POSE_WAVE="$PWD/wave.txt" bash "$SVENVR_TEST_ROOT/tests/run-monado-controls.sh" "$1" "$2"
   shift 2
-  bash "$SVENVR_TEST_ROOT/tests/run-stock-relay.sh" --monado-wave "$PWD/wave.txt" "$@"
+  bash "$SVENVR_TEST_ROOT/tests/run-stock-relay.sh" --full-roster --monado-wave "$PWD/wave.txt" "$@"
 ' -- /path/to/monado32/openxr_monado-dev.json /path/to/32-bit-libraries "/path/to/Sven Co-op"
 ```
+
+`--full-roster` replays the same Monado capture against every installed base-game player rig and held model. Omit it for the Gordon and Egon smoke test. Run `export SVENVR_TEST_WAVE_HAND=left` before both commands inside the isolated shell to verify a left-hand wave. The default is a right-hand wave.
 
 Run the desktop comfort-mask pixel check under the private software display.
 

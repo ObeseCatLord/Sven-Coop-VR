@@ -1202,7 +1202,7 @@ typedef struct {
     char held_name[64];
     int left, right, held_right, held_left, head, held_head;
     float low_wrist;
-    VrBoneMatrix stationary_hand, stationary_held, peak_left, peak_right, peak_held;
+    VrBoneMatrix stationary_hand, stationary_held, peak_left, peak_right, peak_held, neutral_head;
     bool left_wave;
     float (*low_mesh)[3];
     uint32_t mesh_count;
@@ -1214,7 +1214,10 @@ static float joint_distance(const VrBoneMatrix *parent, const VrBoneMatrix *chil
         parent->row[2][3] - child->row[2][3]);
 }
 
-typedef enum { WaveStart, WavePeak, WaveEnd, WaveReset, WaveHeadOnly, WaveRightLost, WaveRightRecovered } WaveStage;
+typedef enum {
+    WaveStart, WavePeak, WaveEnd, WaveReset, WaveHeadOnly, WaveRightLost, WaveRightRecovered,
+    WaveHeadStart, WaveHeadEnd,
+} WaveStage;
 
 static bool rigid_transform(const VrBoneMatrix *transform)
 {
@@ -1256,12 +1259,17 @@ static bool same_transform(const VrBoneMatrix *a, const VrBoneMatrix *b)
     return true;
 }
 
-static bool observe_head_model(const WaveModel *probe, uint32_t start, WaveStage stage)
+static bool observe_head_model(WaveModel *probe, uint32_t start, WaveStage stage)
 {
     const VrBoneMatrix *head = &reference_observed[probe->head];
     const VrBoneMatrix *held = &held_observed[probe->held_head];
-    if (!same_transform(head, held) || same_transform(head, &probe->model.bones[probe->head]) ||
-        captured.count != probe->mesh_count) return false;
+    if (!same_transform(head, held) || captured.count != probe->mesh_count) return false;
+    if (stage == WaveHeadStart) {
+        probe->neutral_head = *head;
+        return true;
+    }
+    if (stage == WaveHeadEnd) return same_transform(head, &probe->neutral_head);
+    if (same_transform(head, &probe->model.bones[probe->head])) return false;
     if (stage == WaveHeadOnly &&
         (!same_transform(&reference_observed[probe->left], &probe->model.bones[probe->left]) ||
          !same_transform(&reference_observed[probe->right], &probe->model.bones[probe->right])))
@@ -1518,7 +1526,12 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
             }
             for (unsigned m = 0; m < model_count; ++m) {
                 WaveModel *probe = &models[m];
-                if (!observe_model(studio, probe, i == MonadoReturn ? WaveEnd : (WaveStage)i)) {
+                WaveStage stage = i == MonadoReturn ? WaveEnd : (WaveStage)i;
+                if (probe->held_head >= 0) {
+                    if (i == MonadoLow) stage = WaveHeadStart;
+                    if (i == MonadoReturn) stage = WaveHeadEnd;
+                }
+                if (!observe_model(studio, probe, stage)) {
                     fprintf(stderr, "%s with %s failed Monado wave sample %u\n", paths[2*m], paths[2*m+1], i + 1);
                     goto done;
                 }
@@ -1798,7 +1811,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
 done:
     render_attachment = false;
     if (monado) {
-        if (ok) printf("Monado tracking through the stock Sven relay and UDP replay drove the Gordon model and held Egon. "
+        if (ok) printf("Monado tracking through the stock Sven relay and UDP replay drove the Studio model. "
             "The %s wrist rose and returned, the %s held still during tracking, and both arms preserved their joint lengths. "
             "The right arm and attachment faded during controller loss and blended back on recovery. "
             "Headset position loss restored both stock arms and the held model. "

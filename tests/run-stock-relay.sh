@@ -15,7 +15,7 @@ wine_observer=
 monado_wave=
 ladder=false
 usage() {
-    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--same-map] [--full-roster | --crowd | --monado-wave /absolute/path/to/capture | --ladder] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
+    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--same-map] [--full-roster] [--crowd | --monado-wave /absolute/path/to/capture | --ladder] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
     exit 2
 }
 while (( $# )); do
@@ -63,7 +63,7 @@ if $windows || [[ -n $wine_observer ]]; then
 fi
 if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -d $1 ]] ||
    [[ -z $windows_depot && ! -x $1/$executable ]] || { $crowd && $full_roster; } ||
-   { [[ -n $monado_wave ]] && { $crowd || $full_roster; }; } ||
+   { [[ -n $monado_wave ]] && $crowd; } ||
    { $same_map && { $crowd || [[ -n $monado_wave ]]; }; } ||
    { $ladder && { $crowd || $full_roster || $same_map || [[ -n $monado_wave || -n $wine_observer ]]; }; }; then
     usage
@@ -80,6 +80,37 @@ elif ! $ladder && [[ ! -x ${observer[0]} ]]; then
     printf 'Build the Linux avatar_subscription_test target before running the relay fixture.\n' >&2
     exit 2
 fi
+
+replay_roster() {
+    local player directory name filename weapon player_count=0 weapon_count=0 head_count=0
+    for player in svencoop/models/player/*/*.mdl; do
+        directory=${player%/*}
+        name=${directory##*/}.mdl
+        filename=${player##*/}
+        [[ ${filename,,} == "${name,,}" ]] || continue
+        if ! "$@" "$player" svencoop/models/p_crowbar.mdl > ../roster.log 2>&1; then
+            printf 'Player rig failed: %s\n' "$player" >&2
+            cat ../roster.log >&2
+            return 1
+        fi
+        ((++player_count))
+    done
+    for weapon in svencoop/models/p_*.mdl; do
+        if ! "$@" svencoop/models/player/gordon/gordon.mdl "$weapon" > ../roster.log 2>&1; then
+            printf 'Held rig failed: %s\n' "$weapon" >&2
+            cat ../roster.log >&2
+            return 1
+        fi
+        if [[ $weapon == */p_headcrab_* ]]; then
+            ((++head_count))
+        else
+            ((++weapon_count))
+        fi
+    done
+    (( player_count && weapon_count )) || return 1
+    printf 'Full roster: %d player rigs, %d arm-attached models, and %d head-attached models preserved their joint lengths.\n' \
+        "$player_count" "$weapon_count" "$head_count"
+}
 
 if ! $windows; then
     cat > line-buffer.c <<'C'
@@ -198,8 +229,12 @@ if [[ -n $monado_wave ]]; then
     fi
     sed -n -e 's/\r$//' -e 's/^.* SvenVR Monado TextMsg: //p' "$log" > ../monado-pose-messages.txt
     export LD_LIBRARY_PATH="$PWD${2:+:$2}"
-    "${observer[@]}" --stock-monado ../monado-pose-messages.txt \
-        svencoop/models/player/gordon/gordon.mdl svencoop/models/p_egon.mdl
+    replay=("${observer[@]}" --stock-monado ../monado-pose-messages.txt)
+    "${replay[@]}" svencoop/models/player/gordon/gordon.mdl svencoop/models/p_egon.mdl
+    if $full_roster; then
+        shopt -s nullglob
+        replay_roster "${replay[@]}"
+    fi
     exit
 fi
 
@@ -276,36 +311,7 @@ if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" "$log" &&
         "${replay[@]}" "${models[@]}"
         if $full_roster; then
             shopt -s nullglob
-            player_count=0
-            for player in svencoop/models/player/*/*.mdl; do
-                directory=${player%/*}
-                name=${directory##*/}.mdl
-                filename=${player##*/}
-                [[ ${filename,,} == "${name,,}" ]] || continue
-                if ! "${replay[@]}" "$player" svencoop/models/p_crowbar.mdl > ../roster.log 2>&1; then
-                    printf 'Player rig failed: %s\n' "$player" >&2
-                    cat ../roster.log >&2
-                    exit 1
-                fi
-                ((++player_count))
-            done
-            weapon_count=0
-            head_count=0
-            for weapon in svencoop/models/p_*.mdl; do
-                if ! "${replay[@]}" svencoop/models/player/gordon/gordon.mdl "$weapon" > ../roster.log 2>&1; then
-                    printf 'Held rig failed: %s\n' "$weapon" >&2
-                    cat ../roster.log >&2
-                    exit 1
-                fi
-                if [[ $weapon == */p_headcrab_* ]]; then
-                    ((++head_count))
-                else
-                    ((++weapon_count))
-                fi
-            done
-            (( player_count && weapon_count ))
-            printf 'Full roster: %d player rigs, %d arm-attached models, and %d head-attached models preserved their joint lengths.\n' \
-                "$player_count" "$weapon_count" "$head_count"
+            replay_roster "${replay[@]}"
         fi
         exit 0
     fi
