@@ -2,11 +2,36 @@
 // Call SvenVRTestRelayBudget from MapInit and SvenVRTestRelayBots from SvenVRRelay.
 void SvenVRTestRelayBudget()
 {
-    const uint slots = 33; // A viewer and 31 senders, with the unused zero slot.
     Vector limit(-80, -80, -55);
     string largest = SvenVRModelPayload(99999, 32, 2147483647, 32767, 3, -180, 5,
         limit, limit, -180, -180, -90, -180, -90, -180, -90, -180);
-    uint cost = largest.Length() + 4;
+    SvenVRTestRelayBudgetFor(largest.Length() + 4, 4, "decimal");
+    SvenVRPoseSample sample;
+    sample.mask = 3;
+    sample.left = limit;
+    sample.right = limit;
+    sample.yaw = -180;
+    sample.leftTwist = -180;
+    sample.rightTwist = -180;
+    sample.roll = -180;
+    sample.leftYaw = -180;
+    sample.rightYaw = -180;
+    sample.pitch = -90;
+    sample.leftPitch = -90;
+    sample.rightPitch = -90;
+    string compact = SvenVRCompactPayload(99999, 64, 2147483647, 32767, sample);
+    if (largest.Length() + 2 > 128 || compact != "SVIB Yaf_B_____H__DAABkBkB9BkBkB9AAAABaAABaAABaAA" ||
+        SvenVRBudgetAfter(g_svenVrViewerBudget, g_svenVrViewerBudget + 1) != -1)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR budget test FAIL: invalid packet size or overflow (%1)\n", compact);
+        return;
+    }
+    SvenVRTestRelayBudgetFor(compact.Length() + 4, 2, "compact");
+}
+
+void SvenVRTestRelayBudgetFor(uint cost, uint maxGap, const string& in format)
+{
+    const uint slots = 33; // A viewer and 31 senders, with the unused zero slot.
     array<uint> counts(slots, 0), lastDelivery(slots, 0);
     uint cursor = 1, longestGap = 0, highestBytes = 0;
     for (uint tick = 1; tick <= 200; ++tick)
@@ -42,15 +67,13 @@ void SvenVRTestRelayBudget()
             return;
         }
     }
-    if (highestBytes > g_svenVrViewerBudget || longestGap * g_svenVrRelayInterval >= 0.35f ||
-        largest.Length() + 2 > 128 ||
-        SvenVRBudgetAfter(g_svenVrViewerBudget, g_svenVrViewerBudget + 1) != -1)
+    if (highestBytes > g_svenVrViewerBudget || longestGap > maxGap)
     {
         g_Game.AlertMessage(at_logged, "SvenVR budget test FAIL: budget, packet size or timeout\n");
         return;
     }
-    g_Game.AlertMessage(at_logged, "SvenVR budget test PASS: 31 senders, %1 bytes/tick, max gap %2 ms\n",
-        highestBytes, int(longestGap * g_svenVrRelayInterval * 1000));
+    g_Game.AlertMessage(at_logged, "SvenVR budget test PASS: 31 %1 senders, %2 bytes/tick, max gap %3 ms\n",
+        format, highestBytes, int(longestGap * g_svenVrRelayInterval * 1000));
 }
 
 bool g_svenVrTickSeen = false;
@@ -59,6 +82,12 @@ uint g_labLegacyPoses = 0;
 uint g_labInvalidSubscriptions = 0;
 uint g_labLegacyCapabilities = 0, g_labWristCapabilities = 0;
 CConCommand g_labPoseCommand("svenvrlabpose", "Exercise the pose command parser", @SvenVRLabPoseCommand);
+CConCommand g_labWatchCommand("svenvrlabwatch", "Exercise the watch command parser", @SvenVRLabWatchCommand);
+
+void SvenVRLabWatchCommand(const CCommand@ args)
+{
+    SvenVRWatchFor(cast<CBasePlayer@>(g_labViewer.GetEntity()), args);
+}
 
 void SvenVRLabPoseCommand(const CCommand@ args)
 {
@@ -131,9 +160,13 @@ void SvenVRLabQueueWave()
     g_svenVrNonce[oldAudience] = 11801;
     g_svenVrMode[oldAudience] = 7;
     const uint slot = sender.entindex(), audience = viewer.entindex();
-    g_svenVrViewers[audience] = g_labViewer;
-    g_svenVrNonce[audience] = 11800;
-    g_svenVrMode[audience] = 8;
+    g_ConCommandSystem.ServerCommand(".svenvrlabwatch 10 11800");
+    if (g_svenVrViewers[audience].GetEntity() !is viewer || g_svenVrNonce[audience] != 11800 ||
+        g_svenVrMode[audience] != g_svenVrCompactMode)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR server relay lab FAIL: compact subscription refused\n");
+        return;
+    }
     uint serial = g_svenVrSerial + 1;
     // The first three samples validate ordered wrist rotations. The next
     // twenty form the impaired wave, with one final raised pose for death.
@@ -230,6 +263,6 @@ void SvenVRLabCaptureText(CBasePlayer@ recipient, const string& in payload, bool
     CBasePlayer@ viewer = cast<CBasePlayer@>(g_labViewer.GetEntity());
     if (viewer !is null && recipient is viewer && payload == "SVIS 11800")
         ++g_labInvalidSubscriptions;
-    if (viewer !is null && recipient is viewer && (payload.Find("SVIK5 ") == 0 || payload.Find("SVIZ ") == 0))
+    if (viewer !is null && recipient is viewer && (payload.Find("SVIB ") == 0 || payload.Find("SVIZ ") == 0))
         g_Game.AlertMessage(at_logged, "SvenVR test TextMsg: %1\n", payload);
 }

@@ -1,6 +1,7 @@
 #include "avatar.h"
 #include "avatar_ik.h"
 #include "pose_net.h"
+#include "pose_wire.h"
 #include "studio_reference.h"
 #include <SDL_timer.h>
 #include <arpa/inet.h>
@@ -23,6 +24,8 @@ static const char *level_name(void) { return level; }
 static Uint32 ticks;
 static Uint64 performance_counter_override;
 static unsigned commands;
+static unsigned compact_commands;
+static int compact_nonce;
 static char last_command[40];
 static char previous_command[40];
 static char oldest_command[40];
@@ -216,6 +219,11 @@ static int add_command(const char *name, void (*callback)(void))
 
 static int server_command(const char *command)
 {
+    /* Keep counting the legacy chain separately to verify older relays still work. */
+    if (sscanf(command, ".svenvrwatch 10 %d", &compact_nonce) == 1) {
+        ++compact_commands;
+        return 1;
+    }
     ++commands;
     memcpy(mode2_command, earliest_command, sizeof(mode2_command));
     memcpy(earliest_command, oldest_command, sizeof(earliest_command));
@@ -559,6 +567,11 @@ static bool read_stock_payload(FILE *file, char payload[128])
 /* Verify the production relay envelope before applying simulated transport delays. */
 static bool stock_wave_sample(const char *payload, int nonce, int slot, int generation, int sequence)
 {
+    if (nonce == 11800) {
+        int fields[20];
+        return vr_pose_unpack(payload, strlen(payload) + 1, fields) &&
+            fields[0] == nonce && fields[1] == slot && fields[2] == generation && fields[3] == sequence;
+    }
     int actual_nonce, actual_slot, actual_generation, actual_sequence;
     return sscanf(payload, "\002SVIK5 %d %d %d %d", &actual_nonce, &actual_slot, &actual_generation, &actual_sequence) == 4 &&
         actual_nonce == nonce && actual_slot == slot && actual_generation == generation && actual_sequence == sequence;
@@ -1106,15 +1119,15 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     const float right_pitch[] = {0, -25, 15}, right_yaw[] = {-45, 50, 10};
     int sender_generation = 0;
     for (unsigned i = 0; i < sizeof(right_heights)/sizeof(*right_heights); ++i) {
-        int nonce, slot, generation, sequence;
+        int fields[20];
         if (!read_stock_payload(file, last_pose) ||
-            sscanf(last_pose, "\002SVIK5 %d %d %d %d", &nonce, &slot, &generation, &sequence) != 4 ||
-            nonce != 11800 || slot < 1 || slot > 64 || generation <= 0 || sequence != (int)i + 1 ||
-            (i != 0 && (slot != remote.index || generation != sender_generation)))
+            !vr_pose_unpack(last_pose, strlen(last_pose) + 1, fields) ||
+            fields[0] != 11800 || fields[1] < 1 || fields[1] > 64 || fields[2] <= 0 ||
+            fields[3] != (int)i + 1 || (i && (fields[1] != remote.index || fields[2] != sender_generation)))
             goto done;
 
-        remote.index = slot;
-        sender_generation = generation;
+        remote.index = fields[1];
+        sender_generation = fields[2];
         if (!deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
         ticks += 200;
         captured.count = 0;
@@ -1362,8 +1375,26 @@ static void poll_avatar(bool in_world)
     vr_avatar_poll(in_world);
 }
 
+static bool packed_pose_boundaries(void)
+{
+    char packet[] = "\002SVIB Yaf_B_____H__DAABkBkB9BkBkB9AAAABaAABaAABaAA";
+    const int expected[20] = {99999, 64, INT_MAX, 32767, 3, -180, -80, -80, -55,
+        -80, -80, -55, -180, -180, -90, -180, -90, -180, -90, -180};
+    int values[20];
+    if (!vr_pose_unpack(packet, sizeof(packet), values) ||
+        memcmp(values, expected, sizeof(values)) ||
+        vr_pose_unpack(packet, sizeof(packet) - 1, values))
+        return false;
+    packet[10] = 'C'; /* Overflow the signed connection user ID. */
+    if (vr_pose_unpack(packet, sizeof(packet), values)) return false;
+    packet[10] = 'B';
+    packet[16] = '+';
+    return !vr_pose_unpack(packet, sizeof(packet), values);
+}
+
 int main(int argc, char **argv)
 {
+    if (!packed_pose_boundaries()) return 100;
     if (setenv("SVENVR_AVATAR", "0", 1) || setenv("SVENVR_VULKAN_WORLD", "1", 1) ||
         unsetenv("SVENVR_VIEWMODEL_GRIP")) return 1;
     bool loopback = argc == 2 && !strcmp(argv[1], "--loopback");
@@ -1432,7 +1463,8 @@ int main(int argc, char **argv)
 
     configured_peer = true;
     toggle();
-    if (commands != 7 || strcmp(mode2_command, ".svenvrwatch 2 10000") ||
+    if (compact_commands != 1 || compact_nonce != 10000 ||
+        commands != 7 || strcmp(mode2_command, ".svenvrwatch 2 10000") ||
         strcmp(earliest_command, ".svenvrwatch 3 10000") || strcmp(oldest_command, ".svenvrwatch 4 10000") ||
         strcmp(first_command, ".svenvrwatch 5 10000") || strcmp(second_command, ".svenvrwatch 6 10000") ||
         strcmp(previous_command, ".svenvrwatch 7 10000") || strcmp(last_command, ".svenvrwatch 8 10000")) return 4;

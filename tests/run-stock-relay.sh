@@ -103,7 +103,8 @@ for ((attempt = 1; attempt <= 475; ++attempt)); do
 done
 
 if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" "$log" &&
-   rg 'SvenVR budget test PASS' "$log" &&
+   rg 'SvenVR budget test PASS: 31 decimal senders' "$log" &&
+   rg 'SvenVR budget test PASS: 31 compact senders' "$log" &&
    rg 'SvenVR capability lab PASS' "$log" &&
    rg 'SvenVR submission lab PASS' "$log" &&
    rg 'SvenVR server relay lab PASS' "$log" &&

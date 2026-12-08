@@ -3,6 +3,7 @@
 #include "avatar_ik.h"
 #include "game_files.h"
 #include "pose_net.h"
+#include "pose_wire.h"
 #include "sven_world.h"
 #include <SDL_timer.h>
 #include <errno.h>
@@ -245,6 +246,8 @@ static void subscribe_avatar(void)
         snprintf(command, sizeof(command), ".svenvrwatch %d %d", mode, subscription);
         game_engine.server_command(command);
     }
+    snprintf(command, sizeof(command), ".svenvrwatch 10 %d", subscription);
+    game_engine.server_command(command);
 }
 
 void vr_avatar_poll(bool in_world)
@@ -435,14 +438,17 @@ static int text_message(const char *name, int length, void *message)
             pose_reset(&poses[v[1]], now, v[2], v[3]);
         return 1;
     }
-    if (length >= 8 && length <= 128 &&
+    bool packed = length >= 6 && !memcmp(text + 1, "SVIB ", 5);
+    if (packed || (length >= 8 && length <= 128 &&
         memcmp(text + 1, "SVIK", 4) == 0 && text[5] >= '1' && text[5] <= '5' &&
-        text[6] == ' ' && memchr(text+1, '\0', (size_t)length-1) == text+length-1) {
-        bool relative = text[5] >= '2', extended = text[5] >= '3', head_tracking = text[5] >= '4';
-        bool wrists = text[5] == '5';
+        text[6] == ' ' && memchr(text+1, '\0', (size_t)length-1) == text+length-1)) {
+        char version = packed ? '5' : text[5];
+        bool relative = version >= '2', extended = version >= '3', head_tracking = version >= '4';
+        bool wrists = version == '5';
         int v[20] = {0};
         int fields = wrists ? 20 : head_tracking ? 16 : extended ? 14 : 12;
-        if (!avatar_check_peer(connection) || !subscription || !parse(text + 6, v, fields) ||
+        if (!avatar_check_peer(connection) || !subscription ||
+            !(packed ? vr_pose_unpack(text, (size_t)length, v) : parse(text + 6, v, fields)) ||
             v[0] != subscription || v[1] < 1 || v[1] > PlayerSlots ||
             v[2] < 1 || v[3] < 0 || v[3] > 32767 || v[4] < (head_tracking ? 0 : 1) || v[4] > 3 ||
             v[5] < -180 || v[5] > 180 || v[12] < -180 || v[12] > 180 ||

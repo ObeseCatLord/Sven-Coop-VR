@@ -846,3 +846,9 @@
 
 - After submitting stereo and the scope, the Vulkan probe uploads a menu test image through the gameplay transfer code and submits it as a separate floating OpenXR quad. A failed menu transfer or composition now fails the preflight even when stereo succeeds. [Valve’s Steam Frame custom engine guidance](https://partner.steamgames.com/doc/steamhardware/steamframe/engines/custom)
 - The stock Linux launcher ran the preflight through the packaged 32-bit probe inside the isolated runner. Monado and Lavapipe accepted the stereo, scope and menu frames. The generic controller check reported tracked aim and grip for both simulated Index controllers. Injecting a menu-layer rejection returned failure after successful stereo and scope submission. All 28 isolated tests passed, the Windows Vulkan probe built, and the Steam Linux payload built. Physical Steam Frame foveation and controller testing remain open.
+
+## Fit more full-wrist poses into a co-op relay tick
+
+- A viewer can now opt into a 53-byte full-wrist message. The server caches the part common to every viewer. The client uses the existing coordinate, rotation, sequence, and identity checks after decoding. The subscription still offers the earlier formats, and older clients and plugins stay interoperable.
+- The stock server budget fixture compared both formats with 31 synthetic senders. Each compact tick fits 16 poses instead of eight maximum-length decimal poses. The longest gap fell from 200 ms to 100 ms within the existing 896-byte limit.
+- Linux and Windows stock-server tests exercised compact subscriptions through the command tokenizer, then relayed a compact wave alongside the legacy stream. The replays held joint lengths through loss, reordering, and death. The Linux replay covered 101 player rigs and 35 held models. All 28 isolated tests passed. The Linux builds and both Windows adapter configurations built. Authenticated two-headset and standalone Steam Frame testing remain open.

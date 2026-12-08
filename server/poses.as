@@ -16,6 +16,8 @@ const uint g_svenVrViewerBudget = 896;
 const uint g_svenVrBeamBudget = 32; // allowance per beam, including its message header
 const uint8 g_svenVrRelayedPose = 1;
 const uint8 g_svenVrResetPending = 2;
+const int g_svenVrCompactMode = 10;
+const string g_svenVrPoseDigits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 class SvenVRPoseSample
 {
@@ -28,6 +30,7 @@ class SvenVRPoseSample
     bool extended, fullHead, wrists;
     int leftPitch, leftYaw, rightPitch, rightYaw;
     Vector left, right;
+    string packed;
 }
 
 array<SvenVRPoseSample> g_svenVrSamples;
@@ -126,11 +129,15 @@ void SvenVRSetModelViewer(CBasePlayer@ player, int mode, int nonce)
 
 void SvenVRWatch(const CCommand@ args)
 {
-    CBasePlayer@ player = g_ConCommandSystem.GetCurrentPlayer();
+    SvenVRWatchFor(g_ConCommandSystem.GetCurrentPlayer(), args);
+}
+
+void SvenVRWatchFor(CBasePlayer@ player, const CCommand@ args)
+{
     if (player is null || args.ArgC() < 2)
         return;
     int mode, nonce;
-    if (args.ArgC() == 3 && SvenVRInt(args[1], 2, 9, mode) &&
+    if (args.ArgC() == 3 && SvenVRInt(args[1], 2, g_svenVrCompactMode, mode) &&
         SvenVRInt(args[2], 10000, 99999, nonce))
     {
         SvenVRSetModelViewer(player, mode, nonce);
@@ -325,6 +332,33 @@ string SvenVRModelPayload(int nonce, int slot, int generation,
     return payload;
 }
 
+string SvenVRPoseDigits(uint value, uint digits)
+{
+    string encoded;
+    for (int bit = int(digits - 1) * 6; bit >= 0; bit -= 6)
+        encoded += g_svenVrPoseDigits.SubString((value >> bit) & 63, 1);
+    return encoded;
+}
+
+string SvenVRCompactPayload(int nonce, uint slot, int generation, int sequence, SvenVRPoseSample@ sample)
+{
+    if (sample.packed.Length() == 0)
+    {
+        string packed = SvenVRPoseDigits(slot - 1, 1) + SvenVRPoseDigits(uint(generation), 6) +
+            SvenVRPoseDigits(uint(sequence), 3) + SvenVRPoseDigits(uint(sample.mask), 1);
+        array<int> relative = {
+            sample.yaw, int(sample.left.x), int(sample.left.y), int(sample.left.z),
+            int(sample.right.x), int(sample.right.y), int(sample.right.z),
+            sample.leftTwist, sample.rightTwist, sample.pitch, sample.roll,
+            sample.leftPitch, sample.leftYaw, sample.rightPitch, sample.rightYaw
+        };
+        for (uint field = 0; field < relative.length(); ++field)
+            packed += SvenVRPoseDigits(uint(relative[field] + 180), 2);
+        sample.packed = packed;
+    }
+    return "SVIB " + SvenVRPoseDigits(uint(nonce), 3) + sample.packed;
+}
+
 uint SvenVRNextSlot(uint slot, uint slots)
 {
     return slot + 1 < slots ? slot + 1 : 1;
@@ -392,10 +426,15 @@ void SvenVRRelay()
                 else if (mode >= 5 && sample.fullHead) version = 4;
                 else if (mode >= 4 && sample.extended) version = 3;
                 Vector anchor = version == 1 ? origin : Vector(0, 0, 0);
-                string payload = SvenVRModelPayload(g_svenVrNonce[i], slot, g_svenVrGeneration[slot],
-                    g_svenVrSequence[slot], sample.mask, sample.yaw, version, anchor + sample.left,
-                    anchor + sample.right, sample.leftTwist, sample.rightTwist, sample.pitch, sample.roll,
-                    sample.leftPitch, sample.leftYaw, sample.rightPitch, sample.rightYaw);
+                string payload;
+                if (mode == g_svenVrCompactMode && version == 5 && slot <= 64)
+                    payload = SvenVRCompactPayload(g_svenVrNonce[i], slot, g_svenVrGeneration[slot],
+                        g_svenVrSequence[slot], sample);
+                else
+                    payload = SvenVRModelPayload(g_svenVrNonce[i], slot, g_svenVrGeneration[slot],
+                        g_svenVrSequence[slot], sample.mask, sample.yaw, version, anchor + sample.left,
+                        anchor + sample.right, sample.leftTwist, sample.rightTwist, sample.pitch, sample.roll,
+                        sample.leftPitch, sample.leftYaw, sample.rightPitch, sample.rightYaw);
                 // Header, destination, and C string terminator.
                 remaining = SvenVRBudgetAfter(remaining, payload.Length() + 4);
                 if (remaining < 0) break;
@@ -522,6 +561,7 @@ void SvenVRReceivePose(CBasePlayer@ sender, const CCommand@ args)
     g_svenVrSequence[slot] = (g_svenVrSequence[slot] + 1) & 32767;
     SvenVRPoseSample@ sample = g_svenVrSamples[slot];
     sample.sender = EHandle(sender);
+    sample.packed = "";
     if (++g_svenVrSerial == 0) ++g_svenVrSerial;
     sample.serial = g_svenVrSerial;
     sample.received = g_svenVrLastSample = g_Engine.time;
