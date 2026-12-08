@@ -64,14 +64,14 @@ XrResult XRAPI_CALL __wrap_xrAcquireSwapchainImage(XrSwapchain swapchain,
     return __real_xrAcquireSwapchainImage(swapchain, info, index);
 }
 
-VkCommandBuffer probe_fail_scope_begin;
-unsigned probe_scope_begin_failures;
+VkCommandBuffer probe_fail_view_begin;
+unsigned probe_view_begin_failures;
 VkResult VKAPI_CALL __real_vkBeginCommandBuffer(VkCommandBuffer, const VkCommandBufferBeginInfo *);
 
 VkResult VKAPI_CALL __wrap_vkBeginCommandBuffer(VkCommandBuffer command, const VkCommandBufferBeginInfo *info)
 {
-    if (command && command == probe_fail_scope_begin) {
-        ++probe_scope_begin_failures;
+    if (command && command == probe_fail_view_begin) {
+        ++probe_view_begin_failures;
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
     return __real_vkBeginCommandBuffer(command, info);

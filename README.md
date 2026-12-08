@@ -359,7 +359,7 @@ The 32-bit probe verified stereo, the scope and floating panels with the CPU ren
 
 Set `SVENVR_PROBE_SCOPE_FENCE_DEFERRAL=1` to simulate a busy scope upload and verify that both eyes submit while the lens skips a frame, then recovers.
 
-With a BSP map passed to the probe, set `SVENVR_PROBE_EYE_FENCE_DEFERRAL=1` to simulate unfinished work for the right eye. The probe checks that neither eye acquires a new swapchain image while the previous frame is still using it. The session submits the floating panel and then resumes native stereo and the scope.
+With a BSP map passed to the probe, set `SVENVR_PROBE_EYE_FENCE_DEFERRAL=1` to simulate unfinished work for the right eye or `SVENVR_PROBE_EYE_SETUP_RECOVERY=1` to simulate a command buffer setup failure. The probe checks that neither eye acquires a new swapchain image. The session submits the floating panel and then resumes native stereo and the scope.
 
 The capture path resolves multisampled OpenGL frames at their source size before scaling them into the OpenXR eye, menu or scope targets. Set `SVENVR_PROBE_MSAA=1` for the transport probe to verify a four-sample source framebuffer, or set it to `srgb` to use an sRGB source attachment.
 

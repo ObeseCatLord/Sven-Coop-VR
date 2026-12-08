@@ -568,13 +568,9 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
 
 typedef enum { DrawSuccess, DrawDeferred, DrawUseCapture, DrawFatal } DrawResult;
 
-static DrawResult draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVulkanScene *scene,
-    unsigned eye, const float matrix[16], const float origin[3], const VrBrushFrame *brushes,
-    const VrWorldMesh *spans, uint32_t span_count, const VrStudioFrame *studio, const SpriteBatch *sprites, float phase, int animation_tick,
-    float wave_height, const float fog[4], const VrFlashlight *light, VrPanelHit dot, const VrAimBeam *beam,
-    float comfort_level, float darkness, unsigned *drawn)
+static DrawResult begin_view_commands(VrVulkanUpload *upload)
 {
-    VkResult result = vr_vulkan_upload_begin(upload, eye == ScopeView ? 0 : VrVulkanUploadWaitNs);
+    VkResult result = vr_vulkan_upload_begin(upload, 0);
     if (result == VK_TIMEOUT) return DrawDeferred;
     if (result != VK_SUCCESS) {
         vr_log("SvenVR: native Vulkan view fence wait failed (%d)\n", (int)result);
@@ -583,13 +579,22 @@ static DrawResult draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct
     VkCommandBuffer cmd = upload->commands;
     VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    /* Prepare the command buffer before taking ownership of the runtime's image. */
     result = vkResetCommandBuffer(cmd, 0);
     if (result == VK_SUCCESS) result = vkBeginCommandBuffer(cmd, &begin);
     if (result != VK_SUCCESS) {
         vr_log("SvenVR: native Vulkan view command setup failed (%d)\n", (int)result);
         return result == VK_ERROR_DEVICE_LOST ? DrawFatal : DrawUseCapture;
     }
+    return DrawSuccess;
+}
+
+static DrawResult draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVulkanScene *scene,
+    unsigned eye, const float matrix[16], const float origin[3], const VrBrushFrame *brushes,
+    const VrWorldMesh *spans, uint32_t span_count, const VrStudioFrame *studio, const SpriteBatch *sprites, float phase, int animation_tick,
+    float wave_height, const float fog[4], const VrFlashlight *light, VrPanelHit dot, const VrAimBeam *beam,
+    float comfort_level, float darkness, unsigned *drawn)
+{
+    VkCommandBuffer cmd = upload->commands;
     uint32_t index;
     XrResult status = vr_xr_wait_image(swapchain, VrSwapchainWaitNs, &index);
     if (status != XR_SUCCESS) {
@@ -1038,6 +1043,14 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     SpriteBatch sprite_batch = {0};
     prepare_sprites(vr, scene, &sprite_batch, sprites);
     if (vr->stopping) return false;
+    /* Prepare both buffers before acquiring an eye or updating its density map. */
+    for (unsigned i = 0; i < 2; ++i) {
+        DrawResult result = begin_view_commands(&vr->eyes[i].vk_upload);
+        if (result != DrawSuccess) {
+            if (result == DrawFatal) vr->stopping = true;
+            return false;
+        }
+    }
     if (scene->foveated && vr->foveation.eye_tracked) {
         const XrSwapchain eyes[] = {vr->foveated_eyes[0].handle, vr->foveated_eyes[1].handle};
         bool tracked;
@@ -1104,9 +1117,11 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
         float scope_fog[4] = {0};
         pack_fog(scope_fog, scene_fog(scene, brushes, scope_origin));
         unsigned scope_brushes;
-        DrawResult result = draw_eye(&vr->scope.vk_upload, vr->scope.swapchain, scene, ScopeView,
-            scope_matrix, scope_origin, brushes, scope_spans, scope_count, studio, &sprite_batch, phase, animation_tick, wave_height,
-            scope_fog, light, (VrPanelHit){0}, NULL, 0, 0, &scope_brushes);
+        DrawResult result = begin_view_commands(&vr->scope.vk_upload);
+        if (result == DrawSuccess)
+            result = draw_eye(&vr->scope.vk_upload, vr->scope.swapchain, scene, ScopeView,
+                scope_matrix, scope_origin, brushes, scope_spans, scope_count, studio, &sprite_batch, phase, animation_tick, wave_height,
+                scope_fog, light, (VrPanelHit){0}, NULL, 0, 0, &scope_brushes);
         vr->scope_ready = result == DrawSuccess;
         if (vr->scope_ready && !scene->reported_scope_visibility) {
             uint32_t vertices = scope_spans ? 0 : scene->models[0].count;

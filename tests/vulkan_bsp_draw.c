@@ -74,8 +74,8 @@ static bool capture_test_lens(VrSession *vr, int width, int height)
     return !pixels[3] && pixels[center+3] == 255;
 }
 
-extern VkCommandBuffer probe_fail_scope_begin;
-extern unsigned probe_scope_begin_failures;
+extern VkCommandBuffer probe_fail_view_begin;
+extern unsigned probe_view_begin_failures;
 extern VkFence probe_defer_eye_fence;
 extern XrSwapchain probe_monitored_eyes[2];
 extern unsigned probe_eye_deferrals, probe_eye_acquires;
@@ -84,13 +84,14 @@ static bool check_native_scope_draw_fallback(VrSession *vr, const float matrices
     const float origins[2][3], const float zoom[16], const float scope_origin[3], int width, int height)
 {
     if (!vr_begin_frame(vr)) return false;
-    probe_fail_scope_begin = vr->scope.vk_upload.commands;
+    unsigned prior_failures = probe_view_begin_failures;
+    probe_fail_view_begin = vr->scope.vk_upload.commands;
     bool stereo = vr_vulkan_scene_draw(vr, matrices, origins, NULL, NULL, NULL,
         zoom, scope_origin, 2.0f, 0, NULL, NULL, NULL);
-    probe_fail_scope_begin = VK_NULL_HANDLE;
+    probe_fail_view_begin = VK_NULL_HANDLE;
     bool scoped = vr->scope_ready;
     bool submitted = vr_end_frame(vr, stereo, false);
-    if (!submitted || !stereo || scoped || vr->stopping || probe_scope_begin_failures != 1 ||
+    if (!submitted || !stereo || scoped || vr->stopping || probe_view_begin_failures != prior_failures + 1 ||
         vr_vulkan_scope_prepare(vr)) {
         fputs("A native scope command failure did not preserve stereo and select lens capture.\n", stderr);
         return false;
@@ -595,17 +596,21 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
     if (captured_scope && (vr->eyes[0].vk_upload.pixels || vr->eyes[1].vk_upload.pixels ||
         vr->eyes[0].staging_texture || vr->eyes[1].staging_texture)) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
-    if (drawn && complete && getenv("SVENVR_PROBE_EYE_FENCE_DEFERRAL")) {
+    bool setup_recovery = getenv("SVENVR_PROBE_EYE_SETUP_RECOVERY") != NULL;
+    if (drawn && complete && (setup_recovery || getenv("SVENVR_PROBE_EYE_FENCE_DEFERRAL"))) {
         if (!vr_begin_frame(vr) || !vr->eyes[1].vk_upload.pending) return false;
         probe_monitored_eyes[0] = vr->eyes[0].swapchain;
         probe_monitored_eyes[1] = vr->eyes[1].swapchain;
-        probe_defer_eye_fence = vr->eyes[1].vk_upload.fence;
+        if (setup_recovery) probe_fail_view_begin = vr->eyes[1].vk_upload.commands;
+        else probe_defer_eye_fence = vr->eyes[1].vk_upload.fence;
         bool deferred = !vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
             scoped ? zoom_matrix : NULL, scope_origin, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
         probe_defer_eye_fence = VK_NULL_HANDLE;
-        if (!deferred || vr->stopping || probe_eye_deferrals != 1 || probe_eye_acquires ||
-            !vr->eyes[1].vk_upload.pending) {
-            fputs("A busy right-eye fence should defer both eyes before any acquisition.\n", stderr);
+        probe_fail_view_begin = VK_NULL_HANDLE;
+        bool fault_reached = setup_recovery ? probe_view_begin_failures == 1 :
+            probe_eye_deferrals == 1 && vr->eyes[1].vk_upload.pending;
+        if (!deferred || vr->stopping || !fault_reached || probe_eye_acquires) {
+            fputs("A right-eye preparation failure should defer both eyes before any acquisition.\n", stderr);
             vr_studio_frame_destroy(&studio);
             return false;
         }
@@ -617,7 +622,9 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
         complete = vr_end_frame(vr, drawn, false);
         if (!drawn || !complete || probe_eye_acquires != 2) return false;
         probe_monitored_eyes[0] = probe_monitored_eyes[1] = XR_NULL_HANDLE;
-        puts("Deferred both native eyes for a busy right-eye fence, submitted the panel, and recovered stereo");
+        puts(setup_recovery ?
+            "Deferred both native eyes after right-eye setup failed, submitted the panel, and recovered stereo" :
+            "Deferred both native eyes for a busy right-eye fence, submitted the panel, and recovered stereo");
     }
     if (vr->world_dark && drawn && complete) puts("Submitted the native stereo fade over the world");
     vr->world_dark = 0;
