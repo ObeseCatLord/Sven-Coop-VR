@@ -174,7 +174,7 @@ static bool wait_world_views(VrSession *vr, bool include_scope)
     VrVulkanUpload *uploads[] = {&vr->eyes[0].vk_upload, &vr->eyes[1].vk_upload, &vr->scope.vk_upload};
     for (unsigned i = 0; i < (include_scope ? 3u : 2u); ++i) {
         if (!uploads[i]->pending) continue;
-        VkResult status = vr_vulkan_upload_begin(uploads[i]);
+        VkResult status = vr_vulkan_upload_begin(uploads[i], VrVulkanUploadWaitNs);
         if (status == VK_ERROR_DEVICE_LOST) {
             vr_log("SvenVR: Vulkan device lost waiting for a world render fence\n");
             vr->stopping = true;
@@ -574,7 +574,7 @@ static DrawResult draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct
     float wave_height, const float fog[4], const VrFlashlight *light, VrPanelHit dot, const VrAimBeam *beam,
     float comfort_level, float darkness, unsigned *drawn)
 {
-    VkResult result = vr_vulkan_upload_begin(upload);
+    VkResult result = vr_vulkan_upload_begin(upload, eye == ScopeView ? 0 : VrVulkanUploadWaitNs);
     if (result == VK_TIMEOUT) return DrawDeferred;
     if (result != VK_SUCCESS) {
         vr_log("SvenVR: native Vulkan view fence wait failed (%d)\n", (int)result);
@@ -900,7 +900,7 @@ bool vr_vulkan_scene_set_sky(VrSession *vr, const char *name)
      * old sky upload before modifying the descriptor or freeing the image. */
     if (!wait_world_views(vr, true)) return false;
     if (scene->sky_atlas.staging.pending) {
-        VkResult status = vr_vulkan_upload_begin(&scene->sky_atlas.staging);
+        VkResult status = vr_vulkan_upload_begin(&scene->sky_atlas.staging, VrVulkanUploadWaitNs);
         if (status != VK_SUCCESS) {
             if (status == VK_ERROR_DEVICE_LOST) vr->stopping = true;
             return false;

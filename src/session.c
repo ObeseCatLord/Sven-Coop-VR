@@ -1051,12 +1051,35 @@ static void cache_cinema_pixels(VrSession *vr, const VrImage *image, bool flip)
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vr->blit_fbo);
 }
 
+#ifdef SVENVR_HAVE_VULKAN
+static void capture_upload_failed(VrSession *vr, const VrImage *image, VkResult result)
+{
+    vr_log("SvenVR: Vulkan frame upload failed (%d)\n", (int)result);
+#ifdef SVENVR_HAVE_WORLD
+    if (image == &vr->hud && result != VK_ERROR_DEVICE_LOST) return;
+#else
+    (void)image;
+#endif
+    vr->stopping = true;
+}
+#endif
+
 static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, int width, int height,
     float darkness, bool save_camera)
 {
     if (!vr->begun || !vr->render || vr->stopping || !image->swapchain || width <= 0 || height <= 0) return false;
 #ifdef SVENVR_HAVE_VULKAN
-    if (vr->vulkan.binding.device && !stage_vulkan_capture(vr, image)) return false;
+    if (vr->vulkan.binding.device) {
+        bool scope = image == &vr->scope;
+        VkResult result = vr_vulkan_upload_begin(&image->vk_upload, scope ? 0 : VrVulkanUploadWaitNs);
+        /* The lens is optional. Leave its pending upload intact and do not acquire an image. */
+        if (scope && result == VK_TIMEOUT) return false;
+        if (result != VK_SUCCESS) {
+            capture_upload_failed(vr, image, result);
+            return false;
+        }
+        if (!stage_vulkan_capture(vr, image)) return false;
+    }
 #endif
     uint32_t index;
     XrResult ready = vr_xr_wait_image(image->swapchain, VrSwapchainWaitNs, &index);
@@ -1110,25 +1133,20 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
 #endif
 #ifdef SVENVR_HAVE_VULKAN
         if (vr->vulkan.binding.device) {
-            VkResult result = vr_vulkan_upload_begin(&image->vk_upload);
-            if (result == VK_SUCCESS) {
-                read_staging_pixels(vr, image, image->vk_upload.pixels);
+            read_staging_pixels(vr, image, image->vk_upload.pixels);
 #ifdef SVENVR_HAVE_WORLD
-                if (image == &vr->hud) {
-                    complete = normalize_hud_alpha(image->vk_upload.pixels, (size_t)image->width*image->height);
-                    if (complete && vr->hud_wrist)
-                        vr_hud_split_rects(vr->hud_regions, image->vk_upload.pixels, image->width, image->height);
-                }
-#endif
-                if (complete) result = vr_vulkan_upload_submit(&image->vk_upload, image->vk_images[index].image);
+            if (image == &vr->hud) {
+                complete = normalize_hud_alpha(image->vk_upload.pixels, (size_t)image->width*image->height);
+                if (complete && vr->hud_wrist)
+                    vr_hud_split_rects(vr->hud_regions, image->vk_upload.pixels, image->width, image->height);
             }
-            if (result != VK_SUCCESS) {
-                vr_log("SvenVR: Vulkan frame upload failed (%d)\n", (int)result);
-                complete = false;
-#ifdef SVENVR_HAVE_WORLD
-                if (image != &vr->hud || result == VK_ERROR_DEVICE_LOST)
 #endif
-                vr->stopping = true;
+            if (complete) {
+                VkResult result = vr_vulkan_upload_submit(&image->vk_upload, image->vk_images[index].image);
+                if (result != VK_SUCCESS) {
+                    capture_upload_failed(vr, image, result);
+                    complete = false;
+                }
             }
         }
 #endif

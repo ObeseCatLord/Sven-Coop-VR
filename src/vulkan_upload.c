@@ -88,11 +88,11 @@ fail:
     return result;
 }
 
-VkResult vr_vulkan_upload_begin(VrVulkanUpload *upload)
+VkResult vr_vulkan_upload_begin(VrVulkanUpload *upload, uint64_t timeout)
 {
     if (!upload->fence) return VK_ERROR_INITIALIZATION_FAILED;
     if (!upload->pending) return VK_SUCCESS;
-    VkResult result = vkWaitForFences(upload->device, 1, &upload->fence, VK_TRUE, 250000000);
+    VkResult result = vkWaitForFences(upload->device, 1, &upload->fence, VK_TRUE, timeout);
     if (result == VK_SUCCESS) upload->pending = false;
     return result;
 }

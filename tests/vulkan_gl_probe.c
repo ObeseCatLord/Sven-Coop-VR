@@ -10,6 +10,9 @@
 
 static XrResult reject_vulkan;
 static unsigned vulkan_attempts, other_attempts;
+static VkFence defer_scope_fence;
+static XrSwapchain monitored_scope;
+static unsigned scope_deferrals, scope_acquires;
 XrResult XRAPI_CALL __real_xrCreateSession(XrInstance, const XrSessionCreateInfo *, XrSession *);
 
 XrResult XRAPI_CALL __wrap_xrCreateSession(XrInstance instance,
@@ -23,6 +26,27 @@ XrResult XRAPI_CALL __wrap_xrCreateSession(XrInstance instance,
         ++other_attempts;
     }
     return __real_xrCreateSession(instance, info, session);
+}
+
+VkResult VKAPI_CALL __real_vkWaitForFences(VkDevice, uint32_t, const VkFence *, VkBool32, uint64_t);
+
+VkResult VKAPI_CALL __wrap_vkWaitForFences(VkDevice device, uint32_t count,
+    const VkFence *fences, VkBool32 all, uint64_t timeout)
+{
+    if (defer_scope_fence && count == 1 && *fences == defer_scope_fence && timeout == 0) {
+        ++scope_deferrals;
+        return VK_TIMEOUT;
+    }
+    return __real_vkWaitForFences(device, count, fences, all, timeout);
+}
+
+XrResult XRAPI_CALL __real_xrAcquireSwapchainImage(XrSwapchain, const XrSwapchainImageAcquireInfo *, uint32_t *);
+
+XrResult XRAPI_CALL __wrap_xrAcquireSwapchainImage(XrSwapchain swapchain,
+    const XrSwapchainImageAcquireInfo *info, uint32_t *index)
+{
+    if (swapchain == monitored_scope) ++scope_acquires;
+    return __real_xrAcquireSwapchainImage(swapchain, info, index);
 }
 
 VkCommandBuffer probe_fail_scope_begin;
@@ -248,6 +272,30 @@ static bool begin_drawable_frame(VrSession *vr)
         SDL_Delay(10);
     }
     return false;
+}
+
+static bool scope_upload_deferral(VrSession *vr, GLuint source, int width, int height)
+{
+    if (!vr->scope.vk_upload.pending || !begin_drawable_frame(vr)) return false;
+    bool stereo = vr_capture(vr, &vr->eyes[0], source, width, height) &&
+        vr_capture(vr, &vr->eyes[1], source, width, height);
+    monitored_scope = vr->scope.swapchain;
+    defer_scope_fence = vr->scope.vk_upload.fence;
+    bool lens = vr_capture(vr, &vr->scope, source, width, height);
+    defer_scope_fence = VK_NULL_HANDLE;
+    monitored_scope = XR_NULL_HANDLE;
+    if (lens || !stereo || vr->stopping || !vr->scope.vk_upload.pending ||
+        scope_deferrals != 1 || scope_acquires || !vr_end_frame(vr, true, false)) return false;
+
+    /* Let the real software queue finish the earlier upload before checking the retry. */
+    if (vkWaitForFences(vr->scope.vk_upload.device, 1, &vr->scope.vk_upload.fence,
+            VK_TRUE, VrVulkanUploadWaitNs) != VK_SUCCESS || !begin_drawable_frame(vr)) return false;
+    stereo = vr_capture(vr, &vr->eyes[0], source, width, height) &&
+        vr_capture(vr, &vr->eyes[1], source, width, height);
+    vr->scope_ready = stereo && vr_capture(vr, &vr->scope, source, width, height);
+    if (!vr->scope_ready || !vr_end_frame(vr, true, false)) return false;
+    puts("A busy scope upload left the stereo frame intact and the next lens frame recovered");
+    return true;
 }
 
 static bool check_graphics_fallback(SDL_Window *window)
@@ -546,6 +594,8 @@ int main(int argc, char **argv)
         }
     }
     if (stereo_frames == 2 && panel_frames == 2 && glGetError() == GL_NO_ERROR) {
+        if (getenv("SVENVR_PROBE_SCOPE_FENCE_DEFERRAL") &&
+            !scope_upload_deferral(&vr, source, width, height)) goto done;
         printf("Submitted %u Vulkan stereo frames, one scope inset, and %u panels from OpenGL on %s\n",
             stereo_frames, panel_frames, properties.deviceName);
 #ifdef SVENVR_HAVE_WORLD

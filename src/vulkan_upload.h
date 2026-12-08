@@ -21,7 +21,8 @@ VkResult vr_vulkan_upload_create(VrVulkanUpload *upload, const VrVulkanDevice *d
 /* Allocate mapped pixel storage only when this command slot needs a transfer. */
 VkResult vr_vulkan_upload_stage(VrVulkanUpload *upload, VkPhysicalDevice physical);
 /* Wait before reusing the command slot or writing mapped pixels. */
-VkResult vr_vulkan_upload_begin(VrVulkanUpload *upload);
+enum { VrVulkanUploadWaitNs = 250000000 };
+VkResult vr_vulkan_upload_begin(VrVulkanUpload *upload, uint64_t timeout);
 /* Submit after xrWaitSwapchainImage, then release the image on this thread. */
 VkResult vr_vulkan_upload_submit(VrVulkanUpload *upload, VkImage image);
 /* Upload an uninitialized image for fragment sampling on the same queue. */
