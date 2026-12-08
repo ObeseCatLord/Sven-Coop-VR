@@ -105,5 +105,12 @@ int main(void)
         return 5;
     if (!flashlight()) return 6;
     if (!dynamic_lights()) return 7;
+    float tilted_right[3], tilted_up[3], tilted_forward[3];
+    vr_world_view_axes(0, 0, -quarter_turn, tilted_right, tilted_up, tilted_forward);
+    if (!vr_world_view_projection(matrix, origin, tilted_right, tilted_up, tilted_forward,
+            -1, 1, -1, 1, 2, 100) ||
+        !projects_to(matrix, (float[3]){12,-20,32}, (float[3]){1,0,0}) ||
+        !projects_to(matrix, (float[3]){12,-18,30}, (float[3]){0,-1,0}))
+        return 8;
     return 0;
 }

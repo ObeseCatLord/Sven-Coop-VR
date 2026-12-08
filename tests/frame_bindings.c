@@ -448,6 +448,28 @@ static bool viewmodel_orientation(void)
         !vr_controls_aim_angles((XrQuaternionf){0}, NULL, 0, shot);
 }
 
+static bool camera_recoil(void)
+{
+    const float quarter = 1.57079632679f, half_sqrt2 = .70710678118f;
+    const XrQuaternionf rolled = {0, 0, half_sqrt2, half_sqrt2};
+    const float predicted[3] = {-5, 3, 1}, event[3] = {-2, 4, NAN};
+    float punch[3], eye_angles[3], aim_angles[3];
+
+    vr_controls_camera_punch(punch, false, predicted, event);
+    if (!vr_controls_eye_angles(rolled, quarter, punch, eye_angles) ||
+        !vr_controls_aim_angles(rolled, NULL, quarter, aim_angles))
+        return false;
+    for (unsigned i = 0; i < 3; ++i)
+        if (eye_angles[i] != aim_angles[i]) return false;
+
+    vr_controls_camera_punch(punch, true, predicted, event);
+    return vr_controls_eye_angles(rolled, quarter, punch, eye_angles) &&
+        fabsf(eye_angles[0] + 7) < .01f &&
+        fabsf(eye_angles[1] - 97) < .01f &&
+        fabsf(eye_angles[2] + 90) < .01f &&
+        fabsf(aim_angles[1] - 90) < .01f;
+}
+
 static bool one_hand_controls(void)
 {
     VrOneHandInput input = {0};
@@ -583,6 +605,7 @@ static bool alternate_layouts(void)
 
 int main(void)
 {
+    if (!camera_recoil()) return 34;
     VrControls controls = {0};
     if (XR_FAILED(vr_controls_create(&controls, XR_NULL_HANDLE, 0, false)) || frame_profiles ||
         !profile_valid || profiles_seen != 0x1fu)

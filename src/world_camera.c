@@ -31,12 +31,25 @@ bool vr_world_view_projection(float out[16], const float origin[3], const float 
     return true;
 }
 
-bool vr_world_scope_projection(float out[16], const float origin[3], float pitch, float yaw, float tangent)
+void vr_world_view_axes(float pitch, float yaw, float roll, float right[3], float up[3], float forward[3])
 {
     float cp = cosf(pitch), sp = sinf(pitch), cy = cosf(yaw), sy = sinf(yaw);
-    const float right[3] = {sy, -cy, 0};
-    const float up[3] = {sp*cy, sp*sy, cp};
-    const float forward[3] = {cp*cy, cp*sy, -sp};
+    float cr = cosf(roll), sr = sinf(roll);
+    right[0] = cr*sy - sr*sp*cy;
+    right[1] = -cr*cy - sr*sp*sy;
+    right[2] = -sr*cp;
+    up[0] = cr*sp*cy + sr*sy;
+    up[1] = cr*sp*sy - sr*cy;
+    up[2] = cr*cp;
+    forward[0] = cp*cy;
+    forward[1] = cp*sy;
+    forward[2] = -sp;
+}
+
+bool vr_world_scope_projection(float out[16], const float origin[3], float pitch, float yaw, float tangent)
+{
+    float right[3], up[3], forward[3];
+    vr_world_view_axes(pitch, yaw, 0, right, up, forward);
     return vr_world_view_projection(out, origin, right, up, forward,
         -tangent, tangent, -tangent, tangent, 2, 8192);
 }

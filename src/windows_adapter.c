@@ -20,6 +20,22 @@ typedef FARPROC (WINAPI *ClientProc)(HMODULE, LPCSTR);
 typedef void (APIENTRY *Frustum)(GLdouble, GLdouble, GLdouble, GLdouble, GLdouble, GLdouble);
 static bool active;
 
+static const void *find_client_punch(HMODULE module, FARPROC refdef)
+{
+    enum { ClientTimeStamp = 0x6752088d, ClientImageSize = 0x66b000,
+        RefdefRva = 0x72390, EventPunch = 0x645a88 };
+    const BYTE *base = (const BYTE *)module;
+    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 4096)
+        return NULL;
+    const IMAGE_NT_HEADERS32 *pe = (const IMAGE_NT_HEADERS32 *)(base + dos->e_lfanew);
+    if (pe->Signature != IMAGE_NT_SIGNATURE || pe->FileHeader.TimeDateStamp != ClientTimeStamp ||
+        pe->OptionalHeader.SizeOfImage != ClientImageSize || (const BYTE *)refdef != base + RefdefRva)
+        return NULL;
+    /* Sven 5.26's normal view adds this event punch before decaying it. */
+    return base + EventPunch;
+}
+
 static FARPROC WINAPI client_proc(HMODULE module, LPCSTR name)
 {
     FARPROC original = GetProcAddress(module, name);
@@ -31,6 +47,8 @@ static FARPROC WINAPI client_proc(HMODULE module, LPCSTR name)
     if (length >= MAX_PATH || length < suffix ||
         _wcsicmp(path + length - suffix, client) != 0)
         return original;
+    if (!strcmp(name, "V_CalcRefdef"))
+        vr_desktop_set_event_punch(find_client_punch(module, original));
     FARPROC callback = (FARPROC)vr_desktop_client_export(name, (void *)original);
     if (callback != original) {
         const char *trace = getenv("SVENVR_TRACE");

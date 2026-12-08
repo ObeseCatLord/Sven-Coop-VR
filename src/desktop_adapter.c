@@ -27,7 +27,10 @@ typedef struct {
     unsigned char before_sim_origin[12];
     float sim_origin[3];
     float view_height[3];
-    unsigned char before_movevars[80];
+    float ideal_pitch, client_angles[3];
+    unsigned char before_punch[20];
+    float punch_angles[3];
+    unsigned char before_movevars[32];
     uint32_t movevars_address;
     int viewport[4];
     int next_view, only_client_draw;
@@ -38,6 +41,8 @@ _Static_assert(offsetof(RefParams, next_view) == 0xe0, "Sven 5.26 refdef ABI");
 _Static_assert(offsetof(RefParams, water_level) == 0x54, "GoldSrc water level ABI");
 _Static_assert(offsetof(RefParams, sim_origin) == 0x64, "GoldSrc simulation origin ABI");
 _Static_assert(offsetof(RefParams, view_height) == 0x70, "GoldSrc view-height ABI");
+_Static_assert(offsetof(RefParams, client_angles) == 0x80, "GoldSrc client angles ABI");
+_Static_assert(offsetof(RefParams, punch_angles) == 0xa0, "GoldSrc punch angles ABI");
 
 typedef struct {
     unsigned char timing[4];
@@ -65,6 +70,9 @@ static Initialize real_initialize;
 static VrStudioInit real_studio_init;
 static void (*real_hud_reset)(void);
 static CalcRefdef real_refdef;
+static const void *event_punch_angles;
+static bool weapon_recoil;
+static float camera_punch[3];
 static CreateMove real_move;
 static int (*real_update_client_data)(void *, float);
 static float (*get_cvar_float)(const char *);
@@ -162,6 +170,11 @@ static const float pi = 3.14159265358979323846f;
 static void drawable(int *width, int *height)
 {
     SDL_GL_GetDrawableSize(window, width, height);
+}
+
+static float body_yaw(void)
+{
+    return network_yaw * pi / 180 + turn_yaw - center_yaw;
 }
 
 static float yaw_from(XrVector3f aim)
@@ -303,7 +316,7 @@ static void prepare_eye_origins(void)
         center_yaw = pose_yaw(vr.views[0].pose.orientation);
         centered = true;
     }
-    float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
+    float body = body_yaw();
     for (unsigned i = 0; i < 2; ++i)
         tracking_origin(eye_origins[i], vr.views[i].pose.position, body);
     if (clip_head && trace_line && vr.position_tracked) {
@@ -330,7 +343,7 @@ static void prepare_native_light(VrFlashlight *light)
     float eye[3], hand[3], direction[3];
     for (unsigned i = 0; i < 3; ++i) eye[i] = (eye_origins[0][i] + eye_origins[1][i]) * .5f;
     memcpy(hand, eye, sizeof(hand));
-    const float body = base.angles[1] * pi / 180 + turn_yaw - center_yaw;
+    const float body = body_yaw();
     XrQuaternionf aim = vr.views[0].pose.orientation;
     if (!head_flashlight && vr.position_tracked && light_hand->aim_valid && light_hand->grip_valid) {
         aim = light_hand->aim.orientation;
@@ -352,14 +365,13 @@ static bool prepare_native_frame(void)
     snprintf(path, sizeof(path), "svencoop/maps/%.*s.bsp", (int)name_length, name);
     if (!vr_vulkan_scene_prepare(&vr, path)) return false;
 
-    float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
     for (unsigned i = 0; i < 2; ++i) {
         const XrView *view = &vr.views[i];
-        XrQuaternionf q = view->pose.orientation;
-        float right[3], up[3], forward[3];
-        world_axis(right, vr_tracking_rotate(q, (XrVector3f){1,0,0}), body);
-        world_axis(up, vr_tracking_rotate(q, (XrVector3f){0,1,0}), body);
-        world_axis(forward, vr_tracking_rotate(q, (XrVector3f){0,0,-1}), body);
+        float angles[3], right[3], up[3], forward[3];
+        if (!vr_controls_eye_angles(view->pose.orientation, body_yaw(), camera_punch, angles))
+            return false;
+        vr_world_view_axes(angles[0] * pi/180, angles[1] * pi/180, angles[2] * pi/180,
+            right, up, forward);
         if (!vr_world_view_projection(native_matrices[i], eye_origins[i], right, up, forward,
                 tanf(view->fov.angleLeft), tanf(view->fov.angleRight), tanf(view->fov.angleDown),
                 tanf(view->fov.angleUp), 2, 8192))
@@ -371,16 +383,8 @@ static bool prepare_native_frame(void)
 
 static void eye_camera(RefParams *params, unsigned index)
 {
-    const XrView *view = &vr.views[index];
-    XrVector3f look = vr_tracking_rotate(view->pose.orientation, (XrVector3f){0, 0, -1});
-    XrVector3f up = vr_tracking_rotate(view->pose.orientation, (XrVector3f){0, 1, 0});
-    float yaw = yaw_from(look);
-    float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
     memcpy(params->origin, eye_origins[index], sizeof(params->origin));
-    params->angles[0] = -atan2f(look.y, hypotf(look.x, look.z)) * 180/pi;
-    params->angles[1] = (body + yaw) * 180/pi;
-    XrVector3f right = vr_tracking_rotate(view->pose.orientation, (XrVector3f){1, 0, 0});
-    params->angles[2] = atan2f(right.y, up.y) * 180/pi;
+    vr_controls_eye_angles(vr.views[index].pose.orientation, body_yaw(), camera_punch, params->angles);
 }
 
 static void track_viewmodel(void)
@@ -389,7 +393,7 @@ static void track_viewmodel(void)
     if (!enable_tracked_viewmodel || !get_viewmodel || !vr.focused || !vr.position_tracked ||
         !hand->grip_valid || !hand->aim_valid) return;
 
-    float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
+    float body = body_yaw();
     VrAimBrace brace = aim_brace;
     XrVector3f direction;
     bool braced = vr_controls_brace_aim(&brace, hand, &vr.hands[1 - dominant_hand], &direction);
@@ -422,7 +426,7 @@ static double prepare_scope(void)
     VrAimBrace brace = aim_brace;
     XrVector3f direction;
     bool braced = vr_controls_brace_aim(&brace, hand, &vr.hands[1-dominant_hand], &direction);
-    float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
+    float body = body_yaw();
     if (!weapon_aim_angles(hand->aim.orientation, braced ? &direction : NULL, body, scope_angles) ||
         !vr_scope_origin(scope_origin, base.sim_origin, base.view_height))
         return 0;
@@ -470,6 +474,10 @@ static void refdef(RefParams *params)
         return;
     }
     vr_avatar_set_viewmodel(NULL, NULL, false);
+    float event_punch[3] = {0};
+    /* The stock refdef decays event punch after applying it. */
+    if (weapon_recoil && event_punch_angles)
+        memcpy(event_punch, event_punch_angles, sizeof(event_punch));
     real_refdef(params);
     world_input = !params->paused && !params->intermission &&
         !params->spectator && !params->only_client_draw;
@@ -482,7 +490,10 @@ static void refdef(RefParams *params)
     bool stock_menu = !scoreboard.visible && !vr.keyboard.visible &&
         relative_play && !relative && SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE;
     world_input = world_input && !menu_screen && !stock_menu;
-    network_yaw = params->angles[1];
+    if (eye == -1) {
+        float clean_yaw = params->client_angles[1];
+        network_yaw = isfinite(clean_yaw) ? clean_yaw : params->angles[1];
+    }
     static int traced = -1;
     int flags = (vr.render ? 1 : 0) | (vr.focused ? 2 : 0) | (world_input ? 4 : 0) |
         (params->paused ? 8 : 0) | (params->intermission ? 16 : 0) |
@@ -496,6 +507,7 @@ static void refdef(RefParams *params)
         vr.keyboard.visible || params->next_view || eye != -1)
         return;
     base = *params;
+    vr_controls_camera_punch(camera_punch, weapon_recoil, base.punch_angles, event_punch);
     crouch_compensation = 0;
     if (physical_crouch && vr.position_tracked) {
         float game_height = base.view_height[2];
@@ -606,7 +618,7 @@ static void transmit_pose(void)
 {
     XrVector3f look = vr_tracking_rotate(vr.views[0].pose.orientation, (XrVector3f){0, 0, -1});
     float head_yaw = yaw_from(look);
-    float body = centered ? base.angles[1] * pi / 180 + turn_yaw - center_yaw :
+    float body = centered ? body_yaw() :
         network_yaw * pi / 180 - head_yaw;
     float facing = body + head_yaw;
     bool calibrated = centered && vr.position_tracked;
@@ -742,7 +754,7 @@ static void move(float frametime, UserCmd *cmd, int active)
                 vr_turn_pivot(head.x, head.z, turn, &center_position.x, &center_position.z);
                 turn_yaw = remainderf(turn_yaw + turn, 2*pi);
             }
-            float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
+            float body = body_yaw();
             float angles[3];
             aim_valid = weapon_aim_angles(dominant->aim.orientation,
                 braced ? &braced_aim : NULL, body, angles);
@@ -792,7 +804,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     if (walk_hand->stick_active && (roles.walk == dominant_hand ? walk_hand->aim_valid : walk_hand->grip_valid)) {
         float reference_yaw = stock_yaw;
         if (centered) {
-            float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
+            float body = body_yaw();
             reference_yaw = stock_yaw + turn_yaw;
             if (move_direction == VR_MOVE_HEAD)
                 reference_yaw = body + pose_yaw(vr.views[0].pose.orientation);
@@ -898,6 +910,11 @@ static int update_client_data(void *data, float time)
         }
     }
     return updated;
+}
+
+void vr_desktop_set_event_punch(const void *angles)
+{
+    event_punch_angles = angles;
 }
 
 void *vr_desktop_client_export(const char *name, void *address)
@@ -1174,6 +1191,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const char *reach = getenv("SVENVR_GESTURE_USE");
         gesture_use = reach && !strcmp(reach, "1");
         gesture_boundary = panel_setting("SVENVR_GESTURE_USE_DISTANCE", .35f, .20f, .70f);
+        const char *recoil = getenv("SVENVR_WEAPON_RECOIL");
+        weapon_recoil = recoil && !strcmp(recoil, "1");
         const char *scope_stable = getenv("SVENVR_SCOPE_STABILIZE");
         scope_default_stable = !scope_stable || strcmp(scope_stable, "0");
         const char *proximity_zoom = getenv("SVENVR_SCOPE_PROXIMITY");

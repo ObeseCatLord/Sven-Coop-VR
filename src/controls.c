@@ -399,6 +399,26 @@ bool vr_controls_aim_angles(XrQuaternionf aim, const XrVector3f *brace,
     return true;
 }
 
+void vr_controls_camera_punch(float punch[3], bool enabled, const float predicted[3], const float event[3])
+{
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        punch[axis] = 0;
+        if (enabled) {
+            float angle = predicted[axis] + event[axis];
+            if (isfinite(angle)) punch[axis] = angle;
+        }
+    }
+}
+
+bool vr_controls_eye_angles(XrQuaternionf orientation, float body_yaw, const float punch[3], float angles[3])
+{
+    if (!vr_controls_aim_angles(orientation, NULL, body_yaw, angles))
+        return false;
+    for (unsigned axis = 0; axis < 3; ++axis)
+        angles[axis] += punch[axis];
+    return true;
+}
+
 bool vr_controls_viewmodel_angles(XrQuaternionf aim, const XrVector3f *brace,
     float body_yaw, float angles[3])
 {

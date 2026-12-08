@@ -302,3 +302,9 @@
 - Linux Sven 5.26 reads the current player’s weapon model index at offset `0xb4` in the Studio player state. The held-model path uses Studio table slots 5 and 4 for the indexed model lookup and header lookup. The adapter uses those callbacks to distinguish the held model from the player mesh within the same player draw.
 - The stock crowbar and pistol bind their mesh vertices directly to the right-hand bone. The MP5 and crossbow use child bones. Dual Uzis have separate left and right hand geometry. The attachment pass reuses the corresponding stock-to-solved wrist motion while retaining the held model’s own offsets.
 - The isolated UDP fixture checks the held-model draw and its native mesh capture, including rotation, fixed arm and attachment distances, and restoration of the stock bone matrices after rendering. Live held-model behavior remains to be verified.
+
+## Optional headset recoil
+
+- Reused Lambda1VR’s camera-only recoil model. The stock client still performs prediction, weapon events, and recoil decay. Both stereo render paths share the aim-angle conversion and add the same pitch, yaw, and roll when camera recoil is enabled. OpenGL headset roll now uses the same sign as the Vulkan view.
+- The Sven 5.26 Linux and Windows clients copy clean view angles from the `ref_params_t` client angles at offset `0x80` and add prediction punch from `0xa0` and a separate event vector. Verified the Linux event vector at module offset `0xaa3bdc` and the Windows vector at RVA `0x645a88`. The adapters read the vector only on those builds and snapshot it before the stock callback decays it. Other builds use the prediction field alone.
+- Body yaw, tracked weapon aim, scope, and network poses use the clean yaw. The setting adds recoil to the eye angles after tracking. The simulated tests cover default-off behavior, combined punch, and projection of a rolled eye. Live headset recoil still needs verification.
