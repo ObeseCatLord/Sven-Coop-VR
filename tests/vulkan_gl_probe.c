@@ -247,8 +247,13 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, u
             if (XR_FAILED(xrGetCurrentInteractionProfile(vr->session, vr->controls.hands[hand], &state)) ||
                 state.interactionProfile != index) return stage;
         }
+        XrPosef aim[2];
+        if (!vr_controls_locate_aim(vr->controls.aim[0], vr->head, vr->time, &aim[0]) ||
+            !vr_controls_locate_aim(vr->controls.aim[1], vr->head, vr->time, &aim[1]) ||
+            aim[1].position.x <= aim[0].position.x + .1f) return stage;
         if (vr_controls_weapon(weapon, right, false, now, VR_RELOAD_WINDOW_MS).fire != VR_FIRE_PRIMARY) return stage;
         puts("OpenXR remote input: detected a raised hand, grip velocity, trigger and stick on the Index profile");
+        puts("OpenXR remote input: located both controller pointers in headset-relative space");
         fflush(stdout);
         return RemoteAwaitDropout;
     }

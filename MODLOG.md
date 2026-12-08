@@ -1123,3 +1123,8 @@
 
 - The native renderer prepares both eye command buffers before acquiring an image or updating the foveation profile. A recoverable setup failure shows the panel and allows the next native frame to retry. Device loss still ends the session. Unsubmitted recordings can be reset safely on the next attempt. [Vulkan command buffer reset](https://docs.vulkan.org/refpages/latest/refpages/source/vkResetCommandBuffer.html)
 - The Monado and Lavapipe fixture reproduced the session failure by injecting a right-eye setup error on `svencoop1`. The updated renderer acquired neither eye, submitted the panel and restored stereo and the scope at single-sample and 4× MSAA. The separate scope setup fallback and the busy-fence regression also passed. All 28 isolated tests and both Windows builds passed.
+
+## Validate headset-relative controller pointers like gameplay aim
+
+- Headset-relative panels use the same pose checks as room-anchored panels and gameplay aim. The pointer requires tracked orientation, a finite position and a usable quaternion. An inferred position remains usable while orientation remains tracked. A session-loss result excludes that hand from pointer selection. [OpenXR space location flags](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/spaces.adoc#spaces)
+- The controller test covers an inferred position, loss of orientation in one hand, pending session loss, and recovery. The simulated Index runtime located both pointers in headset-relative space and passed the existing input loss and recovery check. All 28 isolated tests and both Windows builds passed.

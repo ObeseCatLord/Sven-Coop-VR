@@ -138,7 +138,10 @@ Controller profile provides both tracked poses, full stick movement, two face
 actions per hand, and haptics when the runtime advertises it. SteamVR can use
 it to remap Steam Frame controls when native bindings are unavailable. The
 Khronos Simple Controller profile supplies tracked
-pointing and Select for clicking or firing. It has no movement axes. Set
+pointing and Select for clicking or firing. It has no movement axes. Both
+head-relative and room-anchored menu pointers require tracked controller
+orientation. A controller with a valid inferred position can still point
+while its orientation is tracked. Set
 `SVENVR_TRACE=1` to see the profile OpenXR selected for each hand. After a
 controller disconnects or an action becomes inactive, release the affected held
 buttons, trigger, or grip before using them again. Losing the flashlight button

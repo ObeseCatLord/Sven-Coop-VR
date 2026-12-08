@@ -197,21 +197,13 @@ XrResult vr_controls_attach(VrControls *controls, XrSession session)
     return xrAttachSessionActionSets(session, &attach);
 }
 
-static bool pose(const VrControls *controls, XrSession session, unsigned hand, VrAction action,
-    XrSpace base, XrTime time, XrPosef *out, VrHand *grip_sample)
+static bool locate_hand(XrSpace source, XrSpace base, XrTime time, XrPosef *out, VrHand *grip_sample)
 {
-    XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
-        .action = controls->actions[action], .subactionPath = controls->hands[hand]};
-    XrActionStatePose state = {.type = XR_TYPE_ACTION_STATE_POSE};
-    if (xrGetActionStatePose(session, &info, &state) != XR_SUCCESS || !state.isActive)
-        return false;
-    bool grip = action == VR_GRIP;
-    XrSpace source = grip ? controls->grip[hand] : controls->aim[hand];
     XrSpaceVelocity velocity = {.type = XR_TYPE_SPACE_VELOCITY};
     XrSpaceLocation location = {.type = XR_TYPE_SPACE_LOCATION, .next = grip_sample ? &velocity : NULL};
     XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT |
         XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
-    if (grip) required |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+    if (grip_sample) required |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
     if (xrLocateSpace(source, base, time, &location) != XR_SUCCESS ||
         (location.locationFlags & required) != required) return false;
     XrPosef sample = location.pose;
@@ -220,6 +212,10 @@ static bool pose(const VrControls *controls, XrSession session, unsigned hand, V
     if (!isfinite(norm) || fabsf(norm - 1) > .01f || !isfinite(sample.position.x) ||
         !isfinite(sample.position.y) || !isfinite(sample.position.z))
         return false;
+    sample.orientation.x /= norm;
+    sample.orientation.y /= norm;
+    sample.orientation.z /= norm;
+    sample.orientation.w /= norm;
     if (grip_sample && (velocity.velocityFlags & XR_SPACE_VELOCITY_LINEAR_VALID_BIT) &&
         isfinite(velocity.linearVelocity.x) && isfinite(velocity.linearVelocity.y) &&
         isfinite(velocity.linearVelocity.z)) {
@@ -228,6 +224,23 @@ static bool pose(const VrControls *controls, XrSession session, unsigned hand, V
     }
     *out = sample;
     return true;
+}
+
+bool vr_controls_locate_aim(XrSpace aim, XrSpace base, XrTime time, XrPosef *out)
+{
+    return locate_hand(aim, base, time, out, NULL);
+}
+
+static bool pose(const VrControls *controls, XrSession session, unsigned hand, VrAction action,
+    XrSpace base, XrTime time, XrPosef *out, VrHand *grip_sample)
+{
+    XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
+        .action = controls->actions[action], .subactionPath = controls->hands[hand]};
+    XrActionStatePose state = {.type = XR_TYPE_ACTION_STATE_POSE};
+    if (xrGetActionStatePose(session, &info, &state) != XR_SUCCESS || !state.isActive)
+        return false;
+    if (action == VR_GRIP) return locate_hand(controls->grip[hand], base, time, out, grip_sample);
+    return vr_controls_locate_aim(controls->aim[hand], base, time, out);
 }
 
 static XrActionStateBoolean button_state(const VrControls *controls, XrSession session,

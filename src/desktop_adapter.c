@@ -1437,15 +1437,9 @@ static VrPanelHit menu_hit(VrPanelLayout layout, unsigned hand_index)
     if (!vr.focused || !hand->aim_valid || !(layout.height > 0))
         return (VrPanelHit){0};
     XrPosef aim = hand->aim;
-    if (!vr.panel_anchor.active) {
-        XrSpaceLocation relative = {.type = XR_TYPE_SPACE_LOCATION};
-        XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT |
-            XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-        if (XR_FAILED(xrLocateSpace(vr.controls.aim[hand_index], vr.head, vr.time, &relative)) ||
-            (relative.locationFlags & valid) != valid)
-            return (VrPanelHit){0};
-        aim = relative.pose;
-    }
+    if (!vr.panel_anchor.active &&
+        !vr_controls_locate_aim(vr.controls.aim[hand_index], vr.head, vr.time, &aim))
+        return (VrPanelHit){0};
     XrVector3f ray = vr_tracking_rotate(aim.orientation, (XrVector3f){0, 0, -1});
     XrVector3f from = aim.position;
     const float origin[3] = {from.x, from.y, from.z};

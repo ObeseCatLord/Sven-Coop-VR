@@ -18,6 +18,8 @@ static XrResult sync_result = XR_SUCCESS;
 static bool click_active = true, pad_click_active = true, analog_active;
 static unsigned inactive_click_hand, inactive_secondary_hand, pending_pose_source;
 static unsigned inactive_pose_source, located_poses;
+static unsigned untracked_orientation_source;
+static float aim_orientation_w = 1.0f;
 static bool sample_grip_velocity, invalid_grip_velocity;
 static bool secondary_pressed;
 static unsigned inactive_stick_hand;
@@ -250,8 +252,11 @@ XRAPI_ATTR XrResult XRAPI_CALL xrLocateSpace(XrSpace source, XrSpace base, XrTim
         ++located_poses;
         location->locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT |
             XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+        if ((uintptr_t)source == untracked_orientation_source)
+            location->locationFlags &= ~XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
         if (tracked_position) location->locationFlags |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
-        location->pose = (XrPosef){.orientation = {.w = invalid_pose ? NAN : 1},
+        float w = (uintptr_t)source > 2 ? aim_orientation_w : 1.0f;
+        location->pose = (XrPosef){.orientation = {.w = invalid_pose ? NAN : w},
             .position = {.x = (float)(uintptr_t)source}};
         if (sample_grip_velocity && location->next) {
             XrSpaceVelocity *velocity = location->next;
@@ -263,6 +268,32 @@ XRAPI_ATTR XrResult XRAPI_CALL xrLocateSpace(XrSpace source, XrSpace base, XrTim
         }
     }
     return (uintptr_t)source == pending_pose_source ? XR_SESSION_LOSS_PENDING : XR_SUCCESS;
+}
+
+static bool head_relative_pointer(const VrControls *controls)
+{
+    const XrSpace view = (XrSpace)(uintptr_t)5;
+    XrPosef aim;
+    aim_orientation_w = .997f;
+    /* Keep orientation-only aim useful with a valid inferred position. */
+    tracked_position = false;
+    if (!vr_controls_locate_aim(controls->aim[0], view, 42, &aim) ||
+        aim.position.x != 3.0f || aim.orientation.w != 1.0f) return false;
+    untracked_orientation_source = 3;
+    if (vr_controls_locate_aim(controls->aim[0], view, 42, &aim) ||
+        !vr_controls_locate_aim(controls->aim[1], view, 42, &aim) || aim.position.x != 4.0f)
+        return false;
+    untracked_orientation_source = 0;
+    pending_pose_source = 3;
+    if (vr_controls_locate_aim(controls->aim[0], view, 42, &aim) || aim.position.x != 4.0f)
+        return false;
+    pending_pose_source = 0;
+    aim_orientation_w = .5f;
+    if (vr_controls_locate_aim(controls->aim[0], view, 42, &aim) || aim.position.x != 4.0f)
+        return false;
+    aim_orientation_w = 1.0f;
+    tracked_position = true;
+    return vr_controls_locate_aim(controls->aim[0], view, 42, &aim) && aim.position.x == 3.0f;
 }
 
 XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateBoolean(XrSession session,
@@ -1347,6 +1378,7 @@ int main(void)
 
     if (XR_FAILED(vr_controls_attach(&controls, XR_NULL_HANDLE))) return 20;
     sample_pose = tracked_position = true;
+    if (!head_relative_pointer(&controls)) return 60;
     if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].grip_valid || !hands[1].grip_valid || !hands[0].aim_valid || !hands[1].aim_valid ||
         hands[0].grip.position.x != 1 || hands[1].grip.position.x != 2 ||
