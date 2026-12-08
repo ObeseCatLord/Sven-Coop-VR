@@ -10,6 +10,28 @@ array<float> g_svenVrNextHeadCapability;
 array<bool> g_svenVrReported;
 array<bool> g_svenVrAccepted;
 int g_svenVrSprite = 0;
+const float g_svenVrRelayInterval = 0.05f;
+const float g_svenVrQueuedLifetime = 0.30f;
+const uint g_svenVrViewerBudget = 896;
+const uint g_svenVrBeamBudget = 32; // allowance per beam, including its message header
+
+class SvenVRPoseSample
+{
+    EHandle sender;
+    uint serial = 0;
+    float received;
+    int mask, yaw, leftTwist, rightTwist, pitch, roll;
+    bool extended, fullHead;
+    Vector left, right;
+}
+
+array<SvenVRPoseSample> g_svenVrSamples;
+array<uint> g_svenVrDelivered;
+array<uint> g_svenVrNextSender;
+uint g_svenVrSerial = 0;
+float g_svenVrLastSample = -1;
+CScheduledFunction@ g_svenVrRelayTimer;
+
 
 CClientCommand g_svenVrWatch("svenvrwatch", "Enable or disable SvenVR avatar poses", @SvenVRWatch);
 CClientCommand g_svenVrPose("svenvrpose", "Submit a SvenVR hand pose", @SvenVRPose);
@@ -43,7 +65,24 @@ void MapInit()
     g_svenVrNextHeadCapability.resize(g_Engine.maxClients + 1);
     g_svenVrReported.resize(g_Engine.maxClients + 1);
     g_svenVrAccepted.resize(g_Engine.maxClients + 1);
+    const uint slots = g_svenVrViewers.length();
+    g_svenVrSamples = array<SvenVRPoseSample>(slots);
+    g_svenVrDelivered = array<uint>(slots * slots, 0);
+    g_svenVrNextSender = array<uint>(slots, 1);
+    g_svenVrSerial = 0;
+    g_svenVrLastSample = -1;
     g_svenVrSprite = g_Game.PrecacheModel(g_svenVrBeam);
+    if (g_svenVrRelayTimer !is null && !g_svenVrRelayTimer.HasBeenRemoved())
+        g_Scheduler.RemoveTimer(g_svenVrRelayTimer);
+    @g_svenVrRelayTimer = g_Scheduler.SetInterval("SvenVRRelay", g_svenVrRelayInterval);
+}
+
+void SvenVRResetViewer(uint viewer)
+{
+    const uint slots = g_svenVrViewers.length();
+    for (uint slot = 1; slot < slots; ++slot)
+        g_svenVrDelivered[viewer * slots + slot] = 0;
+    g_svenVrNextSender[viewer] = 1;
 }
 
 void SvenVRWatch(const CCommand@ args)
@@ -59,6 +98,8 @@ void SvenVRWatch(const CCommand@ args)
         SvenVRInt(args[2], 10000, 99999, nonce))
     {
         bool alreadyViewing = g_svenVrViewers[slot].GetEntity() is player && g_svenVrNonce[slot] == nonce;
+        if (!alreadyViewing || g_svenVrMode[slot] != mode)
+            SvenVRResetViewer(slot);
         g_svenVrViewers[slot] = EHandle(player);
         g_svenVrNonce[slot] = nonce;
         g_svenVrMode[slot] = mode;
@@ -67,6 +108,7 @@ void SvenVRWatch(const CCommand@ args)
     }
     else if (args.ArgC() == 2 && args[1] == "1")
     {
+        SvenVRResetViewer(slot);
         g_svenVrViewers[slot] = EHandle(player);
         g_svenVrNonce[slot] = 0;
         g_svenVrMode[slot] = 1;
@@ -162,6 +204,8 @@ HookReturnCode SvenVRDisconnect(CBasePlayer@ player)
                 SvenVRText(viewer, "SVIR " + g_svenVrNonce[i] + " " + slot + " " + generation, true);
         }
     }
+    g_svenVrSamples[slot].serial = 0;
+    SvenVRResetViewer(slot);
     g_svenVrGeneration[slot] = 0;
     g_svenVrSequence[slot] = 0;
     g_svenVrNextPose[slot] = 0;
@@ -172,7 +216,7 @@ HookReturnCode SvenVRDisconnect(CBasePlayer@ player)
     return HOOK_CONTINUE;
 }
 
-void SvenVRModelPose(CBasePlayer@ viewer, int nonce, int slot, int generation,
+string SvenVRModelPayload(int nonce, int slot, int generation,
     int sequence, int mask, int yaw, int version, const Vector& in left, const Vector& in right,
     int leftTwist, int rightTwist, int pitch, int roll)
 {
@@ -183,7 +227,99 @@ void SvenVRModelPose(CBasePlayer@ viewer, int nonce, int slot, int generation,
         payload += " " + leftTwist + " " + rightTwist;
     if (version == 4)
         payload += " " + pitch + " " + roll;
-    SvenVRText(viewer, payload);
+    return payload;
+}
+
+uint SvenVRNextSlot(uint slot, uint slots)
+{
+    return slot + 1 < slots ? slot + 1 : 1;
+}
+
+int SvenVRBudgetAfter(uint remaining, uint cost)
+{
+    return cost > remaining ? -1 : int(remaining - cost);
+}
+
+void SvenVRRelay()
+{
+    if (g_svenVrLastSample < 0 || g_Engine.time - g_svenVrLastSample > g_svenVrQueuedLifetime)
+        return;
+    const uint slots = g_svenVrViewers.length();
+    for (uint i = 1; i < slots; ++i)
+    {
+        CBasePlayer@ viewer = cast<CBasePlayer@>(g_svenVrViewers[i].GetEntity());
+        if (viewer is null || !viewer.IsConnected())
+            continue;
+        int remaining = int(g_svenVrViewerBudget);
+        uint slot = g_svenVrNextSender[i];
+        for (uint visited = 1; visited < slots; ++visited, slot = SvenVRNextSlot(slot, slots))
+        {
+            if (slot == i)
+                continue;
+            SvenVRPoseSample@ sample = g_svenVrSamples[slot];
+            uint delivered = i * slots + slot;
+            if (sample.serial == 0 || sample.serial == g_svenVrDelivered[delivered] ||
+                g_Engine.time - sample.received > g_svenVrQueuedLifetime)
+                continue;
+            CBasePlayer@ sender = cast<CBasePlayer@>(sample.sender.GetEntity());
+            int mode = g_svenVrMode[i];
+            if (sender is null || !sender.IsAlive() || (sample.mask == 0 && mode < 5))
+                continue;
+
+            Vector origin = sender.pev.origin;
+            if ((viewer.pev.origin - origin).Length() > 768.0f)
+            {
+                g_svenVrDelivered[delivered] = sample.serial;
+                continue;
+            }
+            Vector neck = origin + Vector(0, 0, sender.pev.view_ofs.z - 4.0f);
+            TraceResult trace;
+            g_Utility.TraceLine(viewer.EyePosition(), neck, ignore_monsters, viewer.edict(), trace);
+            if (trace.flFraction < 1.0f || trace.fStartSolid != 0)
+            {
+                g_svenVrDelivered[delivered] = sample.serial;
+                continue;
+            }
+
+            if (g_svenVrNonce[i] != 0)
+            {
+                int version = 2;
+                if (mode == 2) version = 1;
+                else if (mode >= 5 && sample.fullHead) version = 4;
+                else if (mode >= 4 && sample.extended) version = 3;
+                Vector anchor = version == 1 ? origin : Vector(0, 0, 0);
+                string payload = SvenVRModelPayload(g_svenVrNonce[i], slot, g_svenVrGeneration[slot],
+                    g_svenVrSequence[slot], sample.mask, sample.yaw, version, anchor + sample.left,
+                    anchor + sample.right, sample.leftTwist, sample.rightTwist, sample.pitch, sample.roll);
+                // Header, destination, and C string terminator.
+                remaining = SvenVRBudgetAfter(remaining, payload.Length() + 4);
+                if (remaining < 0) break;
+                SvenVRText(viewer, payload);
+            }
+            else
+            {
+                bool left = (sample.mask & 1) != 0, right = (sample.mask & 2) != 0;
+                remaining = SvenVRBudgetAfter(remaining,
+                    2 * g_svenVrBeamBudget * ((left ? 1 : 0) + (right ? 1 : 0)));
+                if (remaining < 0) break;
+                float angle = float(sample.yaw) * 0.01745329252f;
+                Vector outward = Vector(sin(angle), -cos(angle), 0);
+                if (left)
+                    SvenVRArm(viewer, neck - outward * 7.0f, origin + sample.left, outward * -1.0f, true);
+                if (right)
+                    SvenVRArm(viewer, neck + outward * 7.0f, origin + sample.right, outward, false);
+            }
+            g_svenVrDelivered[delivered] = sample.serial;
+            if (!g_svenVrReported[slot])
+            {
+                g_EngineFuncs.ClientPrintf(viewer, print_console, "SvenVR received remote hand pose\n");
+                g_Game.AlertMessage(at_logged, "SvenVR pose from slot %1 to observer %2\n", slot, i);
+                g_svenVrReported[slot] = true;
+            }
+        }
+        // Start with the first deferred sender. Rotate even when the roster fits.
+        g_svenVrNextSender[i] = slot == g_svenVrNextSender[i] ? SvenVRNextSlot(slot, slots) : slot;
+    }
 }
 
 void SvenVRPose(const CCommand@ args)
@@ -250,44 +386,19 @@ void SvenVRPose(const CCommand@ args)
         return;
     g_svenVrGeneration[slot] = generation;
     g_svenVrSequence[slot] = (g_svenVrSequence[slot] + 1) & 32767;
-    float angle = float(yaw) * 0.01745329252f;
-    Vector right = Vector(sin(angle), -cos(angle), 0);
-    Vector origin = sender.pev.origin;
-    Vector neck = origin + Vector(0, 0, sender.pev.view_ofs.z - 4.0f);
-    for (uint i = 1; i < g_svenVrViewers.length(); ++i)
-    {
-        CBasePlayer@ viewer = cast<CBasePlayer@>(g_svenVrViewers[i].GetEntity());
-        if (viewer is null || viewer is sender || !viewer.IsConnected() ||
-            (mask == 0 && g_svenVrMode[i] < 5) ||
-            (viewer.pev.origin - origin).Length() > 768.0f)
-            continue;
-        TraceResult trace;
-        g_Utility.TraceLine(viewer.EyePosition(), neck, ignore_monsters, viewer.edict(), trace);
-        if (trace.flFraction < 1.0f || trace.fStartSolid != 0)
-            continue;
-        if (g_svenVrNonce[i] != 0)
-        {
-            int mode = g_svenVrMode[i];
-            int version = 2;
-            if (mode == 2) version = 1;
-            else if (mode >= 5 && fullHead) version = 4;
-            else if (mode >= 4 && extended) version = 3;
-            Vector anchor = version == 1 ? origin : Vector(0, 0, 0);
-            SvenVRModelPose(viewer, g_svenVrNonce[i], slot, generation, g_svenVrSequence[slot],
-                mask, yaw, version, anchor + hands[0], anchor + hands[1], leftTwist, rightTwist, pitch, roll);
-        }
-        else
-        {
-            if ((mask & 1) != 0)
-                SvenVRArm(viewer, neck - right * 7.0f, origin + hands[0], right * -1.0f, true);
-            if ((mask & 2) != 0)
-                SvenVRArm(viewer, neck + right * 7.0f, origin + hands[1], right, false);
-        }
-        if (!g_svenVrReported[slot])
-        {
-            g_EngineFuncs.ClientPrintf(viewer, print_console, "SvenVR received remote hand pose\n");
-            g_Game.AlertMessage(at_logged, "SvenVR pose from slot %1 to observer %2\n", slot, i);
-            g_svenVrReported[slot] = true;
-        }
-    }
+    SvenVRPoseSample@ sample = g_svenVrSamples[slot];
+    sample.sender = EHandle(sender);
+    if (++g_svenVrSerial == 0) ++g_svenVrSerial;
+    sample.serial = g_svenVrSerial;
+    sample.received = g_svenVrLastSample = g_Engine.time;
+    sample.mask = mask;
+    sample.yaw = yaw;
+    sample.left = hands[0];
+    sample.right = hands[1];
+    sample.leftTwist = leftTwist;
+    sample.rightTwist = rightTwist;
+    sample.pitch = pitch;
+    sample.roll = roll;
+    sample.extended = extended;
+    sample.fullHead = fullHead;
 }

@@ -13,6 +13,12 @@ SVENVR_STEREO=1 SVENVR_POSE_SERVER=127.0.0.1:27037 \
 
 In the observer’s game console, enter `cmd .svenvrwatch 1` and close the menu. Any Sven 5.26 client can opt in. Use `cmd .svenvrwatch 0` to stop viewing. The observer opts in again after a map change. The sender transmits only when connected to the configured endpoint and has valid tracked hands. A lost sample expires visually in a tenth of a second.
 
+The server keeps only each sender’s latest sample. Every 50 ms it rotates
+through nearby senders for each viewer and allows up to 896 bytes of pose or
+beam messages before deferring the next sender. That is a ceiling of 17.9 kB/s
+per viewer for those messages, before game traffic and packet overhead.
+Samples waiting more than 300 ms are dropped. [Sven scheduler](https://wiki.svencoop.com/Scheduler)
+
 ## Player-model IK
 
 Launch the observing client with `SVENVR_POSE_SERVER` set to the same server address and port. For a monitor-only observer, launch with `SVENVR_OPENXR=0`. Set `SVENVR_AVATAR=1` to start model viewing when you join the configured server. You can also enter `svenvr_avatar` after joining and return to the game. Use the same command to toggle viewing off or back on. The renderer applies incoming hand positions to compatible Studio v10 arm chains and blends back to the game animation when the pose stream stops. The client restores model viewing after reconnecting to the configured server or entering the next map. Switching model viewing off clears that preference.
@@ -40,5 +46,16 @@ The `avatar_loopback` test runs the current client sender and observer over real
 ```
 
 The same test applies a 50 ms delay on each network leg with jitter, delays one pose so it arrives out of order, and drops the first sample of the second wave. Under that fixture clock, the wrist visibly rose after 125 ms and 200 ms, respectively. Both arms kept their stock lengths throughout and returned to stock animation after the stream stopped. These timings characterize the client path under controlled input.
+
+The stock Sven 5.26 dedicated server ran a budget fixture with 31 synthetic
+senders and one viewer. Using the production pose encoder and budget logic,
+the busiest tick used 880 bytes and the longest wait between a sender’s turns
+was 150 ms. A separate check created two stock server bots and verified the
+scheduled relay forwarded a queued pose from the sender to the viewer’s slot.
+To repeat these checks, append [the relay fixture](../tests/server_relay.as)
+to a temporary copy of `poses.as`, then call the two test functions where the
+fixture comments specify. Run the server in isolation and look for both
+`PASS` lines in its log. Server frame time, traffic overhead, and delivery to
+an authenticated client still need a full live match.
 
 The loopback fixture verifies the client pose path. Live two-client verification of the latest protocol on an authenticated Steam session remains open.
