@@ -51,10 +51,13 @@ The stock Sven 5.26 dedicated server ran a budget fixture with 31 synthetic
 senders and one viewer. Using the production pose encoder and budget logic,
 the busiest tick used 880 bytes and the longest wait between a sender’s turns
 was 150 ms. A separate check created two stock server bots and verified the
-scheduled relay forwarded a queued pose from the sender to the viewer’s slot.
-The same fixture kills the sender and checks that Sven’s death hook clears the
-queued pose while advancing its sequence. Run all three checks with the
-[isolated dedicated-server test](../tests/run-stock-relay.sh).
+scheduled relay forwarded three wave poses from the sender to the viewer’s slot.
+The fixture kills the sender and checks that Sven’s death hook clears the
+queued pose while advancing its sequence. It records the production payloads
+and replays them over UDP loopback through the client’s Studio hook. The test
+checks the rendered wave, fixed arm lengths, return to stock animation after
+death, and rejection of a delayed pre-death pose. Build the Linux tests and run
+the [isolated dedicated-server test](../tests/run-stock-relay.sh).
 
 ```sh
 ./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-relay.sh" "/path/to/Sven Co-op"

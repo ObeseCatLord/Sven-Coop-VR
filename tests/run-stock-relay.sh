@@ -14,6 +14,11 @@ if [[ $# == 2 && ( $2 != /* || ! -d $2 ) ]]; then
     exit 2
 fi
 
+if [[ ! -x $SVENVR_TEST_ROOT/build-linux/avatar_subscription_test ]]; then
+    printf 'Build the Linux avatar_subscription_test target before running the relay fixture.\n' >&2
+    exit 2
+fi
+
 cat > line-buffer.c <<'C'
 #include <stdio.h>
 
@@ -34,6 +39,8 @@ cp -- "$SVENVR_TEST_ROOT/server/svenvr_plugins.txt" svencoop/default_plugins.txt
 cat "$SVENVR_TEST_ROOT/tests/server_relay.as" >> "$plugin"
 sed -i '/g_svenVrRelayTimer = g_Scheduler.SetInterval/a\    SvenVRTestRelayBudget();' "$plugin"
 sed -i '/^void SvenVRRelay()/,+1{/^{/a\    SvenVRTestRelayBots();
+}' "$plugin"
+sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRLabCaptureText(recipient, payload);
 }' "$plugin"
 find svencoop/logs -type l -delete
 find . -maxdepth 2 -type l -name 'console*.log' -delete
@@ -70,6 +77,8 @@ if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" ../server.
    rg 'SvenVR budget test PASS' ../server.log &&
    rg 'SvenVR server relay lab PASS' ../server.log &&
    rg 'SvenVR death reset lab PASS' ../server.log; then
+    sed -n 's/^.* SvenVR test TextMsg: //p' ../server.log > ../server-pose-messages.txt
+    "$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test" --stock-relay ../server-pose-messages.txt
     exit 0
 fi
 tail -n 100 ../server.log >&2

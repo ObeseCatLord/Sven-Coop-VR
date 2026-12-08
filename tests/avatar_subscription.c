@@ -669,6 +669,69 @@ done:
     return ok;
 }
 
+static bool read_stock_payload(FILE *file, char payload[128])
+{
+    payload[0] = '\002';
+    if (!fgets(payload + 1, 127, file)) return false;
+    char *end = strchr(payload + 1, '\n');
+    if (!end) return false;
+    if (end > payload + 1 && end[-1] == '\r') --end;
+    *end = 0;
+    return true;
+}
+
+static bool stock_relay_wave(const StudioInterface *studio, const char *recording)
+{
+    FILE *file = fopen(recording, "r");
+    if (!file) return false;
+    struct sockaddr_in relay_address, observer_address;
+    int relay = bind_loopback(&relay_address), observer = bind_loopback(&observer_address);
+    char last_pose[128], reset[128];
+    bool ok = false;
+    if (relay < 0 || observer < 0) goto done;
+    const float right_heights[] = {20, 26, 20};
+    for (unsigned i = 0; i < sizeof(right_heights)/sizeof(*right_heights); ++i) {
+        int nonce, slot, generation, sequence;
+        if (!read_stock_payload(file, last_pose) ||
+            sscanf(last_pose, "\002SVIK4 %d %d %d %d", &nonce, &slot, &generation, &sequence) != 4 ||
+            nonce != 11800 || slot < 1 || slot > 64 || generation != 7 || sequence != (int)i + 1 ||
+            (i != 0 && slot != remote.index))
+            goto done;
+
+        remote.index = slot;
+        if (!deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
+        ticks += 85;
+        captured.count = 0;
+        vr_avatar_capture_studio(&captured, NULL);
+        simulate_render(studio);
+        vr_avatar_capture_studio(NULL, NULL);
+        if (captured.count != 3 || fabsf(captured.vertices[0].position[2] - right_heights[i]) > .01f ||
+            fabsf(drawn[2].row[2][3] - right_heights[i]) > .01f ||
+            fabsf(drawn[5].row[2][3] - 24) > .01f || fabsf(drawn[6].row[2][2] - .5f) > .001f)
+            goto done;
+        for (unsigned arm = 0; arm < 6; arm += 3)
+            if (fabsf(length_between(arm, arm+1) - 12) > .01f ||
+                fabsf(length_between(arm+1, arm+2) - 10) > .01f) goto done;
+        ticks += 115;
+    }
+
+    if (!read_stock_payload(file, reset) || strncmp(reset + 1, "SVIZ ", 5) ||
+        !deliver_datagram(relay, &observer_address, observer, reset)) goto done;
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock))) goto done;
+    if (!deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
+    simulate_render(studio);
+    ok = !memcmp(drawn, stock, sizeof(stock)) && fgetc(file) == EOF && !ferror(file);
+done:
+    if (!ok) fputs("Stock-server payload failed the client wave or death reset check\n", stderr);
+    else puts("Stock Sven relay payloads drove a fixed-length Studio wave over UDP; its death message restored stock animation");
+    vr_studio_frame_destroy(&captured);
+    if (observer >= 0) close(observer);
+    if (relay >= 0) close(relay);
+    fclose(file);
+    return ok;
+}
+
 static void poll_avatar(bool in_world)
 {
     ticks += 300;
@@ -680,7 +743,8 @@ int main(int argc, char **argv)
     unsetenv("SVENVR_AVATAR");
     if (setenv("SVENVR_VULKAN_WORLD", "1", 1) != 0) return 1;
     bool loopback = argc == 2 && !strcmp(argv[1], "--loopback");
-    if (argc != 1 && !loopback) return 1;
+    bool stock_relay = argc == 3 && !strcmp(argv[1], "--stock-relay");
+    if (argc != 1 && !loopback && !stock_relay) return 1;
     struct {
         void (*init)(void);
         void (*status)(NetStatus *);
@@ -746,6 +810,7 @@ int main(int argc, char **argv)
         return 11;
     const StudioInterface *studio = interface;
     if (loopback) return loopback_wave(studio, &api) ? 0 : 40;
+    if (stock_relay) return stock_relay_wave(studio, argv[2]) ? 0 : 54;
     deliver_pose('1', "10600 2 7 1 2 0 0 0 0 8 8 26");
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) return 12;

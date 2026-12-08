@@ -84,17 +84,20 @@ void SvenVRLabQueueWave()
     g_EntityFuncs.SetOrigin(viewer, sender.pev.origin + Vector(16, 0, 0));
     const uint slot = sender.entindex(), audience = viewer.entindex();
     g_svenVrViewers[audience] = g_labViewer;
-    g_svenVrNonce[audience] = 12345;
+    g_svenVrNonce[audience] = 11800;
     g_svenVrMode[audience] = 7;
     g_svenVrGeneration[slot] = 7;
-    g_svenVrSequence[slot] = 1;
+    uint serial = ++g_svenVrSerial;
+    g_svenVrSequence[slot] = int(serial);
     SvenVRPoseSample@ sample = g_svenVrSamples[slot];
     sample.sender = g_labSender;
-    sample.serial = 1;
+    sample.serial = serial;
     sample.received = g_svenVrLastSample = g_Engine.time;
     sample.mask = 3;
     sample.left = Vector(8, -8, 24);
-    sample.right = Vector(8, 8, 26);
+    sample.right = Vector(8, 8, serial == 2 ? 26 : 20);
+    sample.rightTwist = 30;
+    sample.pitch = 30;
     sample.fullHead = true;
     g_Scheduler.SetTimeout("SvenVRLabCheckWave", 0.2f);
 }
@@ -106,8 +109,14 @@ void SvenVRLabCheckWave()
     if (sender is null || viewer is null)
         return;
     const uint slot = sender.entindex();
-    if (g_svenVrDelivered[viewer.entindex() * g_svenVrViewers.length() + slot] != 1)
+    uint serial = g_svenVrSamples[slot].serial;
+    if (serial == 0 || g_svenVrDelivered[viewer.entindex() * g_svenVrViewers.length() + slot] != serial)
         return;
+    if (serial < 3)
+    {
+        SvenVRLabQueueWave();
+        return;
+    }
     g_Game.AlertMessage(at_logged, "SvenVR server relay lab PASS: queued wave sent to viewer slot\n");
     sender.TakeDamage(null, null, sender.pev.max_health * 10, DMG_SLASH);
     g_Scheduler.SetTimeout("SvenVRLabCheckDeath", 0.2f);
@@ -119,6 +128,14 @@ void SvenVRLabCheckDeath()
     if (sender is null || sender.IsAlive())
         return;
     const uint slot = sender.entindex();
-    if (g_svenVrSamples[slot].serial == 0 && g_svenVrSequence[slot] == 2 && g_svenVrGeneration[slot] == 7)
+    if (g_svenVrSamples[slot].serial == 0 && g_svenVrSequence[slot] == 4 && g_svenVrGeneration[slot] == 7)
         g_Game.AlertMessage(at_logged, "SvenVR death reset lab PASS: queued pose cleared and sequence advanced\n");
+}
+
+
+void SvenVRLabCaptureText(CBasePlayer@ recipient, const string& in payload)
+{
+    CBasePlayer@ viewer = cast<CBasePlayer@>(g_labViewer.GetEntity());
+    if (viewer !is null && recipient is viewer && (payload.Find("SVIK4 ") == 0 || payload.Find("SVIZ ") == 0))
+        g_Game.AlertMessage(at_logged, "SvenVR test TextMsg: %1\n", payload);
 }
