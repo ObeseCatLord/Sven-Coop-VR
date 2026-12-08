@@ -604,8 +604,8 @@ static DrawResult draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct
         return DrawFatal;
     }
     VkClearColorValue clear = {.float32 = {fog[0], fog[1], fog[2], 1}};
-    bool ok = vr_vulkan_eye_begin(&scene->targets[eye], index, cmd, clear);
-    if (ok) {
+    VkResult rendered = VK_ERROR_INITIALIZATION_FAILED;
+    if (vr_vulkan_eye_begin(&scene->targets[eye], index, cmd, clear)) {
         *drawn = draw_world(scene, eye, cmd, matrix, origin, brushes, spans, span_count, studio, sprites, phase, animation_tick, wave_height, fog, light, dot, beam);
         vr_vulkan_eye_mask(cmd, scene->targets[eye].extent, comfort_level);
         if (darkness > 0) {
@@ -622,16 +622,23 @@ static DrawResult draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct
         vkCmdEndRenderPass(cmd);
         VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
             .commandBufferCount = 1, .pCommandBuffers = &cmd};
-        ok = vkEndCommandBuffer(cmd) == VK_SUCCESS &&
-            vkResetFences(upload->device, 1, &upload->fence) == VK_SUCCESS &&
-            vkQueueSubmit(upload->queue, 1, &submit, upload->fence) == VK_SUCCESS;
-        upload->pending = ok;
+        rendered = vkEndCommandBuffer(cmd);
+        if (rendered == VK_SUCCESS) rendered = vkResetFences(upload->device, 1, &upload->fence);
+        if (rendered == VK_SUCCESS) rendered = vkQueueSubmit(upload->queue, 1, &submit, upload->fence);
+        upload->pending = rendered == VK_SUCCESS;
     }
     /* The runtime uses this same queue. Submit all image commands before release. */
     status = vr_xr_release_image(swapchain);
-    if (status != XR_SUCCESS)
+    if (status != XR_SUCCESS) {
         vr_log("SvenVR: native Vulkan swapchain release failed (OpenXR %d)\n", (int)status);
-    return status == XR_SUCCESS && ok ? DrawSuccess : DrawFatal;
+        return DrawFatal;
+    }
+    if (rendered == VK_SUCCESS) return DrawSuccess;
+    vr_log("SvenVR: native Vulkan view submission failed (%d)\n", (int)rendered);
+    /* A memory failure leaves the queue resources untouched. The image is
+       back with OpenXR and was never submitted as part of this projection. */
+    return rendered == VK_ERROR_OUT_OF_HOST_MEMORY || rendered == VK_ERROR_OUT_OF_DEVICE_MEMORY ?
+        DrawDeferred : DrawFatal;
 }
 
 static void free_target(struct VrVulkanScene *scene, unsigned i)
@@ -1126,7 +1133,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
             span_count, studio, &sprite_batch, phase, animation_tick, wave_height, fog, light,
             vr->aim_dot[i], &vr->aim_beam, vr->comfort_level, vr->world_dark, &drawn);
         if (result != DrawSuccess) {
-            vr->stopping = true;
+            if (result == DrawFatal) vr->stopping = true;
             return false;
         }
     }

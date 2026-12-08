@@ -15,6 +15,10 @@ static XrSwapchain monitored_scope;
 static unsigned scope_deferrals, scope_acquires;
 bool probe_reject_framebuffer;
 unsigned probe_rejected_framebuffers;
+VkCommandBuffer probe_fail_view_submit;
+unsigned probe_view_submit_failures;
+XrSwapchain probe_submit_images[2];
+unsigned probe_submit_releases;
 #ifdef SVENVR_HAVE_WORLD
 VkFence probe_defer_eye_fence;
 XrSwapchain probe_monitored_eyes[2];
@@ -31,6 +35,28 @@ VkResult VKAPI_CALL __wrap_vkCreateFramebuffer(VkDevice device, const VkFramebuf
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     }
     return __real_vkCreateFramebuffer(device, info, allocator, framebuffer);
+}
+
+VkResult VKAPI_CALL __real_vkQueueSubmit(VkQueue, uint32_t, const VkSubmitInfo *, VkFence);
+
+VkResult VKAPI_CALL __wrap_vkQueueSubmit(VkQueue queue, uint32_t count, const VkSubmitInfo *submissions, VkFence fence)
+{
+    if (probe_fail_view_submit && count == 1 && submissions[0].commandBufferCount == 1 &&
+        submissions[0].pCommandBuffers[0] == probe_fail_view_submit) {
+        ++probe_view_submit_failures;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    return __real_vkQueueSubmit(queue, count, submissions, fence);
+}
+
+XrResult XRAPI_CALL __real_xrReleaseSwapchainImage(XrSwapchain, const XrSwapchainImageReleaseInfo *);
+
+XrResult XRAPI_CALL __wrap_xrReleaseSwapchainImage(XrSwapchain swapchain, const XrSwapchainImageReleaseInfo *info)
+{
+    XrResult result = __real_xrReleaseSwapchainImage(swapchain, info);
+    if (result == XR_SUCCESS && (swapchain == probe_submit_images[0] || swapchain == probe_submit_images[1]))
+        ++probe_submit_releases;
+    return result;
 }
 
 XrResult XRAPI_CALL __real_xrCreateSession(XrInstance, const XrSessionCreateInfo *, XrSession *);

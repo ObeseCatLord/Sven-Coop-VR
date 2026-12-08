@@ -1174,3 +1174,8 @@
 
 - A failed ordinary framebuffer allocation during a switch from foveated mode left the decoded map cached with no usable eye targets. Native rendering now retries the missing pair on the same map at one-second intervals. Rebuilding waits for both eye fences and does not record draws against incomplete targets.
 - The isolated `svencoop1` probe deferred the rebuild with a forced busy right-eye fence, injected framebuffer allocation failures, and submitted the panel without acquiring either eye. It then rebuilt the eyes and restored native stereo and the scope on the same decoded map with 4× MSAA.
+
+## Recover after an out-of-memory result during native view submission
+
+- The native renderer distinguishes an out-of-memory result from device loss. It releases the OpenXR image it already waited on. A failed eye defers the stereo pair and lets the panel submit. A failed scope skips the lens for that frame while stereo continues. [Vulkan queue submission](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueueSubmit.html)
+- The isolated `svencoop1` fixture injected queue failures after right-eye acquisition and after scope acquisition. It verified image release and recovery on the following frame at 1× and 4× MSAA. All 28 isolated tests passed.

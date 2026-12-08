@@ -81,6 +81,38 @@ extern XrSwapchain probe_monitored_eyes[2];
 extern unsigned probe_eye_deferrals, probe_eye_acquires;
 extern bool probe_reject_framebuffer;
 extern unsigned probe_rejected_framebuffers;
+extern VkCommandBuffer probe_fail_view_submit;
+extern unsigned probe_view_submit_failures;
+extern XrSwapchain probe_submit_images[2];
+extern unsigned probe_submit_releases;
+
+static bool check_submit_recovery(VrSession *vr, const float matrices[2][16], const float origins[2][3],
+    const float zoom[16], const float scope_origin[3], int width, int height, bool scope)
+{
+    if (!vr_begin_frame(vr)) return false;
+    unsigned failures = probe_view_submit_failures;
+    unsigned releases = probe_submit_releases;
+    VrImage *failed_image = scope ? &vr->scope : &vr->eyes[1];
+    probe_submit_images[0] = scope ? vr->scope.swapchain : vr->eyes[0].swapchain;
+    probe_submit_images[1] = scope ? XR_NULL_HANDLE : vr->eyes[1].swapchain;
+    probe_fail_view_submit = failed_image->vk_upload.commands;
+    bool stereo = vr_vulkan_scene_draw(vr, matrices, origins, NULL, NULL, NULL,
+        zoom, scope_origin, 2.0f, 0, NULL, NULL, NULL);
+    probe_fail_view_submit = VK_NULL_HANDLE;
+    probe_submit_images[0] = probe_submit_images[1] = XR_NULL_HANDLE;
+    if (stereo != scope || vr->scope_ready || vr->stopping || failed_image->vk_upload.pending ||
+        probe_view_submit_failures != failures + 1 || probe_submit_releases != releases + (scope ? 1 : 2))
+        return false;
+    bool panel = !scope && vr_capture(vr, &vr->panel, 0, width, height);
+    if (!vr_end_frame(vr, stereo, panel) || !vr_begin_frame(vr)) return false;
+    stereo = vr_vulkan_scene_draw(vr, matrices, origins, NULL, NULL, NULL,
+        zoom, scope_origin, 2.0f, 0, NULL, NULL, NULL);
+    bool recovered = stereo && vr->scope_ready;
+    if (!vr_end_frame(vr, stereo, false) || !recovered || vr->stopping) return false;
+    puts(scope ? "Released the failed scope image, preserved stereo, and recovered the scope" :
+        "Released both eyes after a right-eye submission failure, submitted the panel, and recovered stereo and scope");
+    return true;
+}
 
 static bool check_eye_target_recovery(VrSession *vr, const char *path, const float matrices[2][16],
     const float origins[2][3], const float zoom[16], const float scope_origin[3], int width, int height)
@@ -708,6 +740,10 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
     if (drawn && complete && getenv("SVENVR_PROBE_EYE_TARGET_RETRY"))
         complete = check_eye_target_recovery(vr, path, matrices, origins, scoped ? zoom_matrix : NULL,
             scope_origin, width, drawable_height);
+    if (drawn && complete && getenv("SVENVR_PROBE_NATIVE_SUBMIT_RECOVERY"))
+        complete = scoped && check_submit_recovery(vr, matrices, origins, zoom_matrix, scope_origin,
+            width, drawable_height, false) && check_submit_recovery(vr, matrices, origins, zoom_matrix,
+            scope_origin, width, drawable_height, true);
     vr_studio_frame_destroy(&studio);
     if (drawn && complete && next_sky) puts("Submitted frames across a native sky change");
     if (drawn && complete && test_dlight) puts("Submitted frames before and after dynamic light expiry");

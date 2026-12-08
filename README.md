@@ -350,6 +350,8 @@ During eye-tracked rendering, the adapter waits for both previous eye draws befo
 
 If the runtime rejects both foveation profiles during play, the renderer switches to ordinary Vulkan stereo. If it cannot allocate the ordinary eye targets immediately, it retries at most once per second on the same map while Sven uses the capture path.
 
+If Vulkan runs out of memory while submitting a native eye, Sven releases the image and uses the panel for that frame. A scope-only submission failure leaves stereo visible and retries the scope on the next frame. A device loss ends the VR session.
+
 During an on-headset gameplay run, look for `OpenXR accepted eye-tracked foveated gameplay stereo` or `OpenXR accepted fixed foveated gameplay stereo` in the Linux launch output or Windows `svenvr.log`. The line reports the image layout and whether the accepted frame included the HUD and scope. Enter a map and zoom a scoped weapon to check both layer combinations. The capability probe and gameplay report their own submissions separately.
 
 Build with Vulkan headers and a loader library matching the game’s 32-bit architecture to enable Vulkan presentation. Set `SVENVR_GRAPHICS=prefer-vulkan` to try Vulkan first and fall back to the platform’s other supported bindings if Vulkan setup fails. Set `SVENVR_GRAPHICS=vulkan` to require Vulkan. With no setting, the adapter tries Vulkan after the platform’s existing OpenXR graphics paths. Windows builds with this option require a 32-bit `vulkan-1.dll` at runtime. This transport copies Sven’s OpenGL eyes and menu through CPU memory into OpenXR Vulkan swapchains, which carries a per-frame cost. Foveation requires moving the world draws to Vulkan.
