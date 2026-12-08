@@ -111,6 +111,16 @@ typedef struct { bool armed, held; } VrUseReach;
 bool vr_controls_reach_use(VrUseReach *state, bool available, XrVector3f head, XrVector3f grip,
     float boundary);
 
+enum { SVENVR_WEAPON_CROWBAR = 1, SVENVR_WEAPON_PIPEWRENCH = 20 };
+
+typedef struct {
+    XrVector3f position;
+    XrTime time;
+    int weapon;
+    bool ready;
+} VrMeleeSwing;
+bool vr_controls_melee(VrMeleeSwing *state, int weapon, XrVector3f head, XrVector3f grip, XrTime time);
+
 typedef enum {
     VR_SUPPORT_WAIT_RELEASE, VR_SUPPORT_READY, VR_SUPPORT_FLASHLIGHT, VR_SUPPORT_RECORDING,
 } VrSupportButton;

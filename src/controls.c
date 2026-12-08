@@ -695,6 +695,38 @@ bool vr_controls_reach_use(VrUseReach *state, bool available, XrVector3f head, X
     return state->held;
 }
 
+bool vr_controls_melee(VrMeleeSwing *state, int weapon, XrVector3f head, XrVector3f grip, XrTime time)
+{
+    /* Lambda1VR's Sven weapon thresholds converted from 40 game units per metre. */
+    float threshold;
+    switch (weapon) {
+    case SVENVR_WEAPON_CROWBAR: threshold = 1.f; break;
+    case SVENVR_WEAPON_PIPEWRENCH: threshold = 1.75f; break;
+    default:
+        *state = (VrMeleeSwing){0};
+        return false;
+    }
+    /* Remove room-scale walking from the hand motion. */
+    XrVector3f position = {grip.x - head.x, grip.y - head.y, grip.z - head.z};
+    if (time <= 0 || !isfinite(position.x) || !isfinite(position.y) || !isfinite(position.z)) {
+        *state = (VrMeleeSwing){0};
+        return false;
+    }
+    if (state->weapon == weapon && time == state->time) return false;
+    const VrMeleeSwing previous = *state;
+    *state = (VrMeleeSwing){.position = position, .time = time, .weapon = weapon};
+    XrDuration elapsed = time - previous.time;
+    if (previous.weapon != weapon || elapsed < 2000000 || elapsed > 100000000) return false;
+
+    float distance = hypotf(hypotf(position.x - previous.position.x, position.y - previous.position.y),
+        position.z - previous.position.z);
+    float speed = distance / (elapsed * 1e-9f);
+    if (distance > .35f || speed > 12.f) return false;
+
+    state->ready = speed < threshold * .55f || (previous.ready && speed < threshold);
+    return previous.ready && speed >= threshold;
+}
+
 VrSupportAction vr_controls_support_button(VrSupportButton *state, bool available, bool pressed, float squeeze)
 {
     if (!available || !isfinite(squeeze)) {

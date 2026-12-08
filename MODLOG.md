@@ -375,3 +375,8 @@
 - Sven 5.26’s Linux engine calls `HUD_AddEntity` before sending type `3` to its own beam list. Its beam renderer reads the source at `0xb48`, target at `0x2cc`, mode at `0x2f8`, scale at `0x2f0`, animation fields at `0x30c` and `0x310`, and noise at `0x314` of the stock client entity. The point-to-entity mode reads the end link from `0x2e8`. Entity-to-entity mode also reads the start link from `0x2dc`.
 - Adapted Lambda1VR’s beam flags, sprite animation and texture scrolling to the existing Vulkan world sprite pass. The path shares the atlas and depth-tested pipelines with the sprite renderer. Both eyes and the scope see the same animated beam centerline. Sven-specific texture effects and temporary beams still need support.
 - Linux and both Windows build configurations passed. All 19 isolated tests passed. Simulated Monado and Lavapipe submitted two native `svencoop1` eyes and a separate scope with a synthetic beam using the installed `laserbeam.spr` asset. In-game map beam capture and physical-headset rendering are pending.
+
+## Physical melee input
+
+- Adapted Lambda1VR’s per-weapon movement thresholds for crowbar and pipe wrench swings. A stock Sven 5.26 LAN fixture equipped these weapons and reported IDs 1 and 20. Knife is not a stock Sven weapon. [Sven weapon list](https://wiki.svencoop.com/Weapons)
+- Head-relative hand movement keeps room-scale walking from triggering a swing. Duplicate poses, stale data, tracking jumps and weapon changes need a fresh low-speed sample before another swing. A gesture supplies the stock primary button. The stock server remains responsible for the outcome of the attack.

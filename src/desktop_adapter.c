@@ -55,7 +55,7 @@ typedef struct {
 _Static_assert(offsetof(UserCmd, buttons) == 30, "GoldSrc usercmd ABI");
 _Static_assert(offsetof(UserCmd, impulse) == 32, "Sven 5.26 usercmd impulse ABI");
 enum { SVEN_FLASHLIGHT_IMPULSE = 100, SVEN_USE_BUTTON = 1u << 5 };
-enum { SVEN_CROWBAR_WEAPON = 1, SVEN_RPG_WEAPON = 8, SVEN_GRENADE_WEAPON = 12,
+enum { SVEN_RPG_WEAPON = 8, SVEN_GRENADE_WEAPON = 12,
     SVEN_TRIPMINE_WEAPON = 13, SVEN_SATCHEL_WEAPON = 14, SVEN_SNARK_WEAPON = 15 };
 
 typedef int (*Initialize)(const void *, int);
@@ -74,7 +74,7 @@ static VrStudioInit real_studio_init;
 static void (*real_hud_reset)(void);
 static CalcRefdef real_refdef;
 static const void *event_punch_angles;
-static bool weapon_recoil;
+static bool weapon_recoil, physical_melee;
 static float camera_punch[3];
 static CreateMove real_move;
 static int (*real_update_client_data)(void *, float);
@@ -149,6 +149,7 @@ static bool quick_crouch_jump = true;
 static VrQuickJump jump;
 static VrAimBrace aim_brace;
 static VrWeaponInput weapon_input;
+static VrMeleeSwing melee_swing;
 static VrOneHandInput one_hand_input;
 static VrWandShortcut wand_shortcut;
 static VrWandAction wand_action;
@@ -238,6 +239,7 @@ static void reset_controller_gestures(void)
     update_weapon_confirm(SDL_GetTicks(), false);
     vr_quick_jump(&jump, false, false, 0);
     vr_controls_weapon(&weapon_input, NULL, false, 0);
+    melee_swing = (VrMeleeSwing){0};
     vr_controls_one_hand(&one_hand_input, NULL, false, 0);
     inventory_ready = false;
     room_motion.valid = false;
@@ -404,7 +406,7 @@ static void eye_camera(RefParams *params, unsigned index)
 static bool weapon_aim_angles(XrQuaternionf aim, const XrVector3f *brace, float body, float angles[3])
 {
     int weapon = vr_avatar_active_weapon();
-    float pitch = weapon == SVEN_CROWBAR_WEAPON ? crowbar_pitch : weapon_pitch;
+    float pitch = weapon == SVENVR_WEAPON_CROWBAR ? crowbar_pitch : weapon_pitch;
     if (!weapon || weapon == SVEN_GRENADE_WEAPON || weapon == SVEN_TRIPMINE_WEAPON ||
         weapon == SVEN_SATCHEL_WEAPON || weapon == SVEN_SNARK_WEAPON)
         pitch = 0;
@@ -760,8 +762,8 @@ static void move(float frametime, UserCmd *cmd, int active)
     real_move(frametime, cmd, active);
     if (weapon_confirm != ConfirmIdle) cmd->buttons &= ~1u;
     int weapon_id = vr_avatar_active_weapon();
-    bool crowbar_owned = (weapon_bits & (UINT32_C(1) << SVEN_CROWBAR_WEAPON)) != 0;
-    bool crowbar_active = weapon_id == SVEN_CROWBAR_WEAPON;
+    bool crowbar_owned = (weapon_bits & (UINT32_C(1) << SVENVR_WEAPON_CROWBAR)) != 0;
+    bool crowbar_active = weapon_id == SVENVR_WEAPON_CROWBAR;
     if (!gameplay) {
         vr_controls_backpack(&backpack, NULL, false, crowbar_owned, false, crowbar_active, now);
         head_crouched = false;
@@ -841,8 +843,8 @@ static void move(float frametime, UserCmd *cmd, int active)
     transmit_pose();
     float stock_yaw = cmd->angles[1] * pi/180;
     float command_yaw = stock_yaw;
+    bool aim_valid = false;
     if (dominant->aim_valid) {
-        bool aim_valid = false;
         if (centered) {
             float body = body_yaw();
             float angles[3];
@@ -864,6 +866,11 @@ static void move(float frametime, UserCmd *cmd, int active)
     } else {
         scope_aim.valid = false;
     }
+    bool swing_ready = physical_melee && aim_valid && vr.position_tracked && dominant->grip_valid &&
+        !selection_active && !inventory && !grab.command && !grab.consume_grip && !over_shoulder &&
+        !trigger_consumed && !weapon.shifted && !(cmd->buttons & (1u | (1u << 11)));
+    if (vr_controls_melee(&melee_swing, swing_ready ? weapon_id : 0, head, dominant->grip.position, vr.time))
+        cmd->buttons |= 1u;
     if (scope_proximity_enabled && !one_hand && vr.scope.swapchain) {
         float distance = NAN;
         if (centered && vr.position_tracked && braced && dominant->grip_valid) {
@@ -1306,6 +1313,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         viewmodel_offset[2] = float_setting("SVENVR_VIEWMODEL_UP_CM", 0, -30, 30);
         const char *recoil = getenv("SVENVR_WEAPON_RECOIL");
         weapon_recoil = recoil && !strcmp(recoil, "1");
+        const char *melee = getenv("SVENVR_PHYSICAL_MELEE");
+        physical_melee = !melee || strcmp(melee, "0");
         const char *scope_stable = getenv("SVENVR_SCOPE_STABILIZE");
         scope_default_stable = !scope_stable || strcmp(scope_stable, "0");
         const char *proximity_zoom = getenv("SVENVR_SCOPE_PROXIMITY");

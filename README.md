@@ -50,6 +50,8 @@ Squeeze the off-hand grip with the controllers within 50 cm to steady your aim w
 
 In experimental stereo mode, the first-person weapon model follows the dominant grip position and the controller aim, including two-handed aiming. The two eyes share the same weapon pose. Set `SVENVR_TRACKED_VIEWMODEL=0` to use the stock head-mounted model. With `SVENVR_HANDEDNESS=left`, Sven mirrors the tracked viewmodel using its stock Studio rendering path. Weapon-specific grip alignment still needs work. This rendering change leaves Sven’s stock firing origin in use.
 
+Swing the dominant controller to use the stock crowbar or pipe wrench. The VR gesture sends the usual primary attack using the controller’s aim, and the server applies Sven’s normal reach, cooldown and damage. Slow down between swings. Trigger attacks still work. Set `SVENVR_PHYSICAL_MELEE=0` to disable the gesture.
+
 Set `SVENVR_VIEWMODEL_FORWARD_CM`, `SVENVR_VIEWMODEL_SIDE_CM` or `SVENVR_VIEWMODEL_UP_CM` to move the model relative to the grip. Each accepts −30 to 30 cm. Positive side moves toward the dominant side. These three adjustments affect only the model, so they leave the shot and your co-op wrist pose aligned to tracking.
 
 Set `SVENVR_WEAPON_PITCH` from −45° to 45° to tilt the gun aim, scope, and model together. Positive pitches down. The default is 0°. `SVENVR_CROWBAR_PITCH` can override that value for the crowbar. Hand grenades, tripmines, satchels, and snarks keep their tracked pitch.

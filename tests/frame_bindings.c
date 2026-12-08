@@ -629,10 +629,63 @@ static bool alternate_layouts(void)
     return !result.confirm && !result.blocks_turn;
 }
 
+static bool melee_swing(void)
+{
+    VrMeleeSwing state = {0};
+    const XrVector3f head = {0, 1.65f, 0};
+    XrVector3f grip = {.3f, 1.3f, -.4f};
+    XrTime time = 1000000000;
+    const XrDuration tick = 20000000;
+    const int crowbar = SVENVR_WEAPON_CROWBAR;
+    if (vr_controls_melee(&state, crowbar, head, grip, time)) return false;
+    time += tick;
+    if (vr_controls_melee(&state, crowbar, head, grip, time)) return false;
+    grip.x += .03f;
+    time += tick;
+    if (!vr_controls_melee(&state, crowbar, head, grip, time) ||
+        vr_controls_melee(&state, crowbar, head, grip, time))
+        return false;
+    grip.x += .03f;
+    time += tick;
+    if (vr_controls_melee(&state, crowbar, head, grip, time)) return false;
+
+    /* Translating the headset and hand together does not swing the weapon. */
+    XrVector3f walked = head;
+    walked.x += .06f;
+    grip.x += .06f;
+    time += tick;
+    if (vr_controls_melee(&state, crowbar, walked, grip, time) || !state.ready) return false;
+    time += tick;
+    grip.x += 1;
+    if (vr_controls_melee(&state, crowbar, walked, grip, time) || state.ready) return false;
+
+    const int wrench = SVENVR_WEAPON_PIPEWRENCH;
+    time += tick;
+    if (vr_controls_melee(&state, wrench, walked, grip, time)) return false;
+    time += tick;
+    if (vr_controls_melee(&state, wrench, walked, grip, time)) return false;
+    time += tick;
+    grip.x += .03f;
+    if (vr_controls_melee(&state, wrench, walked, grip, time)) return false;
+    time += tick;
+    grip.x += .04f;
+    if (!vr_controls_melee(&state, wrench, walked, grip, time)) return false;
+
+    time += tick;
+    if (vr_controls_melee(&state, wrench, walked, grip, time) || !state.ready) return false;
+    time += 200000000;
+    grip.x += .16f;
+    if (vr_controls_melee(&state, wrench, walked, grip, time) || state.ready ||
+        vr_controls_melee(&state, 17, walked, grip, time) || state.weapon != 0)
+        return false;
+    return !vr_controls_melee(&state, wrench, walked, (XrVector3f){NAN,0,0}, time) && state.time == 0;
+}
+
 int main(void)
 {
     if (!camera_recoil()) return 34;
     if (!weapon_calibration()) return 35;
+    if (!melee_swing()) return 36;
     VrControls controls = {0};
     if (XR_FAILED(vr_controls_create(&controls, XR_NULL_HANDLE, 0, false)) || frame_profiles ||
         !profile_valid || profiles_seen != 0x1fu)
