@@ -32,14 +32,19 @@ static float miss_trace(float start[3], float end[3])
 
 static bool flashlight(void)
 {
-    float light[4];
+    VrFlashlight light;
     const float eye[3] = {0, 0, 0}, hand[3] = {20, 0, 0}, forward[3] = {0, 2, 0};
-    if (!vr_world_flashlight(light, eye, hand, forward, wall_trace) ||
-        !(fabsf(light[0]-9.5f) < .001f) || !(fabsf(light[1]-1000) < .001f) || light[2] != 0 ||
-        !(light[3] > .249f && light[3] < .251f))
+    if (!vr_world_flashlight(&light, eye, hand, forward, wall_trace) ||
+        !(fabsf(light.origin[0]-9.5f) < .001f) || light.origin[1] != 0 ||
+        light.direction[0] != 0 || light.direction[1] != 1 ||
+        !(fabsf(light.range-1000) < .001f) ||
+        vr_world_flashlight_pack(&light) != ((1000u << 20) | (1023u << 10) | 512u))
         return false;
-    return !vr_world_flashlight(light, eye, hand, forward, miss_trace) && light[3] == 0 &&
-        !vr_world_flashlight(light, eye, hand, (float[3]){NAN, 0, 0}, wall_trace);
+    if (!vr_world_flashlight(&light, eye, hand, (float[3]){0,0,-1}, miss_trace) ||
+        vr_world_flashlight_pack(&light) != ((2000u << 20) | (1023u << 10) | 1023u))
+        return false;
+    return !vr_world_flashlight(&light, eye, hand, (float[3]){NAN, 0, 0}, wall_trace) &&
+        vr_world_flashlight_pack(&light) == 0;
 }
 
 int main(void)

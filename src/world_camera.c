@@ -39,11 +39,11 @@ bool vr_world_scope_projection(float out[16], const float origin[3], float pitch
         -tangent, tangent, -tangent, tangent, 2, 8192);
 }
 
-bool vr_world_flashlight(float light[4], const float eye[3], const float hand[3],
+bool vr_world_flashlight(VrFlashlight *light, const float eye[3], const float hand[3],
     const float forward[3], VrViewTrace trace)
 {
     const float range = 2000;
-    light[0] = light[1] = light[2] = light[3] = 0;
+    *light = (VrFlashlight){0};
     if (!trace) return false;
     float length = hypotf(hypotf(forward[0], forward[1]), forward[2]);
     if (!(length > .001f) || !isfinite(length)) return false;
@@ -64,10 +64,32 @@ bool vr_world_flashlight(float light[4], const float eye[3], const float hand[3]
         end[axis] = start[axis] + range*forward[axis]/length;
     }
     fraction = trace(start, end);
-    if (!(fraction > 0 && fraction < 1)) return false;
-    for (unsigned axis = 0; axis < 3; ++axis)
-        light[axis] = start[axis] + fraction*(end[axis]-start[axis]);
-    float falloff = fminf(1, 500 / (fraction*range));
-    light[3] = falloff*falloff;
+    if (!(fraction > 0 && fraction <= 1)) return false;
+    light->range = fraction*range;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        light->origin[axis] = start[axis];
+        light->direction[axis] = forward[axis]/length;
+    }
     return true;
+}
+
+uint32_t vr_world_flashlight_pack(const VrFlashlight *light)
+{
+    if (!light || !(light->range > 0 && light->range <= 4095)) return 0;
+    for (unsigned i = 0; i < 3; ++i)
+        if (!isfinite(light->origin[i])) return 0;
+    float x = light->direction[0], y = light->direction[1], z = light->direction[2];
+    float magnitude = fabsf(x) + fabsf(y) + fabsf(z);
+    if (!(magnitude > .001f && isfinite(magnitude))) return 0;
+    x /= magnitude;
+    y /= magnitude;
+    if (z < 0) {
+        float folded_x = copysignf(1 - fabsf(y), x);
+        y = copysignf(1 - fabsf(x), y);
+        x = folded_x;
+    }
+    uint32_t u = (uint32_t)lroundf((x + 1)*511.5f);
+    uint32_t v = (uint32_t)lroundf((y + 1)*511.5f);
+    uint32_t range = (uint32_t)ceilf(light->range);
+    return (range << 20) | (v << 10) | u;
 }

@@ -3,6 +3,7 @@
 
 #include "vulkan_foveation.h"
 #include "world_brush.h"
+#include "world_camera.h"
 
 typedef struct {
     VkDevice device;
@@ -21,6 +22,6 @@ void vr_vulkan_world_eye_origin(const VrVulkanWorld *world, VkCommandBuffer comm
 void vr_vulkan_world_material(const VrVulkanWorld *world, VkCommandBuffer commands, float phase,
     const VrBrushInstance *brush);
 void vr_vulkan_world_fog(const VrVulkanWorld *world, VkCommandBuffer commands, const float fog[4]);
-void vr_vulkan_world_light(const VrVulkanWorld *world, VkCommandBuffer commands, const float light[4]);
+void vr_vulkan_world_light(const VrVulkanWorld *world, VkCommandBuffer commands, const VrFlashlight *light);
 
 #endif

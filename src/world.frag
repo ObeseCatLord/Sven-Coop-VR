@@ -14,7 +14,8 @@ layout(push_constant) uniform Material {
     layout(offset = 80) vec2 parameters;
     uvec2 mode_color;
     vec4 fog;
-    vec4 flashlight;
+    vec3 flashlight_origin;
+    uint flashlight_beam;
 } material;
 layout(location = 0) out vec4 pixel;
 const uint Additive = 1u;
@@ -58,6 +59,28 @@ vec2 material_origin()
     return vec2(xy.x | (xy.y << 8u), xy.z | (xy.w << 8u));
 }
 
+float flashlight_attenuation()
+{
+    uint beam = material.flashlight_beam;
+    float range = float(beam >> 20u);
+    if (range == 0.0) return 0.0;
+
+    // Octahedral direction, encoded as two 10-bit coordinates by world_camera.c.
+    vec2 oct = vec2(beam & 1023u, (beam >> 10u) & 1023u) / 511.5 - 1.0;
+    vec3 axis = vec3(oct, 1.0 - abs(oct.x) - abs(oct.y));
+    float fold = max(-axis.z, 0.0);
+    axis.xy -= mix(vec2(-fold), vec2(fold), greaterThanEqual(axis.xy, vec2(0.0)));
+    axis = normalize(axis);
+    vec3 ray = surface_position - material.flashlight_origin;
+    float axial = dot(ray, axis);
+    if (axial <= 0.0 || axial >= range + 12.0) return 0.0;
+    float radius = length(ray - axis * axial);
+    float cone = 1.0 - smoothstep(0.075, 0.19, radius / max(8.0, axial));
+    float extent = 1.0 - smoothstep(range + 4.0, range + 12.0, axial);
+    float falloff = min(1.0, 500.0 / axial);
+    return cone * extent * falloff * falloff;
+}
+
 vec3 surface_color()
 {
     if (material.mode_color.x == SolidColor)
@@ -93,11 +116,7 @@ vec3 surface_color()
         }
     }
     vec3 illumination = vertex_color * (0.12 + 0.88 * min(baked, vec3(1.0)));
-    if (material.flashlight.w > 0.0) {
-        float radius = 80.0;
-        float attenuation = max(0.0, 1.0 - distance(surface_position, material.flashlight.xyz) / radius);
-        illumination = mix(illumination, vec3(1.0), attenuation * material.flashlight.w);
-    }
+    illumination = mix(illumination, vec3(1.0), flashlight_attenuation());
     return pow(surface.rgb, vec3(2.2)) * illumination;
 }
 

@@ -28,6 +28,8 @@ int main(void)
     vr_brush_local_point(local, (const float[3]){10,-61,35}, &frame.instances[0]);
     if (!close_to(local[0], 3) || !close_to(local[1], 2) || !close_to(local[2], 7)) return 11;
 
+    vr_brush_local_vector(local, (const float[3]){0,1,0}, &frame.instances[0]);
+    if (!close_to(local[0], 1) || !close_to(local[1], 0) || !close_to(local[2], 0)) return 14;
     float result[16];
     const float eye[16] = {2,0,0,0, 0,3,0,0, 0,0,4,0, -3,4,5,1};
     vr_brush_projection(result, eye, &frame.instances[0]);

@@ -106,13 +106,19 @@ static void brush_axes(float axes[3][3], const VrBrushInstance *instance)
     memcpy(axes, columns, sizeof(columns));
 }
 
+void vr_brush_local_vector(float out[3], const float vector[3], const VrBrushInstance *instance)
+{
+    float axes[3][3];
+    brush_axes(axes, instance);
+    for (unsigned i = 0; i < 3; ++i)
+        out[i] = axes[i][0]*vector[0] + axes[i][1]*vector[1] + axes[i][2]*vector[2];
+}
+
 void vr_brush_local_point(float out[3], const float point[3], const VrBrushInstance *instance)
 {
-    float axes[3][3], offset[3];
-    brush_axes(axes, instance);
+    float offset[3];
     for (unsigned i = 0; i < 3; ++i) offset[i] = point[i] - instance->origin[i];
-    for (unsigned i = 0; i < 3; ++i)
-        out[i] = axes[i][0]*offset[0] + axes[i][1]*offset[1] + axes[i][2]*offset[2];
+    vr_brush_local_vector(out, offset, instance);
 }
 
 void vr_brush_projection(float out[16], const float view_projection[16], const VrBrushInstance *instance)

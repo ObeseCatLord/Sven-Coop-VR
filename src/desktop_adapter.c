@@ -297,7 +297,7 @@ static void world_axis(float out[3], XrVector3f vector, float body)
     for (unsigned i = 0; i < 3; ++i) out[i] /= 40;
 }
 
-static void prepare_native_light(float light[4])
+static void prepare_native_light(VrFlashlight *light)
 {
     if (!vr_avatar_flashlight_on() || !trace_line) return;
     const VrHand *light_hand = &vr.hands[roles.light];
@@ -1036,10 +1036,10 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         bool expected_second_view = eye == 0;
 #ifdef SVENVR_HAVE_WORLD
         if (native_frame) {
-            float light[4] = {0};
-            prepare_native_light(light);
+            VrFlashlight light = {0};
+            prepare_native_light(&light);
             stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &studio_frame,
-                native_scope ? native_scope_matrix : NULL, base.time, engine_light_styles, light);
+                native_scope ? native_scope_matrix : NULL, base.time, engine_light_styles, &light);
             expected_second_view = false;
         }
 #endif

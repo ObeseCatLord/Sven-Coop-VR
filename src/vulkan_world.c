@@ -2,6 +2,7 @@
 #include "bsp_world.h"
 #include "vr_world_vert.h"
 #include "vr_world_frag.h"
+#include <string.h>
 
 VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *targets,
     VkDescriptorSetLayout atlas)
@@ -149,7 +150,9 @@ void vr_vulkan_world_fog(const VrVulkanWorld *world, VkCommandBuffer commands, c
         4*sizeof(float), fog);
 }
 
-void vr_vulkan_world_light(const VrVulkanWorld *world, VkCommandBuffer commands, const float light[4])
+void vr_vulkan_world_light(const VrVulkanWorld *world, VkCommandBuffer commands, const VrFlashlight *light)
 {
-    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_FRAGMENT_BIT, 28*sizeof(float), 4*sizeof(float), light);
+    struct { float origin[3]; uint32_t beam; } value = {.beam = vr_world_flashlight_pack(light)};
+    if (value.beam) memcpy(value.origin, light->origin, sizeof(value.origin));
+    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_FRAGMENT_BIT, 28*sizeof(float), sizeof(value), &value);
 }

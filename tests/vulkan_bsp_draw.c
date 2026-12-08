@@ -180,17 +180,17 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
     const char *refresh = getenv("SVENVR_PROBE_STUDIO_REFRESH");
     bool ready = !model || (load_studio_pose(&studio, model, position, yaw) && textured_vertices(&studio));
     if (!ready) fputs("Could not build the textured Studio model's reference pose.\n", stderr);
-    float flashlight[4] = {0};
+    VrFlashlight flashlight = {0};
     const char *test_flashlight = getenv("SVENVR_PROBE_FLASHLIGHT");
-    if (test_flashlight && (sscanf(test_flashlight, "%f %f %f %f",
-        &flashlight[0], &flashlight[1], &flashlight[2], &flashlight[3]) != 4 ||
-        !isfinite(flashlight[0]) || !isfinite(flashlight[1]) || !isfinite(flashlight[2]) ||
-        !(flashlight[3] > 0 && flashlight[3] <= 1))) return false;
+    if (test_flashlight && (sscanf(test_flashlight, "%f %f %f %f %f %f %f",
+        &flashlight.origin[0], &flashlight.origin[1], &flashlight.origin[2],
+        &flashlight.direction[0], &flashlight.direction[1], &flashlight.direction[2],
+        &flashlight.range) != 7 || !vr_world_flashlight_pack(&flashlight))) return false;
     int32_t light_styles[VrLightStyleCount];
     const char *test_light_styles = getenv("SVENVR_PROBE_LIGHT_STYLES");
     for (unsigned i = 0; i < VrLightStyleCount; ++i) light_styles[i] = i ? 0 : 256;
     bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,
-        scoped ? zoom_matrix : NULL, 2.0f, test_light_styles ? light_styles : NULL, flashlight);
+        scoped ? zoom_matrix : NULL, 2.0f, test_light_styles ? light_styles : NULL, &flashlight);
     if (scoped && !vr->scope_ready) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
     if (drawn && complete && (refresh || test_light_styles)) {
@@ -201,7 +201,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
             }
             light_styles[32] = 275;
             drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,
-                scoped ? zoom_matrix : NULL, 2.5f, test_light_styles ? light_styles : NULL, flashlight);
+                scoped ? zoom_matrix : NULL, 2.5f, test_light_styles ? light_styles : NULL, &flashlight);
             if (scoped && !vr->scope_ready) drawn = false;
             complete = vr_end_frame(vr, drawn, false);
         } else complete = false;
