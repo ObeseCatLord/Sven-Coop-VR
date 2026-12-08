@@ -1416,3 +1416,8 @@
 
 - A panel drag keeps its controller pointer through release. If the pointer crosses the panel edge on the release frame, Sven gets the final clamped coordinates before the other hand can take over. The haptic click now goes to the controller that clicked.
 - The adapter regression observes the SDL press and release coordinates and the OpenXR haptic hand. It also verifies that losing a tracked pointer releases at the previous coordinates without triggering a held substitute controller. All 34 isolated tests passed, both Windows variants built, and software-rendered Monado submitted the floating menu.
+
+## Register the PICO SDK's 4 Ultra controller profile
+
+- When the runtime advertises `XR_BD_controller_interaction`, Sven VR now suggests bindings for PICO's vendor-specific 4 Ultra profile. It uses the same aim, grip, analog and click controls, thumbsticks, face buttons, and haptics as the standardized profile. Menu is suggested for the left hand. [PICO Unity OpenXR SDK](https://github.com/Pico-Developer/PICO-Unity-SDK/blob/main/XR/Runtime/Scripts/OpenXRFeatures/Interactions/PICO4UltraControllerProfile.cs) · [Khronos Ultra profile](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XR_BD_ultra_controller_interaction.html)
+- The OpenXR mock checks the vendor-specific profile on an OpenXR 1.0 runtime with only the original PICO extension enabled. It also checks both Ultra profiles on the newer extension set and checks that their right-hand bindings exclude Menu. All 34 isolated tests passed, and both Windows configurations built.

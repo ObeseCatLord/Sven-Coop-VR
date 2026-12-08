@@ -95,6 +95,7 @@ static const Profile profiles[] = {
     {"/interaction_profiles/meta/touch_controller_quest_2", touch_left, touch_right, 0, true},
     {"/interaction_profiles/bytedance/pico_neo3_controller", pico_left, pico_neo3_right, VR_PROFILE_PICO, true},
     {"/interaction_profiles/bytedance/pico4_controller", pico_left, pico_right, VR_PROFILE_PICO, true},
+    {"/interaction_profiles/bytedance/pico4s_controller", pico_left, pico_right, VR_PROFILE_PICO, false},
     {"/interaction_profiles/bytedance/pico_ultra_controller_bd", pico_left, pico_right, VR_PROFILE_PICO_ULTRA, false},
     {"/interaction_profiles/khr/generic_controller", generic_bindings, generic_bindings, VR_PROFILE_GENERIC, false},
 };

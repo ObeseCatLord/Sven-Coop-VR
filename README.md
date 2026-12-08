@@ -134,7 +134,7 @@ positional tracking. Haptics are sent to the active hand.
 | HP Reverb G2 | Left X and Y, right A and B, analog grips and either menu button when exposed |
 | Vive wands | Touch the pads for movement and turning. Click center for a stick click, top for the first button, bottom for the second, or either side for a bumper. One-controller mode gives the pad sides dedicated shortcuts. |
 | Vive Cosmos | Left X and Y, right A and B, grip clicks, shoulder buttons and left Menu |
-| PICO Neo3, 4 and 4 Ultra | Left X and Y, right A and B, analog grips and thumbsticks. Use Menu or both stick clicks where the runtime reserves Menu. |
+| PICO Neo3, 4 and 4 Ultra | Left X and Y, right A and B, analog grips and thumbsticks. Use Menu or both stick clicks where the runtime reserves Menu. The 4 Ultra supports both PICO's vendor-specific profile and the standardized OpenXR profile. |
 
 Runtime-reserved buttons can remain unavailable. Click both sticks to open the
 menu on controllers with clickable sticks. The Khronos Generic
