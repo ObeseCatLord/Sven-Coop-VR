@@ -358,7 +358,7 @@ Upload the resulting `svenvr-frame-probe-arm64` directory with the SteamOS Devki
 
 During eye-tracked rendering, the adapter waits for both previous eye draws before asking the runtime to refresh the density maps. It checks gaze validity and switches both eyes to fixed foveation for frames without a valid gaze. [Khronos eye-tracked foveation extension](https://github.com/KhronosGroup/OpenXR-Docs/blob/main/specification/sources/chapters/extensions/meta/meta_foveation_eye_tracked.adoc)
 
-If the runtime rejects both foveation profiles during play, the renderer switches to ordinary Vulkan stereo. If it cannot allocate the ordinary eye targets immediately, it retries at most once per second on the same map while Sven uses the capture path.
+If the runtime rejects both foveation profiles during play, the renderer switches to ordinary Vulkan stereo. When native stereo target allocation runs out of memory on map entry or during that switch, Sven uses OpenGL capture and retries on the same map at most once per second. The scope also uses OpenGL capture while its own target allocation recovers.
 
 If Vulkan runs out of memory while submitting a native eye, Sven releases the image and uses the panel for that frame. A scope-only submission failure leaves stereo visible and retries the scope on the next frame. A device loss ends the VR session.
 
@@ -379,6 +379,8 @@ SVENVR_LAVAPIPE_ICD=/path/to/lvp_icd.json ./scripts/run-isolated-test.sh --x11 -
 ```
 
 The 32-bit probe verified stereo, the scope and floating panels with the CPU renderer. A separate run used the installed `svencoop1` BSP and submitted both native eye views and a native scope layer. These probes use the adapter’s renderer with a simulated headset. Authenticated game-client and Steam Frame tests remain separate.
+
+With an installed map and the native scope enabled, set `SVENVR_PROBE_EYE_STARTUP_RETRY=1` and `SVENVR_PROBE_SCOPE_TARGET_RETRY=1` to inject out-of-memory results for the first eye and scope framebuffer allocations. The probe checks that it can submit the panel and the captured scope, then recover native stereo and the native scope on the same map.
 
 Set `SVENVR_PROBE_SCOPE_FENCE_DEFERRAL=1` to simulate a busy scope upload and verify that both eyes submit while the lens skips a frame, then recovers.
 
