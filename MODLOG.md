@@ -1154,3 +1154,8 @@
 
 - When a new pose is blocked by opaque cover or outside the relay radius, a viewer who previously received that player’s IK gets one reliable reset. The blocked update is discarded for that viewer. A newer visible pose restores IK. A reset can also clear a previously applied pose with the same sequence if the viewer recently resubscribed.
 - The stock `svencoop1` window reproduced the missing reset. The fixture now switches the window between opaque and transparent, moves the viewer out of range and back, and replays the captured traffic to verify that outdated poses cannot animate the avatar and that the next visible update preserves both arm lengths.
+
+## Measure rendered wrist motion in the multiplayer check
+
+- The observer’s `svenvr_pose_status` reports the vertical range of each tracked wrist relative to its own shoulder. This measures the rendered arm independently of the number of packets received or player translation. The existing maximum arm-length change still reports whether the solver stretched a limb.
+- The UDP loopback test sends a six-unit right-hand wave beside a stationary left hand and checks both ranges. The test also checks that the replacement player in a reused slot starts with fresh ranges.

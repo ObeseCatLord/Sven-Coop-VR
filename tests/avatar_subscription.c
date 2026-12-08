@@ -751,7 +751,7 @@ static bool impaired_wave(const StudioInterface *studio, TestSocket relay, TestS
 
 /* The fixture bridges the game callbacks over UDP. Production client code handles
  * the endpoints, capability, serialization, observer parsing and Studio IK. */
-static char player_report[384];
+static char player_report[512];
 
 static void collect_player_report(const char *line)
 {
@@ -860,7 +860,8 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     player_report[0] = '\0';
     vr_avatar_report_pose_players(collect_player_report);
     if (!strstr(player_report, "Player slot 2 (userid 7), fresh pose: received 3, "
-        "left wrist applied 3, right wrist applied 3")) goto done;
+        "left wrist applied 3, right wrist applied 3") ||
+        !strstr(player_report, "wrist height range left 0.00, right 6.00 units")) goto done;
     /* A delayed earlier sample must not put the hand back at its peak. */
     int n = snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 7 2 3 0 8 -8 24 8 8 26 0 30 30 0", nonce);
     if (n < 0 || (size_t)n >= sizeof(payload) ||
@@ -869,7 +870,13 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - 20) > .01f) goto done;
 
-    ticks += 260;
+    ticks += 100;
+    simulate_render(studio);
+    player_report[0] = '\0';
+    vr_avatar_report_pose_players(collect_player_report);
+    if (!strstr(player_report, "wrist height range left 0.00, right 6.00 units")) goto done;
+
+    ticks += 160;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) goto done;
     /* The old packet is also stale once the visible pose has expired. */
@@ -987,7 +994,7 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
         "left wrist applied 1, right wrist applied 1") ||
         !strstr(player_report, "Player slot 3 (userid 11), fresh pose: received 1, "
         "left wrist applied 0, right wrist applied 0") ||
-        strstr(player_report, "userid 7")) goto done;
+        strstr(player_report, "userid 7") || strstr(player_report, "right 6.00 units")) goto done;
 
     /* A reset can itself wrap the sequence without reopening an old pose. */
     snprintf(reset, sizeof(reset), "\002SVIZ %d 2 8 0", nonce);

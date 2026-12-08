@@ -134,6 +134,7 @@ typedef struct {
 typedef struct {
     unsigned received, applied[2];
     float max_length_delta;
+    float wrist_height_low[2], wrist_height_high[2];
 } PoseDrawStats;
 
 typedef struct {
@@ -289,11 +290,14 @@ void vr_avatar_report_pose_players(void (*print)(const char *))
         const PoseDrawStats *stats = &pose->draw_stats;
         if (!stats->received || pose->retired) continue;
         bool fresh = pose->active && now - pose->received < PoseTimeoutMs;
-        char line[192];
+        char line[256];
         snprintf(line, sizeof(line), "Player slot %u (userid %d), %s: received %u, "
-            "left wrist applied %u, right wrist applied %u, max arm length delta %.5f units\n",
+            "left wrist applied %u, right wrist applied %u, max arm length delta %.5f units, "
+            "wrist height range left %.2f, right %.2f units\n",
             slot, pose->generation, fresh ? "fresh pose" : "idle", stats->received,
-            stats->applied[0], stats->applied[1], stats->max_length_delta);
+            stats->applied[0], stats->applied[1], stats->max_length_delta,
+            stats->wrist_height_high[0] - stats->wrist_height_low[0],
+            stats->wrist_height_high[1] - stats->wrist_height_low[1]);
         print(line);
     }
 }
@@ -1156,21 +1160,34 @@ static VrVec3 shoulder_axis(const VrBoneMatrix bones[], const int joints[], floa
     return (VrVec3){sinf(body_yaw), -cosf(body_yaw), 0};
 }
 
-static void record_wrist_draw(RemotePose *pose, unsigned hand, VrArmChain arm,
+static void record_wrist_draw(RemotePose *pose, uint32_t now, unsigned hand, VrArmChain arm,
     const VrBoneMatrix original[], const VrBoneMatrix solved[])
 {
     float upper = fabsf(arm_span(original, arm.upper, arm.lower) - arm_span(solved, arm.upper, arm.lower));
     float lower = fabsf(arm_span(original, arm.lower, arm.hand) - arm_span(solved, arm.lower, arm.hand));
     float delta = isfinite(upper) && isfinite(lower) ? fmaxf(upper, lower) : INFINITY;
     max_arm_length_delta = fmaxf(max_arm_length_delta, delta);
-    pose->draw_stats.max_length_delta = fmaxf(pose->draw_stats.max_length_delta, delta);
+    PoseDrawStats *stats = &pose->draw_stats;
+    stats->max_length_delta = fmaxf(stats->max_length_delta, delta);
+
+    if (pose->hands[hand].fading || now - pose->hands[hand].received >= PoseTimeoutMs - PoseFadeMs)
+        return;
+    /* Measure the rendered wrist relative to its shoulder so player
+       translation and head movement alone do not count as a wave. */
+    float height = solved[arm.hand].row[2][3] - solved[arm.upper].row[2][3];
+    if (!stats->applied[hand]) {
+        stats->wrist_height_low[hand] = stats->wrist_height_high[hand] = height;
+    } else {
+        stats->wrist_height_low[hand] = fminf(stats->wrist_height_low[hand], height);
+        stats->wrist_height_high[hand] = fmaxf(stats->wrist_height_high[hand], height);
+    }
 
     unsigned bit = 1u << hand;
-    if (pose->hands[hand].fading || (pose->applied_hands & bit)) return;
+    if (pose->applied_hands & bit) return;
     if (pose->applied_hands == 0) ++applied_wrist_samples;
     pose->applied_hands |= bit;
     ++applied_hand_samples[hand];
-    ++pose->draw_stats.applied[hand];
+    ++stats->applied[hand];
 }
 
 static void draw_points(void)
@@ -1248,7 +1265,7 @@ static void draw_points(void)
                 remember_joint(player, j, indices[j], original, world);
             if (live_pose->active && live_pose->generation == pose->generation &&
                 live_pose->sequence == pose->sequence && live_pose->received == pose->received)
-                record_wrist_draw(live_pose, i, arm, original, world);
+                record_wrist_draw(live_pose, now, i, arm, original, world);
             solved = true;
         }
     }
