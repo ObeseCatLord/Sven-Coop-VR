@@ -76,6 +76,9 @@ static bool capture_test_lens(VrSession *vr, int width, int height)
 
 extern VkCommandBuffer probe_fail_scope_begin;
 extern unsigned probe_scope_begin_failures;
+extern VkFence probe_defer_eye_fence;
+extern XrSwapchain probe_monitored_eyes[2];
+extern unsigned probe_eye_deferrals, probe_eye_acquires;
 
 static bool check_native_scope_draw_fallback(VrSession *vr, const float matrices[2][16],
     const float origins[2][3], const float zoom[16], const float scope_origin[3], int width, int height)
@@ -592,6 +595,30 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
     if (captured_scope && (vr->eyes[0].vk_upload.pixels || vr->eyes[1].vk_upload.pixels ||
         vr->eyes[0].staging_texture || vr->eyes[1].staging_texture)) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
+    if (drawn && complete && getenv("SVENVR_PROBE_EYE_FENCE_DEFERRAL")) {
+        if (!vr_begin_frame(vr) || !vr->eyes[1].vk_upload.pending) return false;
+        probe_monitored_eyes[0] = vr->eyes[0].swapchain;
+        probe_monitored_eyes[1] = vr->eyes[1].swapchain;
+        probe_defer_eye_fence = vr->eyes[1].vk_upload.fence;
+        bool deferred = !vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
+            scoped ? zoom_matrix : NULL, scope_origin, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
+        probe_defer_eye_fence = VK_NULL_HANDLE;
+        if (!deferred || vr->stopping || probe_eye_deferrals != 1 || probe_eye_acquires ||
+            !vr->eyes[1].vk_upload.pending) {
+            fputs("A busy right-eye fence should defer both eyes before any acquisition.\n", stderr);
+            vr_studio_frame_destroy(&studio);
+            return false;
+        }
+        bool panel = vr_capture(vr, &vr->panel, 0, width, drawable_height);
+        if (!vr_end_frame(vr, false, panel) || !panel || !vr_begin_frame(vr)) return false;
+        drawn = vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
+            scoped ? zoom_matrix : NULL, scope_origin, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
+        if (scoped && !vr->scope_ready) drawn = false;
+        complete = vr_end_frame(vr, drawn, false);
+        if (!drawn || !complete || probe_eye_acquires != 2) return false;
+        probe_monitored_eyes[0] = probe_monitored_eyes[1] = XR_NULL_HANDLE;
+        puts("Deferred both native eyes for a busy right-eye fence, submitted the panel, and recovered stereo");
+    }
     if (vr->world_dark && drawn && complete) puts("Submitted the native stereo fade over the world");
     vr->world_dark = 0;
     vr->aim_beam.valid = false;

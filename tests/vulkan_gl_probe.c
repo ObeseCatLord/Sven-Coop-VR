@@ -13,6 +13,11 @@ static unsigned vulkan_attempts, other_attempts;
 static VkFence defer_scope_fence;
 static XrSwapchain monitored_scope;
 static unsigned scope_deferrals, scope_acquires;
+#ifdef SVENVR_HAVE_WORLD
+VkFence probe_defer_eye_fence;
+XrSwapchain probe_monitored_eyes[2];
+unsigned probe_eye_deferrals, probe_eye_acquires;
+#endif
 XrResult XRAPI_CALL __real_xrCreateSession(XrInstance, const XrSessionCreateInfo *, XrSession *);
 
 XrResult XRAPI_CALL __wrap_xrCreateSession(XrInstance instance,
@@ -33,6 +38,12 @@ VkResult VKAPI_CALL __real_vkWaitForFences(VkDevice, uint32_t, const VkFence *, 
 VkResult VKAPI_CALL __wrap_vkWaitForFences(VkDevice device, uint32_t count,
     const VkFence *fences, VkBool32 all, uint64_t timeout)
 {
+#ifdef SVENVR_HAVE_WORLD
+    if (probe_defer_eye_fence && count == 1 && *fences == probe_defer_eye_fence) {
+        ++probe_eye_deferrals;
+        return VK_TIMEOUT;
+    }
+#endif
     if (defer_scope_fence && count == 1 && *fences == defer_scope_fence && timeout == 0) {
         ++scope_deferrals;
         return VK_TIMEOUT;
@@ -45,6 +56,10 @@ XrResult XRAPI_CALL __real_xrAcquireSwapchainImage(XrSwapchain, const XrSwapchai
 XrResult XRAPI_CALL __wrap_xrAcquireSwapchainImage(XrSwapchain swapchain,
     const XrSwapchainImageAcquireInfo *info, uint32_t *index)
 {
+#ifdef SVENVR_HAVE_WORLD
+    if (swapchain == probe_monitored_eyes[0] || swapchain == probe_monitored_eyes[1])
+        ++probe_eye_acquires;
+#endif
     if (swapchain == monitored_scope) ++scope_acquires;
     return __real_xrAcquireSwapchainImage(swapchain, info, index);
 }
