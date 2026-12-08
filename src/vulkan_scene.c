@@ -49,7 +49,7 @@ struct VrVulkanScene {
     bool reported_translucent, reported_additive, reported_solid_color;
     bool reported_fog, reported_flashlight;
     VrBspVisibility *visibility;
-    bool foveated;
+    bool foveated, eye_tracked_pattern;
     bool eye_retry_started;
     uint32_t last_eye_retry;
     bool reported_brushes, reported_visibility, reported_scope_visibility, reported_studio;
@@ -592,7 +592,8 @@ static DrawResult begin_view_commands(VrVulkanUpload *upload)
     return DrawSuccess;
 }
 
-static DrawResult draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVulkanScene *scene,
+static DrawResult draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, VrXrImageWait *image_wait,
+    struct VrVulkanScene *scene,
     unsigned eye, const float matrix[16], const float origin[3], const VrBrushFrame *brushes,
     const VrWorldMesh *spans, uint32_t span_count, const VrStudioFrame *studio, const SpriteBatch *sprites, float phase, int animation_tick,
     float wave_height, const float fog[4], const VrFlashlight *light, VrPanelHit dot, const VrAimBeam *beam,
@@ -600,7 +601,8 @@ static DrawResult draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct
 {
     VkCommandBuffer cmd = upload->commands;
     uint32_t index;
-    XrResult status = vr_xr_wait_image(swapchain, VrSwapchainWaitNs, &index);
+    XrResult status = vr_xr_wait_pending_image(swapchain, image_wait, VrSwapchainFrameWaitNs, &index);
+    if (status == XR_TIMEOUT_EXPIRED && image_wait->pending) return DrawDeferred;
     if (status != XR_SUCCESS) {
         vr_log("SvenVR: native Vulkan swapchain acquire or wait failed (OpenXR %d)\n", (int)status);
         return DrawFatal;
@@ -1111,10 +1113,12 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
             return false;
         }
     }
-    bool tracked = false;
-    if (scene->foveated && vr->foveation.eye_tracked) {
+    /* Finish using any acquired density map before asking the runtime to change it. */
+    if (scene->foveated && vr->foveation.eye_tracked &&
+        !vr->foveated_eyes[0].image_wait.pending && !vr->foveated_eyes[1].image_wait.pending) {
         const XrSwapchain eyes[] = {vr->foveated_eyes[0].handle, vr->foveated_eyes[1].handle};
-        XrResult status = vr_foveation_prepare_frame(&vr->foveation, vr->session, eyes, &tracked);
+        XrResult status = vr_foveation_prepare_frame(&vr->foveation, vr->session, eyes,
+            &scene->eye_tracked_pattern);
         if (status == XR_SESSION_LOSS_PENDING || status == XR_ERROR_SESSION_LOST ||
             status == XR_ERROR_INSTANCE_LOST) {
             vr->stopping = true;
@@ -1148,7 +1152,8 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     unsigned drawn = 0;
     for (unsigned i = 0; i < 2; ++i) {
         XrSwapchain swapchain = scene->foveated ? vr->foveated_eyes[i].handle : vr->eyes[i].swapchain;
-        DrawResult result = draw_eye(&vr->eyes[i].vk_upload, swapchain, scene, i, matrices[i], origins[i], brushes, spans,
+        VrXrImageWait *image_wait = scene->foveated ? &vr->foveated_eyes[i].image_wait : &vr->eyes[i].image_wait;
+        DrawResult result = draw_eye(&vr->eyes[i].vk_upload, swapchain, image_wait, scene, i, matrices[i], origins[i], brushes, spans,
             span_count, studio, &sprite_batch, phase, animation_tick, wave_height, fog, light,
             vr->aim_dot[i], &vr->aim_beam, vr->comfort_level, vr->world_dark, &drawn);
         if (result != DrawSuccess) {
@@ -1164,7 +1169,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
         unsigned scope_brushes;
         DrawResult result = begin_view_commands(&vr->scope.vk_upload);
         if (result == DrawSuccess)
-            result = draw_eye(&vr->scope.vk_upload, vr->scope.swapchain, scene, ScopeView,
+            result = draw_eye(&vr->scope.vk_upload, vr->scope.swapchain, &vr->scope.image_wait, scene, ScopeView,
                 scope_matrix, scope_origin, brushes, scope_spans, scope_count, studio, &sprite_batch, phase, animation_tick, wave_height,
                 scope_fog, light, (VrPanelHit){0}, NULL, 0, 0, &scope_brushes);
         vr->scope_ready = result == DrawSuccess;
@@ -1200,6 +1205,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
         vr_log("SvenVR: submitted %u inline brush instances per eye\n", drawn);
         scene->reported_brushes = true;
     }
-    vr->foveated_frame = !scene->foveated ? VrFoveatedNone : tracked ? VrFoveatedEyeTracked : VrFoveatedFixed;
+    vr->foveated_frame = !scene->foveated ? VrFoveatedNone :
+        scene->eye_tracked_pattern ? VrFoveatedEyeTracked : VrFoveatedFixed;
     return true;
 }

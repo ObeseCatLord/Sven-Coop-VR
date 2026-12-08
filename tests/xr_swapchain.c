@@ -72,5 +72,26 @@ int main(void)
     if (vr_xr_wait_image(eye, VrSwapchainWaitNs, &index) != XR_SUCCESS) return 8;
     release_result = XR_SESSION_LOSS_PENDING;
     if (vr_xr_release_image(eye) != XR_SESSION_LOSS_PENDING || releases != 3) return 9;
+    VrXrImageWait image = {0};
+    acquire_result = XR_SUCCESS;
+    wait_result = XR_TIMEOUT_EXPIRED;
+    release_result = XR_SUCCESS;
+    acquires = waits = releases = 0;
+    index = 0;
+    if (vr_xr_wait_pending_image(eye, &image, VrSwapchainWaitNs, &index) != XR_TIMEOUT_EXPIRED ||
+        !image.pending || index || acquires != 1 || waits != 1 || releases)
+        return 10;
+    if (vr_xr_wait_pending_image(eye, &image, VrSwapchainWaitNs, &index) != XR_TIMEOUT_EXPIRED ||
+        !image.pending || index || acquires != 1 || waits != 2 || releases)
+        return 11;
+    wait_result = XR_SUCCESS;
+    if (vr_xr_wait_pending_image(eye, &image, VrSwapchainWaitNs, &index) != XR_SUCCESS ||
+        image.pending || index != 3 || acquires != 1 || waits != 3 || releases)
+        return 12;
+    if (vr_xr_release_image(eye) != XR_SUCCESS || releases != 1) return 13;
+    if (vr_xr_wait_pending_image(eye, &image, VrSwapchainWaitNs, &index) != XR_SUCCESS ||
+        acquires != 2 || waits != 4 || releases != 1)
+        return 14;
+    if (vr_xr_release_image(eye) != XR_SUCCESS || releases != 2) return 15;
     return 0;
 }

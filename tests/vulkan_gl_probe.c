@@ -40,6 +40,8 @@ static unsigned vulkan_attempts, other_attempts;
 static VkFence defer_scope_fence;
 static XrSwapchain monitored_scope;
 static unsigned scope_deferrals, scope_acquires;
+XrSwapchain probe_late_eye;
+unsigned probe_late_eye_acquires, probe_late_eye_waits, probe_late_eye_releases;
 bool probe_reject_framebuffer;
 unsigned probe_rejected_framebuffers;
 VkCommandBuffer probe_fail_view_submit;
@@ -96,6 +98,7 @@ XrResult XRAPI_CALL __wrap_xrReleaseSwapchainImage(XrSwapchain swapchain, const 
 #ifdef SVENVR_HAVE_WORLD
     probe_scope_release(swapchain);
 #endif
+    if (swapchain == probe_late_eye) ++probe_late_eye_releases;
     XrResult result = __real_xrReleaseSwapchainImage(swapchain, info);
     if (result == XR_SUCCESS && (swapchain == probe_submit_images[0] || swapchain == probe_submit_images[1]))
         ++probe_submit_releases;
@@ -149,11 +152,20 @@ XrResult XRAPI_CALL __wrap_xrAcquireSwapchainImage(XrSwapchain swapchain,
         ++probe_eye_acquires;
 #endif
     if (swapchain == monitored_scope) ++scope_acquires;
+    if (swapchain == probe_late_eye) ++probe_late_eye_acquires;
     XrResult result = __real_xrAcquireSwapchainImage(swapchain, info, index);
 #ifdef SVENVR_HAVE_WORLD
     if (result == XR_SUCCESS) probe_scope_acquire(swapchain, *index);
 #endif
     return result;
+}
+
+XrResult XRAPI_CALL __real_xrWaitSwapchainImage(XrSwapchain, const XrSwapchainImageWaitInfo *);
+
+XrResult XRAPI_CALL __wrap_xrWaitSwapchainImage(XrSwapchain swapchain, const XrSwapchainImageWaitInfo *info)
+{
+    if (swapchain == probe_late_eye && ++probe_late_eye_waits == 1) return XR_TIMEOUT_EXPIRED;
+    return __real_xrWaitSwapchainImage(swapchain, info);
 }
 
 VkCommandBuffer probe_fail_view_begin;
@@ -462,6 +474,28 @@ static bool begin_drawable_frame(VrSession *vr)
         SDL_Delay(10);
     }
     return false;
+}
+
+static bool eye_wait_recovery(VrSession *vr, GLuint source, int width, int height)
+{
+    if (!begin_drawable_frame(vr)) return false;
+    probe_late_eye = vr->eyes[1].swapchain;
+    bool left = vr_capture(vr, &vr->eyes[0], source, width, height);
+    bool right = vr_capture(vr, &vr->eyes[1], source, width, height);
+    if (!left || right || vr->stopping || !vr->eyes[1].image_wait.pending ||
+        probe_late_eye_acquires != 1 || probe_late_eye_waits != 1 || probe_late_eye_releases ||
+        vr_end_frame(vr, false, false) || !begin_drawable_frame(vr))
+        return false;
+
+    bool stereo = vr_capture(vr, &vr->eyes[0], source, width, height) &&
+        vr_capture(vr, &vr->eyes[1], source, width, height);
+    probe_late_eye = XR_NULL_HANDLE;
+    if (!stereo || vr->stopping || vr->eyes[1].image_wait.pending ||
+        probe_late_eye_acquires != 1 || probe_late_eye_waits != 2 || probe_late_eye_releases != 1 ||
+        !vr_end_frame(vr, true, false))
+        return false;
+    puts("A late right-eye image skipped a projection and recovered stereo with no second acquire");
+    return true;
 }
 
 static bool scope_upload_deferral(VrSession *vr, GLuint source, int width, int height)
@@ -868,6 +902,9 @@ done:
     if (!status && !input_loss_fixture && wrist_fixture && !vr.reported_wrist_hud) status = 9;
     if (!status && !input_loss_fixture) puts("Ordinary eye swapchains reused both command slots");
 #endif
+    if (!status && !input_loss_fixture && getenv("SVENVR_PROBE_EYE_WAIT_RECOVERY") &&
+        !eye_wait_recovery(&vr, source, width, height))
+        status = 14;
     if (!status && !input_loss_fixture && getenv("SVENVR_PROBE_SCOPE_UPLOAD_RECOVERY") &&
         !scope_upload_recovery(&vr, source, width, height))
         status = 13;

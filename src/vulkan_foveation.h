@@ -6,6 +6,7 @@
 #include "foveation.h"
 #include <openxr/openxr_platform.h>
 #include "vulkan_device.h"
+#include "xr_swapchain.h"
 
 typedef struct {
     VkImage color, density;
@@ -14,6 +15,7 @@ typedef struct {
 
 typedef struct {
     XrSwapchain handle;
+    VrXrImageWait image_wait;
     VrVulkanEyeImage *images;
     uint32_t count;
     VkFormat color_format;

@@ -4,6 +4,7 @@
 #include "controls.h"
 #include "menu_keyboard.h"
 #include "scope_view.h"
+#include "xr_swapchain.h"
 #ifdef SVENVR_HAVE_VULKAN
 #include "vulkan_upload.h"
 #endif
@@ -15,6 +16,7 @@ typedef enum { VrFoveatedNone, VrFoveatedFixed, VrFoveatedEyeTracked } VrFoveate
 
 typedef struct {
     XrSwapchain swapchain;
+    VrXrImageWait image_wait;
     int width, height;
     unsigned count;
     unsigned *textures;

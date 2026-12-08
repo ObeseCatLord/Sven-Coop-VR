@@ -1321,3 +1321,8 @@
 
 - A player can send head tracking before either wrist becomes available. If that stream expires, the first arriving wrist now blends in from stock animation over 85 ms when it belongs to the same player generation and coordinate space. A new player or a switch between world-space and relative packets takes its usual path.
 - The UDP test receives a head-only pose, waits past the 350 ms timeout, then receives a right wrist. The observer starts at stock, reaches an intermediate pose after 42 ms, and reaches the target after 85 ms. The right arm keeps its joint lengths and the untracked left arm stays in stock animation.
+
+## Recover from an OpenXR swapchain wait timeout
+
+- Gameplay gives each acquired swapchain image a 2 ms wait budget. A timeout skips the unfinished draw and preserves the acquired image index on that swapchain. The next draw waits on the same image. It releases the image only after OpenXR grants access and the existing graphics submission path has queued its work. Foveated stereo keeps its configured density pattern while either eye has an outstanding wait. [OpenXR swapchain image wait](https://registry.khronos.org/OpenXR/specs/1.0/man/html/xrWaitSwapchainImage.html)
+- The unit test injects two timeouts and checks one acquire, no early release and the original index on recovery. The isolated Monado probe injects a late right eye with `SVENVR_PROBE_EYE_WAIT_RECOVERY=1` for OpenGL capture and `SVENVR_PROBE_NATIVE_EYE_WAIT_RECOVERY=1` for native Vulkan rendering of the installed `svencoop1.bsp`. Both submitted stereo again on the next frame. The native test used `SVENVR_PROBE_CAMERA="-2504 776 -247 180"`. Tests ran with software graphics, and Monado did not advertise the foveation extensions.

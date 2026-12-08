@@ -1103,7 +1103,9 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
     }
 #endif
     uint32_t index;
-    XrResult ready = vr_xr_wait_image(image->swapchain, VrSwapchainWaitNs, &index);
+    XrResult ready = vr_xr_wait_pending_image(image->swapchain, &image->image_wait,
+        VrSwapchainFrameWaitNs, &index);
+    if (ready == XR_TIMEOUT_EXPIRED && image->image_wait.pending) return false;
     if (ready != XR_SUCCESS) {
         vr_log("SvenVR: capture swapchain acquire or wait failed (OpenXR %d)\n", (int)ready);
         vr->stopping = true;
