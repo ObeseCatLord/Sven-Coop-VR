@@ -102,8 +102,9 @@ static BOOL CALLBACK begin_frame_check(PINIT_ONCE once, PVOID parameter, PVOID *
     if (!strcmp(mode, "vulkan")) arguments = L"--submit-vulkan-frame";
     else if (!strcmp(mode, "preflight")) arguments = L"--require-frame";
     else if (!strcmp(mode, "controllers")) arguments = L"--require-frame --check-controllers";
+    else if (!strcmp(mode, "eye-tracking")) arguments = L"--require-frame --check-eye-tracking";
     if (!arguments) {
-        vr_log("SvenVR: SVENVR_FRAME_MODE accepts play, preflight, controllers, or vulkan\n");
+        vr_log("SvenVR: SVENVR_FRAME_MODE accepts play, preflight, controllers, eye-tracking, or vulkan\n");
         return TRUE;
     }
     DWORD result = start_probe(arguments);

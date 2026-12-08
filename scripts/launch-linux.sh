@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 usage() {
-    printf 'Usage: %s [--steam-frame | --check-frame | --check-frame-controllers | --check-vulkan] /path/to/isolated/sven-copy [game arguments]\n' "$0" >&2
+    printf 'Usage: %s [--steam-frame | --check-frame | --check-frame-controllers | --check-frame-eye-tracking | --check-vulkan] /path/to/isolated/sven-copy [game arguments]\n' "$0" >&2
 }
 
 mode=${1:-}
 case "$mode" in
-    --steam-frame|--check-frame|--check-frame-controllers|--check-vulkan) shift ;;
+    --steam-frame|--check-frame|--check-frame-controllers|--check-frame-eye-tracking|--check-vulkan) shift ;;
     -h|--help) usage; exit 0 ;;
     --) mode=; shift ;;
     -*) usage; exit 2 ;;
@@ -54,6 +54,9 @@ if [[ $mode == --check-* ]]; then
     fi
     if [[ $mode == --check-frame-controllers ]]; then
         exec "$probe" --require-frame --check-controllers
+    fi
+    if [[ $mode == --check-frame-eye-tracking ]]; then
+        exec "$probe" --require-frame --check-eye-tracking
     fi
     exec "$probe" --require-frame
 fi

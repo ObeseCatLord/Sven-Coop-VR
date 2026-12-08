@@ -1,7 +1,9 @@
 #include "foveation.h"
+#include <math.h>
 #include <string.h>
 
 static bool gaze_valid = true, tracked_symbols = true;
+static XrVector2f gaze_centers[2];
 static XrResult gaze_result = XR_SUCCESS, tracked_create_result = XR_SUCCESS;
 static const char *lost_proc;
 static XrFoveationLevelFB expected_level = XR_FOVEATION_LEVEL_HIGH_FB;
@@ -40,6 +42,7 @@ static XrResult XRAPI_CALL gaze(XrSession session, XrFoveationEyeTrackedStateMET
         return XR_ERROR_CALL_ORDER_INVALID;
     activated[calls++] = 0;
     if (gaze_valid) state->flags = XR_FOVEATION_EYE_TRACKED_STATE_VALID_BIT_META;
+    memcpy(state->foveationCenter, gaze_centers, sizeof(gaze_centers));
     return gaze_result;
 }
 
@@ -117,6 +120,14 @@ int main(void)
         tracked || calls != 5 || activated[3] != 11 || activated[4] != 12)
         return 7;
     gaze_valid = true;
+    for (unsigned eye = 0; eye < 2; ++eye) {
+        gaze_centers[eye].x = eye ? NAN : 1.1f;
+        calls = 0;
+        if (vr_foveation_prepare_frame(&foveation, XR_NULL_HANDLE, eyes, &tracked) != XR_SUCCESS ||
+            tracked || calls != 5 || activated[3] != 11 || activated[4] != 12)
+            return 18;
+        gaze_centers[eye].x = eye ? -1 : 1;
+    }
     calls = 0;
     if (vr_foveation_prepare_frame(&foveation, XR_NULL_HANDLE, eyes, &tracked) != XR_SUCCESS ||
         !tracked || calls != 3 || activated[0] != 21 || activated[1] != 22)

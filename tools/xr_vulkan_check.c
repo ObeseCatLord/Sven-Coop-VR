@@ -103,7 +103,8 @@ static bool draw_color(CheckTarget *target, XrSwapchain swapchain, VkClearColorV
     VkCommandBuffer commands = upload->commands;
     VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    VkResult vk = vkBeginCommandBuffer(commands, &begin);
+    VkResult vk = vkResetCommandBuffer(commands, 0);
+    if (vk == VK_SUCCESS) vk = vkBeginCommandBuffer(commands, &begin);
     if (vk == VK_SUCCESS) {
         if (vr_vulkan_eye_begin(&target->targets, image, commands, color)) {
             vkCmdEndRenderPass(commands);
@@ -113,7 +114,8 @@ static bool draw_color(CheckTarget *target, XrSwapchain swapchain, VkClearColorV
     if (vk == VK_SUCCESS) {
         VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
             .commandBufferCount = 1, .pCommandBuffers = &commands};
-        vk = vkQueueSubmit(upload->queue, 1, &submit, upload->fence);
+        vk = vkResetFences(upload->device, 1, &upload->fence);
+        if (vk == VK_SUCCESS) vk = vkQueueSubmit(upload->queue, 1, &submit, upload->fence);
     }
     if (vk == VK_SUCCESS)
         vk = vkWaitForFences(upload->device, 1, &upload->fence, VK_TRUE, 2000000000);
@@ -282,13 +284,15 @@ static void print_bound_sources(XrSession session, const VrControls *controls)
 
 static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace local, XrSpace head,
     const VrVulkanEye eyes[3], CheckTarget targets[3], const VrVulkanEye *menu,
-    VrVulkanUpload *menu_upload, const VrFoveation *profile, VrControls *controls)
+    VrVulkanUpload *menu_upload, const VrFoveation *profile, bool require_eye_tracking, VrControls *controls)
 {
     bool running = false, focused = false, submitted_stereo = false, submitted_menu = false;
+    bool submitted_eye_tracking = false;
     ControllerSample sample = {0};
     if (controls) puts("Wake the headset and hold both controllers where they can be tracked.");
+    if (require_eye_tracking) puts("Wear the headset and look into the display while the probe waits for valid gaze.");
     /* The headset can need time to wake up before the runtime asks us to render. */
-    const unsigned attempts = controls ? 1200 : 400;
+    const unsigned attempts = controls || require_eye_tracking ? 1200 : 400;
     for (unsigned attempt = 0; attempt < attempts; ++attempt) {
         XrEventDataBuffer event = {.type = XR_TYPE_EVENT_DATA_BUFFER};
         XrResult status;
@@ -348,15 +352,17 @@ static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace 
 
         bool controls_ready = !controls || (focused &&
             sample_controllers(&sample, controls, instance, session, local, frame.predictedDisplayTime, profile != NULL));
+        bool draw_stereo = !submitted_stereo || (require_eye_tracking && !submitted_eye_tracking);
         bool tracked = false, drawn;
-        if (!submitted_stereo) {
+        if (draw_stereo) {
             const XrSwapchain foveated[2] = {eyes[0].handle, eyes[1].handle};
             XrResult update = profile ? vr_foveation_prepare_frame(profile, session, foveated, &tracked) : XR_SUCCESS;
             if (update != XR_SUCCESS) fprintf(stderr, "Probe foveation update failed (OpenXR %d)\n", (int)update);
             drawn = update == XR_SUCCESS &&
                 draw_color(&targets[0], eyes[0].handle, (VkClearColorValue){.float32 = {.04f,.10f,.16f,1}}) &&
                 draw_color(&targets[1], eyes[1].handle, (VkClearColorValue){.float32 = {.04f,.10f,.16f,1}}) &&
-                draw_color(&targets[2], eyes[2].handle, (VkClearColorValue){.float32 = {.10f,.20f,.32f,1}});
+                (submitted_stereo || draw_color(&targets[2], eyes[2].handle,
+                    (VkClearColorValue){.float32 = {.10f,.20f,.32f,1}}));
         } else drawn = submitted_menu || upload_menu(menu_upload, menu);
 
         XrCompositionLayerProjectionView projection_views[2];
@@ -374,18 +380,20 @@ static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace 
             .pose = {.orientation = {.w = 1}, .position = {.z = -2}},
             .size = {.width = 2, .height = 2.f * menu->extent.height / menu->extent.width}};
         const XrCompositionLayerBaseHeader *layers[2] = {
-            submitted_stereo ? (const void *)&panel : (const void *)&projection, (const void *)&scope};
+            draw_stereo ? (const void *)&projection : (const void *)&panel, (const void *)&scope};
         end.layers = drawn ? layers : NULL;
-        end.layerCount = drawn ? (submitted_stereo ? 1 : 2) : 0;
+        end.layerCount = drawn ? (draw_stereo ? 2 : 1) : 0;
         status = xrEndFrame(session, &end);
         if (status != XR_SUCCESS)
             fprintf(stderr, "Probe %s xrEndFrame failed (OpenXR %d)\n",
-                submitted_stereo ? "menu" : "stereo", (int)status);
+                draw_stereo ? "stereo" : "menu", (int)status);
         if (!drawn || status != XR_SUCCESS) return false;
-        if (!submitted_stereo) {
-            printf("Submitted stereo and scope frame (%s)\n",
-                profile ? (tracked ? "eye-tracked foveation" : "fixed foveation") : "ordinary Vulkan");
+        if (draw_stereo) {
+            if (!submitted_stereo || tracked)
+                printf("Submitted stereo and scope frame (%s)\n",
+                    profile ? (tracked ? "eye-tracked foveation" : "fixed foveation") : "ordinary Vulkan");
             submitted_stereo = true;
+            submitted_eye_tracking |= tracked;
             continue;
         }
         if (!submitted_menu) {
@@ -399,7 +407,9 @@ static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace 
             return !profile || check_frame_bindings(session, controls);
         }
     }
-    if (controls && submitted_menu) {
+    if (require_eye_tracking && submitted_stereo && !submitted_eye_tracking) {
+        fputs("Fixed foveation submitted, but no frame with valid gaze and eye-tracked foveation completed.\n", stderr);
+    } else if (controls && submitted_menu) {
         fputs(profile ? "Both hands must track on the native Steam Frame controller profile.\n" :
             "Both controllers must report aim and grip tracking in the same frame.\n", stderr);
         print_controllers(stderr, &sample);
@@ -413,7 +423,7 @@ static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace 
 
 static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSession session,
     VrVulkanDevice *device, VkFormat format, const VkExtent2D extents[2], const XrSwapchain swapchains[5],
-    bool density, bool eye_tracking, XrFoveationLevelFB strength, VrControls *controls)
+    bool density, bool eye_tracking, bool require_eye_tracking, XrFoveationLevelFB strength, VrControls *controls)
 {
     VrFoveation profile = {0};
     VrVulkanEye eyes[3] = {0};
@@ -432,6 +442,10 @@ static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSes
     } else {
         for (unsigned i = 0; i < 2; ++i)
             if (!read_color_images(&eyes[i], swapchains[i], format, extents[i])) goto done;
+    }
+    if (require_eye_tracking && !profile.eye_tracked) {
+        fputs("The runtime did not create an eye-tracked foveation profile for this headset.\n", stderr);
+        goto done;
     }
     if (!read_color_images(&eyes[2], swapchains[3], format, (VkExtent2D){512,512})) goto done;
     if (!read_color_images(&menu, swapchains[2], format, (VkExtent2D){1280,720})) {
@@ -469,7 +483,7 @@ static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSes
     }
     if (status != XR_SUCCESS) fprintf(stderr, "Probe reference space setup failed (OpenXR %d)\n", (int)status);
     else ok = submit_probe_frames(instance, session, local, head, eyes, targets, &menu,
-        &menu_upload, density ? &profile : NULL, controls);
+        &menu_upload, density ? &profile : NULL, require_eye_tracking, controls);
 done:
     vkDeviceWaitIdle(device->binding.device);
     if (head) xrDestroySpace(head);
@@ -487,10 +501,11 @@ done:
 }
 #endif
 
-bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bool submit_frame,
+bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bool submit_frame, bool require_eye_tracking,
     VrFoveationExtensions foveation, XrFoveationLevelFB strength, VrControls *controls)
 {
 #ifndef SVENVR_HAVE_WORLD
+    (void)require_eye_tracking;
     (void)strength;
     if (submit_frame) {
         fputs("Rebuild with glslangValidator to enable SvenVR's native world renderer.\n", stderr);
@@ -577,7 +592,7 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
     }
     if (ready && submit_frame)
         ready = check_frame_submission(instance, system, session, &device, format, extents,
-            swapchains, require_frame, foveation.eye_tracked, strength, controls);
+            swapchains, require_frame, foveation.eye_tracked, require_eye_tracking, strength, controls);
 #endif
 done:
     if (result != XR_SUCCESS) fprintf(stderr, "%s failed (OpenXR %d, Vulkan %d)\n", stage, (int)result, (int)vk);

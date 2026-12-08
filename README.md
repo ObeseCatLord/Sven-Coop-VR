@@ -295,7 +295,7 @@ Set the Linux Sven Co-op title’s Steam launch options to the following. Sven�
 GAMEEXE=svenvr/steam-entry-linux.sh %command%
 ```
 
-To preflight in that same compatibility environment, prefix the launch options with `SVENVR_FRAME_MODE=preflight`. Use `SVENVR_FRAME_MODE=controllers` to also check both controller poses and profiles, or `SVENVR_FRAME_MODE=vulkan` to diagnose ordinary Vulkan submission. The result and probe exit status go to `svenvr/frame-check.log`. Remove `SVENVR_FRAME_MODE` for gameplay. You can also use `scripts/launch-linux.sh --check-frame` with the path to an isolated Linux game copy when you already have a shell in the target runtime.
+To preflight in that same compatibility environment, prefix the launch options with `SVENVR_FRAME_MODE=preflight`. Use `SVENVR_FRAME_MODE=controllers` to also check both controller poses and profiles, `SVENVR_FRAME_MODE=eye-tracking` to require a frame with valid gaze, or `SVENVR_FRAME_MODE=vulkan` to diagnose ordinary Vulkan submission. The result and probe exit status go to `svenvr/frame-check.log`. Remove `SVENVR_FRAME_MODE` for gameplay. You can also use `scripts/launch-linux.sh --check-frame` with the path to an isolated Linux game copy when you already have a shell in the target runtime.
 
 The preflight checks the game build, the i386 loader, Valve’s native controller profile, the foveation extensions, and the compositor’s layer limit. It checks the Vulkan density-map format and verifies that every runtime density image covers its eye framebuffer before creating the foveated targets. While the headset is awake, it submits stereo and a scope quad, then displays a separate floating panel using the same Vulkan image transfer as the in-game menu. The controller check requires both native Frame controllers to have simultaneous tracked aim and grip poses, with active triggers, grips, thumbstick axes and clicks, face controls, bumpers, and dedicated keyboard and scoreboard buttons on both hands. Gameplay and physical controller behavior still need an on-device test.
 
@@ -304,16 +304,17 @@ For the Windows x86 version under Proton, install the Vulkan-enabled adapter and
 ```sh
 SVENVR_FRAME_MODE=preflight %command%
 SVENVR_FRAME_MODE=controllers %command%
+SVENVR_FRAME_MODE=eye-tracking %command%
 SVENVR_FRAME_MODE=vulkan %command%
 ```
 
-Use `preflight` for the Frame foveation check, `controllers` to also check both controller profiles and poses, and `vulkan` to check ordinary Vulkan stereo, scope and menu submission. For gameplay, use these launch options instead.
+Use `preflight` for the Frame foveation check, `controllers` to also check both controller profiles and poses, `eye-tracking` to require successful eye-tracked stereo, and `vulkan` to check ordinary Vulkan stereo, scope and menu submission. For gameplay, use these launch options instead.
 
 ```sh
 SVENVR_STEREO=1 SVENVR_GRAPHICS=prefer-vulkan SVENVR_VULKAN_WORLD=1 %command%
 ```
 
-On native Windows, run `.\svenvr_xr_info.exe --require-frame` beside the game or set `SVENVR_FRAME_MODE` in the same environment from which you start Sven. Add `--check-controllers` to the standalone probe to verify both hands on the native profile. Run `--check-controllers` by itself on either platform to test a runtime without requiring Steam Frame’s profile or foveation. The input check uses the same action set and grip and aim spaces as gameplay. It lists the controls bound by the runtime, including menu buttons and haptics when available. [Khronos interaction profiles](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/input.adoc)
+On native Windows, run `.\svenvr_xr_info.exe --require-frame` beside the game or set `SVENVR_FRAME_MODE` in the same environment from which you start Sven. Add `--check-controllers` to the standalone probe to verify both hands on the native profile. Add `--check-eye-tracking` with `--require-frame` to require an actual submitted stereo frame with the tracked profile and valid centers for both eyes. The headset must be worn. The probe can show a fixed-foveation frame while waiting for gaze. Run `--check-controllers` by itself on either platform to test a runtime without requiring Steam Frame’s profile or foveation. The input check uses the same action set and grip and aim spaces as gameplay. It lists the controls bound by the runtime, including menu buttons and haptics when available. [Khronos interaction profiles](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/input.adoc)
 
 The Windows probe needs the x86 Vulkan loader and the runtime’s Vulkan OpenXR binding. `--check-vulkan` checks ordinary swapchain allocation if the runtime lacks the Steam Frame extension set. [Valve’s standalone compatibility guide](https://partner.steamgames.com/doc/steamhardware/steamframe/compatibility)
 
@@ -329,7 +330,7 @@ For a native comparison on Steam Frame, build the ARM64 probe in a compatible Li
 ./scripts/build-frame-arm64-probe.sh "/path/to/OpenXR-SDK" "$PWD/build-frame-arm64"
 ```
 
-Upload the resulting `svenvr-frame-probe-arm64` directory with the SteamOS Devkit Client. Select `svenvr_xr_info` as the start command and Steam Linux Runtime 3.0 ARM64 as the runtime. Add `--require-frame --check-controllers` for the strict foveation and two-controller test. Compare the result with `SVENVR_FRAME_MODE=controllers` from the Steam-installed game. If ARM64 passes and the game’s i386 probe fails, the reports narrow the difference to Sven’s compatibility environment. Foveated gameplay on the headset still needs a separate test. [Valve’s Steam Frame deployment guide](https://partner.steamgames.com/doc/steamhardware/steamframe/loadgames)
+Upload the resulting `svenvr-frame-probe-arm64` directory with the SteamOS Devkit Client. Select `svenvr_xr_info` as the start command and Steam Linux Runtime 3.0 ARM64 as the runtime. Add `--require-frame --check-controllers` for the strict foveation and two-controller test. Add `--check-eye-tracking` to also require a submitted eye-tracked frame. Compare the result with `SVENVR_FRAME_MODE=controllers` from the Steam-installed game. If ARM64 passes and the game’s i386 probe fails, the reports narrow the difference to Sven’s compatibility environment. Foveated gameplay on the headset still needs a separate test. [Valve’s Steam Frame deployment guide](https://partner.steamgames.com/doc/steamhardware/steamframe/loadgames)
 
 During eye-tracked rendering, the adapter waits for both previous eye draws before asking the runtime to refresh the density maps. It checks gaze validity and switches both eyes to fixed foveation for frames without a valid gaze. [Khronos eye-tracked foveation extension](https://github.com/KhronosGroup/OpenXR-Docs/blob/main/specification/sources/chapters/extensions/meta/meta_foveation_eye_tracked.adoc)
 

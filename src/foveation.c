@@ -117,6 +117,16 @@ XrResult vr_foveation_apply_initial(const VrFoveation *foveation, XrSwapchain sw
     return apply(foveation, swapchain, fixed);
 }
 
+static bool valid_eye_centers(const XrFoveationEyeTrackedStateMETA *state)
+{
+    if (!(state->flags & XR_FOVEATION_EYE_TRACKED_STATE_VALID_BIT_META)) return false;
+    for (unsigned eye = 0; eye < 2; ++eye) {
+        XrVector2f center = state->foveationCenter[eye];
+        if (!(center.x >= -1 && center.x <= 1 && center.y >= -1 && center.y <= 1)) return false;
+    }
+    return true;
+}
+
 XrResult vr_foveation_prepare_frame(const VrFoveation *foveation, XrSession session,
     const XrSwapchain eyes[2], bool *tracked)
 {
@@ -127,7 +137,7 @@ XrResult vr_foveation_prepare_frame(const VrFoveation *foveation, XrSession sess
     if (result == XR_SUCCESS) {
         XrFoveationEyeTrackedStateMETA state = {.type = XR_TYPE_FOVEATION_EYE_TRACKED_STATE_META};
         result = foveation->get_eye_state(session, &state);
-        if (result == XR_SUCCESS && (state.flags & XR_FOVEATION_EYE_TRACKED_STATE_VALID_BIT_META)) {
+        if (result == XR_SUCCESS && valid_eye_centers(&state)) {
             *tracked = true;
             return XR_SUCCESS;
         }

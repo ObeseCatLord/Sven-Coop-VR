@@ -6,7 +6,7 @@
 
 enum { FrameNeedsLayers = 2 };
 #ifdef SVENVR_HAVE_VULKAN
-bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bool submit_frame,
+bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bool submit_frame, bool require_eye_tracking,
     VrFoveationExtensions foveation, XrFoveationLevelFB strength, VrControls *controls);
 #endif
 
@@ -52,9 +52,10 @@ static XrResult inspect_system(XrInstance instance, bool check_tracking, XrSyste
 int main(int argc, char **argv)
 {
     enum { Info, CheckVulkan, SubmitFrame, RequireFrame } mode = Info;
-    bool check_controllers = false;
+    bool check_controllers = false, require_eye_tracking = false;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--check-controllers") && !check_controllers) check_controllers = true;
+        else if (!strcmp(argv[i], "--check-eye-tracking") && !require_eye_tracking) require_eye_tracking = true;
         else if (mode == Info && !strcmp(argv[i], "--check-vulkan")) mode = CheckVulkan;
         else if (mode == Info && !strcmp(argv[i], "--submit-vulkan-frame")) mode = SubmitFrame;
         else if (mode == Info && !strcmp(argv[i], "--require-frame")) mode = RequireFrame;
@@ -62,6 +63,7 @@ int main(int argc, char **argv)
     }
     if (check_controllers && mode == CheckVulkan) goto usage;
     bool require_frame = mode == RequireFrame;
+    if (require_eye_tracking && !require_frame) goto usage;
     bool submit_frame = mode >= SubmitFrame || check_controllers;
     bool require_vulkan = mode != Info || check_controllers;
     const char *vulkan = "XR_KHR_vulkan_enable2";
@@ -148,6 +150,10 @@ int main(int argc, char **argv)
         fputs("This runtime cannot compose stereo and the scope together.\n", stderr);
         ready = false;
     }
+    if (require_eye_tracking && !foveation.eye_tracked) {
+        fputs("This runtime does not advertise eye-tracked foveation.\n", stderr);
+        ready = false;
+    }
     if (require_vulkan && !vulkan_available) {
         fputs("This runtime does not advertise XR_KHR_vulkan_enable2.\n", stderr);
         ready = false;
@@ -161,7 +167,7 @@ int main(int argc, char **argv)
             ready = XR_SUCCEEDED(result);
             if (!ready) fprintf(stderr, "Controller action creation failed (OpenXR %d)\n", (int)result);
         }
-        if (ready) ready = check_vulkan(instance, system, require_frame, submit_frame, foveation, strength,
+        if (ready) ready = check_vulkan(instance, system, require_frame, submit_frame, require_eye_tracking, foveation, strength,
             check_controllers ? &controls : NULL);
         if (controls.set) xrDestroyActionSet(controls.set);
 #else
@@ -173,7 +179,8 @@ int main(int argc, char **argv)
     return ready ? 0 : 1;
 
 usage:
-    fprintf(stderr, "Usage: %s [--require-frame | --check-vulkan | --submit-vulkan-frame] [--check-controllers]\n", argv[0]);
+    fprintf(stderr, "Usage: %s [--require-frame [--check-eye-tracking] | --check-vulkan | --submit-vulkan-frame] "
+        "[--check-controllers]\n", argv[0]);
     return 2;
 
 failure:

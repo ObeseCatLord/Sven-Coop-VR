@@ -8,9 +8,10 @@ case "${SVENVR_FRAME_MODE:-play}" in
     play) exec "$payload/launch-linux.sh" --steam-frame "$game" "$@" ;;
     preflight) check=--check-frame ;;
     controllers) check=--check-frame-controllers ;;
+    eye-tracking) check=--check-frame-eye-tracking ;;
     vulkan) check=--check-vulkan ;;
     *)
-        printf 'SVENVR_FRAME_MODE accepts play, preflight, controllers, or vulkan.\n' >&2
+        printf 'SVENVR_FRAME_MODE accepts play, preflight, controllers, eye-tracking, or vulkan.\n' >&2
         exit 2
         ;;
 esac
