@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 
-/* Run and poll a requested probe in the game's current Windows environment. */
+/* Apply the explicit play preset or run and poll a requested Windows probe. */
 bool vr_windows_frame_check(void);
 
 #endif

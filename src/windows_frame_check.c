@@ -90,13 +90,27 @@ static DWORD start_probe(const WCHAR *arguments)
     return result;
 }
 
+static void frame_play_default(const char *name, const char *value)
+{
+    const char *setting = getenv(name);
+    if ((!setting || !*setting) && _putenv_s(name, value))
+        vr_log("SvenVR: could not set the Steam Frame default for %s\n", name);
+}
+
 static BOOL CALLBACK begin_frame_check(PINIT_ONCE once, PVOID parameter, PVOID *context)
 {
     (void)once;
     (void)parameter;
     (void)context;
     const char *mode = getenv("SVENVR_FRAME_MODE");
-    if (!mode || !*mode || !strcmp(mode, "play")) return TRUE;
+    if (!mode || !*mode) return TRUE;
+    if (!strcmp(mode, "play")) {
+        frame_play_default("SVENVR_OPENXR", "1");
+        frame_play_default("SVENVR_STEREO", "1");
+        frame_play_default("SVENVR_GRAPHICS", "prefer-vulkan");
+        frame_play_default("SVENVR_VULKAN_WORLD", "1");
+        return TRUE;
+    }
     requested = true;
     const WCHAR *arguments = NULL;
     if (!strcmp(mode, "vulkan")) arguments = L"--submit-vulkan-frame";

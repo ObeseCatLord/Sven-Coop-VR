@@ -228,6 +228,13 @@ Use the dedicated-server test to exercise the AngelScript scheduler and relay in
 ./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-relay.sh" "/path/to/Sven Co-op"
 ```
 
+The relay test stages symlinks to your Steam installation in its temporary directory. To test the Windows server with shared game assets from a Linux Steam install, add the Windows binary depot with `--windows-depot`. Wine uses a fresh prefix in that same temporary directory.
+
+```sh
+./scripts/run-isolated-test.sh --x11 -- bash "$PWD/tests/run-stock-relay.sh" \
+  --windows-depot "/path/to/depot_225842" --full-roster "/path/to/Sven Co-op"
+```
+
 For a live OpenXR controller smoke test, build the in-process 32-bit Monado runtime with `XRT_BUILD_DRIVER_REMOTE=ON` and `XRT_MODULE_AUX_VIVE=ON`. Use a runtime that supports the `mndrmt3` protocol. This fixture reuses Lambda1VR-PC’s Monado input sender to drive both Index hand poses, trigger, grip and stick inside the isolated runner. [Lambda1VR-PC controller fixture](https://github.com/ObeseCatLord/Lambda1VR-PC/blob/faeefc5067e0ec48d54036064445ad6a555f237b/tests/monado-remote-input.py)
 
 ```sh
@@ -308,10 +315,10 @@ SVENVR_FRAME_MODE=eye-tracking %command%
 SVENVR_FRAME_MODE=vulkan %command%
 ```
 
-Use `preflight` for the Frame foveation check, `controllers` to also check both controller profiles and poses, `eye-tracking` to require successful eye-tracked stereo, and `vulkan` to check ordinary Vulkan stereo, scope and menu submission. For gameplay, use these launch options instead.
+Use `preflight` for the Frame foveation check, `controllers` to also check both controller profiles and poses, `eye-tracking` to require successful eye-tracked stereo, and `vulkan` to check ordinary Vulkan stereo, scope and menu submission. For gameplay, use the same Frame play preset as the Linux launcher. It enables OpenXR stereo and the native Vulkan renderer, with a fallback to the other OpenXR graphics bindings. Set an individual `SVENVR_*` option explicitly to override its default.
 
 ```sh
-SVENVR_STEREO=1 SVENVR_GRAPHICS=prefer-vulkan SVENVR_VULKAN_WORLD=1 %command%
+SVENVR_FRAME_MODE=play %command%
 ```
 
 On native Windows, run `.\svenvr_xr_info.exe --require-frame` beside the game or set `SVENVR_FRAME_MODE` in the same environment from which you start Sven. Add `--check-controllers` to the standalone probe to verify both hands on the native profile. Add `--check-eye-tracking` with `--require-frame` to require an actual submitted stereo frame with the tracked profile and valid centers for both eyes. The headset must be worn. The probe can show a fixed-foveation frame while waiting for gaze. Run `--check-controllers` by itself on either platform to test a runtime without requiring Steam Frame’s profile or foveation. The input check uses the same action set and grip and aim spaces as gameplay. It lists the controls bound by the runtime, including menu buttons and haptics when available. [Khronos interaction profiles](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/input.adoc)

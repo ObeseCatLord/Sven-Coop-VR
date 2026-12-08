@@ -9,11 +9,24 @@ windows=false
 full_roster=false
 crowd=false
 executable=svends_i686
+windows_depot=
+usage() {
+    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--full-roster | --crowd] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
+    exit 2
+}
 while (( $# )); do
     case $1 in
         --windows)
             windows=true
             executable=svends.exe
+            ;;
+        --windows-depot)
+            (( $# >= 2 )) || usage
+            [[ $2 == /* && -x $2/svends.exe ]] || usage
+            windows=true
+            executable=svends.exe
+            windows_depot=$2
+            shift
             ;;
         --full-roster) full_roster=true ;;
         --crowd) crowd=true ;;
@@ -25,9 +38,9 @@ if $windows && { [[ -z ${DISPLAY:-} ]] || ! command -v wine >/dev/null; }; then
     printf 'The Windows server fixture requires Wine and the runner’s private X11 display.\n' >&2
     exit 2
 fi
-if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -x $1/$executable ]] || { $crowd && $full_roster; }; then
-    printf 'Usage: %s [--windows] [--full-roster | --crowd] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
-    exit 2
+if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -d $1 ]] ||
+   [[ -z $windows_depot && ! -x $1/$executable ]] || { $crowd && $full_roster; }; then
+    usage
 fi
 if [[ $# == 2 && ( $2 != /* || ! -d $2 ) ]]; then
     printf 'The extra library directory must be an existing absolute path.\n' >&2
@@ -52,6 +65,9 @@ C
 fi
 
 cp -as -- "$1" game
+if [[ -n $windows_depot ]]; then
+    cp -as --remove-destination -- "$windows_depot/." game/
+fi
 cd game
 plugin=svencoop/scripts/plugins/SvenVR/poses.as
 mkdir -p -- "$(dirname -- "$plugin")" svencoop/logs
