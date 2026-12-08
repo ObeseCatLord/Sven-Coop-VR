@@ -80,9 +80,13 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
     const char *scope_position = getenv("SVENVR_PROBE_SCOPE_ORIGIN");
     if (scope_position && sscanf(scope_position, "%f %f %f",
         &scope_origin[0], &scope_origin[1], &scope_origin[2]) != 3) return false;
+    float zmax = 0;
+    const char *draw_distance = getenv("SVENVR_PROBE_ZMAX");
+    if (draw_distance && sscanf(draw_distance, "%f", &zmax) != 1) return false;
+    float far_plane = vr_world_far_clip(zmax);
     bool scoped = getenv("SVENVR_PROBE_NATIVE_SCOPE") != NULL;
     if (scoped && (!vr_vulkan_scope_prepare(vr) ||
-        !vr_world_scope_projection(zoom_matrix, scope_origin, pitch, yaw, .025f))) return false;
+        !vr_world_scope_projection(zoom_matrix, scope_origin, pitch, yaw, .025f, far_plane))) return false;
     float eye_right[2][3], eye_up[2][3], eye_forward[2][3];
     for (unsigned i = 0; i < 2; ++i) {
         XrQuaternionf q = vr->views[i].pose.orientation;
@@ -104,7 +108,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         const XrView *view = &vr->views[i];
         if (!vr_world_view_projection(matrices[i], origins[i], eye_right[i], eye_up[i], eye_forward[i],
             tanf(view->fov.angleLeft), tanf(view->fov.angleRight), tanf(view->fov.angleDown),
-            tanf(view->fov.angleUp), 2, 8192))
+            tanf(view->fov.angleUp), 2, far_plane))
             return false;
     }
     VrBrushFrame brushes = {0};

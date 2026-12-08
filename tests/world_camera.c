@@ -1,4 +1,5 @@
 #include "world_camera.h"
+#include <float.h>
 #include <math.h>
 
 static bool projects_to(const float matrix[16], const float position[3], const float expected[3])
@@ -13,6 +14,33 @@ static bool projects_to(const float matrix[16], const float position[3], const f
     for (unsigned axis = 0; axis < 3; ++axis)
         if (!(fabsf(clip[axis] / clip[3] - expected[axis]) < .0001f)) return false;
     return true;
+}
+
+static bool within_depth(const float matrix[16], float x)
+{
+    const float z = matrix[2]*x + matrix[14];
+    const float w = matrix[3]*x + matrix[15];
+    return z >= 0 && z <= w;
+}
+
+static bool world_draw_distance(void)
+{
+    if (vr_world_far_clip(0) != 8192 || vr_world_far_clip(NAN) != 8192 ||
+        vr_world_far_clip(INFINITY) != 8192 || vr_world_far_clip(FLT_MAX) != 8192 ||
+        fabsf(vr_world_far_clip(36000) - 62280) > .01f)
+        return false;
+    const float origin[3] = {0};
+    float right[3], up[3], forward[3], matrix[16];
+    vr_world_view_axes(0, 0, 0, right, up, forward);
+    const float far_plane = vr_world_far_clip(36000);
+    if (!vr_world_view_projection(matrix, origin, right, up, forward,
+            -1, 1, -1, 1, 2, far_plane) ||
+        !within_depth(matrix, 36000) || within_depth(matrix, 100000))
+        return false;
+    return vr_world_scope_projection(matrix, origin, 0, 0, .025f, far_plane) &&
+        within_depth(matrix, 36000) && !within_depth(matrix, 100000) &&
+        vr_world_scope_projection(matrix, origin, 0, 0, .025f, vr_world_far_clip(4096)) &&
+        !within_depth(matrix, 8000);
 }
 
 static float wall_trace(float start[3], float end[3])
@@ -96,12 +124,12 @@ int main(void)
             -1, 1, -1, 1, 2, 100))
         return 4;
     const float quarter_turn = 1.57079632679f;
-    if (!vr_world_scope_projection(matrix, origin, 0, quarter_turn, .025f) ||
+    if (!vr_world_scope_projection(matrix, origin, 0, quarter_turn, .025f, 8192) ||
         !projects_to(matrix, (float[3]){10,-18,30}, (float[3]){0,0,0}) ||
         !projects_to(matrix, (float[3]){10.05f,-18,30.05f}, (float[3]){1,-1,0}) ||
-        !vr_world_scope_projection(matrix, origin, -quarter_turn, 0, .025f) ||
+        !vr_world_scope_projection(matrix, origin, -quarter_turn, 0, .025f, 8192) ||
         !projects_to(matrix, (float[3]){10,-20,32}, (float[3]){0,0,0}) ||
-        vr_world_scope_projection(matrix, origin, 0, 0, 0))
+        vr_world_scope_projection(matrix, origin, 0, 0, 0, 8192))
         return 5;
     if (!flashlight()) return 6;
     if (!dynamic_lights()) return 7;
@@ -112,5 +140,5 @@ int main(void)
         !projects_to(matrix, (float[3]){12,-20,32}, (float[3]){1,0,0}) ||
         !projects_to(matrix, (float[3]){12,-18,30}, (float[3]){0,-1,0}))
         return 8;
-    return 0;
+    return world_draw_distance() ? 0 : 9;
 }

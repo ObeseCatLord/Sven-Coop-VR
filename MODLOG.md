@@ -606,3 +606,8 @@
 
 - Native Vulkan calculates a separate BSP visibility set and underwater fog for the scope’s camera. Independent visibility caches keep the stereo union and scope results available while the two cameras occupy different map leaves.
 - All 23 isolated tests passed. The software OpenXR probe submitted 365 world triangles per eye and 376 in the scope on `svencoop1` with two camera positions. On `svencoop2`, the probe placed the scope camera inside a water brush and the eye cameras above it. The separate scope layer received fog while the peripheral view stayed clear. Linux, both Windows configurations, and the Steam Sniper payload built.
+
+## Native Vulkan draw distance
+
+- Reused Lambda1VR’s world far-clip calculation with the server’s current `zmax` from Sven’s movevars. Both eyes and the scope share that distance. If the value is absent or invalid, the projection uses the previous 8,192-unit default. [Team Beef’s renderer](https://github.com/Team-Beef-Studios/xash3d-fwgs/blob/d9072f27e868c11fdb669722c5c027d4f9a85640/ref/gl/gl_rmain.c#L334) · [Sven Co-op’s draw-distance variable](https://wiki.svencoop.com/Console/Variables)
+- All 23 isolated tests passed. The camera test checks that the same distant point stays in range for both stereo and scope projection at the higher server setting. With the shipped `snd` map and its configured `sv_zmax 36000`, software Vulkan submitted both eyes and the separate scope through simulated OpenXR. Linux, both Windows configurations, and the Steam Sniper payload built.

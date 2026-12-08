@@ -31,12 +31,20 @@ bool vr_world_view_projection(float out[16], const float origin[3], const float 
     return true;
 }
 
-bool vr_world_scope_projection(float out[16], const float origin[3], float pitch, float yaw, float tangent)
+float vr_world_far_clip(float zmax)
+{
+    /* Match Lambda1VR's world far plane using the active server's movevars. */
+    float far_plane = zmax * 1.73f;
+    return far_plane > 2 && isfinite(far_plane) ? far_plane : 8192;
+}
+
+bool vr_world_scope_projection(float out[16], const float origin[3], float pitch, float yaw,
+    float tangent, float far_plane)
 {
     float right[3], up[3], forward[3];
     vr_world_view_axes(pitch, yaw, 0, right, up, forward);
     return vr_world_view_projection(out, origin, right, up, forward,
-        -tangent, tangent, -tangent, tangent, 2, 8192);
+        -tangent, tangent, -tangent, tangent, 2, far_plane);
 }
 
 bool vr_world_flashlight(VrFlashlight *light, const float eye[3], const float hand[3],

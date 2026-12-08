@@ -8,7 +8,9 @@
 bool vr_world_view_projection(float out[16], const float origin[3], const float right[3],
     const float up[3], const float forward[3], float left, float right_edge,
     float bottom, float top, float near_plane, float far_plane);
-bool vr_world_scope_projection(float out[16], const float origin[3], float pitch, float yaw, float tangent);
+float vr_world_far_clip(float zmax);
+bool vr_world_scope_projection(float out[16], const float origin[3], float pitch, float yaw,
+    float tangent, float far_plane);
 
 enum { VrEngineLightCount = 256, VrDynamicLightCount = 16 };
 typedef struct {

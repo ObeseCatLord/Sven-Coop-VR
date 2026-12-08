@@ -118,11 +118,12 @@ static const void *engine_beam_pool, *engine_active_beams;
 static const void *engine_particle_pool, *engine_particle_count, *engine_active_particles, *engine_active_tracers;
 
 typedef struct {
-    float physics[15], wave_height;
+    float physics[14], zmax, wave_height;
     int32_t footsteps;
     char sky_name[32];
 } EngineMovevars;
-_Static_assert(offsetof(EngineMovevars, sky_name) == 68, "GoldSrc sky name ABI");
+_Static_assert(offsetof(EngineMovevars, zmax) == 56 &&
+    offsetof(EngineMovevars, sky_name) == 68, "GoldSrc movevars ABI");
 
 void vr_desktop_set_light_styles(const int32_t *light_styles)
 {
@@ -413,7 +414,7 @@ static void prepare_native_light(VrFlashlight *light)
     vr_world_flashlight(light, eye, hand, direction, trace_head);
 }
 
-static bool prepare_native_frame(void)
+static bool prepare_native_frame(float far_plane)
 {
     if (!enable_native_world || !vr.vulkan.binding.device || !get_level_name) return false;
     const char *map = get_level_name();
@@ -435,7 +436,7 @@ static bool prepare_native_frame(void)
             right, up, forward);
         if (!vr_world_view_projection(native_matrices[i], eye_origins[i], right, up, forward,
                 tanf(view->fov.angleLeft), tanf(view->fov.angleRight), tanf(view->fov.angleDown),
-                tanf(view->fov.angleUp), 2, 8192))
+                tanf(view->fov.angleUp), 2, far_plane))
             return false;
     }
     return true;
@@ -634,11 +635,13 @@ static void refdef(RefParams *params)
     scope_tangent = prepare_scope();
     prepare_aim_sight();
 #ifdef SVENVR_HAVE_WORLD
-    native_frame = prepare_native_frame();
+    const EngineMovevars *movevars = (const void *)(uintptr_t)base.movevars_address;
+    float far_plane = vr_world_far_clip(movevars ? movevars->zmax : 0);
+    native_frame = prepare_native_frame(far_plane);
     if (native_frame && scope_tangent > 0) {
         native_scope = vr_vulkan_scope_prepare(&vr) &&
             vr_world_scope_projection(native_scope_matrix, scope_origin,
-                scope_angles[0] * pi/180, scope_angles[1] * pi/180, (float)scope_tangent);
+                scope_angles[0] * pi/180, scope_angles[1] * pi/180, (float)scope_tangent, far_plane);
         native_frame = native_scope;
     }
     if (native_frame) {
