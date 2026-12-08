@@ -541,3 +541,8 @@
 
 - Added a build command that uses a pinned Valve Sniper SDK image, compiles the Linux i386 adapter and OpenXR loader, and stages the launcher, native Vulkan preflight, and loader licenses. The build requires the Vulkan renderer and checks the staged binaries for i386 and unresolved libraries inside the SDK. The optional OpenVR SDK enables the SteamVR keyboard and includes its license. [Valve’s Steam Runtime SDK guidance](https://github.com/ValveSoftware/steam-runtime#building-in-the-runtime)
 - Verified the build with OpenXR SDK 1.1.57. The adapter requires glibc 2.27, the probe 2.1, and the included loader 2.17. The staged probe submitted stereo and the scope through Sven’s stock Steam launcher in the software-only lab. A second run reported both simulated WMR controllers with aim and grip tracking and localized bindings. All 21 isolated tests passed. The payload still needs an on-device Steam Frame run.
+
+## Animated first-person grip placement
+
+- Added optional `SVENVR_VIEWMODEL_GRIP=1` alignment from the installed models’ animated Studio wrist. Supported names include the Bip01 hand, the revolver and rifle hand, and the Desert Eagle and Uzi wrist. It uses the same tracked mount and model offsets as the existing viewmodel path.
+- The alignment translates the mesh without scaling it. Tests check both handedness modes, restoration of the render and lighting matrices, and rejection of a wrist position outside the supported range. Linux, both Windows configurations and all 21 isolated tests passed. Alignment during authenticated gameplay remains unverified.

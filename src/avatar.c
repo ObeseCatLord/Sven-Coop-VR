@@ -142,7 +142,7 @@ static unsigned char *tracked_weapon;
 static void *hidden_weapon;
 static VrViewmodelPose weapon_pose;
 static ViewmodelCvar *viewmodel_hand;
-static bool mirror_weapon;
+static bool mirror_weapon, anchor_viewmodel_grip, drawing_tracked_weapon;
 static const StudioHeader *active_header;
 #ifdef SVENVR_HAVE_WORLD
 static VrStudioFrame *studio_frame;
@@ -702,16 +702,62 @@ static void draw_held_weapon(const StudioHeader *header, const StudioBone *bones
     memcpy(light, original_light, size);
 }
 
+static bool valid_studio_bones(const StudioHeader *header)
+{
+    return header && header->magic == 0x54534449u && header->version == 10 &&
+        header->bones > 0 && header->bones <= VR_STUDIO_BONES && header->bone_offset >= 244 &&
+        header->length >= header->bone_offset &&
+        header->bones <= (header->length-header->bone_offset) / (int)sizeof(StudioBone);
+}
+
+static bool draw_grip_anchored_viewmodel(const StudioHeader *header)
+{
+    if (!drawing_tracked_weapon || !anchor_viewmodel_grip || !valid_studio_bones(header)) return false;
+    static const char *const wrist_names[] = {
+        "Bip01 R Hand", "R_Hand", "r_wrist", "Hands biped R Hand", "Xbow biped R Hand",
+    };
+    const StudioBone *bones = (const void *)((const unsigned char *)header + header->bone_offset);
+    int wrist = -1;
+    for (int i = 0; i < header->bones && wrist < 0; ++i)
+        for (unsigned j = 0; j < sizeof(wrist_names)/sizeof(*wrist_names); ++j)
+            if (!strncmp(bones[i].name, wrist_names[j], sizeof(bones[i].name))) {
+                wrist = i;
+                break;
+            }
+    if (wrist < 0) return false;
+    VrBoneMatrix *world = studio_engine.bone_transform(), *light = studio_engine.light_transform();
+    if (!world || !light) return false;
+
+    float offset[3];
+    for (unsigned axis = 0; axis < 3; ++axis)
+        offset[axis] = weapon_pose.origin[axis] - world[wrist].row[axis][3];
+    if (!(hypotf(hypotf(offset[0], offset[1]), offset[2]) <= 48)) return false;
+
+    /* Move the skinned model as a unit. Both the native capture and stock Studio draw
+     * use these matrices. Restore them before the engine uses them for later draws. */
+    VrBoneMatrix original[VR_STUDIO_BONES], original_light[VR_STUDIO_BONES];
+    size_t size = (size_t)header->bones * sizeof(*world);
+    memcpy(original, world, size);
+    if (light != world) memcpy(original_light, light, size);
+    for (int i = 0; i < header->bones; ++i)
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            world[i].row[axis][3] += offset[axis];
+            if (light != world) light[i].row[axis][3] += offset[axis];
+        }
+    render_studio_points();
+    memcpy(world, original, size);
+    if (light != world) memcpy(light, original_light, size);
+    return true;
+}
+
 static void draw_points(void)
 {
     const StudioHeader *header = active_header;
+    if (draw_grip_anchored_viewmodel(header)) return;
     PlayerDraw *player = active_player;
     const EntityPrefix *entity = player ? studio_engine.current_entity() : NULL;
     if (!subscription || !entity || entity->index != player->slot || !entity->player ||
-        !header || header->magic != 0x54534449u || header->version != 10 ||
-        header->bones < 1 || header->bones > VR_STUDIO_BONES ||
-        header->bone_offset < 244 || header->length < header->bone_offset ||
-        header->bones > (header->length-header->bone_offset) / (int)sizeof(StudioBone)) {
+        !valid_studio_bones(header)) {
         render_studio_points();
         return;
     }
@@ -854,7 +900,13 @@ static int draw_model(int flags)
     ViewmodelCvar *hand = viewmodel_hand;
     float saved_hand = hand ? hand->value : 0;
     if (hand) hand->value = mirror_weapon ? 1 : 0;
+    bool saved_drawing = drawing_tracked_weapon;
+    const StudioHeader *saved_header = active_header;
+    drawing_tracked_weapon = anchor_viewmodel_grip;
+    if (drawing_tracked_weapon) active_header = NULL;
     int result = studio_client.draw_model(flags);
+    if (drawing_tracked_weapon) active_header = saved_header;
+    drawing_tracked_weapon = saved_drawing;
     if (hand) hand->value = saved_hand;
     memcpy(render, &saved_pose, sizeof(saved_pose));
     memcpy(state_angles, saved_state_angles, sizeof(saved_state_angles));
@@ -882,10 +934,14 @@ int vr_avatar_studio_interface(VrStudioInit original, int version, void **interf
     memcpy(&studio_engine, engine, sizeof(studio_engine));
     if (!studio_engine.current_entity)
         return original(version, interface, engine);
-    bool ik = enabled && studio_engine.draw_points && studio_engine.set_header &&
+    bool animated_bones = studio_engine.draw_points && studio_engine.set_header &&
         studio_engine.bone_transform && studio_engine.light_transform;
+    bool ik = enabled && animated_bones;
     bool capture_mesh = native && studio_engine.draw_points && studio_engine.set_header &&
         studio_engine.setup_model && studio_engine.bone_transform;
+    const char *grip = getenv("SVENVR_VIEWMODEL_GRIP");
+    anchor_viewmodel_grip = viewmodel && animated_bones && grip && !strcmp(grip, "1");
+    bool wrap_points = ik || capture_mesh || anchor_viewmodel_grip;
     static StudioTable wrapped;
     wrapped = studio_engine;
 #ifdef SVENVR_HAVE_WORLD
@@ -898,11 +954,11 @@ int vr_avatar_studio_interface(VrStudioInit original, int version, void **interf
         wrapped.get_model_by_index = get_model_by_index;
     if ((ik || capture_mesh) && studio_engine.model_extradata)
         wrapped.model_extradata = model_extradata;
-    if (ik || capture_mesh) {
+    if (wrap_points) {
         wrapped.set_header = set_header;
         wrapped.draw_points = draw_points;
     }
-    int result = original(version, interface, ik || capture_mesh ? &wrapped : engine);
+    int result = original(version, interface, wrap_points ? &wrapped : engine);
     if (result && *interface) {
         const StudioInterface *loaded = *interface;
         if (loaded->version == StudioVersion) {

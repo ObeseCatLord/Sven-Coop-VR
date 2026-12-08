@@ -136,6 +136,7 @@ static const StudioApi *wrapped;
 static Entity remote = {.index = 2, .player = 1};
 static unsigned char weapon[0xb60];
 static bool drawing_weapon;
+static float fixture_wrist_side = 4;
 static VrViewmodelPose drawn_viewmodel;
 static float drawn_angles[3], drawn_hand;
 static struct ViewmodelCvar {
@@ -367,7 +368,7 @@ static int draw_model(int flags)
         weapon_root = (VrBoneMatrix){.row = {{1,0,0,position[0]},
             {0,1,0,position[1]}, {0,0,1,position[2]}}};
         world[2] = weapon_root;
-        world[2].row[1][3] += 4;
+        world[2].row[1][3] += fixture_wrist_side;
         draw_player(flags, NULL);
     }
     return flags;
@@ -1037,7 +1038,8 @@ static void poll_avatar(bool in_world)
 
 int main(int argc, char **argv)
 {
-    if (setenv("SVENVR_AVATAR", "0", 1) || setenv("SVENVR_VULKAN_WORLD", "1", 1)) return 1;
+    if (setenv("SVENVR_AVATAR", "0", 1) || setenv("SVENVR_VULKAN_WORLD", "1", 1) ||
+        unsetenv("SVENVR_VIEWMODEL_GRIP")) return 1;
     bool loopback = argc == 2 && !strcmp(argv[1], "--loopback");
     bool stock_relay = argc >= 3 && (argc - 3) % 2 == 0 && !strcmp(argv[1], "--stock-relay");
     if (argc != 1 && !loopback && !stock_relay) return 1;
@@ -1359,6 +1361,32 @@ int main(int argc, char **argv)
     if (studio->draw_model(1) != 1 || memcmp(&drawn_viewmodel, &stock_pose, sizeof(stock_pose)))
         return 19;
     if (captured.count != 3 || captured.vertices[0].position[1] != stock_pose.origin[1] - 4) return 47;
+    if (setenv("SVENVR_VIEWMODEL_GRIP", "1", 1) ||
+        !vr_avatar_studio_interface(load_studio, 1, &interface, &engine, true)) return 72;
+    studio = interface;
+    vr_avatar_set_viewmodel(weapon, &pose, true);
+    VrBoneMatrix original_light[8];
+    memcpy(original_light, light, sizeof(light));
+    captured.count = 0;
+    if (studio->draw_model(1) != 1 || captured.count != 3 ||
+        memcmp(captured.vertices[0].position, pose.origin, sizeof(pose.origin)) ||
+        drawn[2].row[1][3] != pose.origin[1] || hand_cvar.value != .25f ||
+        world[2].row[1][3] != pose.origin[1] + fixture_wrist_side ||
+        drawn_light[2].row[1][3] != original_light[2].row[1][3] - fixture_wrist_side ||
+        memcmp(light, original_light, sizeof(light))) return 73;
+
+    vr_avatar_set_viewmodel(weapon, &pose, false);
+    captured.count = 0;
+    if (studio->draw_model(1) != 1 || captured.count != 3 ||
+        memcmp(captured.vertices[0].position, pose.origin, sizeof(pose.origin)) ||
+        drawn[2].row[1][3] != pose.origin[1] ||
+        world[2].row[1][3] != pose.origin[1] + fixture_wrist_side) return 74;
+
+    fixture_wrist_side = 49;
+    captured.count = 0;
+    if (studio->draw_model(1) != 1 || captured.count != 3 ||
+        captured.vertices[0].position[1] != pose.origin[1] + fixture_wrist_side) return 75;
+
     vr_avatar_capture_studio(NULL, NULL);
     vr_studio_frame_destroy(&captured);
     return 0;

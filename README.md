@@ -56,9 +56,11 @@ Set `SVENVR_COMFORT_MASK` to a value from 0 to 1 to narrow the view while moving
 
 Squeeze the off-hand grip with the controllers within 50 cm to steady your aim with both hands. Bring the controllers within 15 cm for one-handed aim, or release the grip to stop bracing.
 
-In experimental stereo mode, the first-person weapon model follows the dominant grip position and the controller aim, including two-handed aiming. The two eyes share the same weapon pose. Set `SVENVR_TRACKED_VIEWMODEL=0` to use the stock head-mounted model. With `SVENVR_HANDEDNESS=left`, Sven mirrors the tracked viewmodel using its stock Studio rendering path. Weapon-specific grip alignment still needs work. This rendering change leaves Sven’s stock firing origin in use.
+In experimental stereo mode, the first-person weapon model follows the dominant grip position and the controller aim, including two-handed aiming. The two eyes share the same weapon pose. Set `SVENVR_TRACKED_VIEWMODEL=0` to use the stock head-mounted model. With `SVENVR_HANDEDNESS=left`, Sven mirrors the tracked viewmodel using its stock Studio rendering path. Sven uses its stock firing origin.
 
 Swing the dominant controller to use the stock crowbar or pipe wrench. The VR gesture sends the usual primary attack using the controller’s aim, and the server applies Sven’s normal reach, cooldown and damage. Slow down between swings. Trigger attacks still work. Set `SVENVR_PHYSICAL_MELEE=0` to disable the gesture.
+
+Set `SVENVR_VIEWMODEL_GRIP=1` to align supported first-person models by their animated right wrist. This shifts the entire model to the tracked grip and applies the same placement to both eyes. Models with an unfamiliar wrist name or an out-of-range pose use the usual tracked mount. The stock animation continues to move the weapon and animated bones relative to the wrist.
 
 Set `SVENVR_VIEWMODEL_FORWARD_CM`, `SVENVR_VIEWMODEL_SIDE_CM` or `SVENVR_VIEWMODEL_UP_CM` to move the model relative to the grip. Each accepts −30 to 30 cm. Positive side moves toward the dominant side. These three adjustments affect only the model, so they leave the shot and your co-op wrist pose aligned to tracking.
 
