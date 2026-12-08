@@ -1,5 +1,6 @@
 #include "pose_net.h"
 #include "diagnostics.h"
+#include "grenade_command.h"
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -62,6 +63,8 @@ static bool confirmed[3];
 static uint32_t confirmed_at[3];
 static uint32_t last_probe;
 static bool probed, sent;
+static bool throw_opt_in, throw_probed, throw_confirmed;
+static uint32_t throw_probe_at, throw_confirmed_at;
 static enum { PoseIdle, PoseLive, PoseStopRetry } pose_state;
 enum { PoseCapabilityMs = 2500, PoseVisibleMs = 650, PoseSendIntervalMs = 85, PoseStopRetryMs = 125 };
 
@@ -72,6 +75,7 @@ void vr_pose_net_reset(void)
     pose_state = PoseIdle;
     memset(confirmed, 0, sizeof(confirmed));
     probed = false;
+    throw_probed = throw_confirmed = false;
 }
 
 /* Resolve only during client initialization. Pose sends use the engine's existing connection. */
@@ -137,6 +141,8 @@ void vr_pose_net_bind(const void *engine_table)
 {
     vr_pose_net_unselect();
     api = (EnginePoseApi){0};
+    const char *throws = getenv("SVENVR_SERVER_THROWS");
+    throw_opt_in = throws && !strcmp(throws, "1");
     if (!engine_table) return;
 
     /* Copy the two relevant entries while the engine initializes the client. */
@@ -266,6 +272,20 @@ static unsigned capability(uint32_t now)
     return 0;
 }
 
+void vr_pose_net_accept_throw(uint32_t now_ms)
+{
+    if (!vr_pose_net_connection() || !throw_opt_in || !throw_probed ||
+        now_ms - throw_probe_at >= PoseCapabilityMs) return;
+    throw_confirmed_at = now_ms;
+    throw_confirmed = true;
+}
+
+bool vr_pose_net_throw_ready(uint32_t now_ms)
+{
+    return throw_opt_in && vr_pose_net_connection() && throw_confirmed &&
+        now_ms - throw_confirmed_at < PoseCapabilityMs;
+}
+
 VrPoseNetStatus vr_pose_net_status(uint32_t now)
 {
     uint32_t peer = vr_pose_net_connection();
@@ -325,6 +345,11 @@ void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3],
     unsigned version = capability(now_ms);
     if (!version) version = 1;
     if (version == 4 && !wrist) version = 3;
+    if (throw_opt_in && version == 4 && (!throw_probed || now_ms - throw_probe_at >= 1000u)) {
+        throw_probe_at = now_ms;
+        throw_probed = true;
+        api.send_unreliable(SVENVR_GRENADE_PROBE);
+    }
 
     if (!probed || now_ms - last_probe >= 1000u) {
         /* A current relay needs one probe. Keep the older probes for discovery and downgrade. */

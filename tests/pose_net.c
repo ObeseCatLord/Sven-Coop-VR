@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "pose_net.h"
+#include "grenade_command.h"
 #include <arpa/inet.h>
 #include <math.h>
 #include <stdlib.h>
@@ -20,7 +21,7 @@ typedef struct {
 } TestStatus;
 
 static TestStatus current;
-static unsigned sends, probes, head_probes, wrist_probes, suspends;
+static unsigned sends, probes, head_probes, wrist_probes, suspends, throw_probes;
 static char last_command[112];
 
 static void status(TestStatus *out)
@@ -30,6 +31,10 @@ static void status(TestStatus *out)
 
 static int send_command(const char *command)
 {
+    if (!strcmp(command, SVENVR_GRENADE_PROBE)) {
+        ++throw_probes;
+        return 1;
+    }
     if (!strcmp(command, ".svenvrpose 0")) {
         ++probes;
         return 1;
@@ -72,6 +77,7 @@ int main(int argc, char **argv)
     current.remote.ip[3] = 1;
 
     unsetenv("SVENVR_POSE_SERVER");
+    unsetenv("SVENVR_SERVER_THROWS");
     vr_pose_net_bind(&engine);
     vr_pose_net_send(1000, 3, 35, hands, twist, head, NULL);
     if (sends || probes) return 1;
@@ -326,5 +332,42 @@ int main(int argc, char **argv)
     if (!vr_pose_net_select_current() || !vr_pose_net_connection()) return 55;
     current.remote.port = htons(27016);
     if (vr_pose_net_connection() || vr_pose_net_configured()) return 56;
+    const float hand_origin[] = {-8.6f, 22.4f, .5f}, hand_velocity[] = {58, 102.1f, -23};
+    const float unreachable[] = {60, 60, 0}, fast[] = {240, 240, 0};
+    float encoded[3], hand_result[3], velocity_result[3];
+    if (!vr_grenade_pack(hand_origin, hand_velocity, encoded) ||
+        !vr_grenade_unpack(encoded, hand_result, velocity_result) ||
+        hand_result[0] != -9 || hand_result[1] != 22 || hand_result[2] != 1 ||
+        velocity_result[0] != 57 || velocity_result[1] != 102 || velocity_result[2] != -24 ||
+        vr_grenade_pack(unreachable, hand_velocity, encoded) || vr_grenade_pack(hand_origin, fast, encoded))
+        return 57;
+    encoded[0] = 1.1f;
+    if (vr_grenade_unpack(encoded, hand_result, velocity_result)) return 58;
+
+    current.remote.port = htons(27015);
+    setenv("SVENVR_POSE_SERVER", "127.0.0.1:27015", 1);
+    setenv("SVENVR_SERVER_THROWS", "1", 1);
+    vr_pose_net_bind(&engine);
+    if (throw_probes) return 59;
+    vr_pose_net_accept_throw(12000);
+    vr_pose_net_send(12000, 3, 35, hands, twist, head, wrist);
+    if (throw_probes || vr_pose_net_throw_ready(12000)) return 60;
+    vr_pose_net_accept_capability(12085, 4);
+    vr_pose_net_send(12085, 3, 35, hands, twist, head, wrist);
+    if (throw_probes != 1 || vr_pose_net_throw_ready(12085)) return 61;
+    vr_pose_net_accept_throw(12086);
+    if (!vr_pose_net_throw_ready(12086) || vr_pose_net_throw_ready(14586)) return 62;
+    vr_pose_net_accept_throw(14586);
+    if (vr_pose_net_throw_ready(14586)) return 63;
+    vr_pose_net_send(14600, 3, 35, hands, twist, head, wrist);
+    if (throw_probes != 1) return 64;
+    vr_pose_net_accept_capability(14685, 4);
+    vr_pose_net_send(14685, 3, 35, hands, twist, head, wrist);
+    if (throw_probes != 2) return 65;
+    vr_pose_net_accept_throw(14690);
+    current.remote.port = htons(27016);
+    if (vr_pose_net_throw_ready(14691)) return 66;
+    current.remote.port = htons(27015);
+    if (vr_pose_net_throw_ready(14692)) return 67;
     return 0;
 }

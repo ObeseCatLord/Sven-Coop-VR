@@ -2,6 +2,7 @@
 #include "avatar.h"
 #include "avatar_ik.h"
 #include "game_files.h"
+#include "grenade_command.h"
 #include "pose_net.h"
 #include "pose_wire.h"
 #include "sven_world.h"
@@ -427,6 +428,10 @@ static int text_message(const char *name, int length, void *message)
     if (length == 7 && !memcmp(text, "\002SVCP", 5) && !text[6] &&
         (text[5] >= '2' && text[5] <= '4')) {
         vr_pose_net_accept_capability(SDL_GetTicks(), (unsigned)(text[5] - '0'));
+        return 1;
+    }
+    if (length == sizeof(SVENVR_GRENADE_REPLY) && !memcmp(text, SVENVR_GRENADE_REPLY, sizeof(SVENVR_GRENADE_REPLY))) {
+        vr_pose_net_accept_throw(SDL_GetTicks());
         return 1;
     }
     if (length == 12 && !memcmp(text, "\002SVIS ", 6) && text[11] == '\0') {

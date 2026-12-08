@@ -3,6 +3,7 @@
 #include "aim_beam_gl.h"
 #include "session.h"
 #include "external_keyboard.h"
+#include "grenade_command.h"
 #include "scope_view.h"
 #include "pose_net.h"
 #include "avatar.h"
@@ -55,9 +56,14 @@ typedef struct {
     uint8_t light, pad;
     uint16_t buttons;
     uint8_t impulse;
+    uint8_t weapon, impact_pad[2];
+    int32_t impact_index;
+    float impact_position[3];
 } UserCmd;
 _Static_assert(offsetof(UserCmd, buttons) == 30, "GoldSrc usercmd ABI");
 _Static_assert(offsetof(UserCmd, impulse) == 32, "Sven 5.26 usercmd impulse ABI");
+_Static_assert(offsetof(UserCmd, impact_index) == 36 && offsetof(UserCmd, impact_position) == 40 &&
+    sizeof(UserCmd) == 52, "Sven 5.26 usercmd impact ABI");
 enum { SVEN_FLASHLIGHT_IMPULSE = 100, SVEN_USE_BUTTON = 1u << 5 };
 enum { SVEN_RPG_WEAPON = 8, SVEN_GRENADE_WEAPON = 12,
     SVEN_TRIPMINE_WEAPON = 13, SVEN_SATCHEL_WEAPON = 14, SVEN_SNARK_WEAPON = 15 };
@@ -1140,6 +1146,20 @@ static void move(float frametime, UserCmd *cmd, int active)
         cmd->angles[0] = fminf(89.f, fmaxf(-89.f, pitch));
         cmd->angles[1] = throw_angles[1];
         command_yaw = throw_angles[1] * pi / 180.f;
+        if (vr_pose_net_throw_ready(now) && !cmd->impact_index &&
+            !cmd->impact_position[0] && !cmd->impact_position[1] && !cmd->impact_position[2]) {
+            float offset[3], speed[3], packed[3];
+            XrVector3f grip = dominant->grip.position;
+            float body = body_yaw();
+            vr_tracking_offset(offset, grip.x - head.x, grip.y - head.y, grip.z - head.z, body);
+            /* Lambda1VR uses two-thirds of the controller velocity plus server player velocity. */
+            vr_tracking_offset(speed, throw_velocity.x * (2.f/3.f), throw_velocity.y * (2.f/3.f),
+                throw_velocity.z * (2.f/3.f), body);
+            if (vr_grenade_pack(offset, speed, packed)) {
+                cmd->impact_index = SVENVR_GRENADE_MARKER;
+                memcpy(cmd->impact_position, packed, sizeof(packed));
+            }
+        }
     }
     bool backpack_melee = backpack.held && backpack.equipped && weapon_id == backpack_weapon;
     bool swing_ready = physical_melee && aim_valid && vr.position_tracked && dominant->grip_valid &&

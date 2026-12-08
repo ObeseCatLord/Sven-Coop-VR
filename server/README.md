@@ -36,6 +36,33 @@ An out-of-range viewer can receive the current sample if the players move within
 
 Update both the viewer and the plugin to get compact full-wrist poses. The viewer requests subscription mode 10 after the older formats. The plugin encodes the same integer coordinates, full wrist rotation, and head angles into a 53-byte relay message including message overhead. Older viewers and plugins keep using the decimal formats. The reliable lifecycle messages use the same format in either case.
 
+## Experimental physical grenades
+
+The native throw module extends Sven’s stock hand grenade for clients that explicitly enable the feature. It can move the stock projectile to the throwing hand and apply two-thirds of tracked hand velocity plus player velocity, as Lambda1VR does. Sven still handles the pin, ammunition, damage, fuse, and ownership. The module uses the game’s release command for the hand sample. It accepts a single fresh throw from the releasing player, checks the hand’s distance and the path from the player’s eye, and keeps the stock launch if it cannot attribute one new grenade to that release. [Lambda1VR-PC stock grenade adaptation](https://github.com/ObeseCatLord/SevenKewp/blob/2bd506a9ead4a969d3cac34cd7bae07eab39500b/dlls/weapon/CHandGrenade.cpp#L174-L198)
+
+Install the pose relay and Sven Metamod interface 5:18 on the Sven 5.26 server. Put the matching i386 module in `svencoop/addons/metamod/dlls/`. Add the matching line to `svencoop/addons/metamod/plugins.ini` and restart the server. [Sven Metamod](https://github.com/metamod-svencoop/metamod)
+
+```text
+linux addons/metamod/dlls/svenvr_throw.so
+win32 addons/metamod/dlls/svenvr_throw.dll
+```
+
+Build the optional module from the repository root with a 32-bit Linux C++ toolchain and the Sven Metamod checkout. On Windows, configure an i686 MinGW build with `-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_CXX_COMPILER=i686-w64-mingw32-g++` in place of `-DCMAKE_CXX_FLAGS=-m32`.
+
+```sh
+cmake -S server -B build-server -DSVENVR_METAMOD_SOURCE=/path/to/metamod -DCMAKE_CXX_FLAGS=-m32
+cmake --build build-server
+```
+
+Launch the VR client with `SVENVR_SERVER_THROWS=1` and follow the pose-sharing setup above. The client waits for the pose relay and native throw module to confirm support on the selected connection. The feature currently has stock Linux dedicated-server coverage with injected movement commands. An authenticated headset match and the Windows module’s in-game launch still need verification.
+
+The Linux throw fixture runs the stock server with an isolated bot. It exercises the native throw module with a matching release, malformed data, a tag on the preceding held command, an expired grant, and an obstructed hand path.
+
+```sh
+./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-throw.sh" \
+  "/path/to/Sven Co-op" /path/to/metamod.so /path/to/metamod-source
+```
+
 ## Player-model IK
 
 Launch the observing client with `SVENVR_POSE_SERVER` set to its endpoint for the server. Stereo VR clients start model viewing automatically after joining the configured server. Set `SVENVR_AVATAR=0` to start with viewing off. For a monitor-only observer, launch with `SVENVR_OPENXR=0 SVENVR_AVATAR=1` to start viewing automatically. You can also enter `svenvr_avatar` after joining and return to the game. Use the same command to toggle viewing off or back on. The renderer applies incoming hand positions to compatible Studio v10 arm chains and blends back to the game animation when the pose stream stops. The client clears previous poses as soon as it sees a connection change, including on the first player draw before the subscription resumes. It restores model viewing after reconnecting to the configured server or entering the next map. Switching model viewing off clears that preference.

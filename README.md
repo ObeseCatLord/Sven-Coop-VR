@@ -72,6 +72,8 @@ Swing the dominant controller to use the stock crowbar or pipe wrench. The VR ge
 
 For the stock hand grenade, hold the trigger through the pin-pull animation, swing the dominant hand, and release the trigger. The grenade follows the swing direction and uses Sven’s normal launch speed, spawn point, and fuse. A quick release or a still hand uses ordinary controller aim. Set `SVENVR_PHYSICAL_GRENADE=0` to use controller aim for every throw. [Lambda1VR-PC hand grenade](https://github.com/ObeseCatLord/SevenKewp/blob/2bd506a9ead4a969d3cac34cd7bae07eab39500b/dlls/weapon/CHandGrenade.cpp#L155-L198)
 
+Servers can opt into experimental hand-origin and velocity-based grenade launches with the SvenVR Metamod module. To try it, set `SVENVR_SERVER_THROWS=1` and select that server for pose sharing. The ordinary directional throw applies until the server confirms support. [Server module setup](server/README.md#experimental-physical-grenades)
+
 Set `SVENVR_VIEWMODEL_GRIP=1` to align supported first-person models by their animated right wrist. This shifts the entire model to the tracked grip and applies the same placement to both eyes. Models with an unfamiliar wrist name or an out-of-range pose use the usual tracked mount. The stock animation continues to move the weapon and animated bones relative to the wrist.
 
 Set `SVENVR_VIEWMODEL_FORWARD_CM`, `SVENVR_VIEWMODEL_SIDE_CM` or `SVENVR_VIEWMODEL_UP_CM` to move the model relative to the grip. Each accepts −30 to 30 cm. Positive side moves toward the dominant side. These three adjustments affect only the model, so they leave the shot and your co-op wrist pose aligned to tracking.
