@@ -153,7 +153,7 @@ static bool transient_beams(void)
         {.next = base, .type = 22, .model = 4, .die = 4, .width = 8, .brightness = .8f},
     };
     VrSpriteFrame frame = {0};
-    vr_sprite_capture_beams(&frame, pool, base, base, 2, beam_model);
+    vr_sprite_capture_beams(&frame, pool, base, base, 2, beam_model, NULL);
     if (frame.count != 2 || !frame.instances[0].beam.transient || frame.instances[0].opacity != .8f ||
         frame.instances[0].tint[2] != .5f || frame.instances[1].beam.links[0] ||
         frame.instances[1].origin[0] != 32 || frame.instances[1].beam.target[0] != 64)
@@ -163,11 +163,11 @@ static bool transient_beams(void)
     if (!vr_beam_span(&span, &frame.instances[0], (float[3]){0,20,0}, 2, 0, 1) ||
         span.phase != .75f || span.repeat != 1) return false;
     frame.count = 0;
-    vr_sprite_capture_beams(&frame, pool, base, base+1, 2, beam_model);
-    vr_sprite_capture_beams(&frame, pool, base, base+sizeof(pool), 2, beam_model);
+    vr_sprite_capture_beams(&frame, pool, base, base+1, 2, beam_model, NULL);
+    vr_sprite_capture_beams(&frame, pool, base, base+sizeof(pool), 2, beam_model, NULL);
     if (frame.count) return false;
     pool[0].next = base-4;
-    vr_sprite_capture_beams(&frame, pool, base, base, 2, beam_model);
+    vr_sprite_capture_beams(&frame, pool, base, base, 2, beam_model, NULL);
     return frame.count == 1;
 }
 
@@ -212,6 +212,49 @@ static bool circular_beams(void)
     sprite.beam.frequency = 1e10f;
     sprite.beam.target[2] = 30;
     return !vr_beam_span(&first, &sprite, eye, 0, 0, count);
+}
+
+static bool beam_trail(void)
+{
+    const uint32_t base = 0x70000000, particle_address = 0x71000000;
+    VrEngineBeam beams[VrEngineBeamCount] = {
+        {.type = VrBeamFollow, .model = 4, .die = 4, .width = 2, .brightness = .8f,
+            .amplitude = 2, .flags = 0x10000001, .source = {10,0,0}, .particles = particle_address},
+    };
+    VrEngineParticle items[] = {
+        {.origin = {10,0,0}, .die = 4, .next = particle_address+0x38},
+        {.origin = {1,2,0}, .die = 1, .next = particle_address+2*0x38},
+        {.origin = {14,4,0}, .die = 3, .next = particle_address+3*0x38},
+        {.origin = {22,4,0}, .die = 2.5f, .next = particle_address},
+    };
+    const VrEngineParticlePool pool = {items, particle_address, sizeof(items)/sizeof(*items)};
+    VrSpriteFrame frame = {0};
+    vr_sprite_capture_beams(&frame, beams, base, base, 2, beam_model, &pool);
+    const VrSpriteInstance *sprite = &frame.instances[0];
+    if (frame.count != 1 || frame.trail_count != 3 || vr_beam_span_count(sprite) != 2 ||
+        frame.trail[0].position[0] != 10 || frame.trail[1].position[0] != 14 ||
+        frame.trail[2].position[0] != 22 || frame.trail[0].brightness != 1 ||
+        frame.trail[1].brightness != .5f || frame.trail[2].brightness != 0)
+        return false;
+
+    VrBeamSpan first, second;
+    const float eye[] = {5,12,10};
+    if (!vr_beam_trail_span(&first, sprite, frame.trail, eye, 0) ||
+        !vr_beam_trail_span(&second, sprite, frame.trail, eye, 1) ||
+        first.brightness[1] != second.brightness[0] ||
+        vr_beam_trail_span(&second, sprite, frame.trail, eye, 2)) return false;
+    for (unsigned i = 0; i < 3; ++i)
+        if (fabsf(first.origin[i] + first.axes[1][i] - second.origin[i]) > .0001f ||
+            fabsf(first.axes[0][i] + first.axes[2][i] - second.axes[0][i]) > .0001f)
+            return false;
+
+    frame.count = frame.trail_count = 0;
+    items[0].next = particle_address + sizeof(items);
+    vr_sprite_capture_beams(&frame, beams, base, base, 2, beam_model, &pool);
+    if (frame.count || frame.trail_count) return false;
+    beams[0].particles = particle_address + 1;
+    vr_sprite_capture_beams(&frame, beams, base, base, 2, beam_model, &pool);
+    return !frame.count && !frame.trail_count;
 }
 
 int main(void)
@@ -259,6 +302,7 @@ int main(void)
     if (!client_sprites(asset)) return 6;
     if (!transient_beams()) return 7;
     if (!circular_beams()) return 8;
+    if (!beam_trail()) return 9;
     vr_sprite_cache_destroy(cache);
     return 0;
 }

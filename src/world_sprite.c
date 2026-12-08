@@ -331,8 +331,61 @@ bool vr_sprite_capture(VrSpriteFrame *frame, int type, const void *entity, const
 _Static_assert(sizeof(VrEngineBeam) == 0x7c && offsetof(VrEngineBeam, model) == 0x6c,
     "Sven 5.26 beam pool layout");
 
+_Static_assert(sizeof(VrEngineParticle) == 0x38 && offsetof(VrEngineParticle, next) == 0x10 &&
+    offsetof(VrEngineParticle, die) == 0x24, "Sven 5.26 particle pool layout");
+
+static void trail_point(VrSpriteFrame *frame, unsigned first, const float position[3], float brightness)
+{
+    if (frame->trail_count == VrBeamTrailCapacity ||
+        !isfinite(position[0]) || !isfinite(position[1]) || !isfinite(position[2])) return;
+    if (frame->trail_count > first) {
+        const float *prev = frame->trail[frame->trail_count-1].position;
+        if (hypotf(hypotf(position[0]-prev[0], position[1]-prev[1]), position[2]-prev[2]) < .1f)
+            return;
+    }
+    VrBeamTrailPoint *point = &frame->trail[frame->trail_count++];
+    memcpy(point->position, position, sizeof(point->position));
+    point->brightness = brightness;
+}
+
+static bool capture_trail(VrSpriteFrame *frame, VrWorldBeam *beam, const VrEngineBeam *node,
+    double time, const VrEngineParticlePool *pool)
+{
+    enum { MaxTrailLinks = 64, StartVisible = 0x10000000 };
+    if (!pool || !pool->items || !pool->address || !pool->count || pool->count > 65536 ||
+        !(node->amplitude > 0) || !isfinite(node->amplitude) || !node->particles) return false;
+
+    unsigned first = frame->trail_count;
+    if ((node->flags & (StartVisible | 1u)) == (StartVisible | 1u))
+        trail_point(frame, first, node->source, 1);
+    uintptr_t address = node->particles;
+    uintptr_t visited[MaxTrailLinks];
+    for (unsigned i = 0; i < MaxTrailLinks && address >= pool->address; ++i) {
+        uintptr_t offset = address - pool->address;
+        if (offset >= pool->count*sizeof(*pool->items) || offset % sizeof(*pool->items)) break;
+        for (unsigned j = 0; j < i; ++j)
+            if (visited[j] == address) goto finish;
+        visited[i] = address;
+
+        VrEngineParticle particle;
+        memcpy(&particle, pool->items + offset/sizeof(*pool->items), sizeof(particle));
+        address = particle.next;
+        if (isfinite(particle.die) && particle.die > time)
+            trail_point(frame, first, particle.origin, fmin(1, (particle.die-time)/node->amplitude));
+    }
+finish:
+    if (frame->trail_count - first < 2) {
+        frame->trail_count = first;
+        return false;
+    }
+    beam->trail_first = first;
+    beam->trail_count = frame->trail_count - first;
+    frame->trail[frame->trail_count-1].brightness = 0;
+    return true;
+}
+
 void vr_sprite_capture_beams(VrSpriteFrame *frame, const VrEngineBeam *pool, uintptr_t pool_address,
-    uintptr_t active, double time, const char *(*model_name)(int))
+    uintptr_t active, double time, const char *(*model_name)(int), const VrEngineParticlePool *particles)
 {
     if (!pool || !pool_address || !model_name || !isfinite(time)) return;
     enum { BeamStart = 1, BeamEnd = 2, BeamFadeIn = 4, BeamFadeOut = 8 };
@@ -348,7 +401,7 @@ void vr_sprite_capture_beams(VrSpriteFrame *frame, const VrEngineBeam *pool, uin
         memcpy(&node, pool + index, sizeof(node));
         active = node.next;
         if ((node.type != VrBeamPoint && node.type != VrBeamTorus && node.type != VrBeamDisk &&
-            node.type != VrBeamCylinder && node.type != VrBeamRing) || node.model <= 0 || node.model >= 8192 ||
+            node.type != VrBeamCylinder && node.type != VrBeamRing && node.type != VrBeamFollow) || node.model <= 0 || node.model >= 8192 ||
             !(node.flags & forever || node.die > time) ||
             !(node.width > 0 && node.width <= 512 && node.brightness > 0) ||
             !isfinite(node.frame) || !isfinite(node.frame_rate) ||
@@ -362,7 +415,7 @@ void vr_sprite_capture_beams(VrSpriteFrame *frame, const VrEngineBeam *pool, uin
                 .noise = fmaxf(0, fminf(10, node.amplitude))}};
         const int32_t links[] = {node.start, node.end};
         bool linked = true;
-        for (unsigned i = 0; i < 2; ++i) {
+        for (unsigned i = 0; i < 2 && node.type != VrBeamFollow; ++i) {
             if (!(node.flags & (i == 0 ? BeamStart : BeamEnd))) continue;
             if (links[i] > 0 && links[i] <= UINT16_MAX) sprite.beam.links[i] = links[i];
             /* For negative user-entity links, use the endpoint the stock client resolved. */
@@ -384,7 +437,8 @@ void vr_sprite_capture_beams(VrSpriteFrame *frame, const VrEngineBeam *pool, uin
             !isfinite(node.target[0]) || !isfinite(node.target[1]) || !isfinite(node.target[2])) continue;
         const char *name = model_name(node.model);
         char canonical[sizeof(sprite.path)];
-        if (!sprite_name(name, canonical)) continue;
+        if (!sprite_name(name, canonical) ||
+            (node.type == VrBeamFollow && !capture_trail(frame, &sprite.beam, &node, time, particles))) continue;
         strcpy(sprite.path, name);
         frame->instances[frame->count++] = sprite;
     }
@@ -440,6 +494,8 @@ static float beam_direction(const VrSpriteInstance *sprite, float direction[3])
 unsigned vr_beam_span_count(const VrSpriteInstance *sprite)
 {
     if (!sprite->beam.active || sprite->opacity <= 0) return 0;
+    if (sprite->beam.shape == VrBeamFollow)
+        return sprite->beam.trail_count > 1 ? sprite->beam.trail_count - 1 : 0;
     float direction[3], length = beam_direction(sprite, direction);
     if (!isfinite(length) || length < .1f || length > 65536.f) return 0;
     if (sprite->beam.shape != VrBeamPoint) {
@@ -552,6 +608,64 @@ static void circle_edge(float first[3], float second[3], const BeamCircle *circl
     }
 }
 
+static void beam_panel(VrBeamSpan *span, const float near_left[3], const float near_right[3],
+    const float far_left[3], const float far_right[3])
+{
+    for (unsigned i = 0; i < 3; ++i) {
+        span->origin[i] = near_left[i];
+        span->axes[0][i] = near_right[i] - near_left[i];
+        span->axes[1][i] = far_left[i] - near_left[i];
+        span->axes[2][i] = (far_right[i] - far_left[i]) - span->axes[0][i];
+    }
+}
+
+static void trail_edge(float left[3], float right[3], const VrBeamTrailPoint points[], unsigned count,
+    unsigned index, const float eye[3], float width)
+{
+    const float *center = points[index].position;
+    const float *prev = points[index ? index-1 : index].position;
+    const float *next = points[index+1 < count ? index+1 : index].position;
+    float incoming[3], outgoing[3], tangent[3], view[3], side[3];
+    for (unsigned i = 0; i < 3; ++i) {
+        incoming[i] = center[i] - prev[i];
+        outgoing[i] = next[i] - center[i];
+        view[i] = eye[i] - center[i];
+    }
+    normalize(incoming);
+    normalize(outgoing);
+    for (unsigned i = 0; i < 3; ++i) tangent[i] = incoming[i] + outgoing[i];
+    if (!(normalize(tangent) > .001f)) memcpy(tangent, outgoing, sizeof(tangent));
+    cross(side, tangent, view);
+    if (!(normalize(side) > .001f)) {
+        cross(side, tangent, (float[3]){0,0,1});
+        if (!(normalize(side) > .001f)) {
+            cross(side, tangent, (float[3]){0,1,0});
+            normalize(side);
+        }
+    }
+    for (unsigned i = 0; i < 3; ++i) {
+        left[i] = center[i] - width*side[i];
+        right[i] = center[i] + width*side[i];
+    }
+}
+
+bool vr_beam_trail_span(VrBeamSpan *span, const VrSpriteInstance *sprite, const VrBeamTrailPoint points[],
+    const float eye[3], unsigned index)
+{
+    unsigned count = sprite->beam.trail_count;
+    if (count < 2 || index >= count - 1) return false;
+    float near_left[3], near_right[3], far_left[3], far_right[3];
+    trail_edge(near_left, near_right, points, count, index, eye, sprite->scale);
+    trail_edge(far_left, far_right, points, count, index+1, eye, sprite->scale);
+    beam_panel(span, near_left, near_right, far_left, far_right);
+    span->phase = 0;
+    span->repeat = 1;
+    span->shade_across = false;
+    span->brightness[0] = points[index].brightness;
+    span->brightness[1] = points[index+1].brightness;
+    return true;
+}
+
 static bool circular_span(VrBeamSpan *span, const VrSpriteInstance *sprite, const float eye[3],
     float length, unsigned index, unsigned count)
 {
@@ -562,12 +676,7 @@ static bool circular_span(VrBeamSpan *span, const VrSpriteInstance *sprite, cons
     float near_left[3], near_right[3], far_left[3], far_right[3];
     circle_edge(near_left, near_right, &circle, sprite, eye, first*6.28318531f);
     circle_edge(far_left, far_right, &circle, sprite, eye, last*6.28318531f);
-    for (unsigned i = 0; i < 3; ++i) {
-        span->origin[i] = near_left[i];
-        span->axes[0][i] = near_right[i] - near_left[i];
-        span->axes[1][i] = far_left[i] - near_left[i];
-        span->axes[2][i] = (far_right[i] - far_left[i]) - span->axes[0][i];
-    }
+    beam_panel(span, near_left, near_right, far_left, far_right);
     float repeat = sprite->beam.shape == VrBeamRing ?
         fmaxf(.5f, .0314159265f*length)/8 : fmaxf(.5f, .01f*length);
     span->phase = fmod((double)sprite->beam.frequency*sprite->beam.scroll + first*repeat, 1);
@@ -581,7 +690,7 @@ static bool circular_span(VrBeamSpan *span, const VrSpriteInstance *sprite, cons
 bool vr_beam_span(VrBeamSpan *span, const VrSpriteInstance *sprite, const float eye[3],
     float time, unsigned index, unsigned count)
 {
-    if (index >= count) return false;
+    if (index >= count || sprite->beam.shape == VrBeamFollow) return false;
     float direction[3], length = beam_direction(sprite, direction);
     if (sprite->beam.shape != VrBeamPoint) return circular_span(span, sprite, eye, length, index, count);
     float ray[3], side[3], noise_side[3], noise_up[3];

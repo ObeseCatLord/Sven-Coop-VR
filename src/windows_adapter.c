@@ -100,6 +100,9 @@ static bool attach_renderer(void)
     const uint8_t scan_beams[] = {0x83, 0x79, 0x08, 0x00, 0x7c, 0x26, 0xd9, 0x41, 0x38};
     if (!memcmp(base + 0x834b2, scan_beams, sizeof(scan_beams)))
         vr_desktop_set_beam_pool(base + 0x685ec60, base + 0x685ec64);
+    const uint8_t link_particles[] = {0x8d, 0x41, 0x38, 0x46, 0x03, 0xc2, 0x89, 0x44, 0x0a, 0x10};
+    if (!memcmp(base + 0x82d00, link_particles, sizeof(link_particles)))
+        vr_desktop_set_particle_pool(base + 0x685deb4, base + 0x685deb8);
 #endif
     vr_log("SvenVR: attached Windows renderer callbacks\n");
     return true;

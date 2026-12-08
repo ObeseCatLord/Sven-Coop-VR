@@ -30,7 +30,8 @@ struct VrVulkanScene {
     VrSpriteCache *sprite_cache;
     VrVulkanAtlas sprite_atlas;
     unsigned sprite_revision;
-    bool reported_sprites, reported_beams, reported_temp_sprites, reported_temp_beams, reported_circle_beams;
+    bool reported_sprites, reported_beams, reported_temp_sprites, reported_temp_beams;
+    bool reported_circle_beams, reported_trails;
     VrWorldMesh *models;
     float (*model_centers)[3];
     VrBspLiquidVolume *liquid_volumes;
@@ -286,8 +287,12 @@ static void draw_sprites(struct VrVulkanScene *scene, unsigned eye, VkCommandBuf
         float depth = matrix[15];
         for (unsigned axis = 0; axis < 3; ++axis) {
             float center = sprite->origin[axis];
-            if (sprite->beam.active && (sprite->beam.shape == VrBeamPoint || sprite->beam.shape == VrBeamRing))
+            if (sprite->beam.shape == VrBeamFollow) {
+                const VrBeamTrailPoint *points = batch->frame->trail + sprite->beam.trail_first;
+                center = .5f*(points[0].position[axis] + points[spans].position[axis]);
+            } else if (sprite->beam.active && (sprite->beam.shape == VrBeamPoint || sprite->beam.shape == VrBeamRing)) {
                 center = .5f*(center + sprite->beam.target[axis]);
+            }
             depth += matrix[4*axis+3]*center;
         }
         VrSpriteDraw info;
@@ -313,7 +318,10 @@ static void draw_sprites(struct VrVulkanScene *scene, unsigned eye, VkCommandBuf
             float projection[16];
             VrBeamSpan beam, *span = NULL;
             if (sprite->beam.active) {
-                if (!vr_beam_span(&beam, sprite, origin, phase, j, order[i].spans)) continue;
+                bool valid = sprite->beam.shape == VrBeamFollow ?
+                    vr_beam_trail_span(&beam, sprite, batch->frame->trail + sprite->beam.trail_first, origin, j) :
+                    vr_beam_span(&beam, sprite, origin, phase, j, order[i].spans);
+                if (!valid) continue;
                 span = &beam;
                 vr_model_view_projection(projection, matrix, span->origin, span->axes);
             } else {
@@ -325,7 +333,11 @@ static void draw_sprites(struct VrVulkanScene *scene, unsigned eye, VkCommandBuf
             drew_sprite = true;
         }
         if (!drew_sprite) continue;
-        if (sprite->beam.shape != VrBeamPoint && !scene->reported_circle_beams) {
+        if (sprite->beam.shape == VrBeamFollow && !scene->reported_trails) {
+            scene->reported_trails = true;
+            vr_log("SvenVR: drew native beam-follow trails with depth testing\n");
+        }
+        if (sprite->beam.shape != VrBeamPoint && sprite->beam.shape != VrBeamFollow && !scene->reported_circle_beams) {
             scene->reported_circle_beams = true;
             vr_log("SvenVR: drew native circular beam effects with depth testing\n");
         }

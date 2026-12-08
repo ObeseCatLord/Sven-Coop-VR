@@ -112,6 +112,7 @@ static const int32_t *engine_light_styles;
 static const VrEngineLight *engine_dynamic_lights;
 static const void *engine_light_time;
 static const void *engine_beam_pool, *engine_active_beams;
+static const void *engine_particle_pool, *engine_particle_count;
 
 typedef struct {
     float physics[15], wave_height;
@@ -135,6 +136,12 @@ void vr_desktop_set_beam_pool(const void *pool_pointer, const void *active_point
 {
     engine_beam_pool = pool_pointer;
     engine_active_beams = active_pointer;
+}
+
+void vr_desktop_set_particle_pool(const void *pool_pointer, const void *count_pointer)
+{
+    engine_particle_pool = pool_pointer;
+    engine_particle_count = count_pointer;
 }
 #endif
 static VrSession vr;
@@ -698,6 +705,7 @@ static void reset_hud(void)
 #ifdef SVENVR_HAVE_WORLD
     brushes.count = 0;
     sprites.count = 0;
+    sprites.trail_count = 0;
     studio_frame.count = 0;
     vr_studio_clear_materials(&studio_frame);
 #endif
@@ -1242,7 +1250,14 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
                 uintptr_t pool, active_beam;
                 memcpy(&pool, engine_beam_pool, sizeof(pool));
                 memcpy(&active_beam, engine_active_beams, sizeof(active_beam));
-                vr_sprite_capture_beams(&sprites, (const void *)pool, pool, active_beam, time, vr_avatar_model_name);
+                VrEngineParticlePool particles = {0};
+                if (engine_particle_pool && engine_particle_count) {
+                    memcpy(&particles.address, engine_particle_pool, sizeof(particles.address));
+                    memcpy(&particles.count, engine_particle_count, sizeof(particles.count));
+                    particles.items = (const void *)particles.address;
+                }
+                vr_sprite_capture_beams(&sprites, (const void *)pool, pool, active_beam, time,
+                    vr_avatar_model_name, &particles);
             }
             vr_sprite_resolve_beams(&sprites, entity_by_index);
             stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &sprites, &studio_frame,
@@ -1291,6 +1306,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     native_frame = native_scope = false;
     brushes.count = 0;
     sprites.count = 0;
+    sprites.trail_count = 0;
 #endif
     vr_avatar_set_viewmodel(NULL, NULL, false);
     vr_avatar_hide_viewmodel(NULL);
