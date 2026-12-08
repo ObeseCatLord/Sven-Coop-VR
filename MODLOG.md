@@ -248,3 +248,8 @@
 
 - Holding the off-hand stick click opens the stock scoreboard on the headset panel. The adapter captures Sven’s complete window so the panel includes the scoreboard regardless of whether the game draws it through its HUD or VGUI. Releasing the stick returns to stereo. The menu chord takes priority, and focus or runtime loss releases the stock command. [Lambda1VR scoreboard screen mode](https://github.com/Team-Beef-Studios/Lambda1VR/blob/613de3e624ac57548167a26845d7a117c11d9a38/Projects/Android/jni/src/Lambda1VR/VrInputDefault.c#L70)
 - All 18 isolated tests passed, including the hold threshold, menu chord cancellation, and focus loss. The software OpenXR probe submitted projection frames and floating panels using generated test pixels. The UDP wave check again preserved both arm lengths. Linux and both Windows builds compiled. The actual scoreboard layout and controller interaction still need verification in an authenticated co-op session.
+
+## Controller push-to-talk
+
+- Hold the off-hand grip and then press the second face button to run Sven’s stock voice chat command. Releasing either input stops recording. Menu, scoreboard, focus and tracking changes also release the controller command. A plain press and release continues to toggle the flashlight.
+- The stock Linux and Windows binaries both contain the voice command pair. All 18 isolated tests passed, including the mocked control sequence for start and stop, grip release before button release, and tracking loss with the button still held. The fixed-length UDP VRIK check passed again. Linux and both Windows configurations built. The tests exercised controller state without opening a microphone. Live voice transmission still needs verification.

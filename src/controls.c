@@ -412,16 +412,29 @@ bool vr_controls_reach_use(VrUseReach *state, bool available, XrVector3f head, X
     return state->held;
 }
 
-bool vr_controls_button_released(VrButtonState *state, bool available, bool pressed)
+VrSupportAction vr_controls_support_button(VrSupportButton *state, bool available, bool pressed, float squeeze)
 {
-    if (!available) {
-        *state = VR_BUTTON_WAIT_RELEASE;
-    } else if (!pressed) {
-        bool released = *state == VR_BUTTON_DOWN;
-        *state = VR_BUTTON_UP;
-        return released;
-    } else if (*state == VR_BUTTON_UP) {
-        *state = VR_BUTTON_DOWN;
+    if (!available || !isfinite(squeeze)) {
+        bool recording = *state == VR_SUPPORT_RECORDING;
+        *state = VR_SUPPORT_WAIT_RELEASE;
+        return recording ? VR_SUPPORT_VOICE_STOP : VR_SUPPORT_NONE;
     }
-    return false;
+    if (!pressed) {
+        VrSupportButton before = *state;
+        *state = VR_SUPPORT_READY;
+        if (before == VR_SUPPORT_RECORDING) return VR_SUPPORT_VOICE_STOP;
+        return before == VR_SUPPORT_FLASHLIGHT ? VR_SUPPORT_TOGGLE_LIGHT : VR_SUPPORT_NONE;
+    }
+    if (*state == VR_SUPPORT_RECORDING && squeeze <= .55f) {
+        *state = VR_SUPPORT_WAIT_RELEASE;
+        return VR_SUPPORT_VOICE_STOP;
+    }
+    if (*state == VR_SUPPORT_READY) {
+        if (squeeze > .75f) {
+            *state = VR_SUPPORT_RECORDING;
+            return VR_SUPPORT_VOICE_START;
+        }
+        *state = VR_SUPPORT_FLASHLIGHT;
+    }
+    return VR_SUPPORT_NONE;
 }

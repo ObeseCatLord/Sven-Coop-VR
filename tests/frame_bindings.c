@@ -282,19 +282,29 @@ static bool reach_use_gestures(void)
         !vr_controls_reach_use(&reach, true, head, (XrVector3f){NAN, 0, 0}, .35f);
 }
 
-static bool flashlight_release(void)
+static bool support_face_button(void)
 {
-    VrButtonState state = VR_BUTTON_WAIT_RELEASE;
-    return !vr_controls_button_released(&state, true, true) &&
-        !vr_controls_button_released(&state, true, false) &&
-        !vr_controls_button_released(&state, true, true) &&
-        !vr_controls_button_released(&state, true, true) &&
-        vr_controls_button_released(&state, true, false) &&
-        !vr_controls_button_released(&state, true, false) &&
-        !vr_controls_button_released(&state, true, true) &&
-        !vr_controls_button_released(&state, false, true) &&
-        !vr_controls_button_released(&state, true, true) &&
-        !vr_controls_button_released(&state, true, false);
+    VrSupportButton state = VR_SUPPORT_WAIT_RELEASE;
+    if (vr_controls_support_button(&state, true, true, 1) != VR_SUPPORT_NONE ||
+        vr_controls_support_button(&state, true, false, 1) != VR_SUPPORT_NONE ||
+        vr_controls_support_button(&state, true, true, 0) != VR_SUPPORT_NONE ||
+        vr_controls_support_button(&state, true, true, 1) != VR_SUPPORT_NONE ||
+        vr_controls_support_button(&state, true, false, 1) != VR_SUPPORT_TOGGLE_LIGHT)
+        return false;
+    if (vr_controls_support_button(&state, true, true, 1) != VR_SUPPORT_VOICE_START ||
+        vr_controls_support_button(&state, true, true, .60f) != VR_SUPPORT_NONE ||
+        vr_controls_support_button(&state, true, true, .50f) != VR_SUPPORT_VOICE_STOP ||
+        vr_controls_support_button(&state, true, true, 1) != VR_SUPPORT_NONE ||
+        vr_controls_support_button(&state, true, false, 1) != VR_SUPPORT_NONE)
+        return false;
+    if (vr_controls_support_button(&state, true, true, 1) != VR_SUPPORT_VOICE_START ||
+        vr_controls_support_button(&state, false, true, 1) != VR_SUPPORT_VOICE_STOP ||
+        vr_controls_support_button(&state, false, true, 1) != VR_SUPPORT_NONE ||
+        vr_controls_support_button(&state, true, true, 1) != VR_SUPPORT_NONE ||
+        vr_controls_support_button(&state, true, false, 1) != VR_SUPPORT_NONE)
+        return false;
+    return vr_controls_support_button(&state, true, true, 1) == VR_SUPPORT_VOICE_START &&
+        vr_controls_support_button(&state, true, false, 1) == VR_SUPPORT_VOICE_STOP;
 }
 
 static bool viewmodel_orientation(void)
@@ -371,7 +381,7 @@ int main(void)
         hands[0].trigger || hands[1].trigger)
         return 12;
     if (!weapon_gestures()) return 13;
-    if (!flashlight_release()) return 14;
+    if (!support_face_button()) return 14;
     if (!viewmodel_orientation()) return 15;
     if (!inventory_gestures()) return 16;
     if (!backpack_gestures()) return 17;

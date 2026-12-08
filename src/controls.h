@@ -60,8 +60,13 @@ typedef struct { bool armed, held; } VrUseReach;
 bool vr_controls_reach_use(VrUseReach *state, bool available, XrVector3f head, XrVector3f grip,
     float boundary);
 
-typedef enum { VR_BUTTON_WAIT_RELEASE, VR_BUTTON_UP, VR_BUTTON_DOWN } VrButtonState;
-bool vr_controls_button_released(VrButtonState *state, bool available, bool pressed);
+typedef enum {
+    VR_SUPPORT_WAIT_RELEASE, VR_SUPPORT_READY, VR_SUPPORT_FLASHLIGHT, VR_SUPPORT_RECORDING,
+} VrSupportButton;
+typedef enum {
+    VR_SUPPORT_NONE, VR_SUPPORT_TOGGLE_LIGHT, VR_SUPPORT_VOICE_START, VR_SUPPORT_VOICE_STOP,
+} VrSupportAction;
+VrSupportAction vr_controls_support_button(VrSupportButton *state, bool available, bool pressed, float squeeze);
 
 XrResult vr_controls_create(VrControls *controls, XrInstance instance, bool frame_supported);
 XrResult vr_controls_attach(VrControls *controls, XrSession session);

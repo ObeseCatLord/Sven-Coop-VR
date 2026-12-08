@@ -108,7 +108,7 @@ static VrWeaponInput weapon_input;
 static bool inventory_ready;
 static VrBackpack backpack;
 static uint32_t weapon_bits;
-static VrButtonState flashlight_button;
+static VrSupportButton support_button;
 static bool flashlight_pending;
 static bool gesture_use;
 static float gesture_boundary;
@@ -144,12 +144,24 @@ static float pose_yaw(XrQuaternionf orientation)
     return yaw_from(vr_tracking_rotate(orientation, (XrVector3f){0, 0, -1}));
 }
 
+static void update_support_button(const VrHand *hand)
+{
+    bool available = hand && hand->grip_valid;
+    VrSupportAction action = vr_controls_support_button(&support_button, available,
+        available && hand->secondary, available && client_command ? hand->squeeze : 0);
+    if (action == VR_SUPPORT_TOGGLE_LIGHT) flashlight_pending = !flashlight_pending;
+    if (client_command) {
+        if (action == VR_SUPPORT_VOICE_START) client_command("+voicerecord");
+        if (action == VR_SUPPORT_VOICE_STOP) client_command("-voicerecord");
+    }
+}
+
 static void reset_controller_gestures(void)
 {
     vr_quick_jump(&jump, false, false, 0);
     vr_controls_weapon(&weapon_input, NULL, false, 0);
     inventory_ready = false;
-    flashlight_button = VR_BUTTON_WAIT_RELEASE;
+    update_support_button(NULL);
     flashlight_pending = false;
     memset(reach_use, 0, sizeof(reach_use));
 }
@@ -593,8 +605,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     VrMoveAxes desktop = vr_move_to_command((VrMoveAxes){cmd->forward, cmd->side}, stock_yaw, command_yaw);
     cmd->forward = desktop.forward;
     cmd->side = desktop.side;
-    if (vr_controls_button_released(&flashlight_button, support->grip_valid, support->secondary))
-        flashlight_pending = !flashlight_pending;
+    update_support_button(support);
     if (flashlight_pending && cmd->impulse == 0) {
         cmd->impulse = SVEN_FLASHLIGHT_IMPULSE;
         flashlight_pending = false;
@@ -942,7 +953,10 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         vr_session_destroy(&vr);
     } else {
         bool frame = vr_begin_frame(&vr);
-        update_scoreboard(frame && enable_stereo && vr.render && vr.focused && world_input &&
-            !menu_screen && !menu_down && !controller_menu_pressed());
+        bool active = frame && enable_stereo && vr.render && vr.focused && world_input &&
+            !menu_screen && !menu_down && !controller_menu_pressed();
+        update_scoreboard(active);
+        if (!active || scoreboard.visible || !vr.hands[1-dominant_hand].grip_valid)
+            update_support_button(NULL);
     }
 }
