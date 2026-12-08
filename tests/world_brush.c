@@ -15,12 +15,14 @@ int main(void)
     memcpy(entity, &index, sizeof(index));
     memcpy(entity + 0xb48, origin, sizeof(origin));
     memcpy(entity + 0xb54, angles, sizeof(angles));
+    const float wave_height = .5f;
+    memcpy(entity + 0x2f0, &wave_height, sizeof(wave_height));
     int16_t contents = -3;
     memcpy(entity + 0x2e8, &contents, sizeof(contents));
     VrBrushFrame frame = {0};
     if (!vr_brush_capture(&frame, 0, entity, "*25") || frame.count != 1 ||
         frame.instances[0].entity != 17 || frame.instances[0].model != 25 ||
-        frame.instances[0].contents != -3)
+        frame.instances[0].contents != -3 || frame.instances[0].wave_height != wave_height)
         return 1;
     if (memcmp(origin, frame.instances[0].origin, sizeof(origin)) ||
         memcmp(angles, frame.instances[0].angles, sizeof(angles))) return 2;

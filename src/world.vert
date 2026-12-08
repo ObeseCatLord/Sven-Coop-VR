@@ -16,7 +16,15 @@ layout(location = 5) flat out float layer_stride;
 layout(location = 6) flat out uvec4 layer_styles;
 layout(location = 7) out vec3 surface_position;
 layout(location = 8) flat out uvec2 texture_animation;
-layout(push_constant) uniform Camera { mat4 view_projection; vec4 eye_origin; } camera;
+const uint SolidColor = 2u;
+layout(push_constant) uniform Camera {
+    mat4 view_projection;
+    vec4 eye_origin;
+    float game_time;
+    float opacity;
+    uint mode;
+    uint wave_bits;
+} camera;
 
 vec2 studio_chrome_uv()
 {
@@ -39,7 +47,18 @@ vec2 studio_chrome_uv()
 
 void main()
 {
-    gl_Position = camera.view_projection * vec4(position, 1);
+    vec3 vertex = position;
+    if (tile.z > 0.0 && tile.w < 0.0 && camera.mode != SolidColor && camera.wave_bits != 0u) {
+        // Xash3D water uses two turbulence phases in the brush's local XY plane.
+        float wave_height = uintBitsToFloat(camera.wave_bits);
+        float time = mod(camera.game_time, 256.0);
+        vec2 phase = vec2(time * 160.0 + position.x + position.y,
+                          position.x * 5.0 + time * 171.0 - position.y);
+        vec2 wave = 8.0 + 8.0 * sin(mod(trunc(phase), 256.0) * (6.28318530718 / 256.0));
+        if (position.z >= camera.eye_origin.z) wave_height = -wave_height;
+        vertex.z += wave_height * (wave.x + 0.8 * wave.y);
+    }
+    gl_Position = camera.view_projection * vec4(vertex, 1);
     vertex_color = color;
     bool studio_chrome = tile.z < 0.0 && tile.w < 0.0 && light_styles.w != 0u;
     material_uv = studio_chrome ? studio_chrome_uv() : uv;
@@ -48,7 +67,7 @@ void main()
     layer_stride = light_stride;
     layer_styles = light_styles;
     sky_direction = position - camera.eye_origin.xyz;
-    surface_position = position;
+    surface_position = vertex;
     int tick = int(camera.eye_origin.w);
     uint alternate = tick < 0 ? 0x80000000u : 0u;
     texture_animation = uvec2(animation == 0u ? 0u : animation ^ alternate, uint(tick < 0 ? -tick - 1 : tick));

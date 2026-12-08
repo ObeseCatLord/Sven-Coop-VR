@@ -4,6 +4,8 @@
 #include "vr_world_frag.h"
 #include <string.h>
 
+enum { WorldPushStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT };
+
 VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *targets,
     VkDescriptorSetLayout atlas)
 {
@@ -19,13 +21,10 @@ VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *
     shader.pCode = vr_world_frag;
     result = vkCreateShaderModule(device, &shader, NULL, &modules[1]);
     if (result != VK_SUCCESS) goto done;
-    const VkPushConstantRange push[] = {
-        {.stageFlags = VK_SHADER_STAGE_VERTEX_BIT, .size = 20*sizeof(float)},
-        {.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT, .offset = 20*sizeof(float), .size = 12*sizeof(float)},
-    };
+    const VkPushConstantRange push = {.stageFlags = WorldPushStages, .size = 32*sizeof(float)};
     VkPipelineLayoutCreateInfo layout = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
         .setLayoutCount = 1, .pSetLayouts = &atlas,
-        .pushConstantRangeCount = 2, .pPushConstantRanges = push};
+        .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
     result = vkCreatePipelineLayout(device, &layout, NULL, &created.layout);
     if (result != VK_SUCCESS) goto done;
 
@@ -117,36 +116,37 @@ void vr_vulkan_world_bind(const VrVulkanWorld *world, VkCommandBuffer commands, 
 
 void vr_vulkan_world_matrix(const VrVulkanWorld *world, VkCommandBuffer commands, const float matrix[16])
 {
-    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 16*sizeof(float), matrix);
+    vkCmdPushConstants(commands, world->layout, WorldPushStages, 0, 16*sizeof(float), matrix);
 }
 
 void vr_vulkan_world_eye_origin(const VrVulkanWorld *world, VkCommandBuffer commands, const float origin[3], int animation_tick)
 {
     const float value[4] = {origin[0], origin[1], origin[2], (float)animation_tick};
-    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_VERTEX_BIT, 16*sizeof(float), sizeof(value), value);
+    vkCmdPushConstants(commands, world->layout, WorldPushStages, 16*sizeof(float), sizeof(value), value);
 }
 
-void vr_vulkan_world_material(const VrVulkanWorld *world, VkCommandBuffer commands, float phase,
-    const VrBrushInstance *brush)
+void vr_vulkan_world_material(const VrVulkanWorld *world, VkCommandBuffer commands, float time,
+    const VrBrushInstance *brush, float wave_height)
 {
-    /* Matches Material in world.frag. Keep the RGB bytes exact in the push block. */
+    /* The last word holds either a wave height for the vertex shader or brush RGB. */
     enum { Textured, Additive, SolidColor };
-    struct { float phase, opacity; uint32_t mode, color; } value = {phase, 1, Textured, 0};
+    struct { float time, opacity; uint32_t mode; union { uint32_t color; float wave; } extra; } value = {
+        .time = time, .opacity = 1, .mode = Textured, .extra.wave = wave_height};
     if (brush) {
-        value.opacity = brush->opacity;
+        value.opacity = brush->blend == VrBrushOpaque ? 1 : brush->opacity;
         if (brush->blend == VrBrushAdditive) value.mode = Additive;
         if (brush->solid_color) {
             value.mode = SolidColor;
-            value.color = (uint32_t)brush->color[0] | (uint32_t)brush->color[1] << 8 |
+            value.extra.color = (uint32_t)brush->color[0] | (uint32_t)brush->color[1] << 8 |
                 (uint32_t)brush->color[2] << 16;
         }
     }
-    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_FRAGMENT_BIT, 20*sizeof(float), sizeof(value), &value);
+    vkCmdPushConstants(commands, world->layout, WorldPushStages, 20*sizeof(float), sizeof(value), &value);
 }
 
 void vr_vulkan_world_fog(const VrVulkanWorld *world, VkCommandBuffer commands, const float fog[4])
 {
-    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_FRAGMENT_BIT, 24*sizeof(float),
+    vkCmdPushConstants(commands, world->layout, WorldPushStages, 24*sizeof(float),
         4*sizeof(float), fog);
 }
 
@@ -154,5 +154,5 @@ void vr_vulkan_world_light(const VrVulkanWorld *world, VkCommandBuffer commands,
 {
     struct { float origin[3]; uint32_t beam; } value = {.beam = vr_world_flashlight_pack(light)};
     if (value.beam) memcpy(value.origin, light->origin, sizeof(value.origin));
-    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_FRAGMENT_BIT, 28*sizeof(float), sizeof(value), &value);
+    vkCmdPushConstants(commands, world->layout, WorldPushStages, 28*sizeof(float), sizeof(value), &value);
 }

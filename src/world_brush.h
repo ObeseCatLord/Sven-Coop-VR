@@ -13,7 +13,7 @@ typedef enum {
 typedef struct {
     uint32_t entity, model;
     float origin[3], angles[3];
-    float opacity;
+    float opacity, wave_height;
     VrBrushBlend blend;
     int16_t contents;
     uint8_t color[3];

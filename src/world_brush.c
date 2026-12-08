@@ -7,7 +7,7 @@ bool vr_brush_capture(VrBrushFrame *frame, int type, const void *entity, const c
 {
     enum {
         NormalEntity = 0, ColorMode = 1, TextureMode = 2, MaskedMode = 4, AdditiveMode = 5, NoDraw = 128,
-        SkinOffset = 0x2e8, EffectsOffset = 0x2ec, RenderModeOffset = 0x2f8, RenderAmountOffset = 0x2fc,
+        SkinOffset = 0x2e8, EffectsOffset = 0x2ec, ScaleOffset = 0x2f0, RenderModeOffset = 0x2f8, RenderAmountOffset = 0x2fc,
         FrameOffset = 0x2e0, RenderColorOffset = 0x300, RenderPoseOffset = 0xb48,
     };
     if (type != NormalEntity || !entity || !name || *name++ != '*' || *name < '1' || *name > '9')
@@ -27,6 +27,8 @@ bool vr_brush_capture(VrBrushFrame *frame, int type, const void *entity, const c
     if (!brush.entity || (effects & NoDraw) ||
         (mode && mode != ColorMode && mode != TextureMode && mode != MaskedMode && mode != AdditiveMode)) return false;
     memcpy(&brush.contents, state + SkinOffset, sizeof(brush.contents));
+    memcpy(&brush.wave_height, state + ScaleOffset, sizeof(brush.wave_height));
+    if (!isfinite(brush.wave_height)) brush.wave_height = 0;
     float texture_frame;
     memcpy(&texture_frame, state + FrameOffset, sizeof(texture_frame));
     brush.alternate_texture = isfinite(texture_frame) && texture_frame != 0;

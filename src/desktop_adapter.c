@@ -27,10 +27,12 @@ typedef struct {
     unsigned char before_sim_origin[12];
     float sim_origin[3];
     float view_height[3];
-    unsigned char before_viewport[84];
+    unsigned char before_movevars[80];
+    uint32_t movevars_address;
     int viewport[4];
     int next_view, only_client_draw;
 } RefParams;
+_Static_assert(offsetof(RefParams, movevars_address) == 0xcc, "GoldSrc movevars ABI");
 _Static_assert(offsetof(RefParams, viewport) == 0xd0, "GoldSrc viewport ABI");
 _Static_assert(offsetof(RefParams, next_view) == 0xe0, "Sven 5.26 refdef ABI");
 _Static_assert(offsetof(RefParams, water_level) == 0x54, "GoldSrc water level ABI");
@@ -87,6 +89,14 @@ static bool enable_native_world, native_frame, native_scope, head_flashlight;
 static float native_matrices[2][16];
 static float native_scope_matrix[16];
 static const int32_t *engine_light_styles;
+
+static float world_wave_height(const RefParams *params)
+{
+    /* GoldSrc movevars_t puts the wave amplitude after the first 15 floats. */
+    const struct { float physics[15]; float wave_height; } *movevars =
+        (const void *)(uintptr_t)params->movevars_address;
+    return movevars ? movevars->wave_height : 0;
+}
 
 void vr_desktop_set_light_styles(const int32_t *light_styles)
 {
@@ -1059,7 +1069,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             VrFlashlight light = {0};
             prepare_native_light(&light);
             stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &studio_frame,
-                native_scope ? native_scope_matrix : NULL, scope_origin, base.time, engine_light_styles, &light);
+                native_scope ? native_scope_matrix : NULL, scope_origin, base.time, world_wave_height(&base), engine_light_styles, &light);
             expected_second_view = false;
         }
 #endif
