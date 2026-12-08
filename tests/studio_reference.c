@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 enum { HeaderSize = 244, BoneSize = 112 };
 
@@ -97,7 +98,19 @@ bool studio_reference_load(StudioReference *reference, const char *path, const f
 int studio_reference_bone(const StudioReference *reference, const char *name)
 {
     for (unsigned i = 0; i < reference->count; ++i)
-        if (!strncmp((const char *)reference->data + reference->bone_offset+i*BoneSize, name, 32))
+        if (!strncasecmp((const char *)reference->data + reference->bone_offset+i*BoneSize, name, 32))
             return (int)i;
     return -1;
+}
+
+void studio_reference_merge(StudioReference *attachment, const StudioReference *player)
+{
+    for (unsigned i = 0; i < attachment->count; ++i) {
+        const unsigned char *bone = attachment->data + attachment->bone_offset + i*BoneSize;
+        int matching = studio_reference_bone(player, (const char *)bone);
+        if (matching >= 0)
+            attachment->bones[i] = player->bones[matching];
+        else if (attachment->parents[i] >= 0)
+            attachment->bones[i] = compose(attachment->bones[attachment->parents[i]], local_pose(bone));
+    }
 }

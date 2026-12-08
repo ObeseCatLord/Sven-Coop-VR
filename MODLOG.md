@@ -505,3 +505,7 @@
 
 - Checked the stock server’s full-wrist messages against the installed Gordon, Barney, and Gina models, using the reference pose reader shared with the software renderer probe. The observer’s Studio hook moved both wrists, raised the right wrist and skinned vertices, preserved all parent-to-child lengths and kept every bone basis rigid. The production death message restored each reference pose exactly.
 - The isolated stock-server fixture and all 20 isolated CTest checks passed. The software OpenXR renderer also submitted the installed Gordon model in stereo on `svencoop1`. The fixture uses reference-model matrices and simulated controller movement. Live animation in an authenticated headset match still needs verification.
+
+## Stock held models in the networked IK fixture
+
+- The stock-server wave now exercises the installed Egon forearm mount, dual Uzis, and crossbow through the observer’s Studio attachment hook. The fixture starts with the stock renderer’s bone-merge behavior on the reference models, then checks that the player and held geometry move, including both hand mounts on the dual Uzis. It checks rigid transforms, fixed joint lengths, and restoration of both sets of matrices on death.

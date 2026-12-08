@@ -112,7 +112,10 @@ static VrStudioFrame captured;
 static StudioModel attached_model;
 static const char attached_name[] = "models/p_fixture.mdl";
 static const void *current_header;
-static const StudioReference *reference_draw;
+static const StudioReference *reference_draw, *reference_held;
+static const char *reference_held_name;
+static VrBoneMatrix held_observed[VR_STUDIO_BONES];
+static uint32_t player_vertices;
 static VrBoneMatrix reference_world[VR_STUDIO_BONES], reference_light[VR_STUDIO_BONES];
 static VrBoneMatrix reference_observed[VR_STUDIO_BONES];
 static VrBoneMatrix attached_drawn[8], attached_stock[8];
@@ -267,11 +270,13 @@ static const VrBoneMatrix *rotation_matrix(void) { return &weapon_root; }
 static void set_header(const void *header) { current_header = header; }
 static const void *model_extradata(const void *name)
 {
-    return name == attached_name ? &attached_model : NULL;
+    if (name == attached_name) return &attached_model;
+    return reference_held && name == reference_held_name ? reference_held->data : NULL;
 }
 static const void *get_model_by_index(int index)
 {
-    return index == 41 ? attached_name : NULL;
+    if (index == 41) return attached_name;
+    return reference_held && index == 42 ? reference_held_name : NULL;
 }
 static int stock_top, stock_bottom;
 static void stock_remap_colors(int top, int bottom)
@@ -295,7 +300,8 @@ static void setup_model(int part, void **bodypart, void **submodel)
 static void draw_points(void)
 {
     if (reference_draw) {
-        memcpy(reference_observed, reference_world, reference_draw->count * sizeof(*reference_world));
+        VrBoneMatrix *observed = reference_draw == reference_held ? held_observed : reference_observed;
+        memcpy(observed, reference_world, reference_draw->count * sizeof(*reference_world));
     } else if (current_header == &attached_model) {
         memcpy(attached_drawn, world, sizeof(attached_drawn));
     } else {
@@ -304,15 +310,34 @@ static void draw_points(void)
     }
 }
 
+static void draw_reference_parts(const void *header)
+{
+    void *submodel = NULL;
+    wrapped->set_header(header);
+    for (unsigned part = 0; part < reference_draw->parts; ++part) {
+        wrapped->setup_model((int)part, NULL, &submodel);
+        wrapped->draw_points();
+    }
+}
+
 static int draw_player(int flags, Player *state)
 {
     (void)flags;
     void *submodel = NULL;
     if (reference_draw) {
-        wrapped->set_header(reference_draw->data);
-        for (unsigned part = 0; part < reference_draw->parts; ++part) {
-            wrapped->setup_model((int)part, NULL, &submodel);
-            wrapped->draw_points();
+        draw_reference_parts(reference_draw->data);
+        player_vertices = captured.count;
+        size_t length = reference_draw->count * sizeof(*reference_world);
+        if (memcmp(reference_world, reference_draw->bones, length) ||
+            memcmp(reference_light, reference_draw->bones, length)) return 0;
+        if (reference_held && state && state->weapon_model) {
+            const void *model = wrapped->get_model_by_index(state->weapon_model);
+            const void *header = wrapped->model_extradata(model);
+            reference_draw = reference_held;
+            length = reference_held->count * sizeof(*reference_world);
+            memcpy(reference_world, reference_held->bones, length);
+            memcpy(reference_light, reference_held->bones, length);
+            draw_reference_parts(header);
         }
         return 1;
     }
@@ -744,8 +769,9 @@ done:
 }
 
 typedef struct {
-    StudioReference model;
-    int left, right;
+    StudioReference model, held;
+    char held_name[64];
+    int left, right, held_right, held_left;
     float low_wrist;
     float (*low_mesh)[3];
     uint32_t mesh_count;
@@ -771,34 +797,57 @@ static bool rigid_transform(const VrBoneMatrix *transform)
     return true;
 }
 
-static bool observe_model(const StudioInterface *studio, WaveModel *probe, WaveStage stage)
+static bool fixed_rig(const StudioReference *reference, const VrBoneMatrix observed[])
 {
-    const StudioReference *reference = &probe->model;
-    size_t length = reference->count * sizeof(*reference_world);
-    memcpy(reference_world, reference->bones, length);
-    memcpy(reference_light, reference->bones, length);
-    reference_draw = reference;
-    captured.count = 0;
-    vr_avatar_capture_studio(&captured, NULL);
-    Player state = {.number = remote.index};
-    studio->draw_player(1, &state);
-    vr_avatar_capture_studio(NULL, NULL);
-    reference_draw = NULL;
-    if (!captured.count || memcmp(reference_world, reference->bones, length) ||
-        memcmp(reference_light, reference->bones, length)) return false;
-
     for (unsigned i = 0; i < reference->count; ++i) {
-        if (!rigid_transform(&reference_observed[i])) return false;
+        if (!rigid_transform(&observed[i])) return false;
         int parent = reference->parents[i];
         if (parent < 0) continue;
         float original = joint_distance(&reference->bones[parent], &reference->bones[i]);
-        float posed = joint_distance(&reference_observed[parent], &reference_observed[i]);
+        float posed = joint_distance(&observed[parent], &observed[i]);
         if (!(fabsf(original - posed) < .01f)) return false;
     }
-    if (stage == WaveReset) return !memcmp(reference_observed, reference->bones, length);
+    return true;
+}
+
+static bool raised_vertices(const WaveModel *probe, uint32_t start, uint32_t end, float rise)
+{
+    for (uint32_t i = start; i < end; ++i)
+        if (captured.vertices[i].position[2] - probe->low_mesh[i][2] > rise) return true;
+    return false;
+}
+
+static bool observe_model(const StudioInterface *studio, WaveModel *probe, WaveStage stage)
+{
+    const StudioReference *reference = &probe->model, *held = &probe->held;
+    size_t length = reference->count * sizeof(*reference_world);
+    size_t held_length = held->count * sizeof(*reference_world);
+    memcpy(reference_world, reference->bones, length);
+    memcpy(reference_light, reference->bones, length);
+    reference_draw = reference;
+    reference_held = held;
+    reference_held_name = probe->held_name;
+    player_vertices = 0;
+    captured.count = 0;
+    vr_avatar_capture_studio(&captured, NULL);
+    Player state = {.number = remote.index, .weapon_model = 42};
+    bool drawn_pair = studio->draw_player(1, &state) == 1;
+    vr_avatar_capture_studio(NULL, NULL);
+    reference_draw = reference_held = NULL;
+    reference_held_name = NULL;
+    if (!drawn_pair || !player_vertices || captured.count <= player_vertices || memcmp(reference_world, held->bones, held_length) ||
+        memcmp(reference_light, held->bones, held_length) || !fixed_rig(reference, reference_observed) ||
+        !fixed_rig(held, held_observed)) return false;
+    if (stage == WaveReset)
+        return !memcmp(reference_observed, reference->bones, length) &&
+            !memcmp(held_observed, held->bones, held_length);
+
     if (!(joint_distance(&reference_observed[probe->left], &reference->bones[probe->left]) > 1 &&
-          joint_distance(&reference_observed[probe->right], &reference->bones[probe->right]) > 1))
+          joint_distance(&reference_observed[probe->right], &reference->bones[probe->right]) > 1 &&
+          joint_distance(&held_observed[probe->held_right], &held->bones[probe->held_right]) > 1))
         return false;
+    if (probe->held_left >= 0 &&
+        !(joint_distance(&held_observed[probe->held_left], &held->bones[probe->held_left]) > 1)) return false;
 
     float wrist = reference_observed[probe->right].row[2][3];
     if (stage == WaveStart) {
@@ -816,9 +865,8 @@ static bool observe_model(const StudioInterface *studio, WaveModel *probe, WaveS
             probe->low_wrist, wrist, probe->mesh_count, captured.count);
         return false;
     }
-    for (uint32_t i = 0; i < captured.count; ++i)
-        if (captured.vertices[i].position[2] - probe->low_mesh[i][2] > 2) return true;
-    return false;
+    return raised_vertices(probe, 0, player_vertices, 2) &&
+        raised_vertices(probe, player_vertices, captured.count, 1);
 }
 
 static bool stock_relay_wave(const StudioInterface *studio, const char *recording,
@@ -836,13 +884,26 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     const float feet[] = {remote.origin[0], remote.origin[1], remote.origin[2] - 36};
     for (unsigned m = 0; m < model_count; ++m) {
         WaveModel *probe = &models[m];
-        if (!studio_reference_load(&probe->model, paths[m], feet)) {
-            fprintf(stderr, "Could not load installed player model %s\n", paths[m]);
+        if (!studio_reference_load(&probe->model, paths[2*m], feet)) {
+            fprintf(stderr, "Could not load installed player model %s\n", paths[2*m]);
             goto done;
         }
         probe->left = studio_reference_bone(&probe->model, "Bip01 L Hand");
         probe->right = studio_reference_bone(&probe->model, "Bip01 R Hand");
         if (probe->left < 0 || probe->right < 0) goto done;
+        if (!studio_reference_load(&probe->held, paths[2*m+1], feet)) {
+            fprintf(stderr, "Could not load installed held model %s\n", paths[2*m+1]);
+            goto done;
+        }
+        const char *filename = strrchr(paths[2*m+1], '/');
+        filename = filename ? filename + 1 : paths[2*m+1];
+        int written = snprintf(probe->held_name, sizeof(probe->held_name), "models/%s", filename);
+        if (written < 0 || (size_t)written >= sizeof(probe->held_name)) goto done;
+        studio_reference_merge(&probe->held, &probe->model);
+        probe->held_left = studio_reference_bone(&probe->held, "Bip01 L Hand");
+        probe->held_right = studio_reference_bone(&probe->held, "Bip01 R Hand");
+        if (probe->held_right < 0) probe->held_right = studio_reference_bone(&probe->held, "Bip01 R Arm2");
+        if (probe->held_right < 0) goto done;
     }
     /* Fixture for a held rig such as the Egon, with no named wrist attachment. */
     attached_model = model;
@@ -893,7 +954,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         if (fabsf(hypotf(hypotf(held_span[0], held_span[1]), held_span[2]) - 10) > .01f) goto done;
         for (unsigned m = 0; m < model_count; ++m) {
             if (observe_model(studio, &models[m], i)) continue;
-            fprintf(stderr, "%s failed installed model wave sample %u\n", paths[m], i);
+            fprintf(stderr, "%s with %s failed wave sample %u\n", paths[2*m], paths[2*m+1], i);
             goto done;
         }
         ticks += 115;
@@ -916,7 +977,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         goto done;
     for (unsigned m = 0; m < model_count; ++m) {
         if (observe_model(studio, &models[m], WaveReset)) continue;
-        fprintf(stderr, "%s failed installed model death reset\n", paths[m]);
+        fprintf(stderr, "%s with %s failed death reset\n", paths[2*m], paths[2*m+1]);
         goto done;
     }
     if (!deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
@@ -951,13 +1012,14 @@ done:
     else {
         puts("Stock Sven relay payloads drove a fixed-length Studio wave over UDP. Death restored stock animation, and the real plugin reload resumed full wrist IK.");
         if (model_count)
-            printf("Stock server wrist messages moved %u installed player meshes, preserved every joint length, and reset on death.\n",
+            printf("Stock server wrist messages moved %u installed player and weapon pairs, preserved every joint length, and reset on death.\n",
                 model_count);
     }
     if (models)
         for (unsigned m = 0; m < model_count; ++m) {
             free(models[m].low_mesh);
             free(models[m].model.data);
+            free(models[m].held.data);
         }
     free(models);
     vr_studio_frame_destroy(&captured);
@@ -978,7 +1040,7 @@ int main(int argc, char **argv)
     unsetenv("SVENVR_AVATAR");
     if (setenv("SVENVR_VULKAN_WORLD", "1", 1) != 0) return 1;
     bool loopback = argc == 2 && !strcmp(argv[1], "--loopback");
-    bool stock_relay = argc >= 3 && !strcmp(argv[1], "--stock-relay");
+    bool stock_relay = argc >= 3 && (argc - 3) % 2 == 0 && !strcmp(argv[1], "--stock-relay");
     if (argc != 1 && !loopback && !stock_relay) return 1;
     struct {
         void (*init)(void);
@@ -1051,7 +1113,7 @@ int main(int argc, char **argv)
     if (stock_top != 85 || stock_bottom != 170) return 55;
     const StudioInterface *studio = interface;
     if (loopback) return loopback_wave(studio, &api) ? 0 : 40;
-    if (stock_relay) return stock_relay_wave(studio, argv[2], (unsigned)(argc - 3), argv + 3) ? 0 : 54;
+    if (stock_relay) return stock_relay_wave(studio, argv[2], (unsigned)(argc - 3) / 2, argv + 3) ? 0 : 54;
     deliver_pose('1', "10600 2 7 1 2 0 0 0 0 8 8 26");
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) return 12;
