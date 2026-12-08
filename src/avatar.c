@@ -11,7 +11,11 @@
 #include <string.h>
 
 enum { PlayerSlots = 64, StudioVersion = 1, ClientApiVersion = 7 };
-enum { PoseIntervalMs = 85, PoseFadeMs = 110, PoseTimeoutMs = 350 };
+enum {
+    PoseIntervalMs = 85, PoseFadeMs = 110, PoseTimeoutMs = 350,
+    /* A relay can advance its 15-bit sequence once every 75 ms. */
+    PoseHalfSequenceMs = 16384 * 75,
+};
 typedef int (*UserMessage)(const char *, int, void *);
 typedef struct ViewmodelCvar {
     const char *name, *string;
@@ -234,9 +238,12 @@ static int text_message(const char *name, int length, void *message)
         RemotePose *pose = &poses[v[1]];
         uint32_t now = SDL_GetTicks();
         if (pose->generation > v[2]) return 1;
-        bool same = pose->generation == v[2] && now-pose->received < PoseTimeoutMs;
+        bool same_generation = pose->generation == v[2];
+        uint32_t gap = now - pose->received;
         unsigned ahead = (unsigned)(v[3] - pose->sequence) & 32767u;
-        if (same && (ahead == 0 || ahead >= 16384)) return 1;
+        if (same_generation && gap < PoseHalfSequenceMs && (ahead == 0 || ahead >= 16384))
+            return 1;
+        bool same = same_generation && gap < PoseTimeoutMs;
         if (!same || pose->relative != relative) memset(pose->hands, 0, sizeof(pose->hands));
         for (unsigned i = 0; i < 2; ++i) {
             RemoteHand *hand = &pose->hands[i];

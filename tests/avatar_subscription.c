@@ -373,7 +373,16 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
 
     ticks += 260;
     simulate_render(studio);
-    ok = memcmp(drawn, stock, sizeof(stock)) == 0;
+    if (memcmp(drawn, stock, sizeof(stock))) goto done;
+    /* The old packet is also stale once the visible pose has expired. */
+    if (!deliver_datagram(relay, &observer_address, observer, payload)) goto done;
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock))) goto done;
+    n = snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 7 4 3 0 8 -8 24 8 8 26 0 30 30 0", nonce);
+    if (n < 0 || (size_t)n >= sizeof(payload) ||
+        !deliver_datagram(relay, &observer_address, observer, payload)) goto done;
+    simulate_render(studio);
+    ok = fabsf(drawn[2].row[2][3] - 26) <= .01f;
 done:
     vr_studio_frame_destroy(&captured);
     if (sender_socket >= 0) close(sender_socket);

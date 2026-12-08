@@ -31,7 +31,7 @@ The beam overlay remains available through `cmd .svenvrwatch 1` for clients with
 
 A smoke test on a stock Sven 5.26 LAN dedicated server forwarded a synthetic wave to a second game client. The observer logged application of the pose to the remote player’s Studio mesh.
 
-The `avatar_loopback` test runs the current client sender and observer over real UDP loopback with a test relay and synthetic Studio skeleton. It verifies wrist motion, head pitch, fixed arm lengths, rejection of a late packet, and restoration of stock animation after a timeout. Run it through the repository’s GPU-isolated test runner.
+The `avatar_loopback` test runs the current client sender and observer over real UDP loopback with a test relay and synthetic Studio skeleton. It verifies wrist motion, head pitch, fixed arm lengths, restoration of stock animation after a timeout, and rejection of late packets even after the pose has expired. A fresh packet resumes tracking. Run it through the repository’s GPU-isolated test runner.
 
 ```sh
 ./scripts/run-isolated-test.sh -- "$PWD/build-linux/avatar_subscription_test" --loopback
