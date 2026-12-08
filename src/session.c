@@ -24,6 +24,7 @@
 #include "vulkan_scene.h"
 #endif
 #include "foveation.h"
+#include "xr_swapchain.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -964,17 +965,14 @@ static bool resolve_capture_source(VrSession *vr, unsigned source, int width, in
 
 static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, int width, int height)
 {
-    if (!vr->begun || !vr->render || !image->swapchain || width <= 0 || height <= 0) return false;
+    if (!vr->begun || !vr->render || vr->stopping || !image->swapchain || width <= 0 || height <= 0) return false;
 #ifdef SVENVR_HAVE_VULKAN
     if (vr->vulkan.binding.device && !stage_vulkan_capture(vr, image)) return false;
 #endif
-    XrSwapchainImageAcquireInfo acquire = {.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-    XrSwapchainImageWaitInfo wait = {.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, .timeout = XR_INFINITE_DURATION};
-    XrSwapchainImageReleaseInfo release = {.type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     uint32_t index;
-    if (!ok(vr, xrAcquireSwapchainImage(image->swapchain, &acquire, &index), "acquire swapchain"))
-        return false;
-    if (!ok(vr, xrWaitSwapchainImage(image->swapchain, &wait), "wait swapchain")) {
+    XrResult ready = vr_xr_wait_image(image->swapchain, VrSwapchainWaitNs, &index);
+    if (ready != XR_SUCCESS) {
+        vr_log("SvenVR: capture swapchain acquire or wait failed (OpenXR %d)\n", (int)ready);
         vr->stopping = true;
         return false;
     }
@@ -1047,14 +1045,18 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
     glBindFramebuffer(GL_READ_FRAMEBUFFER, previous_read);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previous_draw);
     if (scissor) glEnable(GL_SCISSOR_TEST);
-    bool copied = ok(vr, xrReleaseSwapchainImage(image->swapchain, &release), "release swapchain") &&
-        complete;
-    return copied;
+    XrResult released = vr_xr_release_image(image->swapchain);
+    if (released != XR_SUCCESS) {
+        vr_log("SvenVR: capture swapchain release failed (OpenXR %d)\n", (int)released);
+        vr->stopping = true;
+        return false;
+    }
+    return complete;
 }
 
 bool vr_capture(VrSession *vr, VrImage *image, unsigned source, int width, int height)
 {
-    if (vr->begun && vr->render && width > 0 && height > 0 && !image->swapchain &&
+    if (vr->begun && vr->render && !vr->stopping && width > 0 && height > 0 && !image->swapchain &&
         (image == &vr->eyes[0] || image == &vr->eyes[1]) && !vr_session_prepare_ordinary_eyes(vr))
         return false;
     return capture_framebuffer(vr, image, source, width, height);

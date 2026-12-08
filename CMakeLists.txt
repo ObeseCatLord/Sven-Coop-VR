@@ -84,6 +84,11 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING AND NOT WIN32)
+  add_executable(xr_swapchain_test tests/xr_swapchain.c)
+  target_include_directories(xr_swapchain_test PRIVATE src)
+  target_link_libraries(xr_swapchain_test PRIVATE svenvr_openxr)
+  add_test(NAME xr_swapchain COMMAND xr_swapchain_test)
+
   add_executable(xr_view_size_test tests/xr_view_size.c)
   target_include_directories(xr_view_size_test PRIVATE src)
   target_link_libraries(xr_view_size_test PRIVATE svenvr_openxr)

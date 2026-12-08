@@ -3,6 +3,7 @@
 #include "vulkan_device.h"
 #include "vulkan_foveation.h"
 #include "xr_view_size.h"
+#include "xr_swapchain.h"
 #ifdef SVENVR_HAVE_WORLD
 #include "vulkan_depth.h"
 #include "vulkan_upload.h"
@@ -90,12 +91,8 @@ static VkResult prepare_target(CheckTarget *target, const VrVulkanDevice *device
 
 static bool draw_color(CheckTarget *target, XrSwapchain swapchain, VkClearColorValue color)
 {
-    XrSwapchainImageAcquireInfo acquire = {.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-    XrSwapchainImageWaitInfo wait = {.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, .timeout = 1000000000};
-    XrSwapchainImageReleaseInfo release = {.type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     uint32_t image;
-    XrResult status = xrAcquireSwapchainImage(swapchain, &acquire, &image);
-    if (status == XR_SUCCESS) status = xrWaitSwapchainImage(swapchain, &wait);
+    XrResult status = vr_xr_wait_image(swapchain, 1000000000, &image);
     if (status != XR_SUCCESS) {
         fprintf(stderr, "Probe swapchain acquire or wait failed (OpenXR %d)\n", (int)status);
         return false;
@@ -119,7 +116,7 @@ static bool draw_color(CheckTarget *target, XrSwapchain swapchain, VkClearColorV
     }
     if (vk == VK_SUCCESS)
         vk = vkWaitForFences(upload->device, 1, &upload->fence, VK_TRUE, 2000000000);
-    status = xrReleaseSwapchainImage(swapchain, &release);
+    status = vr_xr_release_image(swapchain);
     if (vk != VK_SUCCESS || status != XR_SUCCESS)
         fprintf(stderr, "Probe eye render or release failed (Vulkan %d, OpenXR %d)\n", (int)vk, (int)status);
     return vk == VK_SUCCESS && status == XR_SUCCESS;

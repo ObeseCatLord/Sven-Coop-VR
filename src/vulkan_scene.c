@@ -4,6 +4,7 @@
 #include "vulkan_world.h"
 #include "vulkan_atlas.h"
 #include "vulkan_depth.h"
+#include "xr_swapchain.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -467,12 +468,12 @@ static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVul
     float wave_height, const float fog[4], const VrFlashlight *light, VrPanelHit dot, const VrAimBeam *beam, float comfort_level, unsigned *drawn)
 {
     if (vr_vulkan_upload_begin(upload) != VK_SUCCESS) return false;
-    XrSwapchainImageAcquireInfo acquire = {.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-    XrSwapchainImageWaitInfo wait = {.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, .timeout = XR_INFINITE_DURATION};
-    XrSwapchainImageReleaseInfo release = {.type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     uint32_t index;
-    if (XR_FAILED(xrAcquireSwapchainImage(swapchain, &acquire, &index)) ||
-        XR_FAILED(xrWaitSwapchainImage(swapchain, &wait))) return false;
+    XrResult status = vr_xr_wait_image(swapchain, VrSwapchainWaitNs, &index);
+    if (status != XR_SUCCESS) {
+        vr_log("SvenVR: native Vulkan swapchain acquire or wait failed (OpenXR %d)\n", (int)status);
+        return false;
+    }
     VkCommandBuffer cmd = upload->commands;
     VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
@@ -491,7 +492,11 @@ static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVul
             vkQueueSubmit(upload->queue, 1, &submit, upload->fence) == VK_SUCCESS;
         upload->pending = ok;
     }
-    return XR_SUCCEEDED(xrReleaseSwapchainImage(swapchain, &release)) && ok;
+    /* The runtime uses this same queue. Submit all image commands before release. */
+    status = vr_xr_release_image(swapchain);
+    if (status != XR_SUCCESS)
+        vr_log("SvenVR: native Vulkan swapchain release failed (OpenXR %d)\n", (int)status);
+    return status == XR_SUCCESS && ok;
 }
 
 static void free_target(struct VrVulkanScene *scene, unsigned i)
@@ -857,7 +862,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     const int32_t *light_styles, const VrFlashlight *light, const VrDynamicLights *dynamic)
 {
     struct VrVulkanScene *scene = vr->native_scene;
-    if (!scene || !scene->models || !vr->begun || !vr->render) return false;
+    if (!scene || !scene->models || !vr->begun || !vr->render || vr->stopping) return false;
     vr_vulkan_atlas_retire_upload(&scene->atlas);
     if (scene->sky_atlas.device) vr_vulkan_atlas_retire_upload(&scene->sky_atlas);
     if (!update_lighting(vr, scene, light_styles, dynamic, brushes, sprites)) return false;
