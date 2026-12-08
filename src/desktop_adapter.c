@@ -179,6 +179,7 @@ static VrCinema cinema;
 static float cinema_fade = .2f;
 static bool menu_screen, relative_play, menu_released_mouse;
 static VrPanelInput menu_input;
+static int panel_hand = -1;
 static struct {
     uint32_t window_id;
     int x, y;
@@ -1433,9 +1434,9 @@ void *vr_desktop_client_export(const char *name, void *address)
     return address;
 }
 
-static VrPanelHit menu_hit(VrPanelLayout layout)
+static VrPanelHit menu_hit(VrPanelLayout layout, unsigned hand_index)
 {
-    const VrHand *hand = &vr.hands[dominant_hand];
+    const VrHand *hand = &vr.hands[hand_index];
     if (!vr.focused || !hand->aim_valid || !(layout.height > 0))
         return (VrPanelHit){0};
     XrPosef aim = hand->aim;
@@ -1443,7 +1444,7 @@ static VrPanelHit menu_hit(VrPanelLayout layout)
         XrSpaceLocation relative = {.type = XR_TYPE_SPACE_LOCATION};
         XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT |
             XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-        if (XR_FAILED(xrLocateSpace(vr.controls.aim[dominant_hand], vr.head, vr.time, &relative)) ||
+        if (XR_FAILED(xrLocateSpace(vr.controls.aim[hand_index], vr.head, vr.time, &relative)) ||
             (relative.locationFlags & valid) != valid)
             return (VrPanelHit){0};
         aim = relative.pose;
@@ -1455,6 +1456,24 @@ static VrPanelHit menu_hit(VrPanelLayout layout)
     if (vr.panel_anchor.active)
         return vr_panel_anchor_hit(layout, &vr.panel_anchor, origin, direction);
     return vr_panel_hit(layout, origin, direction);
+}
+
+static VrPanelHit update_panel_pointer(bool available)
+{
+    VrPanelHit hits[2] = {0};
+    if (available) {
+        hits[dominant_hand] = menu_hit(vr.panel_layout, dominant_hand);
+        if (!one_hand) hits[1-dominant_hand] = menu_hit(vr.panel_layout, 1-dominant_hand);
+    }
+    float triggers[2] = {vr.hands[0].trigger, vr.hands[1].trigger};
+    int hand = vr_panel_pointer_hand(panel_hand, dominant_hand, hits, triggers);
+    if (hand != panel_hand) {
+        /* Finish the old SDL drag and require a release before clicking with the new pointer. */
+        menu_input = (VrPanelInput){0};
+        vr_keyboard_press(&vr.keyboard, -1, NAN, 0);
+        panel_hand = hand;
+    }
+    return hand < 0 ? (VrPanelHit){0} : hits[hand];
 }
 
 static void update_panel_anchor(bool stereo, bool watch_only)
@@ -1584,19 +1603,26 @@ static void menu_events(SDL_Window *win, bool panel)
     }
     menu_down = down;
 
-    const VrHand *pointer = &vr.hands[dominant_hand];
-    float trigger = pointer->aim_valid ? pointer->trigger : NAN;
-    if (!vr.focused || !isfinite(trigger)) trigger_consumed = true;
-    else if (trigger <= .45f) trigger_consumed = false;
-    else if ((panel || scoreboard.visible) && trigger > .55f) trigger_consumed = true;
+    const VrHand *weapon_hand = &vr.hands[dominant_hand];
+    float weapon_trigger = weapon_hand->aim_valid ? weapon_hand->trigger : NAN;
+    if (!vr.focused || !isfinite(weapon_trigger)) trigger_consumed = true;
+    else if (weapon_trigger <= .45f) trigger_consumed = false;
+    else if ((panel || scoreboard.visible) && weapon_trigger > .55f) trigger_consumed = true;
 
+    if (!menu_input.pressed && menu_click.window_id) {
+        release_menu_click();
+        if (menu_click.window_id) return;
+    }
     VrPanelHit hit = vr.panel_pointer;
+    float trigger = panel_hand < 0 ? NAN : vr.hands[panel_hand].trigger;
+    const VrHand *scroll_hand = &vr.hands[one_hand ? dominant_hand : 1-dominant_hand];
+    if (!scroll_hand->stick_active && panel_hand >= 0) scroll_hand = &vr.hands[panel_hand];
     uint32_t now = SDL_GetTicks();
     if (vr.keyboard.visible && !vr.keyboard.external) keyboard_action(win,
         vr_keyboard_press(&vr.keyboard, vr_keyboard_hit(hit), panel && vr.focused ? trigger : NAN, now));
     VrPanelEvents events = vr_panel_input(&menu_input,
         panel && vr.focused && !scoreboard.visible && !keyboard, hit,
-        trigger, vr.hands[one_hand ? dominant_hand : 1-dominant_hand].stick.y, now);
+        trigger, scroll_hand->stick.y, now);
     int x = 0, y = 0;
     if (events.move) {
         int width, height;
@@ -1649,6 +1675,7 @@ static void stop_openxr_input(SDL_Window *win)
     update_scoreboard(false);
     close_keyboard(win, true);
     recenter();
+    update_panel_pointer(false);
     menu_events(win, false);
     menu_screen = menu_released_mouse = false;
     cinema = (VrCinema){0};
@@ -1768,8 +1795,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         }
         bool watch_only = (scripted_camera || fading_panel) && !menu_screen && !vr.keyboard.visible;
         if (vr.render) update_panel_anchor(stereo, watch_only);
-        vr.panel_pointer = stereo || watch_only || scoreboard.visible || vr.keyboard.external ?
-            (VrPanelHit){0} : menu_hit(vr.panel_layout);
+        vr.panel_pointer = update_panel_pointer(!stereo && !watch_only && !scoreboard.visible && !vr.keyboard.external);
         bool panel = !stereo && (fading_panel ?
             vr_capture_cinema(&vr, cinema.camera, width, height, cinema.panel_light) :
             vr_capture(&vr, &vr.panel, 0, width, height));

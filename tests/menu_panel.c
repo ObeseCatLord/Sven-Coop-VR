@@ -26,6 +26,30 @@ static bool anchored_panel(void)
     return anchor.active && center[0] == 2 && center[2] == 2 && anchor.yaw == 0;
 }
 
+static bool panel_pointer_handoff(void)
+{
+    const VrPanelHit inside = {.valid = true, .inside = true}, edge = {.valid = true};
+    VrPanelHit hits[2] = {inside, inside};
+    float triggers[2] = {0, 0};
+    if (vr_panel_pointer_hand(-1, 1, hits, triggers) != 1 ||
+        vr_panel_pointer_hand(-1, 0, hits, triggers) != 0) return false;
+    hits[1] = edge;
+    if (vr_panel_pointer_hand(1, 1, hits, triggers) != 0) return false;
+    triggers[0] = 1;
+    hits[1] = inside;
+    hits[0] = edge;
+    if (vr_panel_pointer_hand(0, 1, hits, triggers) != 0) return false;
+    hits[0] = (VrPanelHit){0};
+    triggers[1] = 1;
+    if (vr_panel_pointer_hand(0, 1, hits, triggers) != 1) return false;
+    VrPanelInput input = {0};
+    if (vr_panel_input(&input, true, hits[1], triggers[1], 0, 0).button) return false;
+    vr_panel_input(&input, true, hits[1], 0, 0, 10);
+    if (vr_panel_input(&input, true, hits[1], 1, 0, 20).button != 1) return false;
+    triggers[1] = NAN;
+    return vr_panel_pointer_hand(1, 1, hits, triggers) == -1;
+}
+
 static bool scoreboard_hold(void)
 {
     VrScoreboard state = {0};
@@ -203,5 +227,6 @@ int main(void)
         !vr_scripted_camera(4, 5, false) || !vr_scripted_camera(1, 2, false)) return 11;
     if (!cinema_fade()) return 12;
     if (!sight_double_click()) return 13;
+    if (!panel_pointer_handoff()) return 14;
     return 0;
 }

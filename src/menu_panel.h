@@ -25,6 +25,8 @@ void vr_panel_anchor_update(VrPanelAnchor *anchor, bool available, const float h
 void vr_panel_anchor_center(VrPanelLayout panel, const VrPanelAnchor *anchor, float center[3]);
 VrPanelHit vr_panel_anchor_hit(VrPanelLayout panel, const VrPanelAnchor *anchor,
     const float origin[3], const float ray[3]);
+int vr_panel_pointer_hand(int current, unsigned preferred, const VrPanelHit hits[2],
+    const float triggers[2]);
 VrPanelEvents vr_panel_input(VrPanelInput *input, bool active, VrPanelHit hit,
     float trigger, float scroll_axis, uint32_t now);
 bool vr_scripted_camera(int max_clients, int view_entity, bool spectator);

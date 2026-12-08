@@ -1057,3 +1057,8 @@
 
 - The relay acknowledges the viewer’s subscription after it opts in to the new mode. `svenvr_pose_status` shows that confirmation even when nobody is sending poses. Confirmed viewers check every second, so they can resubscribe sooner after a plugin reload. Older clients retain the existing formats and older relays keep the four-second check.
 - The UDP fixture rejected a confirmation for the wrong nonce and verified the new check interval. Both stock dedicated servers confirmed modern viewers, kept legacy viewers working, and relayed a wave through packet loss and reordering with fixed arm lengths on 101 player rigs and 35 arm-attached models. All 28 isolated tests passed. The Linux preview submitted software stereo, scope and menu frames, and the Windows installer passed two consecutive installations.
+
+## Point at menus and the keyboard with either hand
+
+- The floating menu and built-in keyboard accept either tracked controller. The weapon hand has priority when both rays hit the panel. A held trigger keeps its pointer until release or tracking loss. On handoff, Sven VR releases any queued mouse drag at the last position and clears the keyboard repeat latch, so an already-held trigger cannot click.
+- All 28 isolated tests passed, including handoff, drag ownership, and trigger rearming. Simulated Monado Index input passed tracking loss and recovery and submitted stereo, scope and menu frames through Lavapipe. The stock server UDP replay preserved lengths across 101 player rigs and 35 arm-attached models. Both Windows adapter variants built, and the new previews passed Linux software submission and repeated Windows installation.

@@ -51,6 +51,18 @@ VrPanelHit vr_panel_anchor_hit(VrPanelLayout panel, const VrPanelAnchor *anchor,
     return vr_panel_hit(panel, from, direction);
 }
 
+int vr_panel_pointer_hand(int current, unsigned preferred, const VrPanelHit hits[2],
+    const float triggers[2])
+{
+    const bool available[2] = {hits[0].valid && isfinite(triggers[0]), hits[1].valid && isfinite(triggers[1])};
+    if (current >= 0 && available[current] && triggers[current] > .45f) return current;
+    unsigned alternate = 1 - preferred;
+    if (available[preferred] && hits[preferred].inside) return (int)preferred;
+    if (available[alternate] && hits[alternate].inside) return (int)alternate;
+    if (available[preferred]) return (int)preferred;
+    return available[alternate] ? (int)alternate : -1;
+}
+
 VrPanelEvents vr_panel_input(VrPanelInput *input, bool active, VrPanelHit hit,
     float trigger, float scroll_axis, uint32_t now)
 {
