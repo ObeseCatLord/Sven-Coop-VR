@@ -57,18 +57,18 @@ static bool keyboard(void)
     if (vr_keyboard_toggle(&state, true, true) ||
         vr_keyboard_toggle(&state, true, false) ||
         !vr_keyboard_toggle(&state, true, true) || !state.visible) return false;
-    const VrPanelHit letter = {.u = .055f, .v = .60f, .inside = true};
+    const VrPanelHit letter = {.u = .055f, .v = .55f, .inside = true};
     int key = vr_keyboard_hit(letter);
-    if (key != 10 || vr_keyboard_press(&state, key, 1) ||
-        vr_keyboard_press(&state, key, 0) ||
-        vr_keyboard_press(&state, key, 1) != 'q' ||
-        vr_keyboard_press(&state, key, 1)) return false;
-    const VrPanelHit shift = {.u = .15f, .v = .98f, .inside = true};
-    vr_keyboard_press(&state, vr_keyboard_hit(shift), 0);
-    if (vr_keyboard_press(&state, vr_keyboard_hit(shift), 1) != VR_KEY_SHIFT || !state.shifted)
+    if (key != 10 || vr_keyboard_press(&state, key, 1, 0) ||
+        vr_keyboard_press(&state, key, 0, 1) ||
+        vr_keyboard_press(&state, key, 1, 2) != 'q' ||
+        vr_keyboard_press(&state, key, 1, 1000)) return false;
+    const VrPanelHit shift = {.u = .15f, .v = .88f, .inside = true};
+    vr_keyboard_press(&state, vr_keyboard_hit(shift), 0, 1010);
+    if (vr_keyboard_press(&state, vr_keyboard_hit(shift), 1, 1020) != VR_KEY_SHIFT || !state.shifted)
         return false;
-    vr_keyboard_press(&state, key, 0);
-    if (vr_keyboard_press(&state, key, 1) != 'Q' || state.shifted ||
+    vr_keyboard_press(&state, key, 0, 1030);
+    if (vr_keyboard_press(&state, key, 1, 1040) != 'Q' || state.shifted ||
         vr_keyboard_hit((VrPanelHit){.u = .2f, .v = .2f, .inside = true}) != -1) return false;
     uint8_t pixels[VrKeyboardWidth * VrKeyboardHeight * 4];
     vr_keyboard_pixels(pixels, false, 10);
@@ -80,6 +80,32 @@ static bool keyboard(void)
         return false;
     vr_keyboard_toggle(&state, true, false);
     return vr_keyboard_toggle(&state, true, true) && !state.visible;
+}
+
+static bool keyboard_editing(void)
+{
+    VrKeyboard state = {.visible = true, .repeat_index = -1};
+    const int left = vr_keyboard_hit((VrPanelHit){.u = .25f, .v = .98f, .inside = true});
+    const int del = vr_keyboard_hit((VrPanelHit){.u = .75f, .v = .98f, .inside = true});
+    const int tab = vr_keyboard_hit((VrPanelHit){.u = .95f, .v = .98f, .inside = true});
+    if (left < 0 || del < 0 || tab < 0 ||
+        vr_keyboard_press(&state, left, 0, UINT32_MAX-100) ||
+        vr_keyboard_press(&state, left, 1, UINT32_MAX-99) != VR_KEY_LEFT ||
+        vr_keyboard_press(&state, left, 1, 249) ||
+        vr_keyboard_press(&state, left, 1, 250) != VR_KEY_LEFT ||
+        vr_keyboard_press(&state, left, 1, 324) ||
+        vr_keyboard_press(&state, left, 1, 325) != VR_KEY_LEFT ||
+        vr_keyboard_press(&state, del, 1, 400) ||
+        vr_keyboard_press(&state, left, 1, 500))
+        return false;
+    if (vr_keyboard_press(&state, del, 0, 510) ||
+        vr_keyboard_press(&state, del, 1, 520) != VR_KEY_DELETE ||
+        vr_keyboard_press(&state, del, NAN, 900) ||
+        vr_keyboard_press(&state, del, 1, 910))
+        return false;
+    vr_keyboard_press(&state, tab, 0, 920);
+    return vr_keyboard_press(&state, tab, 1, 930) == VR_KEY_TAB &&
+        !vr_keyboard_press(&state, tab, 1, 2000);
 }
 
 static bool cinema_fade(void)
@@ -104,6 +130,7 @@ static bool cinema_fade(void)
 int main(void)
 {
     if (!anchored_panel()) return 19;
+    if (!keyboard_editing()) return 20;
     VrPanelLayout panel = {2, 1.5f, 3, -.3f};
     const float origin[3] = {0, -.3f, 0}, straight[3] = {0, 0, -1};
     VrPanelHit center = vr_panel_hit(panel, origin, straight);

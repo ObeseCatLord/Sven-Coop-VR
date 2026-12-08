@@ -2,18 +2,39 @@
 #include <math.h>
 #include <string.h>
 
-enum { Columns = 10, Rows = 6, KeyWidth = VrKeyboardWidth / Columns, KeyHeight = VrKeyboardHeight / Rows };
+enum { Columns = 10, TextRows = 5, Rows = 7,
+    KeyWidth = VrKeyboardWidth / Columns, KeyHeight = VrKeyboardHeight / Rows };
 
-static const char lower[Rows-1][Columns+1] = {
+static const char lower[TextRows][Columns+1] = {
     "1234567890", "qwertyuiop", "asdfghjkl;", "zxcvbnm,./", "-=[]\\'`",
 };
-static const char upper[Rows-1][Columns+1] = {
+static const char upper[TextRows][Columns+1] = {
     "!@#$%^&*()", "QWERTYUIOP", "ASDFGHJKL:", "ZXCVBNM<>?", "_+{}|\"~",
 };
-static const struct { unsigned start, width; int code; const char *label; } actions[] = {
-    {0, 2, VR_KEY_SHIFT, "SHIFT"}, {2, 3, ' ', "SPACE"}, {5, 1, VR_KEY_BACK, "BKSP"},
-    {6, 2, VR_KEY_ENTER, "ENTER"}, {8, 2, VR_KEY_DONE, "DONE"},
+typedef struct {
+    unsigned row, start, width;
+    int code;
+    const char *label;
+    bool repeat;
+} KeyboardAction;
+
+static const KeyboardAction actions[] = {
+    {5, 0, 2, VR_KEY_SHIFT, "SHIFT", false}, {5, 2, 3, ' ', "SPACE", false},
+    {5, 5, 1, VR_KEY_BACK, "BKSP", true}, {5, 6, 2, VR_KEY_ENTER, "ENTER", false},
+    {5, 8, 2, VR_KEY_DONE, "DONE", false},
+    {6, 0, 2, VR_KEY_HOME, "HOME", false}, {6, 2, 1, VR_KEY_LEFT, "LEFT", true},
+    {6, 3, 1, VR_KEY_UP, "UP", true}, {6, 4, 1, VR_KEY_DOWN, "DOWN", true},
+    {6, 5, 1, VR_KEY_RIGHT, "RIGHT", true}, {6, 6, 1, VR_KEY_END, "END", false},
+    {6, 7, 1, VR_KEY_DELETE, "DEL", true}, {6, 8, 2, VR_KEY_TAB, "TAB", false},
 };
+
+static const KeyboardAction *key_action(unsigned row, unsigned column)
+{
+    for (unsigned i = 0; i < sizeof(actions)/sizeof(*actions); ++i)
+        if (row == actions[i].row && column >= actions[i].start && column < actions[i].start+actions[i].width)
+            return &actions[i];
+    return NULL;
+}
 
 /* Five columns per glyph, with the low bit at the top. */
 static const uint8_t glyphs[128][5] = {
@@ -73,6 +94,7 @@ bool vr_keyboard_toggle(VrKeyboard *keyboard, bool available, bool pressed)
     if (!keyboard->toggle_ready) return false;
     keyboard->toggle_ready = false;
     keyboard->ready = false;
+    keyboard->repeat_index = -1;
     keyboard->shifted = false;
     keyboard->visible = !keyboard->visible;
     return true;
@@ -82,36 +104,50 @@ int vr_keyboard_hit(VrPanelHit hit)
 {
     if (!hit.inside || !(hit.u >= 0 && hit.u < 1) || !(hit.v >= VR_KEYBOARD_TOP && hit.v < 1))
         return -1;
-    int row = (int)((hit.v-VR_KEYBOARD_TOP) * Rows / (1-VR_KEYBOARD_TOP));
-    int column = (int)(hit.u*Columns);
-    if (row < Rows-1) return (size_t)column < strlen(lower[row]) ? row*Columns+column : -1;
-    for (unsigned i = 0; i < sizeof(actions)/sizeof(*actions); ++i)
-        if ((unsigned)column < actions[i].start+actions[i].width) return (Rows-1)*Columns+(int)actions[i].start;
-    return -1;
+    unsigned row = (unsigned)fminf(Rows-1, (hit.v-VR_KEYBOARD_TOP) * Rows / (1-VR_KEYBOARD_TOP));
+    unsigned column = (unsigned)fminf(Columns-1, hit.u*Columns);
+    if (row < TextRows) return lower[row][column] ? (int)(row*Columns+column) : -1;
+    const KeyboardAction *action = key_action(row, column);
+    return action ? (int)(row*Columns+action->start) : -1;
 }
 
-int vr_keyboard_press(VrKeyboard *keyboard, int index, float trigger)
+int vr_keyboard_press(VrKeyboard *keyboard, int index, float trigger, uint32_t now)
 {
     if (!keyboard->visible || !isfinite(trigger)) {
         keyboard->ready = false;
+        keyboard->repeat_index = -1;
         return VR_KEY_NONE;
     }
-    if (trigger <= .45f) keyboard->ready = true;
-    if (trigger <= .55f || !keyboard->ready) return VR_KEY_NONE;
+    if (trigger <= .45f) {
+        keyboard->ready = true;
+        keyboard->repeat_index = -1;
+    }
+    if (index != keyboard->repeat_index) keyboard->repeat_index = -1;
+    if (trigger <= .55f) return VR_KEY_NONE;
+    unsigned row = (unsigned)index/Columns, column = (unsigned)index%Columns;
+    const KeyboardAction *action = key_action(row, column);
+    if (!keyboard->ready) {
+        if (!action || index != keyboard->repeat_index || now - keyboard->repeat_from < keyboard->repeat_delay)
+            return VR_KEY_NONE;
+        keyboard->repeat_from = now;
+        keyboard->repeat_delay = 75;
+        return action->code;
+    }
     keyboard->ready = false;
     if (index < 0 || index >= Rows*Columns) return VR_KEY_NONE;
-    unsigned row = (unsigned)index/Columns, column = (unsigned)index%Columns;
-    if (row < Rows-1) {
+    if (row < TextRows) {
         int key = (keyboard->shifted ? upper : lower)[row][column];
         keyboard->shifted = false;
         return key;
     }
-    for (unsigned i = 0; i < sizeof(actions)/sizeof(*actions); ++i) {
-        if (column != actions[i].start) continue;
-        if (actions[i].code == VR_KEY_SHIFT) keyboard->shifted = !keyboard->shifted;
-        return actions[i].code;
+    if (!action) return VR_KEY_NONE;
+    if (action->code == VR_KEY_SHIFT) keyboard->shifted = !keyboard->shifted;
+    if (action->repeat) {
+        keyboard->repeat_index = index;
+        keyboard->repeat_from = now;
+        keyboard->repeat_delay = 350;
     }
-    return VR_KEY_NONE;
+    return action->code;
 }
 
 static void rectangle(uint8_t *pixels, unsigned x, unsigned y, unsigned w, unsigned h, const uint8_t color[4])
@@ -127,8 +163,9 @@ static void key_pixels(uint8_t *pixels, unsigned x, unsigned y, unsigned width,
     const uint8_t regular[] = {40, 54, 76, 255}, highlighted[] = {40, 101, 152, 255};
     const uint8_t active[] = {64, 89, 135, 255}, text[] = {242, 248, 255, 255};
     rectangle(pixels, x+1, y+1, width-2, KeyHeight-2, hover ? highlighted : selected ? active : regular);
-    unsigned scale = 2;
-    unsigned length = (unsigned)strlen(label), start = x + (width-(6*length-1)*scale)/2;
+    unsigned length = (unsigned)strlen(label), glyph_width = 6*length-1;
+    unsigned scale = glyph_width*2 <= width-2 ? 2 : 1;
+    unsigned start = x + (width-glyph_width*scale)/2;
     for (unsigned i = 0; i < length; ++i)
         for (unsigned col = 0; col < 5; ++col)
             for (unsigned row = 0; row < 7; ++row)
@@ -140,14 +177,16 @@ void vr_keyboard_pixels(uint8_t *pixels, bool shift, int hover)
 {
     const uint8_t background[] = {12, 18, 28, 255};
     rectangle(pixels, 0, 0, VrKeyboardWidth, VrKeyboardHeight, background);
-    for (unsigned row = 0; row < Rows-1; ++row) {
+    for (unsigned row = 0; row < TextRows; ++row) {
         const char *keys = (shift ? upper : lower)[row];
         for (unsigned col = 0; keys[col]; ++col)
             key_pixels(pixels, col*KeyWidth, row*KeyHeight, KeyWidth,
                 (const char[2]){keys[col], 0}, hover == (int)(row*Columns+col), false);
     }
-    for (unsigned i = 0; i < sizeof(actions)/sizeof(*actions); ++i)
-        key_pixels(pixels, actions[i].start*KeyWidth, (Rows-1)*KeyHeight, actions[i].width*KeyWidth,
-            actions[i].label, hover == (Rows-1)*Columns+(int)actions[i].start,
-            shift && actions[i].code == VR_KEY_SHIFT);
+    for (unsigned i = 0; i < sizeof(actions)/sizeof(*actions); ++i) {
+        const KeyboardAction *action = &actions[i];
+        key_pixels(pixels, action->start*KeyWidth, action->row*KeyHeight, action->width*KeyWidth,
+            action->label, hover == (int)(action->row*Columns+action->start),
+            shift && action->code == VR_KEY_SHIFT);
+    }
 }

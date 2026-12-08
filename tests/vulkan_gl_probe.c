@@ -44,10 +44,14 @@ static bool keyboard_panel_pixels(const VrImage *image)
 {
     const unsigned char *top = image->vk_upload.pixels;
     const unsigned char *keyboard = top + (size_t)(image->height * .51f) * image->width * 4;
+    const unsigned char *editing = top + ((size_t)(image->height * .94f)*image->width +
+        (size_t)(image->width * .21f))*4;
     bool bgra = image->staging_read_format == GL_BGRA;
     return top[bgra ? 2 : 0] == 255 && top[1] == 0 &&
         keyboard[bgra ? 2 : 0] == 12 && keyboard[1] == 18 &&
-        keyboard[bgra ? 0 : 2] == 28 && keyboard[3] == 255;
+        keyboard[bgra ? 0 : 2] == 28 && keyboard[3] == 255 &&
+        editing[bgra ? 2 : 0] == 40 && editing[1] == 101 &&
+        editing[bgra ? 0 : 2] == 152 && editing[3] == 255;
 }
 
 #ifdef SVENVR_HAVE_WORLD
@@ -421,6 +425,7 @@ int main(int argc, char **argv)
                 vr_panel_anchor_update(&vr.panel_anchor, true,
                     (float[3]){head.x, head.y, head.z}, .2f, .2f);
                 if (!vr.panel_anchor.active) goto done;
+                vr.panel_pointer = (VrPanelHit){.u = .25f, .v = .96f, .valid = true, .inside = true};
             }
             bool panel = vr_capture(&vr, &vr.panel, source, width, height);
             if (!vr_end_frame(&vr, false, panel) ||

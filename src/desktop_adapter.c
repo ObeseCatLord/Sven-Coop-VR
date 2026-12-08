@@ -1300,12 +1300,20 @@ static void poll_keyboard(SDL_Window *win)
 
 static void keyboard_action(SDL_Window *win, int key)
 {
+    static const struct { SDL_Keycode key; SDL_Scancode scan; } editing[] = {
+        {SDLK_HOME, SDL_SCANCODE_HOME}, {SDLK_LEFT, SDL_SCANCODE_LEFT},
+        {SDLK_UP, SDL_SCANCODE_UP}, {SDLK_DOWN, SDL_SCANCODE_DOWN},
+        {SDLK_RIGHT, SDL_SCANCODE_RIGHT}, {SDLK_END, SDL_SCANCODE_END},
+        {SDLK_DELETE, SDL_SCANCODE_DELETE}, {SDLK_TAB, SDL_SCANCODE_TAB},
+    };
     if (key == VR_KEY_DONE) {
         close_keyboard(win, true);
     } else if (key == VR_KEY_ENTER) {
         if (push_key(win, SDLK_RETURN, SDL_SCANCODE_RETURN)) close_keyboard(win, false);
     } else if (key == VR_KEY_BACK) {
         push_key(win, SDLK_BACKSPACE, SDL_SCANCODE_BACKSPACE);
+    } else if (key >= VR_KEY_HOME && key <= VR_KEY_TAB) {
+        push_key(win, editing[key-VR_KEY_HOME].key, editing[key-VR_KEY_HOME].scan);
     } else if (key >= 32 && key <= 126) {
         push_text(win, (const char[2]){(char)key, 0});
     }
@@ -1334,11 +1342,12 @@ static void menu_events(SDL_Window *win, bool panel)
     else if ((panel || scoreboard.visible) && trigger > .55f) trigger_consumed = true;
 
     VrPanelHit hit = vr.panel_pointer;
+    uint32_t now = SDL_GetTicks();
     if (vr.keyboard.visible && !vr.keyboard.external) keyboard_action(win,
-        vr_keyboard_press(&vr.keyboard, vr_keyboard_hit(hit), panel && vr.focused ? trigger : NAN));
+        vr_keyboard_press(&vr.keyboard, vr_keyboard_hit(hit), panel && vr.focused ? trigger : NAN, now));
     VrPanelEvents events = vr_panel_input(&menu_input,
         panel && vr.focused && !scoreboard.visible && !keyboard, hit,
-        trigger, vr.hands[one_hand ? dominant_hand : 1-dominant_hand].stick.y, SDL_GetTicks());
+        trigger, vr.hands[one_hand ? dominant_hand : 1-dominant_hand].stick.y, now);
     int x, y;
     SDL_GetMouseState(&x, &y);
     if (events.move) {
