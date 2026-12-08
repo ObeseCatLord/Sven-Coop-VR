@@ -5,6 +5,8 @@
 #include <stddef.h>
 
 enum { VrSpriteAtlasSize = 2048, VrSpriteMaxInstances = 256 };
+/* GoldSrc HUD_AddEntity types used for native sprites. */
+enum { VrSpriteNetworked = 0, VrSpriteTemporary = 2, VrSpriteBeam = 3, VrSpriteFragmented = 4 };
 typedef struct VrSpriteCache VrSpriteCache;
 typedef struct VrSpriteAsset VrSpriteAsset;
 
@@ -19,6 +21,8 @@ typedef struct {
 typedef struct {
     char path[128];
     int entity;
+    const void *local_entity; /* Per-frame identity for unnumbered client entities. */
+    bool temporary;
     float origin[3], angles[3], scale, frame, opacity, tint[3];
     VrBrushBlend blend;
     VrWorldBeam beam;

@@ -103,6 +103,37 @@ static bool beam_matches(const VrSpriteAsset *asset)
     return !vr_beam_span_count(beam);
 }
 
+static bool client_sprites(const VrSpriteAsset *asset)
+{
+    unsigned char spark[0xb60] = {0}, smoke[0xb60] = {0};
+    put32(spark+0x2ec, 128); /* The temporary sprite's flicker phase, not EF_NODRAW. */
+    put32(spark+0x2f8, 5);
+    put32(spark+0x2fc, 128);
+    put_real(spark+0xb48, 32);
+    put_real(smoke+0xb48, 48);
+    VrSpriteFrame frame = {0};
+    if (vr_sprite_capture(&frame, VrSpriteNetworked, spark, "sprites/spark1.spr") ||
+        vr_sprite_capture(&frame, VrSpriteFragmented, spark, "sprites/spark1.spr") ||
+        !vr_sprite_capture(&frame, VrSpriteTemporary, spark, "sprites/spark1.spr") ||
+        !vr_sprite_capture(&frame, VrSpriteTemporary, smoke, "sprites/smoke.spr") ||
+        !vr_sprite_capture(&frame, VrSpriteFragmented, smoke, "sprites/smoke.spr") ||
+        vr_sprite_capture(&frame, VrSpriteTemporary, smoke, "models/p_crowbar.mdl") || frame.count != 3)
+        return false;
+
+    put_real(spark+0x2e0, 1);
+    put_real(spark+0xb48, 42);
+    if (!vr_sprite_capture(&frame, VrSpriteTemporary, spark, "sprites/spark1.spr") ||
+        frame.count != 3 || frame.instances[0].origin[0] != 42 ||
+        frame.instances[1].origin[0] != 48 || frame.instances[2].temporary)
+        return false;
+    const VrSpriteInstance *instance = &frame.instances[0];
+    VrSpriteDraw draw;
+    const float eye[3] = {0}, matrix[16] = {0};
+    return instance->temporary && instance->opacity == 128/255.f &&
+        vr_sprite_draw_info(&draw, asset, instance, eye, matrix, .75f) &&
+        draw.tile[0] == 4 && draw.blend == VrBrushAdditive;
+}
+
 int main(void)
 {
     unsigned char bytes[900] = {0};
@@ -145,6 +176,7 @@ int main(void)
     put32(entity+0x2ec, 128);
     if (vr_sprite_capture(&frame, 0, entity, "sprites/test.spr")) return 4;
     if (!beam_matches(asset)) return 5;
+    if (!client_sprites(asset)) return 6;
     vr_sprite_cache_destroy(cache);
     return 0;
 }

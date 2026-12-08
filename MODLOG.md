@@ -403,3 +403,9 @@
 - The optional relay now negotiates wrist pitch and yaw in addition to position and roll. Current clients request the new format after the legacy formats. The relay still sends the older packet to observers that requested it. The normal game input protocol stays the same.
 - The observing client reconstructs the hand basis from the OpenXR grip convention and the handed stock Bip01 bones. It interpolates the rotations along the shortest arc and rotates the wrist and descendants about the solved pivot. Tests cover near-vertical poses and yaw wrap. [OpenXR grip conventions](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html#semantic-path-standard-pose-identifiers)
 - Linux and Windows builds and all 19 isolated tests passed. The dedicated-server fixture checks the current and legacy relay formats, replays the new packets through UDP loopback, and checks orientation, fixed segment lengths, attached geometry, and death reset. Physical controller posing and authenticated headset-to-headset sessions still need verification.
+
+## Native Vulkan temporary sprites
+
+- Verified that both stock Sven 5.26 engines dispatch temporary render entities as type `2` through `HUD_AddEntity`. They use the same render origin and angles at `0xb48` and `0xb54` as normal entities. The native sprite pass also accepts local sprites linked through BSP fragments as type `4`.
+- Reused the sprite atlas, frame selection, per-eye billboards, and depth-tested blending already used by the world sprites. Temporary and fragmented sprites use per-frame identity because multiple effects can share the same entity index. Sven still advances and expires the effects.
+- Linux and Windows builds and all 19 isolated tests passed. In software Monado, a synthetic temporary entity using the installed muzzle flash sprite submitted in the same Vulkan frame as world smoke, a map beam, both eyes, and the scope. Live event capture, temporary beams, and particle effects remain open.

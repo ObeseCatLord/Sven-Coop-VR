@@ -278,24 +278,31 @@ static bool capture_beam(VrSpriteInstance *sprite, const unsigned char *state, u
 
 bool vr_sprite_capture(VrSpriteFrame *frame, int type, const void *entity, const char *name)
 {
-    enum { NormalEntity = 0, BeamEntity = 3, NoDraw = 128, Frame = 0x2e0, Effects = 0x2ec, Scale = 0x2f0,
+    enum { NoDraw = 128, Frame = 0x2e0, Effects = 0x2ec, Scale = 0x2f0,
         RenderMode = 0x2f8, RenderAmount = 0x2fc, RenderColor = 0x300 };
+    bool temporary = type == VrSpriteTemporary;
+    bool local = temporary || type == VrSpriteFragmented;
+    bool beam = type == VrSpriteBeam;
     char canonical[128];
-    if ((type != NormalEntity && type != BeamEntity) || !entity || !sprite_name(name, canonical)) return false;
-    VrSpriteInstance sprite = {.opacity = 1, .tint = {1,1,1}};
+    if ((!local && !beam && type != VrSpriteNetworked) || !entity || !sprite_name(name, canonical))
+        return false;
+    VrSpriteInstance sprite = {.opacity = 1, .tint = {1,1,1}, .temporary = temporary,
+        .local_entity = local ? entity : NULL};
     const unsigned char *state = entity;
     uint32_t effects, mode;
-    memcpy(&sprite.entity, state, sizeof(sprite.entity));
+    if (!local) memcpy(&sprite.entity, state, sizeof(sprite.entity));
     memcpy(&effects, state + Effects, sizeof(effects));
     memcpy(&mode, state + RenderMode, sizeof(mode));
-    if (sprite.entity <= 0 || (effects & NoDraw) || mode > (type == BeamEntity ? 255u : 5u)) return false;
+    /* Temporary effects can reuse curstate.effects as the flicker phase. */
+    if ((!local && sprite.entity <= 0) || (!temporary && (effects & NoDraw)) ||
+        mode > (beam ? 255u : 5u)) return false;
     memcpy(&sprite.frame, state + Frame, sizeof(float));
     memcpy(&sprite.scale, state + Scale, sizeof(float));
     memcpy(sprite.origin, state + RenderPose, sizeof(sprite.origin));
     memcpy(sprite.angles, state + RenderPose + sizeof(sprite.origin), sizeof(sprite.angles));
-    if (!isfinite(sprite.frame) || !isfinite(sprite.scale) || sprite.scale < 0 || sprite.scale > (type == BeamEntity ? 512 : 64))
+    if (!isfinite(sprite.frame) || !isfinite(sprite.scale) || sprite.scale < 0 || sprite.scale > (beam ? 512 : 64))
         return false;
-    if (type == BeamEntity && !capture_beam(&sprite, state, mode)) return false;
+    if (beam && !capture_beam(&sprite, state, mode)) return false;
     if (sprite.scale == 0) sprite.scale = 1;
     for (unsigned i = 0; i < 3; ++i)
         if (!isfinite(sprite.origin[i]) || !isfinite(sprite.angles[i])) return false;
@@ -310,8 +317,10 @@ bool vr_sprite_capture(VrSpriteFrame *frame, int type, const void *entity, const
         for (unsigned i = 0; i < 3; ++i) sprite.tint[i] = state[RenderColor+i]/255.f;
     strcpy(sprite.path, name);
     for (unsigned i = 0; i < frame->count; ++i) {
-        if (frame->instances[i].entity != sprite.entity) continue;
-        frame->instances[i] = sprite;
+        VrSpriteInstance *old = &frame->instances[i];
+        if (local ? old->local_entity != entity || old->temporary != temporary :
+            old->local_entity || old->entity != sprite.entity) continue;
+        *old = sprite;
         return true;
     }
     if (frame->count == VrSpriteMaxInstances) return false;

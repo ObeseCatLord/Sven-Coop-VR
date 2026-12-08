@@ -265,6 +265,19 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         instance->scale = .75f;
         sprites.count = 1;
     }
+    const char *temp_sprite = getenv("SVENVR_PROBE_TEMP_SPRITE");
+    unsigned char temp_entity[0xb60] = {0};
+    if (temp_sprite) {
+        float forward[3], origin[3], scale = .75f;
+        int mode = 5, amount = 220;
+        world_axis(forward, (XrVector3f){0, 0, -1}, yaw, pitch);
+        for (unsigned i = 0; i < 3; ++i) origin[i] = position[i] + 40*forward[i];
+        memcpy(temp_entity+0x2f0, &scale, sizeof(scale));
+        memcpy(temp_entity+0x2f8, &mode, sizeof(mode));
+        memcpy(temp_entity+0x2fc, &amount, sizeof(amount));
+        memcpy(temp_entity+0xb48, origin, sizeof(origin));
+        if (!vr_sprite_capture(&sprites, VrSpriteTemporary, temp_entity, temp_sprite)) return false;
+    }
     const char *map_beam = getenv("SVENVR_PROBE_BEAM");
     if (map_beam) {
         VrSpriteInstance *instance = &sprites.instances[sprites.count++];
