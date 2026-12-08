@@ -1,24 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 usage() {
-    printf 'Usage: %s [--steam-frame | --check-frame | --check-frame-controllers] /path/to/isolated/sven-copy [game arguments]\n' "$0" >&2
+    printf 'Usage: %s [--steam-frame | --check-frame | --check-frame-controllers | --check-vulkan] /path/to/isolated/sven-copy [game arguments]\n' "$0" >&2
 }
 
 mode=${1:-}
 case "$mode" in
-    --steam-frame|--check-frame|--check-frame-controllers) shift ;;
+    --steam-frame|--check-frame|--check-frame-controllers|--check-vulkan) shift ;;
     -h|--help) usage; exit 0 ;;
     --) mode=; shift ;;
     -*) usage; exit 2 ;;
     *) mode= ;;
 esac
-if (( $# < 1 )) || [[ $mode == --check-frame* && $# != 1 ]]; then
+if (( $# < 1 )) || [[ $mode == --check-* && $# != 1 ]]; then
     usage
     exit 2
 fi
-project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-mod=${SVENVR_LIBRARY:-$project/build-linux/libsvenvr.so}
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 game=$(realpath -- "$1")
+project=$(dirname -- "$script_dir")
+binaries="$project/build-linux"
+if [[ $script_dir == "$game/svenvr" ]]; then
+    binaries="$script_dir"
+fi
+mod=${SVENVR_LIBRARY:-$binaries/libsvenvr.so}
 shift
 if [[ ! -r $mod || ! -x $game/svencoop_linux ]]; then
     printf 'Expected a built i386 adapter and svencoop_linux in the game copy.\n' >&2
@@ -33,12 +38,19 @@ if [[ ${client_hash%% *} != 50580344e1c59b3c77e8e4e52ed9f185fcec7da2da936873ec12
 fi
 cd "$game"
 export SteamAppId=225840
-export LD_LIBRARY_PATH="$game${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-if [[ $mode == --check-frame* ]]; then
-    probe="$project/build-linux/svenvr_xr_info"
+if [[ $binaries == "$script_dir" ]]; then
+    export LD_LIBRARY_PATH="$script_dir:$game${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+else
+    export LD_LIBRARY_PATH="$game${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+if [[ $mode == --check-* ]]; then
+    probe="$binaries/svenvr_xr_info"
     if [[ ! -x $probe ]]; then
-        printf 'Build the i386 svenvr_xr_info target in build-linux first.\n' >&2
+        printf 'Expected the built i386 OpenXR probe at %s.\n' "$probe" >&2
         exit 1
+    fi
+    if [[ $mode == --check-vulkan ]]; then
+        exec "$probe" --submit-vulkan-frame
     fi
     if [[ $mode == --check-frame-controllers ]]; then
         exec "$probe" --require-frame --check-controllers
@@ -53,12 +65,17 @@ if [[ $mode == --steam-frame ]]; then
 fi
 if [[ ${SVENVR_AUDIO:-} == pipewire ]]; then
     # ALSA treats spaces in its config path as separators.
-    exec {alsa_fd}<"$project/scripts/alsa-pipewire.conf"
+    exec {alsa_fd}<"$script_dir/alsa-pipewire.conf"
     export ALSA_CONFIG_PATH="/proc/self/fd/$alsa_fd"
     export SDL_AUDIODRIVER=alsa
 fi
-# The ELF loader splits LD_PRELOAD on spaces. A retained descriptor also
-# supports the default project folder name without a temporary symlink.
-exec {module_fd}<"$mod"
-export LD_PRELOAD="/proc/self/fd/$module_fd${LD_PRELOAD:+:$LD_PRELOAD}"
+# The ELF loader splits LD_PRELOAD on spaces. The installed adapter is
+# first on LD_LIBRARY_PATH. A local development override can use an fd.
+if [[ $script_dir == "$game/svenvr" && $mod == "$script_dir/libsvenvr.so" ]]; then
+    preload=libsvenvr.so
+else
+    exec {module_fd}<"$mod"
+    preload="/proc/self/fd/$module_fd"
+fi
+export LD_PRELOAD="$preload${LD_PRELOAD:+:$LD_PRELOAD}"
 exec ./svencoop_linux "$@"

@@ -74,6 +74,14 @@ if(SVENVR_BUILD_DESKTOP)
   endif()
 endif()
 
+if(TARGET svenvr)
+  install(TARGETS svenvr LIBRARY DESTINATION svenvr COMPONENT linux-steam)
+  install(TARGETS svenvr_xr_info RUNTIME DESTINATION svenvr COMPONENT linux-steam)
+  install(PROGRAMS scripts/launch-linux.sh scripts/steam-entry-linux.sh
+    DESTINATION svenvr COMPONENT linux-steam)
+  install(FILES scripts/alsa-pipewire.conf DESTINATION svenvr COMPONENT linux-steam)
+endif()
+
 include(CTest)
 if(BUILD_TESTING AND NOT WIN32)
   add_executable(xr_view_size_test tests/xr_view_size.c)

@@ -231,16 +231,21 @@ Valve documents a native OpenXR interaction profile and Touch emulation for the 
 
 Valve documents FEX for x86 executables and Proton with FEX for Windows games. An on-device run must prove that the 32-bit game can use the headset runtime. Valve recommends Linux ARM64 or Android 10 for custom engine builds. The stock game supplies x86 binaries. [Standalone compatibility](https://partner.steamgames.com/doc/steamhardware/steamframe/compatibility) · [Custom engines](https://partner.steamgames.com/doc/steamhardware/steamframe/engines/custom)
 
-For the Linux i386 game, run these commands inside the same Steam compatibility environment you will use to launch Sven.
+For the Linux i386 game, build against the Steam Linux Runtime SDK used by the target. A build from a newer desktop distro can need a newer glibc than the compatibility environment provides. Stage the mod files from the build directory, then copy the resulting `svenvr` folder into the Steam-installed Linux Sven Co-op 5.26 directory on the headset. The staged folder contains the adapter, probe and launcher. If the target lacks the matching i386 OpenXR loader, add `libopenxr_loader.so.1` from your matching SDK build to that folder. [Valve’s Steam Runtime SDK guidance](https://github.com/ValveSoftware/steam-runtime#building-in-the-runtime)
 
 ```sh
-./scripts/launch-linux.sh --check-frame "/path/to/Sven Co-op copy"
-./scripts/launch-linux.sh --steam-frame "/path/to/Sven Co-op copy" -windowed
+cmake --install build-linux --component linux-steam --prefix "/path/to/staging"
 ```
 
-The preflight checks the game build, then queries the OpenXR runtime from the i386 process. It checks Valve’s native controller profile, the Vulkan foveation extensions, and the layer count for stereo plus the scope. It then opens a Vulkan session, allocates the menu, HUD and scope swapchains, and creates foveated eye framebuffers with depth and density maps. With the headset awake, it submits a clear-color stereo frame plus a scope quad and reports whether that frame used eye-tracked or fixed foveation. A successful run verifies compositor submission in the 32-bit environment. Gameplay and controller input still need an on-device test. The launch preset defaults to stereo and native Vulkan while honoring explicit environment overrides.
+Set the Linux Sven Co-op title’s Steam launch options to the following. Sven’s launcher runs the adapter inside the same Steam session, with stereo and native Vulkan enabled by default. Clearing the launch options restores the ordinary Steam launch. [Valve’s Steam launch options](https://partner.steamgames.com/doc/steamhardware/steamframe/loadgames)
 
-Use `--check-frame-controllers` in place of `--check-frame` to also verify input. Wake the headset and hold both controllers where they can be tracked. The probe reports the profile each hand actually uses and requires simultaneous tracked aim and grip poses on the native Steam Frame profile.
+```sh
+GAMEEXE=svenvr/steam-entry-linux.sh %command%
+```
+
+To preflight in that same compatibility environment, prefix the launch options with `SVENVR_FRAME_MODE=preflight`. Use `SVENVR_FRAME_MODE=controllers` to also check both controller poses and profiles, or `SVENVR_FRAME_MODE=vulkan` to diagnose ordinary Vulkan submission. The result and probe exit status go to `svenvr/frame-check.log`. Remove `SVENVR_FRAME_MODE` for gameplay. You can also use `scripts/launch-linux.sh --check-frame` with the path to an isolated Linux game copy when you already have a shell in the target runtime.
+
+The preflight checks the game build, the i386 loader, Valve’s native controller profile, the foveation extensions, and the compositor’s layer limit. It allocates foveated eye framebuffers with depth and density maps and submits stereo and a scope quad while the headset is awake. The controller check requires both native Frame controllers to have simultaneous tracked aim and grip poses. Gameplay and physical controller behavior still need an on-device test.
 
 For the Windows x86 version, build `svenvr_xr_info` alongside the Vulkan-enabled adapter. Copy `svenvr_xr_info.exe` beside `openxr_loader.dll` in the game copy. Run the probe in the same Windows compatibility environment you will use to launch Sven.
 
@@ -250,6 +255,12 @@ $env:SVENVR_STEREO = "1"
 $env:SVENVR_GRAPHICS = "vulkan"
 $env:SVENVR_VULKAN_WORLD = "1"
 .\svencoop.exe -windowed
+```
+
+With the Windows adapter installed under Proton, use the Steam title’s launch options to pass the same settings into that environment.
+
+```sh
+SVENVR_STEREO=1 SVENVR_GRAPHICS=vulkan SVENVR_VULKAN_WORLD=1 %command%
 ```
 
 Add `--check-controllers` to the Windows probe command to verify both hands on the native profile. Run `--check-controllers` by itself on either platform to test a runtime without requiring Steam Frame’s profile or foveation. The input check uses the same action set and grip and aim spaces as gameplay. [Khronos interaction profiles](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/input.adoc)
