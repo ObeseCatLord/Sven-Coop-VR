@@ -33,7 +33,9 @@ typedef struct {
     float angles[3];
 } Entity;
 typedef struct {
-    void *before_entity[6];
+    void *before_extradata[4];
+    const void *(*model_extradata)(const void *);
+    const void *(*get_model_by_index)(int index);
     const Entity *(*current_entity)(void);
     void *before_transforms[9];
     VrBoneMatrix *(*bone_transform)(void);
@@ -47,7 +49,11 @@ typedef struct {
     void (*set_header)(const void *);
     void *remaining[11];
 } StudioApi;
-typedef struct { int type, number; } Player;
+typedef struct {
+    int type, number;
+    unsigned char before_weapon_model[0xb4 - 2*sizeof(int)];
+    int weapon_model;
+} Player;
 typedef struct {
     int version;
     int (*draw_model)(int);
@@ -99,6 +105,11 @@ static const StudioModel model = {
 };
 #undef MODEL_OFFSET
 static VrStudioFrame captured;
+static StudioModel attached_model;
+static const char attached_name[] = "models/p_fixture.mdl";
+static const StudioModel *current_header;
+static VrBoneMatrix attached_drawn[8], attached_stock[8];
+static bool render_attachment, attachment_restored;
 static VrBoneMatrix stock[] = {
     {{{1,0,0,0}, {0,1,0,0}, {0,0,1,15}}},
     {{{1,0,0,12}, {0,1,0,0}, {0,0,1,15}}},
@@ -245,28 +256,49 @@ static const Entity *current_entity(void)
 static VrBoneMatrix *bone_transform(void) { return world; }
 static VrBoneMatrix *light_transform(void) { return light; }
 static const VrBoneMatrix *rotation_matrix(void) { return &weapon_root; }
-static void set_header(const void *header) { (void)header; }
+static void set_header(const void *header) { current_header = header; }
+static const void *model_extradata(const void *name)
+{
+    return name == attached_name ? &attached_model : NULL;
+}
+static const void *get_model_by_index(int index)
+{
+    return index == 41 ? attached_name : NULL;
+}
 static void setup_model(int part, void **bodypart, void **submodel)
 {
     (void)part;
     if (bodypart) *bodypart = NULL;
-    if (submodel) *submodel = (void *)model.submodel;
+    if (submodel) *submodel = current_header ? (void *)current_header->submodel : NULL;
 }
 
 static void draw_points(void)
 {
-    memcpy(drawn, world, sizeof(drawn));
-    memcpy(drawn_light, light, sizeof(drawn_light));
+    if (current_header == &attached_model) {
+        memcpy(attached_drawn, world, sizeof(attached_drawn));
+    } else {
+        memcpy(drawn, world, sizeof(drawn));
+        memcpy(drawn_light, light, sizeof(drawn_light));
+    }
 }
 
 static int draw_player(int flags, Player *state)
 {
     (void)flags;
-    (void)state;
     wrapped->set_header(&model);
     void *submodel = NULL;
     wrapped->setup_model(0, NULL, &submodel);
     wrapped->draw_points();
+    if (state && state->weapon_model) {
+        const void *name = wrapped->get_model_by_index(state->weapon_model);
+        wrapped->set_header(wrapped->model_extradata(name));
+        wrapped->setup_model(0, NULL, &submodel);
+        memcpy(world, attached_stock, sizeof(world));
+        memcpy(light, attached_stock, sizeof(light));
+        wrapped->draw_points();
+        attachment_restored = !memcmp(world, attached_stock, sizeof(world)) &&
+            !memcmp(light, attached_stock, sizeof(light));
+    }
     return 1;
 }
 
@@ -305,7 +337,7 @@ static float length_between(unsigned a, unsigned b)
 
 static void simulate_render(const StudioInterface *studio)
 {
-    Player state = {.number = remote.index};
+    Player state = {.number = remote.index, .weapon_model = render_attachment ? 41 : 0};
     memcpy(world, stock, sizeof(world));
     memcpy(light, stock, sizeof(light));
     for (unsigned bone = 0; bone < sizeof(stock)/sizeof(stock[0]); ++bone)
@@ -554,6 +586,31 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
     if (fabsf(drawn[2].row[2][3] - 26) > .01f ||
         fabsf(length_between(0, 1) - 12) > .01f || fabsf(length_between(1, 2) - 10) > .01f) goto done;
 
+    /* A separate held-model pass sees the solved wrist and its rigid child. */
+    attached_model = model;
+    attached_model.bones[3].parent = 2;
+    attached_model.vertex_bones[0] = attached_model.vertex_bones[1] = attached_model.vertex_bones[2] = 3;
+    memcpy(attached_stock, stock, sizeof(attached_stock));
+    attached_stock[3] = stock[2];
+    attached_stock[3].row[0][3] += 4;
+    captured.count = 0;
+    render_attachment = true;
+    vr_avatar_capture_studio(&captured, NULL);
+    simulate_render(studio);
+    vr_avatar_capture_studio(NULL, NULL);
+    render_attachment = false;
+    if (!attachment_restored || captured.count != 6 ||
+        fabsf(attached_drawn[2].row[2][3] - 26) > .01f ||
+        fabsf(length_between(0, 1) - 12) > .01f || fabsf(length_between(1, 2) - 10) > .01f) goto done;
+    float separation[3];
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        separation[axis] = attached_drawn[3].row[axis][3] - attached_drawn[2].row[axis][3];
+        if (fabsf(attached_drawn[2].row[axis][3] - drawn[2].row[axis][3]) > .01f ||
+            fabsf(separation[axis] - 4 * drawn[2].row[axis][0]) > .01f ||
+            fabsf(captured.vertices[3].position[axis] - attached_drawn[3].row[axis][3]) > .01f) goto done;
+    }
+    if (fabsf(hypotf(hypotf(separation[0], separation[1]), separation[2]) - 4) > .01f) goto done;
+
     /* A death clears a pose immediately, but the same connection may resume. */
     char reset[32];
     snprintf(reset, sizeof(reset), "\002SVIZ %d 2 7 7", nonce);
@@ -680,7 +737,8 @@ int main(int argc, char **argv)
     if (commands != 18 || strcmp(earliest_command, ".svenvrwatch 2 11800") ||
         strcmp(last_command, ".svenvrwatch 7 11800")) return 9;
 
-    StudioApi engine = {.current_entity = current_entity, .bone_transform = bone_transform,
+    StudioApi engine = {.model_extradata = model_extradata, .get_model_by_index = get_model_by_index,
+        .current_entity = current_entity, .bone_transform = bone_transform,
         .light_transform = light_transform, .rotation_matrix = rotation_matrix, .setup_model = setup_model,
         .set_header = set_header, .draw_points = draw_points};
     void *interface = NULL;

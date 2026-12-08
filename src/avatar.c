@@ -48,7 +48,7 @@ _Static_assert(offsetof(ViewEntity, render.angles) == 0xb54, "Sven 5.26 render a
 typedef struct {
     void *before_extradata[4];
     const void *(*model_extradata)(const void *);
-    void *get_model_by_index;
+    const void *(*get_model_by_index)(int index);
     const EntityPrefix *(*current_entity)(void);
     void *before_transforms[9];
     VrBoneMatrix *(*bone_transform)(void);
@@ -63,7 +63,12 @@ typedef struct {
     void *remaining[11];
 } StudioTable;
 
-typedef struct { int type, number; } PlayerState;
+typedef struct {
+    int type, number;
+    unsigned char before_weapon_model[0xb4 - 2*sizeof(int)];
+    int weapon_model;
+} PlayerState;
+_Static_assert(offsetof(PlayerState, weapon_model) == 0xb4, "Sven 5.26 weapon model ABI");
 typedef struct {
     int version;
     int (*draw_model)(int);
@@ -107,13 +112,26 @@ typedef struct {
     RemoteHand hands[2];
 } RemotePose;
 
+typedef struct {
+    bool solved;
+    VrBoneMatrix before, after;
+} WristMotion;
+
+typedef struct {
+    int slot, weapon_index;
+    const void *weapon_model;
+    const StudioHeader *weapon_header;
+    WristMotion wrist[2];
+} PlayerDraw;
+
 static EngineTable game_engine;
 static StudioTable studio_engine;
 static StudioInterface studio_client, studio_wrapped;
 static UserMessage stock_text_message, stock_weapon_message, stock_flashlight_message;
 static int active_weapon;
 static bool watch_gameplay, flashlight_on;
-static int subscription, active_slot;
+static int subscription;
+static PlayerDraw *active_player;
 static bool enabled, viewing_requested, traced_pose, traced_mesh;
 static unsigned char *tracked_weapon;
 static void *hidden_weapon;
@@ -430,6 +448,28 @@ void vr_avatar_init(void)
     game_engine.add_command("svenvr_avatar", toggle_avatar);
 }
 
+static const void *get_model_by_index(int index)
+{
+    const void *model = studio_engine.get_model_by_index(index);
+    if (active_player && index > 0 && index == active_player->weapon_index)
+        active_player->weapon_model = model;
+    return model;
+}
+
+static const void *model_extradata(const void *model)
+{
+    const void *header = studio_engine.model_extradata(model);
+    if (active_player && model && model == active_player->weapon_model)
+        active_player->weapon_header = header;
+#ifdef SVENVR_HAVE_WORLD
+    if (studio_frame) {
+        pending_header = header;
+        pending_model = model; /* model_t begins with its engine-relative name. */
+    }
+#endif
+    return header;
+}
+
 static void set_header(const void *header)
 {
     active_header = header;
@@ -442,7 +482,7 @@ static void set_header(const void *header)
 
 static int draw_player(int flags, PlayerState *state)
 {
-    int saved_slot = active_slot;
+    PlayerDraw *saved_player = active_player;
     const StudioHeader *saved_header = active_header;
 #ifdef SVENVR_HAVE_WORLD
     const void *saved_submodel = selected_submodel;
@@ -450,10 +490,16 @@ static int draw_player(int flags, PlayerState *state)
     selected_submodel = NULL;
     studio_model = NULL;
 #endif
-    active_slot = state && state->number >= 1 && state->number <= PlayerSlots ? state->number : 0;
+    PlayerDraw player = {0};
+    active_player = NULL;
+    if (state && state->number >= 1 && state->number <= PlayerSlots) {
+        player.slot = state->number;
+        player.weapon_index = state->weapon_model;
+        active_player = &player;
+    }
     active_header = NULL;
     int result = studio_client.draw_player(flags, state);
-    active_slot = saved_slot;
+    active_player = saved_player;
     active_header = saved_header;
 #ifdef SVENVR_HAVE_WORLD
     selected_submodel = saved_submodel;
@@ -471,16 +517,6 @@ void vr_avatar_capture_studio(VrStudioFrame *frame, const void *viewmodel)
     selected_submodel = NULL;
     pending_header = NULL;
     pending_model = studio_model = NULL;
-}
-
-static const void *model_extradata(const void *model)
-{
-    const void *header = studio_engine.model_extradata(model);
-    if (studio_frame) {
-        pending_header = header;
-        pending_model = model; /* model_t begins with its engine-relative name. */
-    }
-    return header;
 }
 
 static void setup_model(int part, void **bodypart, void **model)
@@ -531,11 +567,41 @@ static void render_studio_points(void)
     studio_engine.draw_points();
 }
 
+static const char *const hand_names[] = {"Bip01 L Hand", "Bip01 R Hand"};
+
+static void draw_held_weapon(const StudioHeader *header, const StudioBone *bones,
+    VrBoneMatrix *world, VrBoneMatrix *light, const PlayerDraw *player)
+{
+    if (!player->wrist[0].solved && !player->wrist[1].solved) {
+        render_studio_points();
+        return;
+    }
+    int parents[VR_STUDIO_BONES], hands[] = {-1, -1};
+    for (int i = 0; i < header->bones; ++i) {
+        parents[i] = bones[i].parent;
+        for (unsigned hand = 0; hand < 2; ++hand)
+            if (!strncmp(bones[i].name, hand_names[hand], 32)) hands[hand] = i;
+    }
+    VrBoneMatrix original[VR_STUDIO_BONES], original_light[VR_STUDIO_BONES];
+    size_t size = (size_t)header->bones * sizeof(*world);
+    memcpy(original, world, size);
+    memcpy(original_light, light, size);
+    for (unsigned h = 0; h < 2; ++h) {
+        const WristMotion *motion = &player->wrist[h];
+        if (motion->solved)
+            vr_attachment_apply(world, light, parents, header->bones, hands[h], &motion->before, &motion->after);
+    }
+    render_studio_points();
+    memcpy(world, original, size);
+    memcpy(light, original_light, size);
+}
+
 static void draw_points(void)
 {
     const StudioHeader *header = active_header;
-    const EntityPrefix *entity = active_slot ? studio_engine.current_entity() : NULL;
-    if (!subscription || !entity || entity->index != active_slot || !entity->player ||
+    PlayerDraw *player = active_player;
+    const EntityPrefix *entity = player ? studio_engine.current_entity() : NULL;
+    if (!subscription || !entity || entity->index != player->slot || !entity->player ||
         !header || header->magic != 0x54534449u || header->version != 10 ||
         header->bones < 1 || header->bones > VR_STUDIO_BONES ||
         header->bone_offset < 244 || header->length < header->bone_offset ||
@@ -544,7 +610,7 @@ static void draw_points(void)
         return;
     }
 
-    const RemotePose *pose = &poses[active_slot];
+    const RemotePose *pose = &poses[player->slot];
     uint32_t now = SDL_GetTicks();
     if (!pose->active || now-pose->received >= PoseTimeoutMs) {
         render_studio_points();
@@ -552,6 +618,12 @@ static void draw_points(void)
     }
 
     const StudioBone *bones = (const void *)((const unsigned char *)header + header->bone_offset);
+    VrBoneMatrix *world = studio_engine.bone_transform(), *light = studio_engine.light_transform();
+    if (!world || !light) { render_studio_points(); return; }
+    if (header == player->weapon_header) {
+        draw_held_weapon(header, bones, world, light, player);
+        return;
+    }
     VrArmChain arms[2] = {{-1,-1,-1}, {-1,-1,-1}};
     int head = -1;
     int parents[VR_STUDIO_BONES];
@@ -560,13 +632,11 @@ static void draw_points(void)
         if (!strncmp(bones[i].name, "Bip01 Head", 32)) head = i;
         if (!strncmp(bones[i].name, "Bip01 L Arm1", 32)) arms[0].upper = i;
         if (!strncmp(bones[i].name, "Bip01 L Arm2", 32)) arms[0].lower = i;
-        if (!strncmp(bones[i].name, "Bip01 L Hand", 32)) arms[0].hand = i;
+        if (!strncmp(bones[i].name, hand_names[0], 32)) arms[0].hand = i;
         if (!strncmp(bones[i].name, "Bip01 R Arm1", 32)) arms[1].upper = i;
         if (!strncmp(bones[i].name, "Bip01 R Arm2", 32)) arms[1].lower = i;
-        if (!strncmp(bones[i].name, "Bip01 R Hand", 32)) arms[1].hand = i;
+        if (!strncmp(bones[i].name, hand_names[1], 32)) arms[1].hand = i;
     }
-    VrBoneMatrix *world = studio_engine.bone_transform(), *light = studio_engine.light_transform();
-    if (!world || !light) { render_studio_points(); return; }
 
     VrBoneMatrix original[VR_STUDIO_BONES], original_light[VR_STUDIO_BONES];
     size_t size = (size_t)header->bones * sizeof(*world);
@@ -596,7 +666,11 @@ static void draw_points(void)
         }
         VrVec3 pole = {side*sinf(angle), -side*cosf(angle), -.8f};
         float twist = hand_twist(hand, now) * .01745329252f;
-        solved |= vr_arm_apply(world, light, parents, header->bones, arms[i], target, pole, blend, twist);
+        if (vr_arm_apply(world, light, parents, header->bones, arms[i], target, pole, blend, twist)) {
+            player->wrist[i] = (WristMotion){.solved = true,
+                .before = original[arms[i].hand], .after = world[arms[i].hand]};
+            solved = true;
+        }
     }
     if (head >= 0) {
         float body_yaw;
@@ -613,7 +687,7 @@ static void draw_points(void)
                                 angle, &tilt, head_blend, tilt_weight);
     }
     if (solved && !traced_mesh) {
-        vr_log("SvenVR: applied network pose to Studio mesh for player %d\n", active_slot);
+        vr_log("SvenVR: applied network pose to Studio mesh for player %d\n", player->slot);
         traced_mesh = true;
     }
     render_studio_points();
@@ -711,11 +785,12 @@ int vr_avatar_studio_interface(VrStudioInit original, int version, void **interf
     static StudioTable wrapped;
     wrapped = studio_engine;
 #ifdef SVENVR_HAVE_WORLD
-    if (capture_mesh) {
-        wrapped.setup_model = setup_model;
-        if (studio_engine.model_extradata) wrapped.model_extradata = model_extradata;
-    }
+    if (capture_mesh) wrapped.setup_model = setup_model;
 #endif
+    if (ik && studio_engine.get_model_by_index && studio_engine.model_extradata)
+        wrapped.get_model_by_index = get_model_by_index;
+    if ((ik || capture_mesh) && studio_engine.model_extradata)
+        wrapped.model_extradata = model_extradata;
     if (ik || capture_mesh) {
         wrapped.set_header = set_header;
         wrapped.draw_points = draw_points;

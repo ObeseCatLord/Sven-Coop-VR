@@ -269,3 +269,9 @@
 - The off-hand grip and stick shortcut opens the controller keyboard on the existing panel. During gameplay, the command opens Sven’s chat first. In menus, users focus the stock text field with the pointer. The adapter sends SDL text and editing events to Sven and keeps keyboard trigger presses off the underlying game UI.
 - Linux can request WayVR’s keyboard using the supported CLI. Builds with the OpenVR C SDK can request SteamVR’s keyboard through its overlay interface and pass completed text back to Sven. A missing provider leaves the in-game keyboard available.
 - The isolated suite passed all 18 tests, including keyboard hit boxes, shift state and focus latch. The software OpenXR probe verified the keyboard pixels and panel orientation. A mock WayVR CLI recorded the show and hide requests, and a mock SteamVR interface returned the matching keyboard’s text. Linux and both Windows configurations compiled. Live provider behavior and Sven text-field entry still require an authenticated headset test.
+
+### Remote held models
+
+- Linux Sven 5.26 reads the current player’s weapon model index at offset `0xb4` in the Studio player state. The held-model path uses Studio table slots 5 and 4 for the indexed model lookup and header lookup. The adapter uses those callbacks to distinguish the held model from the player mesh within the same player draw.
+- The stock crowbar and pistol bind their mesh vertices directly to the right-hand bone. The MP5 and crossbow use child bones. Dual Uzis have separate left and right hand geometry. The attachment pass reuses the corresponding stock-to-solved wrist motion while retaining the held model’s own offsets.
+- The isolated UDP fixture checks the held-model draw and its native mesh capture, including rotation, fixed arm and attachment distances, and restoration of the stock bone matrices after rendering. Live held-model behavior remains to be verified.

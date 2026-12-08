@@ -184,6 +184,66 @@ static VrVec3 basis_axis(const VrBoneMatrix *bone, unsigned axis)
     return (VrVec3){bone->row[0][axis], bone->row[1][axis], bone->row[2][axis]};
 }
 
+static bool rigid_basis(const VrBoneMatrix *bone, VrVec3 axes[3])
+{
+    VrVec3 x = basis_axis(bone, 0), y = basis_axis(bone, 1);
+    float size = length(x);
+    if (!(size > .01f && isfinite(size))) return false;
+    axes[0] = scale(x, 1/size);
+    y = subtract(y, scale(axes[0], dot(y, axes[0])));
+    size = length(y);
+    if (!(size > .01f && isfinite(size))) return false;
+    axes[1] = scale(y, 1/size);
+    axes[2] = cross(axes[0], axes[1]);
+    return dot(axes[2], basis_axis(bone, 2)) > .01f;
+}
+
+static void transform_attachment(VrBoneMatrix *bone, const VrBoneMatrix *delta)
+{
+    VrBoneMatrix result;
+    for (unsigned row = 0; row < 3; ++row) {
+        for (unsigned col = 0; col < 4; ++col) {
+            result.row[row][col] = delta->row[row][0]*bone->row[0][col] +
+                delta->row[row][1]*bone->row[1][col] + delta->row[row][2]*bone->row[2][col];
+        }
+        result.row[row][3] += delta->row[row][3];
+    }
+    *bone = result;
+}
+
+bool vr_attachment_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
+    int hand, const VrBoneMatrix *before, const VrBoneMatrix *after)
+{
+    if (count < 1 || count > VR_STUDIO_BONES || hand < 0 || hand >= count ||
+        !isfinite(length(position(before))) || !isfinite(length(position(after)))) return false;
+    int branches[VR_STUDIO_BONES];
+    if (!classify_branches(branches, parents, count, &hand, 1)) return false;
+
+    VrVec3 a[3], b[3];
+    if (!rigid_basis(before, a) || !rigid_basis(after, b)) return false;
+    const VrVec3 dest_rows[] = {
+        {b[0].x, b[1].x, b[2].x}, {b[0].y, b[1].y, b[2].y}, {b[0].z, b[1].z, b[2].z},
+    };
+    const VrVec3 source_rows[] = {
+        {a[0].x, a[1].x, a[2].x}, {a[0].y, a[1].y, a[2].y}, {a[0].z, a[1].z, a[2].z},
+    };
+    VrBoneMatrix delta;
+    for (unsigned row = 0; row < 3; ++row) {
+        VrVec3 rotation = {dot(dest_rows[row], source_rows[0]), dot(dest_rows[row], source_rows[1]),
+            dot(dest_rows[row], source_rows[2])};
+        delta.row[row][0] = rotation.x;
+        delta.row[row][1] = rotation.y;
+        delta.row[row][2] = rotation.z;
+        delta.row[row][3] = after->row[row][3] - dot(rotation, position(before));
+    }
+    for (int i = 0; i < count; ++i) {
+        if (branches[i] != 0) continue;
+        transform_attachment(&bones[i], &delta);
+        if (lights && lights != bones) transform_attachment(&lights[i], &delta);
+    }
+    return true;
+}
+
 static unsigned head_tilt(Shift turns[3], VrVec3 forward, VrVec3 pivot,
     const VrHeadTilt *tilt, float blend)
 {
