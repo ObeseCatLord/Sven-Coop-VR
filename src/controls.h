@@ -57,6 +57,11 @@ bool vr_controls_aim_angles(XrQuaternionf aim, const XrVector3f *brace,
     float body_yaw, float angles[3]);
 void vr_controls_camera_punch(float punch[3], bool enabled, const float predicted[3], const float event[3]);
 bool vr_controls_eye_angles(XrQuaternionf orientation, float body_yaw, const float punch[3], float angles[3]);
+bool vr_controls_weapon_angles(XrQuaternionf aim, const XrVector3f *brace, float pitch_adjust,
+    float angles[3]);
+/* Shift only the rendered model. Positive lateral offset is toward the dominant side. */
+void vr_controls_mount_viewmodel(float origin[3], float model_angles[3], const float shot_angles[3],
+    const float offset_cm[3], bool left_handed);
 bool vr_controls_viewmodel_angles(XrQuaternionf aim, const XrVector3f *brace,
     float body_yaw, float angles[3]);
 bool vr_controls_brace_aim(VrAimBrace *brace, const VrHand *dominant,

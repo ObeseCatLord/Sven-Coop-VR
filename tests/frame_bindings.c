@@ -448,6 +448,32 @@ static bool viewmodel_orientation(void)
         !vr_controls_aim_angles((XrQuaternionf){0}, NULL, 0, shot);
 }
 
+static bool weapon_calibration(void)
+{
+    const XrQuaternionf neutral = {0, 0, 0, 1};
+    const XrVector3f brace = {-1, 1, 0};
+    float shot[3], model[3];
+    if (!vr_controls_weapon_angles(neutral, &brace, -20, shot) ||
+        fabsf(shot[0] + 65) > .01f || fabsf(shot[1] - 90) > .01f)
+        return false;
+    float origin[3] = {0};
+    vr_controls_mount_viewmodel(origin, model, shot, (float[3]){0}, false);
+    if (model[0] != -shot[0] || model[1] != shot[1] || model[2] != shot[2] ||
+        origin[0] || origin[1] || origin[2])
+        return false;
+    if (!vr_controls_weapon_angles(neutral, &(const XrVector3f){0, 1, -1}, -45, shot) ||
+        shot[0] != -89 || vr_controls_weapon_angles(neutral, NULL, NAN, shot))
+        return false;
+
+    const float yaw[3] = {0, 90, 0}, offset[] = {10, 5, -5};
+    float right_hand[3] = {1, 2, 3}, left_hand[3] = {1, 2, 3};
+    vr_controls_mount_viewmodel(right_hand, model, yaw, offset, false);
+    vr_controls_mount_viewmodel(left_hand, model, yaw, offset, true);
+    return fabsf(right_hand[0] - 3) < .01f && fabsf(left_hand[0] + 1) < .01f &&
+        fabsf(right_hand[1] - 6) < .01f && fabsf(left_hand[1] - 6) < .01f &&
+        fabsf(right_hand[2] - 1) < .01f && fabsf(left_hand[2] - 1) < .01f;
+}
+
 static bool camera_recoil(void)
 {
     const float quarter = 1.57079632679f, half_sqrt2 = .70710678118f;
@@ -606,6 +632,7 @@ static bool alternate_layouts(void)
 int main(void)
 {
     if (!camera_recoil()) return 34;
+    if (!weapon_calibration()) return 35;
     VrControls controls = {0};
     if (XR_FAILED(vr_controls_create(&controls, XR_NULL_HANDLE, 0, false)) || frame_profiles ||
         !profile_valid || profiles_seen != 0x1fu)

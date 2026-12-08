@@ -1,5 +1,6 @@
 #include "diagnostics.h"
 #include "controls.h"
+#include "view_axes.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -417,6 +418,34 @@ bool vr_controls_eye_angles(XrQuaternionf orientation, float body_yaw, const flo
     for (unsigned axis = 0; axis < 3; ++axis)
         angles[axis] += punch[axis];
     return true;
+}
+
+bool vr_controls_weapon_angles(XrQuaternionf aim, const XrVector3f *brace, float pitch_adjust,
+    float angles[3])
+{
+    if (!isfinite(pitch_adjust) || !vr_controls_aim_angles(aim, brace, 0, angles))
+        return false;
+    if (pitch_adjust != 0)
+        angles[0] = fmaxf(-89, fminf(89, angles[0] + pitch_adjust));
+    return true;
+}
+
+void vr_controls_mount_viewmodel(float origin[3], float model_angles[3], const float shot_angles[3],
+    const float offset_cm[3], bool left_handed)
+{
+    const float radians = .0174532925199433f;
+    const float units_per_centimeter = .4f;
+    float right[3], up[3], forward[3];
+    vr_world_view_axes(shot_angles[0]*radians, shot_angles[1]*radians, shot_angles[2]*radians,
+        right, up, forward);
+    float side = left_handed ? -offset_cm[1] : offset_cm[1];
+    for (unsigned i = 0; i < 3; ++i)
+        origin[i] += units_per_centimeter*(offset_cm[0]*forward[i] + side*right[i] + offset_cm[2]*up[i]);
+
+    /* Studio model setup flips entity pitch before building its matrix. */
+    model_angles[0] = -shot_angles[0];
+    model_angles[1] = shot_angles[1];
+    model_angles[2] = shot_angles[2];
 }
 
 bool vr_controls_viewmodel_angles(XrQuaternionf aim, const XrVector3f *brace,

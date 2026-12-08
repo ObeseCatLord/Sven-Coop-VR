@@ -330,3 +330,10 @@
 - Adapted Lambda1VR’s traced beam with its 2,048-unit range. Sven uses the same ray as the aim dot and starts the visible beam ten units along it. The two eye views each face their own beam ribbon toward the camera and test it against scene depth.
 - Added `SVENVR_AIM_SIGHT` and the `svenvr_cycle_aim_sight` console command. The earlier `SVENVR_AIM_DOT=1` setting still works when the new setting is absent. Both styles yield to the scope while zoomed. The beam uses no separate OpenXR layer.
 - The Linux and Windows builds and all 18 isolated tests passed. The software OpenGL probe checked visible and occluded beam pixels, unchanged depth, and GL state restoration. Simulated Monado submitted native Vulkan stereo with a synthetic beam. Live weapon and Steam Frame tests remain open.
+
+## Weapon aim and grip calibration
+
+- The viewmodel, shot command, and scope consume the same stabilized pitch and yaw. Added Lambda1VR-style pitch adjustment for weapons and a separate crowbar override. The default preserves the OpenXR controller aim. Sven’s throwables skip pitch adjustment and the RPG keeps its stock guidance sight.
+- A stock Sven 5.26 dedicated server spawned the relevant weapons and returned their IDs. The crowbar is 1, RPG is 8, and hand grenades, tripmines, satchels and snarks are 12–15.
+- Added visual forward, side and up offsets at the grip. They follow the aligned model axes, mirror the side offset for the left hand, and leave the firing origin and network wrist pose alone. Per-model defaults still need live calibration.
+- Linux and both Windows builds passed. All 18 isolated tests passed, including pitch limits, mirrored offsets and scope aim reuse. The stock-server relay test again applied a fixed-length IK wave to the observer mesh and restored stock animation on death.

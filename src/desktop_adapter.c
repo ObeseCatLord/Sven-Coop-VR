@@ -54,7 +54,9 @@ typedef struct {
 } UserCmd;
 _Static_assert(offsetof(UserCmd, buttons) == 30, "GoldSrc usercmd ABI");
 _Static_assert(offsetof(UserCmd, impulse) == 32, "Sven 5.26 usercmd impulse ABI");
-enum { SVEN_FLASHLIGHT_IMPULSE = 100, SVEN_CROWBAR_WEAPON = 1, SVEN_USE_BUTTON = 1u << 5 };
+enum { SVEN_FLASHLIGHT_IMPULSE = 100, SVEN_USE_BUTTON = 1u << 5 };
+enum { SVEN_CROWBAR_WEAPON = 1, SVEN_RPG_WEAPON = 8, SVEN_GRENADE_WEAPON = 12,
+    SVEN_TRIPMINE_WEAPON = 13, SVEN_SATCHEL_WEAPON = 14, SVEN_SNARK_WEAPON = 15 };
 
 typedef int (*Initialize)(const void *, int);
 typedef void (*CalcRefdef)(RefParams *);
@@ -92,6 +94,7 @@ static bool capture_right;
 enum { ScopePass = 2 };
 static void *(*get_viewmodel)(void);
 static bool enable_tracked_viewmodel;
+static float weapon_pitch, crowbar_pitch, viewmodel_offset[3];
 static TraceLine trace_line;
 #ifdef SVENVR_HAVE_WORLD
 static const char *(*get_level_name)(void);
@@ -392,28 +395,14 @@ static void eye_camera(RefParams *params, unsigned index)
     vr_controls_eye_angles(vr.views[index].pose.orientation, body_yaw(), camera_punch, params->angles);
 }
 
-static void track_viewmodel(void)
-{
-    const VrHand *hand = &vr.hands[dominant_hand];
-    if (!enable_tracked_viewmodel || !get_viewmodel || !vr.focused || !vr.position_tracked ||
-        !hand->grip_valid || !hand->aim_valid) return;
-
-    float body = body_yaw();
-    VrAimBrace brace = aim_brace;
-    XrVector3f direction;
-    bool braced = vr_controls_brace_aim(&brace, hand, &vr.hands[1 - dominant_hand], &direction);
-    VrViewmodelPose pose;
-    if (!vr_controls_viewmodel_angles(hand->aim.orientation, braced ? &direction : NULL,
-            body, pose.angles)) return;
-    tracking_origin(pose.origin, hand->grip.position, body);
-    for (unsigned i = 0; i < 3; ++i)
-        if (!isfinite(pose.origin[i]) || fabsf(pose.origin[i] - base.origin[i]) > 100) return;
-    vr_avatar_set_viewmodel(get_viewmodel(), &pose, dominant_hand == 0);
-}
-
 static bool weapon_aim_angles(XrQuaternionf aim, const XrVector3f *brace, float body, float angles[3])
 {
-    if (!vr_controls_aim_angles(aim, brace, 0, angles)) {
+    int weapon = vr_avatar_active_weapon();
+    float pitch = weapon == SVEN_CROWBAR_WEAPON ? crowbar_pitch : weapon_pitch;
+    if (!weapon || weapon == SVEN_GRENADE_WEAPON || weapon == SVEN_TRIPMINE_WEAPON ||
+        weapon == SVEN_SATCHEL_WEAPON || weapon == SVEN_SNARK_WEAPON)
+        pitch = 0;
+    if (!vr_controls_weapon_angles(aim, brace, pitch, angles)) {
         scope_aim.valid = false;
         return false;
     }
@@ -422,17 +411,39 @@ static bool weapon_aim_angles(XrQuaternionf aim, const XrVector3f *brace, float 
     return true;
 }
 
+static bool sample_weapon_aim(float body, float angles[3])
+{
+    const VrHand *hand = &vr.hands[dominant_hand];
+    VrAimBrace brace = aim_brace;
+    XrVector3f direction;
+    bool braced = vr_controls_brace_aim(&brace, hand, &vr.hands[1-dominant_hand], &direction);
+    return weapon_aim_angles(hand->aim.orientation, braced ? &direction : NULL, body, angles);
+}
+
+static void track_viewmodel(void)
+{
+    const VrHand *hand = &vr.hands[dominant_hand];
+    if (!enable_tracked_viewmodel || !get_viewmodel || !vr.focused || !vr.position_tracked ||
+        !hand->grip_valid || !hand->aim_valid) return;
+
+    float body = body_yaw(), angles[3];
+    if (!sample_weapon_aim(body, angles)) return;
+    VrViewmodelPose pose;
+    bool left_handed = dominant_hand == 0;
+    tracking_origin(pose.origin, hand->grip.position, body);
+    vr_controls_mount_viewmodel(pose.origin, pose.angles, angles, viewmodel_offset, left_handed);
+    for (unsigned i = 0; i < 3; ++i)
+        if (!isfinite(pose.origin[i]) || fabsf(pose.origin[i] - base.origin[i]) > 100) return;
+    vr_avatar_set_viewmodel(get_viewmodel(), &pose, left_handed);
+}
+
 static double prepare_scope(void)
 {
     const VrHand *hand = &vr.hands[dominant_hand];
     if (!vr.focused || !vr.scope.swapchain || !hand->aim_valid) return 0;
     double tangent = vr_scope_tangent(hud_fov, nominal_fov);
     if (tangent <= 0) return 0;
-    VrAimBrace brace = aim_brace;
-    XrVector3f direction;
-    bool braced = vr_controls_brace_aim(&brace, hand, &vr.hands[1-dominant_hand], &direction);
-    float body = body_yaw();
-    if (!weapon_aim_angles(hand->aim.orientation, braced ? &direction : NULL, body, scope_angles) ||
+    if (!sample_weapon_aim(body_yaw(), scope_angles) ||
         !vr_scope_origin(scope_origin, base.sim_origin, base.view_height))
         return 0;
     scope_angles[2] = 0;
@@ -442,15 +453,13 @@ static double prepare_scope(void)
 static void prepare_aim_sight(void)
 {
     const VrHand *hand = &vr.hands[dominant_hand];
+    int weapon = vr_avatar_active_weapon();
     if (aim_sight == AimSightOff || !vr.focused || !hand->aim_valid || !trace_line ||
-        vr_avatar_active_weapon() <= 0 || vr_scope_tangent(hud_fov, nominal_fov) > 0)
+        weapon <= 0 || weapon == SVEN_RPG_WEAPON || vr_scope_tangent(hud_fov, nominal_fov) > 0)
         return;
 
-    VrAimBrace brace = aim_brace;
-    XrVector3f direction;
-    bool braced = vr_controls_brace_aim(&brace, hand, &vr.hands[1-dominant_hand], &direction);
     float shot[3], origin[3], point[3];
-    if (!weapon_aim_angles(hand->aim.orientation, braced ? &direction : NULL, body_yaw(), shot) ||
+    if (!sample_weapon_aim(body_yaw(), shot) ||
         !vr_scope_origin(origin, base.sim_origin, base.view_height))
         return;
     if (aim_sight == AimSightBeam) {
@@ -1264,6 +1273,11 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         if (sight && !strcmp(sight, "beam")) aim_sight = AimSightBeam;
         else if ((sight && !strcmp(sight, "dot")) || (!sight && dot && !strcmp(dot, "1")))
             aim_sight = AimSightDot;
+        weapon_pitch = float_setting("SVENVR_WEAPON_PITCH", 0, -45, 45);
+        crowbar_pitch = float_setting("SVENVR_CROWBAR_PITCH", weapon_pitch, -45, 45);
+        viewmodel_offset[0] = float_setting("SVENVR_VIEWMODEL_FORWARD_CM", 0, -30, 30);
+        viewmodel_offset[1] = float_setting("SVENVR_VIEWMODEL_SIDE_CM", 0, -30, 30);
+        viewmodel_offset[2] = float_setting("SVENVR_VIEWMODEL_UP_CM", 0, -30, 30);
         const char *recoil = getenv("SVENVR_WEAPON_RECOIL");
         weapon_recoil = recoil && !strcmp(recoil, "1");
         const char *scope_stable = getenv("SVENVR_SCOPE_STABILIZE");
