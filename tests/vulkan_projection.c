@@ -1,8 +1,9 @@
 #include "session.h"
 #include "scope_view.h"
+#include <math.h>
 #include <stdint.h>
 
-static enum { REGULAR, FOVEATED, PANEL, SCOPED, FOVEATED_SCOPED, WITH_HUD, FOVEATED_ALL } expected;
+static enum { REGULAR, FOVEATED, PANEL, SCOPED, FOVEATED_SCOPED, WITH_HUD, FOVEATED_ALL, WRIST, WRIST_DOCKED } expected;
 
 static XrSwapchain swapchain(unsigned index)
 {
@@ -15,7 +16,8 @@ XRAPI_ATTR XrResult XRAPI_CALL xrEndFrame(XrSession session, const XrFrameEndInf
     bool scoped = expected == SCOPED || expected == FOVEATED_SCOPED || expected == FOVEATED_ALL;
     bool foveated = expected == FOVEATED || expected == FOVEATED_SCOPED || expected == FOVEATED_ALL;
     bool with_hud = expected == WITH_HUD || expected == FOVEATED_ALL;
-    if (end->layerCount != 1u + scoped + with_hud || !end->layers) return XR_ERROR_VALIDATION_FAILURE;
+    bool wrist = expected == WRIST || expected == WRIST_DOCKED;
+    if (end->layerCount != 1u + scoped + with_hud + 3u*wrist || !end->layers) return XR_ERROR_VALIDATION_FAILURE;
     if (expected == PANEL) {
         if (end->layers[0]->type != XR_TYPE_COMPOSITION_LAYER_QUAD) return XR_ERROR_VALIDATION_FAILURE;
         const XrCompositionLayerQuad *panel = (const void *)end->layers[0];
@@ -37,6 +39,27 @@ XRAPI_ATTR XrResult XRAPI_CALL xrEndFrame(XrSession session, const XrFrameEndInf
             hud->layerFlags != XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT ||
             hud->space != (XrSpace)(uintptr_t)1 || hud->pose.position.y >= 0 ||
             hud->size.height != hud->size.width * .75f)
+            return XR_ERROR_VALIDATION_FAILURE;
+    }
+    if (wrist) {
+        const XrCompositionLayerQuad *upper = (const void *)end->layers[1];
+        const XrCompositionLayerQuad *status = (const void *)end->layers[2];
+        const XrCompositionLayerQuad *ammo = (const void *)end->layers[3];
+        if (upper->type != XR_TYPE_COMPOSITION_LAYER_QUAD || upper->space != (XrSpace)(uintptr_t)1 ||
+            upper->subImage.swapchain != swapchain(7) || upper->subImage.imageRect.offset.x != 1 ||
+            upper->subImage.imageRect.extent.width != 1 || upper->pose.position.x >= 0)
+            return XR_ERROR_VALIDATION_FAILURE;
+        if (status->type != XR_TYPE_COMPOSITION_LAYER_QUAD || ammo->type != XR_TYPE_COMPOSITION_LAYER_QUAD ||
+            status->space != (XrSpace)(uintptr_t)2 || ammo->space != status->space ||
+            status->subImage.imageRect.offset.x != 2 || ammo->subImage.imageRect.offset.x != 16 ||
+            fabsf(status->size.width - .0015f) > .000001f)
+            return XR_ERROR_VALIDATION_FAILURE;
+        if (expected == WRIST && (!(status->pose.position.x < 0) || !(ammo->pose.position.x > 0) ||
+            !(status->pose.orientation.y > 0) || !(ammo->pose.orientation.y < 0)))
+            return XR_ERROR_VALIDATION_FAILURE;
+        if (expected == WRIST_DOCKED && (!(status->pose.position.x < 0) ||
+            status->pose.position.x != ammo->pose.position.x ||
+            !(status->pose.position.y < ammo->pose.position.y) || !(ammo->pose.orientation.y > 0)))
             return XR_ERROR_VALIDATION_FAILURE;
     }
     if (scoped) {
@@ -102,5 +125,42 @@ int main(void)
     vr.begun = vr.hud_ready = true;
     expected = PANEL;
     if (!vr_end_frame(&vr, false, true) || vr.hud_ready) return 11;
+    unsigned char pixels[20*16*4] = {0};
+    pixels[(3*20+1)*4+3] = 200;
+    pixels[(13*20+2)*4+3] = 255;
+    pixels[(15*20+4)*4+3] = 1;
+    pixels[(14*20+16)*4+3] = 255;
+    vr_hud_split_rects(vr.hud_regions, pixels, 20, 16);
+    if (vr.hud_regions[VrHudStatus].extent.height != 3 || vr.hud_regions[VrHudCenter].extent.width)
+        return 12;
+    vr.hud.width = 20;
+    vr.hud.height = 16;
+    vr.local = (XrSpace)(uintptr_t)2;
+    vr.hud_wrist = vr.focused = vr.position_tracked = true;
+    vr.hud_weapon_hand = 1;
+    vr.max_layers = 4;
+    for (unsigned i = 0; i < 2; ++i)
+        vr.hands[i] = (VrHand){.grip_valid = true, .aim_valid = true,
+            .grip = {.position = {i == 0 ? -.27f : .24f, -.3f, -.45f}}, .aim.orientation.w = 1};
+    vr.begun = vr.hud_ready = true;
+    expected = WRIST;
+    if (!vr_end_frame(&vr, true, false)) return 13;
+    vr.begun = vr.hud_ready = vr.hud_docked = true;
+    vr.hud_weapon_hand = 0;
+    vr.hands[1].aim_valid = false;
+    expected = WRIST_DOCKED;
+    if (!vr_end_frame(&vr, true, false)) return 14;
+    vr.hud_docked = false;
+    vr.begun = vr.hud_ready = true;
+    expected = WITH_HUD;
+    if (!vr_end_frame(&vr, true, false)) return 15;
+    vr.hands[1].aim_valid = true;
+    vr.begun = vr.hud_ready = vr.scope_ready = vr.foveated_frame = true;
+    expected = FOVEATED_ALL;
+    if (!vr_end_frame(&vr, true, false)) return 16;
+    vr.begun = vr.hud_ready = true;
+    vr.max_layers = 2;
+    expected = WITH_HUD;
+    if (!vr_end_frame(&vr, true, false)) return 17;
     return 0;
 }

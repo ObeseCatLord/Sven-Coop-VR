@@ -192,7 +192,7 @@ if(Vulkan_FOUND)
       list(APPEND world_shaders "${shader_header}")
     endforeach()
     target_sources(svenvr_vulkan_foveation PRIVATE src/vulkan_world.c src/vulkan_atlas.c src/bsp_world.c src/bsp_wad.c src/bsp_visibility.c
-      src/world_camera.c src/world_brush.c src/world_sprite.c src/world_sky.c src/studio_mesh.c src/studio_materials.c src/vulkan_depth.c ${world_shaders})
+      src/world_camera.c src/world_brush.c src/world_sprite.c src/world_sky.c src/studio_mesh.c src/studio_materials.c src/vulkan_depth.c src/hud_wrist.c ${world_shaders})
     target_include_directories(svenvr_vulkan_foveation PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   endif()
   foreach(target svenvr svenvr_win)

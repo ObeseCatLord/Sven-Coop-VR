@@ -468,6 +468,8 @@ static bool initialize_session(VrSession *vr, const char *graphics, unsigned con
 #ifdef SVENVR_HAVE_WORLD
     const char *world = getenv("SVENVR_VULKAN_WORLD");
     bool native_world = vr->vulkan.binding.device && world && !strcmp(world, "1");
+    const char *hud_mode = getenv("SVENVR_HUD");
+    vr->hud_wrist = native_world && hud_mode && !strcmp(hud_mode, "wrist");
     if (!native_world && !vr_session_prepare_ordinary_eyes(vr)) goto fail;
 #else
     if (!vr_session_prepare_ordinary_eyes(vr)) goto fail;
@@ -1023,8 +1025,11 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
             if (result == VK_SUCCESS) {
                 read_staging_pixels(vr, image, image->vk_upload.pixels);
 #ifdef SVENVR_HAVE_WORLD
-                if (image == &vr->hud)
+                if (image == &vr->hud) {
                     complete = normalize_hud_alpha(image->vk_upload.pixels, (size_t)image->width*image->height);
+                    if (complete && vr->hud_wrist)
+                        vr_hud_split_rects(vr->hud_regions, image->vk_upload.pixels, image->width, image->height);
+                }
 #endif
                 if (complete) result = vr_vulkan_upload_submit(&image->vk_upload, image->vk_images[index].image);
             }
@@ -1142,10 +1147,16 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     }
     scope.subImage.swapchain = vr->scope.swapchain;
     scope.subImage.imageRect.extent = (XrExtent2Di){vr->scope.width, vr->scope.height};
-    const XrCompositionLayerBaseHeader *layers[3] = {stereo ? (const void *)&view : (const void *)&screen};
+#ifdef SVENVR_HAVE_WORLD
+    enum { MaxFrameLayers = 2 + VrHudRegions };
+#else
+    enum { MaxFrameLayers = 2 };
+#endif
+    const XrCompositionLayerBaseHeader *layers[MaxFrameLayers] = {stereo ? (const void *)&view : (const void *)&screen};
     bool show_scope = stereo && vr->scope_ready && vr->scope.swapchain;
     unsigned layer_count = 1;
 #ifdef SVENVR_HAVE_WORLD
+    XrCompositionLayerQuad wrist[VrHudRegions];
     XrCompositionLayerQuad hud = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = vr->head,
         .layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT,
         .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = {.orientation.w = 1,
@@ -1155,7 +1166,17 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
         hud.size.height = hud.size.width * (float)vr->hud_height / (float)vr->hud_width;
         hud.subImage.swapchain = vr->hud.swapchain;
         hud.subImage.imageRect.extent = (XrExtent2Di){vr->hud.width, vr->hud.height};
-        layers[layer_count++] = (const void *)&hud;
+        unsigned count = 0;
+        if (vr->hud_wrist && vr->focused && vr->position_tracked)
+            count = vr_hud_wrist_quads(wrist, &hud, vr->hud_regions, vr->local, vr->hands,
+                vr->hud_weapon_hand, vr->hud_docked, vr->max_layers - 1u - show_scope);
+        for (unsigned i = 0; i < count; ++i)
+            layers[layer_count++] = (const void *)&wrist[i];
+        if (!count) layers[layer_count++] = (const void *)&hud;
+        else if (!vr->reported_wrist_hud) {
+            vr->reported_wrist_hud = true;
+            vr_log("SvenVR: displaying wrist-mounted gameplay HUD\n");
+        }
     }
 #endif
     if (show_scope) layers[layer_count++] = (const void *)&scope;

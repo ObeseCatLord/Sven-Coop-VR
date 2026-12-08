@@ -9,6 +9,7 @@
 #endif
 #ifdef SVENVR_HAVE_WORLD
 #include "vulkan_foveation.h"
+#include "hud_wrist.h"
 #endif
 
 typedef struct {
@@ -58,7 +59,9 @@ typedef struct {
     VrImage hud;
     unsigned hud_fbo, hud_texture;
     int hud_width, hud_height;
-    bool hud_ready;
+    bool hud_ready, hud_wrist, hud_docked, reported_wrist_hud;
+    unsigned hud_weapon_hand;
+    XrRect2Di hud_regions[VrHudRegions];
 #endif
 #ifdef _WIN32
     struct ID3D11Device *d3d_device;

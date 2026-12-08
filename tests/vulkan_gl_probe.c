@@ -54,6 +54,7 @@ static bool keyboard_panel_pixels(const VrImage *image)
 bool probe_bsp_draw(VrSession *vr, const char *path);
 
 static int hud_width, hud_height;
+static bool wrist_fixture;
 static unsigned redraw_calls;
 
 static int redraw_sample(float time, int intermission)
@@ -64,6 +65,12 @@ static int redraw_sample(float time, int intermission)
     glScissor(hud_width/4, hud_height/4, hud_width/2, hud_height/2);
     glClearColor(1, .5f, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
+    if (wrist_fixture) {
+        glScissor(hud_width/10, hud_height/12, hud_width/12, hud_height/24);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glScissor(hud_width*8/10, hud_height/12, hud_width/12, hud_height/24);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
     glDisable(GL_SCISSOR_TEST);
     return 1;
 }
@@ -186,6 +193,9 @@ int main(int argc, char **argv)
     if (!vr_session_create(&vr) || !vr.vulkan.binding.device || !vr.scope.swapchain) goto done;
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(vr.vulkan.binding.physicalDevice, &properties);
+#ifdef SVENVR_HAVE_WORLD
+    wrist_fixture = vr.hud_wrist;
+#endif
     if (properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) goto done;
 #ifdef SVENVR_HAVE_WORLD
     if (!check_deferred_ordinary_eyes(&vr)) goto done;
@@ -255,6 +265,17 @@ int main(int argc, char **argv)
 #ifdef SVENVR_HAVE_WORLD
             if ((stereo_frames == 0 || vr.max_layers >= 3) && !capture_hud_sample(&vr, width, height))
                 goto done;
+            if (wrist_fixture) {
+                vr.hud_weapon_hand = 1;
+                vr.position_tracked = true;
+                XrVector3f head = vr.views[0].pose.position;
+                for (unsigned hand = 0; hand < 2; ++hand) {
+                    vr.hands[hand] = (VrHand){.grip_valid = true, .aim_valid = true, .aim.orientation.w = 1,
+                        .grip.position = {head.x + (hand == 0 ? -.26f : .26f), head.y - .28f, head.z - .48f}};
+                }
+                if (!vr.hud_regions[VrHudStatus].extent.width || !vr.hud_regions[VrHudAmmo].extent.width)
+                    goto done;
+            }
 #endif
             if (stereo_frames == 1) {
                 glClearColor(0, 1, 0, 0);
@@ -309,6 +330,7 @@ done:
     if (!status && (!vr.eyes[0].swapchain || !vr.eyes[1].swapchain ||
         vr.eyes[0].vk_upload.commands != left_commands || vr.eyes[1].vk_upload.commands != right_commands))
         status = 8;
+    if (!status && wrist_fixture && !vr.reported_wrist_hud) status = 9;
     if (!status) puts("Ordinary eye swapchains reused both command slots");
 #endif
     if (source) glDeleteFramebuffers(1, &source);

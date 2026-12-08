@@ -1016,6 +1016,8 @@ static int hud_redraw(float time, int intermission)
         return real_hud_redraw(time, intermission);
     int width, height;
     drawable(&width, &height);
+    vr.hud_weapon_hand = dominant_hand;
+    vr.hud_docked = one_hand || aim_brace.engaged;
     return vr_capture_hud(&vr, width, height, real_hud_redraw, time, intermission);
 }
 #endif
