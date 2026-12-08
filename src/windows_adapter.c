@@ -70,6 +70,12 @@ static bool attach_renderer(void)
     *imports = client_proc;
     *projection = frustum;
     VirtualProtect(imports, length, saved, &unused);
+#ifdef SVENVR_HAVE_WORLD
+    /* Sven 5.26's light-style loop writes fixed-point scales to this array. */
+    const uint8_t store[] = {0x89, 0x0e, 0x83, 0xc7, 0x44, 0x83, 0xc6, 0x04};
+    if (!memcmp(base + 0x52a9c, store, sizeof(store)))
+        vr_desktop_set_light_styles((const int32_t *)(base + 0x22941f0));
+#endif
     vr_log("SvenVR: attached Windows renderer callbacks\n");
     return true;
 }

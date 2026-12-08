@@ -41,6 +41,8 @@ VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *
         {.location = 2, .format = VK_FORMAT_R32G32_SFLOAT, .offset = offsetof(VrWorldVertex, uv)},
         {.location = 3, .format = VK_FORMAT_R32G32B32A32_SFLOAT, .offset = offsetof(VrWorldVertex, tile)},
         {.location = 4, .format = VK_FORMAT_R32G32_SFLOAT, .offset = offsetof(VrWorldVertex, light_uv)},
+        {.location = 5, .format = VK_FORMAT_R32_SFLOAT, .offset = offsetof(VrWorldVertex, light_stride)},
+        {.location = 6, .format = VK_FORMAT_R8G8B8A8_UINT, .offset = offsetof(VrWorldVertex, light_styles)},
     };
     VkPipelineVertexInputStateCreateInfo input = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
         .vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &binding,

@@ -16,7 +16,7 @@ static void set_lump(unsigned char *file, unsigned index, unsigned offset, unsig
     write_u32(file+8+index*8, length);
 }
 
-enum { TextureLength = 40 + 340 + 2 + 256*3, TextureOffset = 384, LightOffset = 1680, ModelOffset = 1700 };
+enum { TextureLength = 40 + 340 + 2 + 256*3, TextureOffset = 384, LightOffset = 1680, ModelOffset = 1712 };
 
 static void make_texture(unsigned char *mip)
 {
@@ -162,6 +162,8 @@ static int parse_fixture(void)
     write_u32(file+124+40, 0x3f800000u);
     file[220] = 4;
     file[240] = 3;
+    memset(file+225, 255, 3);
+    memset(file+245, 255, 3);
     file[LightOffset] = 61;
     file[LightOffset + 10] = 145;
     write_u32(file+172, 0x41800000u); /* 16 texture units per world unit */
@@ -186,6 +188,26 @@ static int parse_fixture(void)
         world.vertices[5].position[1] != 1 || !check_samples(&world))
         return 1;
     vr_bsp_world_destroy(&world);
+
+    file[225] = 32;
+    file[LightOffset+12] = 93;
+    set_lump(file, 8, LightOffset, 24);
+    if (!vr_bsp_world_decode(&world, file, sizeof(file))) return 8;
+    const VrWorldVertex *layered = world.vertices;
+    unsigned lx = (unsigned)(layered->light_uv[0]+layered->light_stride);
+    unsigned ly = (unsigned)layered->light_uv[1];
+    bool layers = check_samples(&world) && layered->light_styles[0] == 0 &&
+        layered->light_styles[1] == 32 && layered->light_styles[2] == 255 &&
+        layered->light_stride == 4 && pixel(&world, lx, ly)[0] == 93 &&
+        pixel(&world, lx-1, ly)[0] == 93 && world.vertices[6].light_styles[1] == 255;
+    vr_bsp_world_destroy(&world);
+    if (!layers) return 9;
+
+    set_lump(file, 8, LightOffset, 12);
+    if (!vr_bsp_world_decode(&world, file, sizeof(file)) || world.vertices[0].light_styles[1] != 255)
+        return 10;
+    vr_bsp_world_destroy(&world);
+    file[225] = 255;
     write_u32(file+280, 0x80000000u);
     if (vr_bsp_world_decode(&world, file, sizeof(file)) || world.vertices) return 2;
     write_u32(file+280, (uint32_t)-2);

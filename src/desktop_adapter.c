@@ -77,6 +77,12 @@ static VrStudioFrame studio_frame;
 static bool enable_native_world, native_frame, native_scope;
 static float native_matrices[2][16];
 static float native_scope_matrix[16];
+static const int32_t *engine_light_styles;
+
+void vr_desktop_set_light_styles(const int32_t *light_styles)
+{
+    engine_light_styles = light_styles;
+}
 #endif
 static VrSession vr;
 static RefParams base;
@@ -766,7 +772,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
 #ifdef SVENVR_HAVE_WORLD
         if (native_frame) {
             stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &studio_frame,
-                native_scope ? native_scope_matrix : NULL, base.time);
+                native_scope ? native_scope_matrix : NULL, base.time, engine_light_styles);
             expected_second_view = false;
         }
 #endif

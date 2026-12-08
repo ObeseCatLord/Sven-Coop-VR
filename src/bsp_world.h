@@ -6,10 +6,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+enum { VrLightStyleCount = 256 };
+
 typedef struct {
     float position[3];
     float color[3];
     float uv[2], tile[4], light_uv[2];
+    float light_stride;
+    uint8_t light_styles[4];
 } VrWorldVertex;
 
 typedef struct {

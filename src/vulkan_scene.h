@@ -10,7 +10,7 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path);
 bool vr_vulkan_scope_prepare(VrSession *vr);
 bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     const float origins[2][3], const VrBrushFrame *brushes, const VrStudioFrame *studio,
-    const float scope_matrix[16], float game_time);
+    const float scope_matrix[16], float game_time, const int32_t *light_styles);
 void vr_vulkan_scene_destroy(VrSession *vr);
 
 #endif

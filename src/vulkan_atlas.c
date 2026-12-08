@@ -1,4 +1,5 @@
 #include "vulkan_atlas.h"
+#include "bsp_world.h"
 #include <string.h>
 
 static VkResult make_image(VrVulkanAtlas *atlas, VkPhysicalDevice physical, VkExtent2D extent)
@@ -36,7 +37,7 @@ static VkResult make_image(VrVulkanAtlas *atlas, VkPhysicalDevice physical, VkEx
     return vkCreateImageView(device, &view, NULL, &atlas->view);
 }
 
-static VkResult make_descriptor(VrVulkanAtlas *atlas)
+static VkResult make_descriptor(VrVulkanAtlas *atlas, VkBuffer light_styles)
 {
     VkDevice device = atlas->device;
     VkSamplerCreateInfo sampler = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -46,15 +47,22 @@ static VkResult make_descriptor(VrVulkanAtlas *atlas)
         .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
     VkResult result = vkCreateSampler(device, &sampler, NULL, &atlas->sampler);
     if (result != VK_SUCCESS) return result;
-    const VkDescriptorSetLayoutBinding binding = {.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-        .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT};
+    const VkDescriptorSetLayoutBinding bindings[] = {
+        {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+         .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
+        {.binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+         .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT},
+    };
     VkDescriptorSetLayoutCreateInfo layout = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = 1, .pBindings = &binding};
+        .bindingCount = 2, .pBindings = bindings};
     result = vkCreateDescriptorSetLayout(device, &layout, NULL, &atlas->layout);
     if (result != VK_SUCCESS) return result;
-    const VkDescriptorPoolSize size = {.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1};
+    const VkDescriptorPoolSize sizes[] = {
+        {.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1},
+        {.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .descriptorCount = 1},
+    };
     VkDescriptorPoolCreateInfo pool = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &size};
+        .maxSets = 1, .poolSizeCount = 2, .pPoolSizes = sizes};
     result = vkCreateDescriptorPool(device, &pool, NULL, &atlas->pool);
     if (result != VK_SUCCESS) return result;
     VkDescriptorSetAllocateInfo allocate = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
@@ -63,21 +71,27 @@ static VkResult make_descriptor(VrVulkanAtlas *atlas)
     if (result != VK_SUCCESS) return result;
     VkDescriptorImageInfo image = {.sampler = atlas->sampler, .imageView = atlas->view,
         .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    VkWriteDescriptorSet write = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-        .dstSet = atlas->descriptor, .descriptorCount = 1,
-        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &image};
-    vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
+    VkDescriptorBufferInfo buffer = {.buffer = light_styles, .range = VrLightStyleCount*sizeof(float)};
+    VkWriteDescriptorSet writes[] = {
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = atlas->descriptor,
+         .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+         .pImageInfo = &image},
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = atlas->descriptor,
+         .dstBinding = 1, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+         .pBufferInfo = &buffer},
+    };
+    vkUpdateDescriptorSets(device, 2, writes, 0, NULL);
     return VK_SUCCESS;
 }
 
 VkResult vr_vulkan_atlas_create(VrVulkanAtlas *atlas, const VrVulkanDevice *device,
-    uint32_t width, uint32_t height, const unsigned char *rgba)
+    uint32_t width, uint32_t height, const unsigned char *rgba, VkBuffer light_styles)
 {
     if (atlas->device || !device->binding.device || !rgba || !width || !height ||
         (size_t)width > SIZE_MAX / height / 4) return VK_ERROR_INITIALIZATION_FAILED;
     VrVulkanAtlas pending = {.device = device->binding.device};
     VkResult result = make_image(&pending, device->binding.physicalDevice, (VkExtent2D){width, height});
-    if (result == VK_SUCCESS) result = make_descriptor(&pending);
+    if (result == VK_SUCCESS) result = make_descriptor(&pending, light_styles);
     if (result == VK_SUCCESS) result = vr_vulkan_upload_create(&pending.staging, device, width, height);
     if (result == VK_SUCCESS) {
         memcpy(pending.staging.pixels, rgba, (size_t)width*height*4);

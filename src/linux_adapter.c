@@ -3,11 +3,44 @@
 #endif
 #include "desktop_adapter.h"
 #include <dlfcn.h>
+#include <link.h>
+#include <stdbool.h>
 #include <string.h>
 
 typedef void (*Frustum)(double, double, double, double, double, double);
 typedef void (*SwapWindow)(SDL_Window *);
 typedef void *(*Dlsym)(void *, const char *);
+
+#ifdef SVENVR_HAVE_WORLD
+static int find_light_styles(struct dl_phdr_info *module, size_t size, void *unused)
+{
+    (void)size;
+    (void)unused;
+    const char *file = strrchr(module->dlpi_name, '/');
+    if (strcmp(file ? file+1 : module->dlpi_name, "hw.so")) return 0;
+
+    /* Sven 5.26's stock Unix renderer evaluates 256 fixed-point scales here. */
+    enum { LightValues = 0x30f6920, LightValuesSize = 256*sizeof(int32_t) };
+    const unsigned char build_note[] = {
+        4, 0, 0, 0, 20, 0, 0, 0, 3, 0, 0, 0, 'G', 'N', 'U', 0,
+        0x04, 0x55, 0x1e, 0x33, 0x8e, 0x7a, 0x40, 0x2f, 0xd1, 0x4c,
+        0x51, 0x71, 0xf8, 0x53, 0x18, 0x5a, 0x66, 0xe0, 0x3d, 0x99,
+    };
+    bool known_build = false, readable = false;
+    for (unsigned i = 0; i < module->dlpi_phnum; ++i) {
+        const ElfW(Phdr) *segment = &module->dlpi_phdr[i];
+        if (segment->p_type == PT_NOTE && segment->p_memsz == sizeof(build_note) &&
+            !memcmp((const void *)(module->dlpi_addr+segment->p_vaddr), build_note, sizeof(build_note)))
+            known_build = true;
+        if (segment->p_type == PT_LOAD && (segment->p_flags & PF_R) && LightValues >= segment->p_vaddr &&
+            (uint64_t)LightValues + LightValuesSize <= (uint64_t)segment->p_vaddr + segment->p_memsz)
+            readable = true;
+    }
+    if (known_build && readable)
+        vr_desktop_set_light_styles((const int32_t *)(module->dlpi_addr + LightValues));
+    return 1;
+}
+#endif
 
 /* Resolve the stock export first. Only wrap callbacks from Sven's own client. */
 void *dlsym(void *handle, const char *name)
@@ -26,6 +59,9 @@ void *dlsym(void *handle, const char *name)
     Dl_info info;
     if (!dladdr(address, &info) || !strstr(info.dli_fname, "/svencoop/cl_dlls/client.so"))
         return address;
+#ifdef SVENVR_HAVE_WORLD
+    if (!strcmp(name, "Initialize")) dl_iterate_phdr(find_light_styles, NULL);
+#endif
     return vr_desktop_client_export(name, address);
 }
 

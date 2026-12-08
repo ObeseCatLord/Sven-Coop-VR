@@ -183,8 +183,9 @@ static bool surface_uv(float uv[2], const float position[3], const unsigned char
 }
 
 static Tile add_lightmap(Atlas *atlas, Lump lighting, const unsigned char *face,
-    const float minimum[2], const float maximum[2], float grid[2])
+    const float minimum[2], const float maximum[2], float grid[2], uint8_t styles[4])
 {
+    memset(styles, 255, 4);
     uint32_t offset = u32(face+16);
     if (face[12] == 255 || offset >= lighting.count) return (Tile){0};
     unsigned size[2];
@@ -194,10 +195,24 @@ static Tile add_lightmap(Atlas *atlas, Lump lighting, const unsigned char *face,
         if (extent < 1 || extent > AtlasSize-2) return (Tile){0};
         size[axis] = (unsigned)extent;
     }
-    if ((size_t)size[0]*size[1]*3 > lighting.count-offset) return (Tile){0};
-    Tile tile = reserve_tile(atlas, size[0], size[1]);
-    if (tile.w) paint_tile(atlas, tile, lighting.data+offset, NULL, false);
-    return tile;
+    size_t layer_bytes = (size_t)size[0]*size[1]*3;
+    size_t available = (lighting.count-offset)/layer_bytes;
+    if (!available) return (Tile){0};
+    unsigned count = 1;
+    while (count < 4 && count < available && face[12+count] != 255) ++count;
+    Tile strip = reserve_tile(atlas, count*(size[0]+2)-2, size[1]);
+    if (!strip.w && count > 1) {
+        count = 1;
+        strip = reserve_tile(atlas, size[0], size[1]);
+    }
+    if (!strip.w) return strip;
+    Tile layer = {strip.x, strip.y, size[0], size[1]};
+    for (unsigned i = 0; i < count; ++i) {
+        paint_tile(atlas, layer, lighting.data+offset+i*layer_bytes, NULL, false);
+        layer.x += size[0]+2;
+        styles[i] = face[12+i];
+    }
+    return (Tile){strip.x, strip.y, size[0], size[1]};
 }
 
 static void material_vertex(VrWorldVertex *vertex, Tile material, Tile light, const float grid[2],
@@ -341,7 +356,8 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
             }
             if (surface == SurfaceSolid) {
                 float grid[2] = {0};
-                Tile light = add_lightmap(&atlas, lighting, face, minimum, maximum, grid);
+                uint8_t styles[4];
+                Tile light = add_lightmap(&atlas, lighting, face, minimum, maximum, grid, styles);
                 const unsigned char *fallback_rgb = NULL;
                 if (light.w) ++lightmap_count;
                 else {
@@ -350,8 +366,11 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
                         lighting.data+offset : unlit;
                     light = blank;
                 }
-                for (uint16_t j = 0; j < corner_count; ++j)
+                for (uint16_t j = 0; j < corner_count; ++j) {
                     material_vertex(&corners[j], material, light, grid, fallback_rgb);
+                    corners[j].light_stride = light.w + 2;
+                    memcpy(corners[j].light_styles, styles, sizeof(styles));
+                }
             }
             uint32_t first_vertex = written;
             for (uint16_t j = 2; j < corner_count; ++j) {

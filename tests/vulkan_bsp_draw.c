@@ -1,5 +1,6 @@
 #include "controls.h"
 #include "vulkan_scene.h"
+#include "bsp_world.h"
 #include "world_camera.h"
 #include <math.h>
 #include <stdio.h>
@@ -168,15 +169,23 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
     const char *refresh = getenv("SVENVR_PROBE_STUDIO_REFRESH");
     bool ready = !model || (load_studio_pose(&studio, model, position, yaw) && textured_vertices(&studio));
     if (!ready) fputs("Could not build the textured Studio model's reference pose.\n", stderr);
+    int32_t light_styles[VrLightStyleCount];
+    const char *test_light_styles = getenv("SVENVR_PROBE_LIGHT_STYLES");
+    for (unsigned i = 0; i < VrLightStyleCount; ++i) light_styles[i] = i ? 0 : 256;
     bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,
-        scoped ? zoom_matrix : NULL, 2.0f);
+        scoped ? zoom_matrix : NULL, 2.0f, test_light_styles ? light_styles : NULL);
     if (scoped && !vr->scope_ready) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
-    if (drawn && complete && refresh) {
+    if (drawn && complete && (refresh || test_light_styles)) {
         if (vr_begin_frame(vr)) {
-            studio.count = 0;
-            ready = load_studio_pose(&studio, refresh, position, yaw) && textured_vertices(&studio);
-            drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio, NULL, 2.5f);
+            if (refresh) {
+                studio.count = 0;
+                ready = load_studio_pose(&studio, refresh, position, yaw) && textured_vertices(&studio);
+            }
+            light_styles[32] = 275;
+            drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,
+                scoped ? zoom_matrix : NULL, 2.5f, test_light_styles ? light_styles : NULL);
+            if (scoped && !vr->scope_ready) drawn = false;
             complete = vr_end_frame(vr, drawn, false);
         } else complete = false;
     }

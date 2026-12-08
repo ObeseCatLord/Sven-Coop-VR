@@ -4,7 +4,10 @@ layout(location = 1) in vec2 material_uv;
 layout(location = 2) flat in vec4 material_tile;
 layout(location = 3) in vec2 lightmap_uv;
 layout(location = 4) in vec3 sky_direction;
+layout(location = 5) flat in float layer_stride;
+layout(location = 6) flat in uvec4 layer_styles;
 layout(set = 0, binding = 0) uniform sampler2D atlas;
+layout(std140, set = 0, binding = 1) uniform LightStyles { vec4 scales[64]; } lights;
 layout(push_constant) uniform Material {
     layout(offset = 80) vec4 parameters;
     vec4 fog;
@@ -55,7 +58,17 @@ vec3 surface_color()
     vec4 surface = texture(atlas, color_uv * texel);
     if (surface.a < 0.5)
         discard;
-    vec3 baked = texture(atlas, lightmap_uv * texel).rgb;
+    vec3 baked = vec3(0.0);
+    if (layer_styles.x == 255u) {
+        baked = texture(atlas, lightmap_uv * texel).rgb;
+    } else {
+        for (int layer = 0; layer < 4 && layer_styles[layer] != 255u; ++layer) {
+            uint style = layer_styles[layer];
+            vec2 uv = lightmap_uv + vec2(layer * layer_stride, 0.0);
+            baked += texture(atlas, uv * texel).rgb * lights.scales[style / 4u][style % 4u];
+        }
+        baked = min(baked, vec3(1.0));
+    }
     vec3 albedo = pow(surface.rgb, vec3(2.2));
     return albedo * vertex_color * (0.12 + 0.88 * baked);
 }
