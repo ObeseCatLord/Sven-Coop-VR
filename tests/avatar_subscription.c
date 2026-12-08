@@ -517,17 +517,17 @@ static bool read_stock_payload(FILE *file, char payload[128])
 }
 
 /* Verify the production relay envelope before applying simulated transport delays. */
-static bool stock_wave_sample(const char *payload, int nonce, int slot, int sequence)
+static bool stock_wave_sample(const char *payload, int nonce, int slot, int generation, int sequence)
 {
-    int actual_nonce, actual_slot, generation, actual_sequence;
-    return sscanf(payload, "\002SVIK5 %d %d %d %d", &actual_nonce, &actual_slot, &generation, &actual_sequence) == 4 &&
-        actual_nonce == nonce && actual_slot == slot && generation == 7 && actual_sequence == sequence;
+    int actual_nonce, actual_slot, actual_generation, actual_sequence;
+    return sscanf(payload, "\002SVIK5 %d %d %d %d", &actual_nonce, &actual_slot, &actual_generation, &actual_sequence) == 4 &&
+        actual_nonce == nonce && actual_slot == slot && actual_generation == generation && actual_sequence == sequence;
 }
 
 /* Model two 50 ms network legs on the fixture clock. UDP still carries
  * every submitted sample to the test relay and each surviving pose to Studio. */
 static bool impaired_wave(const StudioInterface *studio, int relay, int observer,
-    const struct sockaddr_in *observer_address, int nonce, FILE *recording)
+    const struct sockaddr_in *observer_address, int nonce, int generation, FILE *recording)
 {
     enum {
         Samples = 20, SendIntervalMs = 85, OneWayMs = 50, FrameMs = 5,
@@ -553,7 +553,7 @@ static bool impaired_wave(const StudioInterface *studio, int relay, int observer
             char payload[128];
             if (recording) {
                 if (!read_stock_payload(recording, payload) ||
-                    !stock_wave_sample(payload, nonce, remote.index, (int)sample + 4))
+                    !stock_wave_sample(payload, nonce, remote.index, generation, (int)sample + 4))
                     return false;
             } else {
                 bool raised = (sample >= FirstRise && sample < FirstFall) ||
@@ -823,7 +823,7 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
     simulate_render(studio);
     ok = fabsf(drawn[2].row[2][3] - 22) <= .01f &&
         fabsf(length_between(0, 1) - 12) <= .01f && fabsf(length_between(1, 2) - 10) <= .01f &&
-        impaired_wave(studio, relay, observer, &observer_address, nonce, NULL);
+        impaired_wave(studio, relay, observer, &observer_address, nonce, 0, NULL);
 done:
     vr_studio_frame_destroy(&captured);
     if (sender_socket >= 0) close(sender_socket);
@@ -978,15 +978,17 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     render_attachment = true;
     const float right_heights[] = {20, 26, 20};
     const float right_pitch[] = {0, -25, 15}, right_yaw[] = {-45, 50, 10};
+    int sender_generation = 0;
     for (unsigned i = 0; i < sizeof(right_heights)/sizeof(*right_heights); ++i) {
         int nonce, slot, generation, sequence;
         if (!read_stock_payload(file, last_pose) ||
             sscanf(last_pose, "\002SVIK5 %d %d %d %d", &nonce, &slot, &generation, &sequence) != 4 ||
-            nonce != 11800 || slot < 1 || slot > 64 || generation != 7 || sequence != (int)i + 1 ||
-            (i != 0 && slot != remote.index))
+            nonce != 11800 || slot < 1 || slot > 64 || generation <= 0 || sequence != (int)i + 1 ||
+            (i != 0 && (slot != remote.index || generation != sender_generation)))
             goto done;
 
         remote.index = slot;
+        sender_generation = generation;
         if (!deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
         ticks += 85;
         captured.count = 0;
@@ -1025,8 +1027,8 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         ticks += 115;
     }
 
-    if (!impaired_wave(studio, relay, observer, &observer_address, 11800, file)) goto done;
-    if (!read_stock_payload(file, last_pose) || !stock_wave_sample(last_pose, 11800, remote.index, 24) ||
+    if (!impaired_wave(studio, relay, observer, &observer_address, 11800, sender_generation, file)) goto done;
+    if (!read_stock_payload(file, last_pose) || !stock_wave_sample(last_pose, 11800, remote.index, sender_generation, 24) ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     ticks += 85;
     simulate_render(studio);
@@ -1035,7 +1037,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     int nonce, slot, generation, sequence;
     if (!read_stock_payload(file, reset) ||
         sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &generation, &sequence) != 4 ||
-        nonce != 11800 || slot != remote.index || generation != 7 || sequence != 25 ||
+        nonce != 11800 || slot != remote.index || generation != sender_generation || sequence != 25 ||
         !deliver_datagram(relay, &observer_address, observer, reset)) goto done;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock)) || memcmp(attached_drawn, attached_stock, sizeof(attached_drawn)))
@@ -1063,7 +1065,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock)) || !read_stock_payload(file, reset) ||
-        !stock_wave_sample(reset, 11900, remote.index, 1) ||
+        !stock_wave_sample(reset, 11900, remote.index, sender_generation, 1) ||
         !deliver_datagram(relay, &observer_address, observer, reset)) goto done;
     ticks += 85;
     simulate_render(studio);
@@ -1390,6 +1392,18 @@ int main(int argc, char **argv)
     deliver_pose('2', packet);
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - 26) > .01f) return 69;
+
+    /* The server uses its connection user ID, including on long-running servers. */
+    snprintf(packet, sizeof(packet), "%d 2 2147483647 1 2 0 0 0 0 8 8 24", rejoin_nonce);
+    deliver_pose('2', packet);
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 24) > .01f) return 72;
+    snprintf(packet, sizeof(packet), "\002SVIR %d 2 2147483647", rejoin_nonce);
+    receive_pose("TextMsg", (int)strlen(packet)+1, packet);
+    snprintf(packet, sizeof(packet), "%d 2 2147483647 2 2 0 0 0 0 8 8 26", rejoin_nonce);
+    deliver_pose('2', packet);
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock))) return 73;
 
     /* Desktop monitoring still requires an explicit opt-in. */
     vr_avatar_reset();

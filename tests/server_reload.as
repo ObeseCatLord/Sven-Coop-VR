@@ -1,6 +1,13 @@
 // Append after the ordered/impairment fixture completes, then reload this module.
-EHandle g_reloadViewer;
+EHandle g_reloadViewer, g_reloadSender;
 uint g_reloadNotices = 0, g_reloadPoses = 0;
+
+CConCommand g_reloadPoseCommand("svenvrlabpose", "Exercise the pose command parser after reload", @SvenVRLabReloadPose);
+
+void SvenVRLabReloadPose(const CCommand@ args)
+{
+    SvenVRReceivePose(cast<CBasePlayer@>(g_reloadSender.GetEntity()), args);
+}
 
 void SvenVRLabReloaded()
 {
@@ -35,23 +42,8 @@ void SvenVRLabReloaded()
     }
     g_EntityFuncs.SetOrigin(viewer, sender.pev.origin + Vector(16, 0, 0));
 
-    uint slot = sender.entindex();
-    // Model the same sender's first sample in the replacement module.
-    g_svenVrGeneration[slot] = 7;
-    g_svenVrSequence[slot] = 1;
-    SvenVRPoseSample@ sample = g_svenVrSamples[slot];
-    sample.sender = EHandle(sender);
-    sample.serial = ++g_svenVrSerial;
-    sample.received = g_svenVrLastSample = g_Engine.time;
-    sample.mask = 3;
-    sample.left = Vector(8, -8, 24);
-    sample.right = Vector(8, 8, 26);
-    sample.rightTwist = 30;
-    sample.rightPitch = -25;
-    sample.rightYaw = 50;
-    sample.pitch = 30;
-    sample.fullHead = true;
-    sample.wrists = true;
+    g_reloadSender = EHandle(sender);
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 26 0 30 30 0 0 0 -25 50");
     g_Scheduler.SetTimeout("SvenVRLabCheckReloaded", 0.5f);
 }
 

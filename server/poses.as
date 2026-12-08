@@ -399,7 +399,11 @@ void SvenVRSendCapability(CBasePlayer@ sender, int slot, int version)
 
 void SvenVRPose(const CCommand@ args)
 {
-    CBasePlayer@ sender = g_ConCommandSystem.GetCurrentPlayer();
+    SvenVRReceivePose(g_ConCommandSystem.GetCurrentPlayer(), args);
+}
+
+void SvenVRReceivePose(CBasePlayer@ sender, const CCommand@ args)
+{
     int argc = args.ArgC();
     if (sender is null || !sender.IsAlive() || argc < 2)
         return;
@@ -449,14 +453,14 @@ void SvenVRPose(const CCommand@ args)
             return;
     }
 
+    int generation = g_EngineFuncs.GetPlayerUserId(sender.edict());
+    if (generation <= 0)
+        return;
     if (!g_svenVrAccepted[slot])
     {
         g_Game.AlertMessage(at_logged, "SvenVR accepted pose from slot %1\n", slot);
         g_svenVrAccepted[slot] = true;
     }
-    int generation = g_EngineFuncs.GetPlayerUserId(sender.edict());
-    if (generation <= 0)
-        return;
     g_svenVrGeneration[slot] = generation;
     g_svenVrSequence[slot] = (g_svenVrSequence[slot] + 1) & 32767;
     SvenVRPoseSample@ sample = g_svenVrSamples[slot];

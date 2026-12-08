@@ -4,6 +4,7 @@
 #include "pose_net.h"
 #include <SDL_timer.h>
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -220,7 +221,7 @@ static bool parse(const char *text, int *output, unsigned fields)
         char *end;
         errno = 0;
         long value = strtol(text, &end, 10);
-        if (end == text || errno || value < -32768 || value > 99999) return false;
+        if (end == text || errno || value < -32768 || value > INT_MAX) return false;
         output[i] = (int)value;
         text = end;
     }

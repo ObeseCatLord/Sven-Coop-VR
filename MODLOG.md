@@ -568,3 +568,9 @@
 
 - Once the server confirms the full wrist format, the sender refreshes one capability instead of probing three. The current server replies reliably to the full wrist probe and rate-limits each capability independently. A full wrist reply also refreshes support for the older formats. Discovery resumes if the current capability expires.
 - Linux and both Windows configurations built, and all 21 isolated tests passed. The stock Linux and Windows servers selected the reliable reply for the full wrist probe and suppressed duplicates. Both then relayed the fixed-length wave under the UDP replay test. An authenticated match is still needed to verify the handshake under real client traffic. [Sven client command API](https://sven-coop.github.io/CClientCommand)
+
+## Stock-server pose submission and full-range user IDs
+
+- The observer accepts the full positive integer range of Sven’s connection user IDs. The per-field checks still bound wrist offsets, angles, sequence numbers, and subscription nonces. The client tests cover a maximum-length user ID and rejection of late packets after it disconnects. [Sven engine user IDs](https://wiki.svencoop.com/CEngineFuncs#GetPlayerUserId)
+- The stock-server fixtures now pass commands tokenized by Sven through the production submission parser. They verify acceptance with a real bot connection ID, rejection of an out-of-range wrist and immediate retry, and full-wrist submission after plugin reload. Both platforms then relay the wave for UDP replay against the installed player and weapon rigs.
+- Linux, both Windows configurations and all 21 isolated tests passed. The fixture exercises the parser with stock server bots. The engine’s connected-client command dispatch for the latest build still needs an authenticated session.

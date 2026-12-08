@@ -4,7 +4,7 @@ void SvenVRTestRelayBudget()
 {
     const uint slots = 33; // A viewer and 31 senders, with the unused zero slot.
     Vector limit(-80, -80, -55);
-    string largest = SvenVRModelPayload(99999, 32, 99999, 32767, 3, -180, 5,
+    string largest = SvenVRModelPayload(99999, 32, 2147483647, 32767, 3, -180, 5,
         limit, limit, -180, -180, -90, -180, -90, -180, -90, -180);
     uint cost = largest.Length() + 4;
     array<uint> counts(slots, 0), lastDelivery(slots, 0);
@@ -58,6 +58,13 @@ EHandle g_labSender, g_labViewer, g_labLegacy;
 uint g_labLegacyPoses = 0;
 uint g_labInvalidSubscriptions = 0;
 uint g_labLegacyCapabilities = 0, g_labWristCapabilities = 0;
+CConCommand g_labPoseCommand("svenvrlabpose", "Exercise the pose command parser", @SvenVRLabPoseCommand);
+
+void SvenVRLabPoseCommand(const CCommand@ args)
+{
+    SvenVRReceivePose(cast<CBasePlayer@>(g_labSender.GetEntity()), args);
+}
+
 void SvenVRTestRelayBots()
 {
     if (g_svenVrTickSeen)
@@ -74,17 +81,36 @@ void SvenVRTestRelayBots()
     g_labSender = EHandle(sender);
     g_labViewer = EHandle(viewer);
     g_labLegacy = EHandle(legacy);
-    int slot = sender.entindex();
     for (int repeat = 0; repeat < 2; ++repeat)
-        for (int version = 2; version <= 4; ++version)
-            SvenVRSendCapability(sender, slot, version);
+    {
+        g_ConCommandSystem.ServerCommand(".svenvrlabpose 0");
+        g_ConCommandSystem.ServerCommand(".svenvrlabpose 0 3");
+        g_ConCommandSystem.ServerCommand(".svenvrlabpose 0 4");
+    }
     if (g_labLegacyCapabilities != 2 || g_labWristCapabilities != 1)
     {
         g_Game.AlertMessage(at_logged, "SvenVR capability lab FAIL: unexpected replies or reliability\n");
         return;
     }
     g_Game.AlertMessage(at_logged, "SvenVR capability lab PASS: reliable wrist response and distinct probe rate limits\n");
-    g_Scheduler.SetTimeout("SvenVRLabQueueWave", 0.5f);
+    g_Scheduler.SetTimeout("SvenVRLabRejectInvalid", 0.5f);
+}
+
+void SvenVRLabRejectInvalid()
+{
+    CBasePlayer@ sender = cast<CBasePlayer@>(g_labSender.GetEntity());
+    if (sender is null || !sender.IsAlive())
+        return;
+    const uint slot = sender.entindex();
+    // This sample has valid individual coordinates and an invalid point radius.
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 80 -80 24 8 8 20 0 30 30 0 -20 35 0 -45");
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 20 0 30 30 0 -20 35 0 -45");
+    if (g_svenVrSamples[slot].serial != 0 || g_svenVrSequence[slot] != 0)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR submission lab FAIL: invalid or rate-limited sample accepted\n");
+        return;
+    }
+    g_Scheduler.SetTimeout("SvenVRLabQueueWave", 0.2f);
 }
 
 void SvenVRLabQueueWave()
@@ -108,28 +134,24 @@ void SvenVRLabQueueWave()
     g_svenVrViewers[audience] = g_labViewer;
     g_svenVrNonce[audience] = 11800;
     g_svenVrMode[audience] = 8;
-    g_svenVrGeneration[slot] = 7;
-    uint serial = ++g_svenVrSerial;
-    g_svenVrSequence[slot] = int(serial);
-    SvenVRPoseSample@ sample = g_svenVrSamples[slot];
-    sample.sender = g_labSender;
-    sample.serial = serial;
-    sample.received = g_svenVrLastSample = g_Engine.time;
-    sample.mask = 3;
-    sample.left = Vector(8, -8, 24);
+    uint serial = g_svenVrSerial + 1;
     // The first three samples validate ordered wrist rotations. The next
     // twenty form the impaired wave, with one final raised pose for death.
     bool raised = serial == 2 || (serial >= 8 && serial < 13) ||
         (serial >= 18 && serial < 23) || serial == 24;
-    sample.right = Vector(8, 8, raised ? 26 : 20);
-    sample.rightTwist = 30;
-    sample.pitch = 30;
-    sample.fullHead = true;
-    sample.wrists = true;
-    sample.leftPitch = -20;
-    sample.leftYaw = 35;
-    sample.rightPitch = serial == 1 ? 0 : (raised ? -25 : 15);
-    sample.rightYaw = serial == 1 ? -45 : (raised ? 50 : 10);
+    int height = raised ? 26 : 20;
+    int pitch = serial == 1 ? 0 : (raised ? -25 : 15);
+    int yaw = serial == 1 ? -45 : (raised ? 50 : 10);
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 " + height +
+        " 0 30 30 0 -20 35 " + pitch + " " + yaw);
+    if (g_svenVrSamples[slot].serial != serial || g_svenVrGeneration[slot] != g_EngineFuncs.GetPlayerUserId(sender.edict()) ||
+        g_svenVrSequence[slot] != int(serial))
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR submission lab FAIL: valid sample or sender identity lost\n");
+        return;
+    }
+    if (serial == 1)
+        g_Game.AlertMessage(at_logged, "SvenVR submission lab PASS: accepted command tokens and bound the server user ID\n");
     g_Scheduler.SetTimeout("SvenVRLabCheckWave", 0.2f);
 }
 
@@ -164,7 +186,7 @@ void SvenVRLabCheckDeath()
     if (sender is null || sender.IsAlive())
         return;
     const uint slot = sender.entindex();
-    if (g_svenVrSamples[slot].serial != 0 || g_svenVrSequence[slot] != 25 || g_svenVrGeneration[slot] != 7)
+    if (g_svenVrSamples[slot].serial != 0 || g_svenVrSequence[slot] != 25 || g_svenVrGeneration[slot] != g_EngineFuncs.GetPlayerUserId(sender.edict()))
         return;
     g_Game.AlertMessage(at_logged, "SvenVR death reset lab PASS: queued pose cleared and sequence advanced\n");
     CBasePlayer@ viewer = cast<CBasePlayer@>(g_labViewer.GetEntity());
