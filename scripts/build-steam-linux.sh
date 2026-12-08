@@ -9,6 +9,9 @@ project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 openxr=$(realpath -e -- "$1")
 mkdir -p -- "$2"
 out=$(mktemp -d -- "$(realpath -e -- "$2")/sniper.XXXXXXXX")
+trap 'rm -rf -- "$out"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 sdk_image=${SVENVR_STEAM_SDK_IMAGE:-registry.gitlab.steamos.cloud/steamrt/sniper/sdk@sha256:bb30053d3cd19d35c76ae69b2790dbaa1430448006f8240cb6d7e723f2d1940e}
 mounts=(
@@ -63,4 +66,6 @@ docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
         readelf --version-info "$file" | grep -oE "GLIBC_[0-9.]+" | sort -Vu | tail -1
     done
 '
+rm -rf -- "$out/openxr" "$out/build" "$out/loader"
+trap - EXIT
 printf 'Steam payload: %s/payload/svenvr\n' "$out"

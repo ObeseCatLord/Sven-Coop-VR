@@ -10,6 +10,9 @@ project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 openxr=$(realpath -e -- "$1")
 mkdir -p -- "$2"
 out=$(mktemp -d -- "$(realpath -e -- "$2")/frame-arm64.XXXXXXXX")
+trap 'rm -rf -- "$out"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 toolchain=()
 if [[ $# == 3 ]]; then
     toolchain=(-DCMAKE_TOOLCHAIN_FILE="$(realpath -e -- "$3")")
@@ -41,4 +44,6 @@ cmake --install "$out/build" --component frame-probe --prefix "$payload"
 install -m 644 "$out/loader/lib/libopenxr_loader.so.1" "$payload/"
 install -m 644 "$openxr/LICENSE" "$payload/OpenXR-SDK-LICENSE"
 install -m 644 "$openxr/src/external/jsoncpp/LICENSE" "$payload/JsonCpp-LICENSE"
+rm -rf -- "$out/openxr" "$out/build" "$out/loader"
+trap - EXIT
 printf 'Steam Frame ARM64 probe: %s\n' "$payload"

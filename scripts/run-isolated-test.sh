@@ -2,18 +2,17 @@
 # Run a local test with no access to host graphics devices or desktop sockets.
 set -euo pipefail
 
-if [[ $# -lt 1 ]]; then
-    printf 'Usage: %s [--x11] -- command [arguments...]\n' "$0" >&2
-    exit 2
-fi
-
 x11=0
-if [[ $1 == --x11 ]]; then
-    x11=1
+keep_output=0
+while [[ ${1:-} == --x11 || ${1:-} == --keep-output ]]; do
+    case "$1" in
+        --x11) x11=1 ;;
+        --keep-output) keep_output=1 ;;
+    esac
     shift
-fi
+done
 if [[ ${1:-} != -- || $# -lt 2 ]]; then
-    printf 'Pass the test command after --.\n' >&2
+    printf 'Usage: %s [--x11] [--keep-output] -- command [arguments...]\n' "$0" >&2
     exit 2
 fi
 shift
@@ -37,10 +36,6 @@ if [[ ! -r $mesa_egl ]]; then
     mesa_egl=/dev/null
 fi
 
-project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-mkdir -p -- "$project/.lab"
-scratch=$(mktemp -d -- "$project/.lab/isolated.XXXXXXXX")
-mkdir -m 700 -- "$scratch/home" "$scratch/runtime"
 icd=/dev/null
 if [[ -n ${SVENVR_LAVAPIPE_ICD:-} ]]; then
     icd=$(realpath -e -- "$SVENVR_LAVAPIPE_ICD")
@@ -50,8 +45,31 @@ if [[ -n ${SVENVR_LAVAPIPE_ICD:-} ]]; then
     fi
 fi
 
+project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+mkdir -p -- "$project/.lab"
+scratch=$(mktemp -d -- "$project/.lab/isolated.XXXXXXXX")
+cleanup() {
+    local status=$?
+    if (( !keep_output )) && ! rm -rf --one-file-system -- "$scratch" && (( status == 0 )); then
+        status=1
+    fi
+    exit "$status"
+}
+worker=
+stop_test() {
+    trap '' INT TERM
+    if [[ -n $worker ]]; then
+        kill -TERM "$worker" 2>/dev/null || true
+        wait "$worker" || true
+    fi
+    exit "$1"
+}
+trap cleanup EXIT
+trap 'stop_test 130' INT
+trap 'stop_test 143' TERM
+mkdir -m 700 -- "$scratch/home" "$scratch/runtime"
 printf 'Isolated test output directory: %s\n' "$scratch"
-exec timeout --kill-after=5s 240s bwrap \
+timeout --kill-after=5s 240s bwrap \
     --die-with-parent --new-session --unshare-pid --unshare-net --unshare-ipc --unshare-uts \
     --ro-bind / / --dev /dev --proc /proc --tmpfs /sys --tmpfs /run --perms 1777 --tmpfs /tmp \
     --bind "$scratch" "$scratch" --chdir "$scratch" --clearenv \
@@ -84,4 +102,6 @@ exec timeout --kill-after=5s 240s bwrap \
                 -s "-screen 0 1280x800x24 -nolisten tcp -extension DRI3" -- "$@"
         fi
         exec "$@"
-    ' -- "$x11" "$@"
+    ' -- "$x11" "$@" <&0 &
+worker=$!
+wait "$worker"

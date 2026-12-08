@@ -203,7 +203,7 @@ See the [server setup](server/README.md) for the built-in AngelScript plugin, se
 
 ## Isolated development tests
 
-Run automated graphics and game tests on a Linux host inside the software-only test sandbox. The runner hides the host GPU devices and display sockets, starts a private Xvfb display with `--x11`, and uses private loopback networking. The source tree is read-only inside the sandbox. `SVENVR_TEST_OUTPUT` points to a writable directory under `.lab` for logs and fixtures.
+Run automated graphics and game tests on a Linux host inside the software-only test sandbox. The runner hides the host GPU devices and display sockets, starts a private Xvfb display with `--x11`, and uses private loopback networking. The source tree is read-only inside the sandbox. `SVENVR_TEST_OUTPUT` points to a writable directory under `.lab` for logs and fixtures. The runner removes that directory after the command exits. Pass `--keep-output` to retain a specific run for inspection.
 
 ```sh
 ./scripts/run-isolated-test.sh --x11 -- glxinfo -B
@@ -222,7 +222,7 @@ To run CTest through the sandbox, copy its test manifest into the writable scrat
 
 The CTest suite includes a UDP loopback wave with packet loss and reordering. It checks that the observer's Studio mesh receives the pose, both arm segments retain their lengths, and stock animation returns after poses time out. The client tests also verify that a remote player’s head blends back into the tracked pose after a packet gap.
 
-Use the dedicated-server test to exercise the AngelScript scheduler and relay in the stock Linux Sven 5.26 server. It queues a wave for a synthetic sender, checks both current and legacy viewers, and records the current viewer’s messages. The test replays the full-wrist messages over UDP loopback through the client’s Studio IK path. It verifies wrist rotation, fixed arm and held-model lengths, recovery under simulated delay, jitter, loss and reordering, and rejection of a delayed pose after death. It also checks the relay’s bandwidth and update interval with 31 senders. Build the Linux tests first. Supply an optional second path if your server needs extra 32-bit libraries. The test writes its server log and temporary game tree under `.lab`.
+Use the dedicated-server test to exercise the AngelScript scheduler and relay in the stock Linux Sven 5.26 server. It queues a wave for a synthetic sender, checks both current and legacy viewers, and records the current viewer’s messages. The test replays the full-wrist messages over UDP loopback through the client’s Studio IK path. It verifies wrist rotation, fixed arm and held-model lengths, recovery under simulated delay, jitter, loss and reordering, and rejection of a delayed pose after death. It also checks the relay’s bandwidth and update interval with 31 senders. Build the Linux tests first. Supply an optional second path if your server needs extra 32-bit libraries. Pass `--keep-output` if you need the server log or the temporary game tree after the run.
 
 ```sh
 ./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-relay.sh" "/path/to/Sven Co-op"
