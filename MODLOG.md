@@ -1331,3 +1331,8 @@
 
 - A gameplay frame skipped during an eye image wait now ends without a projection or a menu panel. The adapter keeps the held weapon trigger and controller gestures active. Real menus, cutscenes and non-stereo views still use the floating panel.
 - The desktop regression holds the trigger while injecting a right-eye timeout. The next movement command still contains attack, stereo recovers on the following frame, and a subsequent real menu receives a panel. The isolated Monado probes verify that both render paths report the eye timeout and clear it when the skipped frame ends.
+
+## Freeze the displayed wrist orientation during tracking loss
+
+- When the viewer receives its first full wrist orientation and a hand-loss sample in the same tick, it now freezes the orientation weight at zero. The arm fades from the last displayed pose. Previously the unpublished wrist orientation could continue blending in while the arm faded out.
+- The regression sends both packets in one tick and compares the mid-fade wrist matrix against a legacy pose that lost the same hand. It reproduces the unwanted rotation before the fix, then checks both arm segment lengths and the return to stock animation.

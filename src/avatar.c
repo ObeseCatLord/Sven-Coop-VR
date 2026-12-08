@@ -592,12 +592,13 @@ static int text_message(const char *name, int length, void *message)
                     hand->previous = hand->target;
                     hand->twist = hand_twist(hand, now);
                     hand->previous_twist = hand->twist;
-                    if (wrist_orientation_weight(hand, now) > 0) {
+                    float orientation = wrist_orientation_weight(hand, now);
+                    if (orientation > 0) {
                         hand->rotation = wrist_rotation(hand, now);
                         hand->previous_rotation = hand->rotation;
-                        hand->orientation = wrist_orientation_weight(hand, now);
-                        hand->previous_orientation = hand->orientation;
                     }
+                    /* Freeze the weight even when the new rotation has yet to contribute. */
+                    hand->orientation = hand->previous_orientation = orientation;
                     hand->loss_from = hand_weight(hand, now);
                     hand->lost = now;
                     hand->fading = true;

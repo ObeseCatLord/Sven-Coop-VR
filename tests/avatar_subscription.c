@@ -2101,6 +2101,35 @@ int main(int argc, char **argv)
         }
     }
 
+    /* Batched packets can add and lose wrist orientation in one tick.
+       Compare with an otherwise identical loss of a legacy wrist. */
+    deliver_pose('4', "11800 2 13 1 2 0 0 0 0 8 8 26 0 30 0 0");
+    ticks += 85;
+    deliver_pose('4', "11800 2 13 3 0 0 0 0 0 0 0 0 0 0 0 0");
+    ticks += 55;
+    simulate_render(studio);
+    VrBoneMatrix legacy_fade = drawn[2];
+    if (fabsf(legacy_fade.row[2][3] - stock[2].row[2][3]) < .01f) return 121;
+
+    deliver_pose('4', "11800 2 14 1 2 0 0 0 0 8 8 26 0 30 0 0");
+    ticks += 85;
+    deliver_pose('5', "11800 2 14 2 2 0 0 0 0 8 8 26 0 30 0 0 0 0 75 90");
+    deliver_pose('4', "11800 2 14 3 0 0 0 0 0 0 0 0 0 0 0 0");
+    ticks += 55;
+    simulate_render(studio);
+    for (unsigned row = 0; row < 3; ++row) {
+        for (unsigned col = 0; col < 4; ++col) {
+            if (fabsf(legacy_fade.row[row][col] - drawn[2].row[row][col]) > .001f) {
+                fputs("The lost wrist rotated toward an orientation that had never been displayed.\n", stderr);
+                return 122;
+            }
+        }
+    }
+    if (fabsf(length_between(0, 1) - 12) > .01f || fabsf(length_between(1, 2) - 10) > .01f) return 123;
+    ticks += 55;
+    simulate_render(studio);
+    if (memcmp(drawn, stock, 6*sizeof(*stock))) return 124;
+
     toggle();
     vr_avatar_reset();
     poll_avatar(true);
