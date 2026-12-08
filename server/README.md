@@ -63,6 +63,8 @@ After reload, the fixture kicks the sender through Sven’s server console while
 
 After the map changes, the fixture uses the stock server’s command parser to send a complete pose, a left-hand-only pose, a head-only pose, and a complete pose again. The observer replays those messages and checks that only the missing hand fades when tracking is lost on one side, head tracking continues when both hands are absent, and both hands return without stretching their arms.
 
+The server also watches the stock position of players whose poses may still be visible. A discontinuous position jump clears the queued sample and sends the same reliable reset used at death. Ordinary movement has a time-based allowance between position checks. Short teleports inside that allowance use the normal pose update and expiry rules. The stock fixture checks small movement and a 512-unit reposition, then replays the reset ahead of a delayed pose and a fresh wrist update. [Sven teleport behavior](https://wiki.svencoop.com/Trigger_teleport)
+
 The same relay fixture passes with the stock Windows Sven 5.26 dedicated server under Wine in the isolated runner. The Windows server’s captured messages go through the same Linux UDP and Studio observer fixture. Supply the optional extra library directory if that Linux test binary needs additional 32-bit libraries. [Sven server command API](https://sven-coop.github.io/CEngineFuncs)
 
 ```sh

@@ -11,6 +11,7 @@ array<bool> g_svenVrAccepted;
 int g_svenVrSprite = 0;
 const float g_svenVrRelayInterval = 0.05f;
 const float g_svenVrQueuedLifetime = 0.30f;
+const float g_svenVrVisibleLifetime = 0.65f; // queued lifetime plus the viewer's 350 ms timeout
 const uint g_svenVrViewerBudget = 896;
 const uint g_svenVrBeamBudget = 32; // allowance per beam, including its message header
 
@@ -19,6 +20,8 @@ class SvenVRPoseSample
     EHandle sender;
     uint serial = 0;
     float received;
+    float positionAt = -1;
+    Vector position;
     int mask, yaw, leftTwist, rightTwist, pitch, roll;
     bool extended, fullHead, wrists;
     int leftPitch, leftYaw, rightPitch, rightYaw;
@@ -206,11 +209,8 @@ void SvenVRText(CBasePlayer@ recipient, const string& in payload, bool reliable 
     message.End();
 }
 
-void SvenVRClearLifePose(CBasePlayer@ player)
+void SvenVRClearPose(int slot)
 {
-    if (player is null)
-        return;
-    int slot = player.entindex();
     uint slots = g_svenVrViewers.length();
     if (slot <= 0 || uint(slot) >= slots || g_svenVrSamples[slot].serial == 0)
         return;
@@ -232,14 +232,32 @@ void SvenVRClearLifePose(CBasePlayer@ player)
 
 HookReturnCode SvenVRKilled(CBasePlayer@ player, CBaseEntity@ attacker, int gib)
 {
-    SvenVRClearLifePose(player);
+    if (player !is null) SvenVRClearPose(player.entindex());
     return HOOK_CONTINUE;
 }
 
 HookReturnCode SvenVRSpawn(CBasePlayer@ player)
 {
-    SvenVRClearLifePose(player);
+    if (player !is null) SvenVRClearPose(player.entindex());
     return HOOK_CONTINUE;
+}
+
+void SvenVRCheckPosition(CBasePlayer@ sender, int slot)
+{
+    SvenVRPoseSample@ sample = g_svenVrSamples[slot];
+    if (sample.serial == 0 || sample.positionAt < 0 || g_Engine.time - sample.received > g_svenVrVisibleLifetime)
+        return;
+    Vector origin = sender.pev.origin;
+    Vector delta = origin - sample.position;
+    // Allow ordinary movement between scans, including fast movement on custom maps.
+    float distance = 128.0f + 2000.0f * (g_Engine.time - sample.positionAt);
+    if (DotProduct(delta, delta) > distance * distance)
+        SvenVRClearPose(slot);
+    else
+    {
+        sample.position = origin;
+        sample.positionAt = g_Engine.time;
+    }
 }
 
 HookReturnCode SvenVRDisconnect(CBasePlayer@ player)
@@ -304,9 +322,16 @@ int SvenVRBudgetAfter(uint remaining, uint cost)
 
 void SvenVRRelay()
 {
-    if (g_svenVrLastSample < 0 || g_Engine.time - g_svenVrLastSample > g_svenVrQueuedLifetime)
+    if (g_svenVrLastSample < 0 || g_Engine.time - g_svenVrLastSample > g_svenVrVisibleLifetime)
         return;
     const uint slots = g_svenVrViewers.length();
+    for (uint slot = 1; slot < slots; ++slot)
+    {
+        CBasePlayer@ sender = cast<CBasePlayer@>(g_svenVrSamples[slot].sender.GetEntity());
+        if (sender !is null && sender.IsAlive()) SvenVRCheckPosition(sender, slot);
+    }
+    if (g_Engine.time - g_svenVrLastSample > g_svenVrQueuedLifetime)
+        return;
     for (uint i = 1; i < slots; ++i)
     {
         CBasePlayer@ viewer = cast<CBasePlayer@>(g_svenVrViewers[i].GetEntity());
@@ -457,6 +482,8 @@ void SvenVRReceivePose(CBasePlayer@ sender, const CCommand@ args)
     int generation = g_EngineFuncs.GetPlayerUserId(sender.edict());
     if (generation <= 0)
         return;
+    if (g_svenVrGeneration[slot] == generation) SvenVRCheckPosition(sender, slot);
+    g_svenVrNextPose[slot] = g_Engine.time + 0.075f;
     if (!g_svenVrAccepted[slot])
     {
         g_Game.AlertMessage(at_logged, "SvenVR accepted pose from slot %1\n", slot);
@@ -469,6 +496,8 @@ void SvenVRReceivePose(CBasePlayer@ sender, const CCommand@ args)
     if (++g_svenVrSerial == 0) ++g_svenVrSerial;
     sample.serial = g_svenVrSerial;
     sample.received = g_svenVrLastSample = g_Engine.time;
+    sample.position = sender.pev.origin;
+    sample.positionAt = g_Engine.time;
     sample.mask = mask;
     sample.yaw = yaw;
     sample.left = hands[0];

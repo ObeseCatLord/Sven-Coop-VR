@@ -1152,8 +1152,12 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     ticks += 85;
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - 20) >= .01f || fabsf(drawn[2].row[2][2] + .25881905f) >= .001f ||
+        !read_stock_payload(file, reset) ||
+        sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &sender_generation, &sequence) != 4 ||
+        nonce != 11900 || slot != remote.index || sender_generation != generation || sequence != 2 ||
+        !deliver_datagram(relay, &observer_address, observer, reset) ||
         !read_stock_payload(file, last_pose) ||
-        !stock_wave_sample(last_pose, 11900, remote.index, generation, 2) ||
+        !stock_wave_sample(last_pose, 11900, remote.index, generation, 3) ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     ticks += 85;
     simulate_render(studio);
@@ -1217,15 +1221,39 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
             if (fabsf(length_between(arm, arm+1) - 12) >= .01f ||
                 fabsf(length_between(arm+1, arm+2) - 10) >= .01f) goto done;
     }
+    /* A pre-teleport packet that was newer than the last displayed sample
+       still loses to the reliable reset. The next fresh sample moves the rig. */
+    int tail_at = 0;
+    if (sscanf(replacement, "\002SVIK5 %*d %*d %*d %*d%n", &tail_at) != 0 || tail_at <= 0 ||
+        !read_stock_payload(file, reset) ||
+        sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &sender_generation, &sequence) != 4 ||
+        nonce != 12000 || slot != remote.index || sender_generation != generation || sequence != 6)
+        goto done;
+    int length = snprintf(last_pose, sizeof(last_pose), "\002SVIK5 12000 %d %d 5%s",
+        remote.index, generation, replacement+tail_at);
+    if (length < 0 || (size_t)length >= sizeof(last_pose) ||
+        !deliver_datagram(relay, &observer_address, observer, reset) ||
+        !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock)) || memcmp(attached_drawn, attached_stock, sizeof(attached_stock)) ||
+        !read_stock_payload(file, replacement) || !stock_wave_sample(replacement, 12000, remote.index, generation, 7) ||
+        !deliver_datagram(relay, &observer_address, observer, replacement)) goto done;
+    ticks += 85;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 20) >= .01f || !attachment_restored) goto done;
+    for (unsigned arm = 0; arm < 6; arm += 3)
+        if (fabsf(length_between(arm, arm+1) - 12) >= .01f ||
+            fabsf(length_between(arm+1, arm+2) - 10) >= .01f) goto done;
     ok = fgetc(file) == EOF && !ferror(file);
 done:
     render_attachment = false;
-    if (!ok) fputs("Stock-server payload failed the client wave, reset, slot reuse, visibility, map transition or tracking check\n", stderr);
+    if (!ok) fputs("Stock-server payload failed the wave, reset, slot reuse, visibility, map transition, tracking or teleport check\n", stderr);
     else {
         puts("Stock Sven relay payloads drove a fixed-length Studio wave over UDP. Death restored stock animation, the real plugin reload resumed full wrist IK, and the reused slot rejected the previous player's pose.");
         puts("The packet captured behind the stock window raised the replacement's wrist without stretching the arms.");
         puts("A level change rejected the old stream and restored fixed-length IK on the same connection.");
         puts("The stock relay preserved one-hand loss, head-only tracking, and both hands recovering with fixed arm lengths.");
+        puts("The teleport reset rejected a delayed pose and the next fresh sample restored fixed-length IK.");
         if (model_count)
             printf("Stock server wrist messages moved %u installed player and weapon pairs, preserved every joint length, and reset on death.\n",
                 model_count);

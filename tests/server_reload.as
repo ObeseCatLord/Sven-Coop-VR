@@ -6,6 +6,7 @@ uint g_retireNotices = 0;
 uint g_glassPoses = 0;
 bool g_testingVisibility = false;
 uint g_nextMapNotices = 0, g_nextMapPoses = 0;
+uint g_teleportResets = 0;
 
 CConCommand g_reloadPoseCommand("svenvrlabpose", "Exercise the pose command parser after reload", @SvenVRLabReloadPose);
 
@@ -201,7 +202,7 @@ void SvenVRLabTrackingStep(int step)
     }
     if (step == 4)
     {
-        g_Game.AlertMessage(at_logged, "SvenVR map transition lab PASS: new poses, independent hand loss and recovery reached the viewer\n");
+        SvenVRLabTeleport();
         return;
     }
     if (step == 1)
@@ -211,6 +212,52 @@ void SvenVRLabTrackingStep(int step)
     else
         g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 26 0 30 30 0 -20 35 -25 50");
     g_Scheduler.SetTimeout("SvenVRLabTrackingStep", 0.25f, step + 1);
+}
+
+void SvenVRLabTeleport()
+{
+    CBasePlayer@ sender = cast<CBasePlayer@>(g_reloadSender.GetEntity());
+    if (sender is null || !sender.IsAlive())
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: teleport sender unavailable\n");
+        return;
+    }
+    const int slot = sender.entindex();
+    Vector origin = sender.pev.origin;
+    // A small move must preserve the live stream.
+    g_EntityFuncs.SetOrigin(sender, origin + Vector(8, 0, 0));
+    SvenVRRelay();
+    if (g_teleportResets != 0 || g_svenVrSamples[slot].serial == 0)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: normal movement cleared the stream\n");
+        return;
+    }
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 26 0 30 30 0 -20 35 -25 50");
+    if (g_svenVrSequence[slot] != 5)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: no pose queued before teleport\n");
+        return;
+    }
+    g_EntityFuncs.SetOrigin(sender, origin + Vector(0, 0, 512));
+    SvenVRRelay();
+    if (g_teleportResets != 1 || g_svenVrSamples[slot].serial != 0 ||
+        g_svenVrSequence[slot] != 6 || g_nextMapPoses != 4)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: teleport did not discard the queued pose\n");
+        return;
+    }
+    // Return the sender to a known visible location before the next sample.
+    g_EntityFuncs.SetOrigin(sender, origin);
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 20 0 30 30 0 -20 35 15 10");
+    g_Scheduler.SetTimeout("SvenVRLabCheckTeleport", 0.25f);
+}
+
+void SvenVRLabCheckTeleport()
+{
+    if (g_teleportResets == 1 && g_nextMapPoses == 5)
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab PASS: hand tracking and teleport recovery reached the viewer\n");
+    else
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: expected fresh wrist pose after teleport\n");
 }
 
 void SvenVRLabCaptureReload(CBasePlayer@ recipient, const string& in payload, bool reliable)
@@ -224,8 +271,15 @@ void SvenVRLabCaptureReload(CBasePlayer@ recipient, const string& in payload, bo
         ++g_nextMapNotices;
     else if (payload.Find("SVIK5 12000 ") == 0 && g_Engine.mapname == "svencoop2")
         ++g_nextMapPoses;
+    else if (reliable && payload.Find("SVIZ 12000 ") == 0 && g_Engine.mapname == "svencoop2")
+        ++g_teleportResets;
     else if (reliable && payload == "SVIR 11900 " + g_retiredSlot + " " + g_retiredGeneration)
         ++g_retireNotices;
+    else if (reliable && g_testingVisibility && payload.Find("SVIZ 11900 ") == 0)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR test TextMsg: %1\n", payload);
+        return;
+    }
     else if (payload.Find("SVIK5 11900 ") == 0)
     {
         if (g_testingVisibility) ++g_glassPoses;
