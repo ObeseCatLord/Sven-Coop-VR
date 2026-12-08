@@ -4,6 +4,7 @@
 #include "bsp_world.h"
 #include "world_camera.h"
 #include "studio_reference.h"
+#include <GL/gl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,7 +61,18 @@ static const char *transient_beam_model(int index)
     return index == 3 ? getenv("SVENVR_PROBE_BEAM_TRAIL") : NULL;
 }
 
-bool probe_bsp_draw(VrSession *vr, const char *path)
+static bool capture_test_lens(VrSession *vr, int width, int height)
+{
+    glClearColor(.6f, .2f, .1f, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    vr->scope_ready = vr_capture(vr, &vr->scope, 0, width, height);
+    const unsigned char *pixels = vr->scope.vk_upload.pixels;
+    if (!vr->scope_ready || !pixels) return false;
+    size_t center = ((size_t)(vr->scope.height/2)*vr->scope.width + vr->scope.width/2)*4;
+    return !pixels[3] && pixels[center+3] == 255;
+}
+
+bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_height)
 {
     const char *camera = getenv("SVENVR_PROBE_CAMERA");
     float position[3], yaw_degrees, pitch_degrees = 0;
@@ -86,9 +98,19 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
     const char *draw_distance = getenv("SVENVR_PROBE_ZMAX");
     if (draw_distance && sscanf(draw_distance, "%f", &zmax) != 1) return false;
     float far_plane = vr_world_far_clip(zmax);
-    bool scoped = getenv("SVENVR_PROBE_NATIVE_SCOPE") != NULL;
+    bool captured_scope = getenv("SVENVR_PROBE_CAPTURED_SCOPE") != NULL;
+    bool scoped = !captured_scope && getenv("SVENVR_PROBE_NATIVE_SCOPE") != NULL;
     if (scoped && (!vr_vulkan_scope_prepare(vr) ||
         !vr_world_scope_projection(zoom_matrix, scope_origin, pitch, yaw, .025f, far_plane))) return false;
+    if (captured_scope) {
+        /* Fail native target validation without submitting invalid Vulkan work. */
+        int scope_width = vr->scope.width;
+        vr->scope.width = 0;
+        bool native_scope = vr_vulkan_scope_prepare(vr);
+        vr->scope.width = scope_width;
+        if (native_scope || vr->stopping || vr_vulkan_scope_prepare(vr) ||
+            !capture_test_lens(vr, width, drawable_height)) return false;
+    }
     float eye_right[2][3], eye_up[2][3], eye_forward[2][3];
     for (unsigned i = 0; i < 2; ++i) {
         XrQuaternionf q = vr->views[i].pose.orientation;
@@ -395,7 +417,9 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
     }
     bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
         scoped ? zoom_matrix : NULL, scope_origin, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
-    if (scoped && !vr->scope_ready) drawn = false;
+    if ((scoped || captured_scope) && !vr->scope_ready) drawn = false;
+    if (captured_scope && (vr->eyes[0].vk_upload.pixels || vr->eyes[1].vk_upload.pixels ||
+        vr->eyes[0].staging_texture || vr->eyes[1].staging_texture)) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
     vr->aim_beam.valid = false;
     vr->comfort_level = 0;
@@ -417,16 +441,18 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
             light_styles[32] = 275;
             vr_world_dynamic_lights(&lights, &engine_light, 1, 2.5, position);
             if (test_dlight && lights.count[0] != 0) ready = false;
+            if (captured_scope && !capture_test_lens(vr, width, drawable_height)) ready = false;
             drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
                 scoped ? zoom_matrix : NULL, scope_origin, 2.5f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
-            if (scoped && !vr->scope_ready) drawn = false;
+            if ((scoped || captured_scope) && !vr->scope_ready) drawn = false;
             complete = vr_end_frame(vr, drawn, false);
         } else complete = false;
     }
     vr_studio_frame_destroy(&studio);
     if (drawn && complete && next_sky) puts("Submitted frames across a native sky change");
     if (drawn && complete && test_dlight) puts("Submitted frames before and after dynamic light expiry");
-    if (drawn && complete) puts(scoped ?
+    if (drawn && complete && captured_scope) puts("Submitted native Vulkan eyes with an OpenGL-captured scope");
+    else if (drawn && complete) puts(scoped ?
         "Submitted a native Vulkan BSP scene with both eye projections and a separate scope layer" :
         "Submitted a depth-tested native Vulkan BSP scene with both eye projections");
     return drawn && complete;

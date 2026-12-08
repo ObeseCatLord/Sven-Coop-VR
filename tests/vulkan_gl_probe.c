@@ -51,7 +51,7 @@ static bool keyboard_panel_pixels(const VrImage *image)
 }
 
 #ifdef SVENVR_HAVE_WORLD
-bool probe_bsp_draw(VrSession *vr, const char *path);
+bool probe_bsp_draw(VrSession *vr, const char *path, int width, int height);
 
 static int hud_width, hud_height;
 static bool wrist_fixture;
@@ -293,7 +293,8 @@ int main(int argc, char **argv)
 #ifdef SVENVR_HAVE_WORLD
         if (argc == 2) {
             if (vr.max_layers >= 3 && !capture_hud_sample(&vr, width, height)) goto done;
-            status = probe_bsp_draw(&vr, argv[1]) && check_native_capture_fallback(&vr, width, height) ? 0 : 7;
+            status = probe_bsp_draw(&vr, argv[1], width, height) &&
+                (getenv("SVENVR_PROBE_CAPTURED_SCOPE") || check_native_capture_fallback(&vr, width, height)) ? 0 : 7;
             goto done;
         }
 #endif

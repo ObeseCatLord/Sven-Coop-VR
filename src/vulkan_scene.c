@@ -596,8 +596,8 @@ bool vr_vulkan_scope_prepare(VrSession *vr)
         if (result != VK_SUCCESS) {
             free_target(scene, ScopeView);
             if (result == VK_ERROR_DEVICE_LOST) vr->stopping = true;
-            vr_log("SvenVR: native scope target unavailable (%d), using stereo capture while scoped\n",
-                (int)result);
+            vr_log("SvenVR: native scope target unavailable (%d)%s\n", (int)result,
+                result == VK_ERROR_DEVICE_LOST ? "" : ", using OpenGL capture for the scope");
         }
     }
     return scene->renderer[ScopeView].pipelines[VrBrushOpaque] != VK_NULL_HANDLE;

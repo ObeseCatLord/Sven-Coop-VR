@@ -109,6 +109,7 @@ static VrBrushFrame brushes;
 static VrSpriteFrame sprites;
 static VrStudioFrame studio_frame;
 static bool enable_native_world, native_frame, native_scope, head_flashlight, reverse_flashlight;
+static bool scope_capture_attempted;
 static float native_matrices[2][16];
 static float native_scope_matrix[16];
 static const int32_t *engine_light_styles;
@@ -538,6 +539,19 @@ static void prepare_aim_sight(void)
     }
 }
 
+static void start_scope_pass(RefParams *params, bool render_scope)
+{
+    *params = base;
+    eye = ScopePass;
+    projection_pending = render_scope;
+    vr_avatar_hide_viewmodel(render_scope && get_viewmodel ? get_viewmodel() : NULL);
+    vr_avatar_set_viewmodel(NULL, NULL, false);
+    if (render_scope) {
+        memcpy(params->origin, scope_origin, sizeof(scope_origin));
+        memcpy(params->angles, scope_angles, sizeof(scope_angles));
+    }
+}
+
 static void refdef(RefParams *params)
 {
     if (!seen_refdef) {
@@ -550,6 +564,14 @@ static void refdef(RefParams *params)
         traced_second = true;
     }
     if (eye == 0 && params->next_view == 1) {
+#ifdef SVENVR_HAVE_WORLD
+        if (native_frame) {
+            /* The first desktop pass already supplied the animated meshes for both eyes. */
+            vr_avatar_capture_studio(NULL, NULL);
+            start_scope_pass(params, true);
+            return;
+        }
+#endif
         int width, height;
         drawable(&width, &height);
         capture_left = !projection_pending && vr_capture(&vr, &vr.eyes[0], 0, width, height);
@@ -566,15 +588,7 @@ static void refdef(RefParams *params)
         int width, height;
         drawable(&width, &height);
         capture_right = !projection_pending && vr_capture(&vr, &vr.eyes[1], 0, width, height);
-        *params = base;
-        eye = ScopePass;
-        projection_pending = capture_right;
-        vr_avatar_hide_viewmodel(capture_right && get_viewmodel ? get_viewmodel() : NULL);
-        vr_avatar_set_viewmodel(NULL, NULL, false);
-        if (capture_right) {
-            memcpy(params->origin, scope_origin, sizeof(scope_origin));
-            memcpy(params->angles, scope_angles, sizeof(scope_angles));
-        }
+        start_scope_pass(params, capture_right);
         return;
     }
     vr_avatar_set_viewmodel(NULL, NULL, false);
@@ -642,13 +656,12 @@ static void refdef(RefParams *params)
         native_scope = vr_vulkan_scope_prepare(&vr) &&
             vr_world_scope_projection(native_scope_matrix, scope_origin,
                 scope_angles[0] * pi/180, scope_angles[1] * pi/180, (float)scope_tangent, far_plane);
-        native_frame = native_scope;
     }
     if (native_frame) {
         /* Capture animated geometry during the stock desktop pass. */
         studio_frame.count = 0;
         vr_avatar_capture_studio(&studio_frame, get_viewmodel ? get_viewmodel() : NULL);
-        params->next_view = 0;
+        params->next_view = scope_tangent > 0 && !native_scope && !vr.stopping;
     }
 #endif
 }
@@ -1051,19 +1064,29 @@ void vr_desktop_projection(double *left, double *right, double *bottom, double *
 static int add_entity(int type, void *entity, const char *name)
 {
     int accepted = real_add_entity(type, entity, name);
-    if (accepted && enable_native_world && vr.vulkan.binding.device && vr.render) {
+    if (accepted && enable_native_world && vr.vulkan.binding.device && vr.render && eye != ScopePass) {
         if (!vr_brush_capture(&brushes, type, entity, name))
             vr_sprite_capture(&sprites, type, entity, name);
     }
     return accepted;
 }
 
+static void capture_scope_for_native_eyes(int width, int height)
+{
+    if (eye != ScopePass || projection_pending || scope_capture_attempted) return;
+    scope_capture_attempted = true;
+    vr.scope_ready = vr_capture(&vr, &vr.scope, 0, width, height);
+}
+
 static int hud_redraw(float time, int intermission)
 {
-    if (!native_frame || (native_scope && vr.max_layers < 3))
+    if (!native_frame)
         return real_hud_redraw(time, intermission);
     int width, height;
     drawable(&width, &height);
+    capture_scope_for_native_eyes(width, height);
+    if ((native_scope || vr.scope_ready) && vr.max_layers < 3)
+        return real_hud_redraw(time, intermission);
     vr.hud_weapon_hand = dominant_hand;
     vr.hud_docked = one_hand || aim_brace.engaged;
     return vr_capture_hud(&vr, width, height, real_hud_redraw, time, intermission);
@@ -1300,13 +1323,19 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         drawable(&width, &height);
         bool stereo = eye == 1 && capture_left && !projection_pending &&
             vr_capture(&vr, &vr.eyes[1], 0, width, height);
-        if (eye == ScopePass) {
+        if (eye == ScopePass
+#ifdef SVENVR_HAVE_WORLD
+            && !native_frame
+#endif
+        ) {
             stereo = capture_left && capture_right;
             vr.scope_ready = stereo && !projection_pending && vr_capture(&vr, &vr.scope, 0, width, height);
         }
         bool expected_second_view = eye == 0;
 #ifdef SVENVR_HAVE_WORLD
         if (native_frame) {
+            /* Some stock frames do not invoke HUD_Redraw. */
+            capture_scope_for_native_eyes(width, height);
             const EngineMovevars *movevars = (const void *)(uintptr_t)base.movevars_address;
             if (movevars) {
                 char sky[sizeof(movevars->sky_name)+1] = {0};
@@ -1409,7 +1438,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     eye = -1;
 #ifdef SVENVR_HAVE_WORLD
     vr_avatar_capture_studio(NULL, NULL);
-    native_frame = native_scope = false;
+    native_frame = native_scope = scope_capture_attempted = false;
     brushes.count = 0;
     sprites.count = 0;
     sprites.trail_count = 0;
