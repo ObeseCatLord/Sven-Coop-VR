@@ -41,6 +41,8 @@ void PluginInit()
     g_Module.ScriptInfo.SetAuthor("Sven Co-op VR");
     g_Module.ScriptInfo.SetContactInfo("https://github.com/ObeseCatLord/Sven-Coop-VR");
     g_Hooks.RegisterHook(Hooks::Player::ClientDisconnect, @SvenVRDisconnect);
+    g_Hooks.RegisterHook(Hooks::Player::PlayerKilled, @SvenVRKilled);
+    g_Hooks.RegisterHook(Hooks::Player::PlayerSpawn, @SvenVRSpawn);
 }
 
 void MapInit()
@@ -94,7 +96,7 @@ void SvenVRWatch(const CCommand@ args)
     if (slot <= 0 || uint(slot) >= g_svenVrViewers.length())
         return;
     int mode, nonce;
-    if (args.ArgC() == 3 && SvenVRInt(args[1], 2, 6, mode) &&
+    if (args.ArgC() == 3 && SvenVRInt(args[1], 2, 7, mode) &&
         SvenVRInt(args[2], 10000, 99999, nonce))
     {
         bool alreadyViewing = g_svenVrViewers[slot].GetEntity() is player && g_svenVrNonce[slot] == nonce;
@@ -181,6 +183,42 @@ void SvenVRText(CBasePlayer@ recipient, const string& in payload, bool reliable 
     message.WriteByte(2);
     message.WriteString(payload);
     message.End();
+}
+
+void SvenVRClearLifePose(CBasePlayer@ player)
+{
+    if (player is null)
+        return;
+    int slot = player.entindex();
+    uint slots = g_svenVrViewers.length();
+    if (slot <= 0 || uint(slot) >= slots || g_svenVrSamples[slot].serial == 0)
+        return;
+
+    g_svenVrSamples[slot].serial = 0;
+    g_svenVrSamples[slot].sender = EHandle();
+    g_svenVrNextPose[slot] = 0;
+    int generation = g_svenVrGeneration[slot];
+    int sequence = g_svenVrSequence[slot] = (g_svenVrSequence[slot] + 1) & 32767;
+    for (uint i = 1; i < slots; ++i)
+    {
+        if (g_svenVrMode[i] < 7 || g_svenVrDelivered[i * slots + slot] == 0)
+            continue;
+        CBasePlayer@ viewer = cast<CBasePlayer@>(g_svenVrViewers[i].GetEntity());
+        if (viewer !is null && viewer.IsConnected())
+            SvenVRText(viewer, "SVIZ " + g_svenVrNonce[i] + " " + slot + " " + generation + " " + sequence, true);
+    }
+}
+
+HookReturnCode SvenVRKilled(CBasePlayer@ player, CBaseEntity@ attacker, int gib)
+{
+    SvenVRClearLifePose(player);
+    return HOOK_CONTINUE;
+}
+
+HookReturnCode SvenVRSpawn(CBasePlayer@ player)
+{
+    SvenVRClearLifePose(player);
+    return HOOK_CONTINUE;
 }
 
 HookReturnCode SvenVRDisconnect(CBasePlayer@ player)

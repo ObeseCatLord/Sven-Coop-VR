@@ -52,7 +52,7 @@ trap cleanup EXIT
 
 map_started=false
 for ((attempt = 1; attempt <= 375; ++attempt)); do
-    if rg -q 'SvenVR server relay lab PASS|SvenVR budget test FAIL|Failed to compile|Failed to load plugin' ../server.log; then
+    if rg -q 'SvenVR death reset lab PASS|SvenVR budget test FAIL|Failed to compile|Failed to load plugin' ../server.log; then
         break
     fi
     kill -0 "$server" 2>/dev/null || break
@@ -68,7 +68,8 @@ done
 
 if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" ../server.log &&
    rg 'SvenVR budget test PASS' ../server.log &&
-   rg 'SvenVR server relay lab PASS' ../server.log; then
+   rg 'SvenVR server relay lab PASS' ../server.log &&
+   rg 'SvenVR death reset lab PASS' ../server.log; then
     exit 0
 fi
 tail -n 100 ../server.log >&2

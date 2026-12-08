@@ -31,7 +31,7 @@ Update the sender, server plugin, and observer to see wrist twist. The controlle
 
 Update the sender, plugin, and observer to see head pitch and roll as well as yaw. The observer limits the motion and rotates the head and its descendants around the stock neck pivot. The head can keep moving when both controllers lose tracking and blends back to the stock animation when headset poses stop. Older senders and servers continue to provide heading-only motion.
 
-With the updated plugin and observer, a disconnect clears that player's pose immediately. The observer rejects delayed packets from the old connection, even when a new player takes the same slot. Older observers retain the usual pose timeout. [Sven player disconnect hook](https://wiki.svencoop.com/Hooks)
+With the updated plugin and observer, a disconnect clears that player's pose immediately. The observer rejects delayed packets from the old connection, even when a new player takes the same slot. Death and respawn also clear the queued pose. An updated observer restores the stock animation and rejects late poses from the previous life. The next valid pose can resume IK on the same connection. Older observers retain the usual pose timeout. [Sven player disconnect hook](https://wiki.svencoop.com/Hooks)
 
 The beam overlay remains available through `cmd .svenvrwatch 1` for clients without the mod. The player-model mode preserves the stock lower body and gameplay state. Full wrist articulation and weapon attachment behavior across models still need validation.
 
@@ -39,7 +39,7 @@ The beam overlay remains available through `cmd .svenvrwatch 1` for clients with
 
 A smoke test on a stock Sven 5.26 LAN dedicated server forwarded a synthetic wave to a second game client. The observer logged application of the pose to the remote player’s Studio mesh.
 
-The `avatar_loopback` test runs the current client sender and observer over real UDP loopback with a test relay and synthetic Studio skeleton. It verifies wrist motion, head pitch, fixed arm lengths, restoration of stock animation after a timeout, and rejection of late packets even after the pose has expired. It also checks gradual recovery, a second tracking loss during recovery, and reuse of a disconnected player’s slot. Run it through the repository’s GPU-isolated test runner.
+The `avatar_loopback` test runs the current client sender and observer over real UDP loopback with a test relay and synthetic Studio skeleton. It verifies wrist motion, head pitch, fixed arm lengths, restoration of stock animation after a timeout, and rejection of late packets even after the pose has expired. It also checks gradual recovery, a second tracking loss during recovery, a death and respawn, sequence wraparound, and reuse of a disconnected player’s slot. Run it through the repository’s GPU-isolated test runner.
 
 ```sh
 ./scripts/run-isolated-test.sh -- "$PWD/build-linux/avatar_subscription_test" --loopback
@@ -52,10 +52,15 @@ senders and one viewer. Using the production pose encoder and budget logic,
 the busiest tick used 880 bytes and the longest wait between a sender’s turns
 was 150 ms. A separate check created two stock server bots and verified the
 scheduled relay forwarded a queued pose from the sender to the viewer’s slot.
-To repeat these checks, append [the relay fixture](../tests/server_relay.as)
-to a temporary copy of `poses.as`, then call the two test functions where the
-fixture comments specify. Run the server in isolation and look for both
-`PASS` lines in its log. Server frame time, traffic overhead, and delivery to
-an authenticated client still need a full live match.
+The same fixture kills the sender and checks that Sven’s death hook clears the
+queued pose while advancing its sequence. Run all three checks with the
+[isolated dedicated-server test](../tests/run-stock-relay.sh).
+
+```sh
+./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-relay.sh" "/path/to/Sven Co-op"
+```
+
+Server frame time, traffic overhead, and delivery to an authenticated client
+still need a full live match.
 
 The loopback fixture verifies the client pose path. Live two-client verification of the latest protocol on an authenticated Steam session remains open.
