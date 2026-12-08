@@ -165,5 +165,9 @@ int main(void)
     vr.max_layers = 2;
     expected = WITH_HUD;
     if (!vr_end_frame(&vr, true, false)) return 17;
+    vr.begun = vr.hud_ready = vr.scope_ready = vr.foveated_frame = true;
+    vr.world_dark = .5f;
+    expected = FOVEATED;
+    if (!vr_end_frame(&vr, true, false)) return 18;
     return 0;
 }

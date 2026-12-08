@@ -28,7 +28,7 @@ With Steam and an OpenXR runtime running, launch from a separate local copy of y
 
 The launcher checks the hashes of the game client and renderer before loading the adapter. Point the dominant controller at the panel and use its trigger to click or drag. The off-hand thumbstick scrolls where you point. Press both thumbsticks together, or use Steam Frame’s left View or right Menu button, to open or close Sven’s menu. Selecting **Resume game** returns to stereo gameplay. The controller mappings still need testing on physical hardware.
 
-Scripted map cameras play on a floating screen using their original framing. Stereo and tracked weapon controls resume when the map returns the view to a player. The menu shortcut works during the camera sequence.
+Scripted map cameras play on a floating screen using their original framing. The screen fades in at the start. When the map returns the view to a player, the last camera image fades to black and stereo fades back in. Each step takes 0.2 seconds by default. Set `SVENVR_CINEMA_FADE=0` for immediate transitions, or set a duration of up to 2 seconds. The controller menu remains available during the sequence.
 
 To open the VR keyboard, squeeze the off-hand grip and click its stick. In menus, first point and click the text field. In gameplay, the shortcut opens Sven’s chat. Point at a key and pull the dominant trigger. Use **Done** to close the keyboard or **Enter** to submit. The in-game keyboard includes letters, numbers, punctuation and Shift.
 

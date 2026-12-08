@@ -57,6 +57,25 @@ static bool keyboard(void)
     return vr_keyboard_toggle(&state, true, true) && !state.visible;
 }
 
+static bool cinema_fade(void)
+{
+    VrCinema state = {0};
+    vr_cinema_update(&state, true, true, UINT32_MAX - 49, .2f);
+    if (!state.camera || state.panel_light || state.world_dark != 1) return false;
+    vr_cinema_update(&state, true, true, 50, .2f);
+    if (state.panel_light != .5f || state.world_dark != 1) return false;
+    vr_cinema_update(&state, true, true, 150, .2f);
+    if (state.panel_light != 1 || state.world_dark != 1) return false;
+    vr_cinema_update(&state, true, false, 250, .2f);
+    if (state.camera || state.panel_light != .5f || state.world_dark != 1) return false;
+    vr_cinema_update(&state, true, false, 350, .2f);
+    if (state.panel_light || state.world_dark != 1) return false;
+    vr_cinema_update(&state, true, false, 450, .2f);
+    if (state.world_dark != .5f) return false;
+    vr_cinema_update(&state, false, true, 550, .2f);
+    return !state.camera && !state.panel_light && !state.world_dark;
+}
+
 int main(void)
 {
     VrPanelLayout panel = {2, 1.5f, 3, -.3f};
@@ -101,5 +120,6 @@ int main(void)
     if (vr_scripted_camera(0, 2, false) || vr_scripted_camera(4, 0, false) ||
         vr_scripted_camera(4, 4, false) || vr_scripted_camera(4, 5, true) ||
         !vr_scripted_camera(4, 5, false) || !vr_scripted_camera(1, 2, false)) return 11;
+    if (!cinema_fade()) return 12;
     return 0;
 }

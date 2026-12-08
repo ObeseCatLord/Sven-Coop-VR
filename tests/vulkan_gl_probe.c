@@ -220,6 +220,38 @@ static bool check_runtime_restart(VrSession *vr, unsigned source, int width, int
     return true;
 }
 
+static bool faded_red(const unsigned char *pixels, bool brighter)
+{
+    unsigned red = pixels[0] > pixels[2] ? pixels[0] : pixels[2];
+    return pixels[1] == 0 && (!pixels[0] || !pixels[2]) &&
+        (brighter ? red > 185 && red < 230 : red > 58 && red < 145);
+}
+
+static bool check_cinema_frame(VrSession *vr, int width, int height, bool camera)
+{
+    glClearColor(camera ? 1 : 0, camera ? 0 : 1, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    float light = camera ? .75f : .25f;
+    bool captured = vr_capture_cinema(vr, camera, width, height, light);
+    if (!vr_end_frame(vr, false, captured)) return false;
+    /* Check both linear and sRGB destinations. The cached pixel must stay red
+       even though the game has already rendered a green first-person frame. */
+    return faded_red(vr->panel.vk_upload.pixels, camera);
+}
+
+static bool check_cinema_stereo(VrSession *vr, int width, int height)
+{
+    glClearColor(1, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    vr->world_dark = .75f;
+    bool eyes = vr_capture(vr, &vr->eyes[0], 0, width, height) &&
+        vr_capture(vr, &vr->eyes[1], 0, width, height);
+    bool submitted = vr_end_frame(vr, eyes, false);
+    vr->world_dark = 0;
+    return submitted && faded_red(vr->eyes[0].vk_upload.pixels, false) &&
+        faded_red(vr->eyes[1].vk_upload.pixels, false);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 2) return 1;
@@ -264,6 +296,8 @@ int main(int argc, char **argv)
 #endif
     vr.panel_layout = (VrPanelLayout){.width = 1.6f, .height = .9f, .distance = 2};
     unsigned stereo_frames = 0, panel_frames = 0;
+    unsigned cinema_frames = 0;
+    bool cinema_test = getenv("SVENVR_PROBE_CINEMA") != NULL && argc == 1 && !multisample;
     bool remote = getenv("SVENVR_PROBE_REMOTE_INPUT") != NULL;
     unsigned input_stage = remote ? 0 : RemoteInputComplete, attempts = remote ? 500 : 40;
     VrWeaponInput remote_weapon = {0};
@@ -295,6 +329,16 @@ int main(int argc, char **argv)
             input_stage = check_remote_input(&vr, &remote_weapon, input_stage);
             vr_end_frame(&vr, false, false);
             SDL_Delay(10);
+            continue;
+        }
+        if (cinema_test && cinema_frames < 3) {
+            bool passed = cinema_frames < 2 ? check_cinema_frame(&vr, width, height, cinema_frames == 0) :
+                check_cinema_stereo(&vr, width, height);
+            if (!passed) {
+                fputs("Cinema fade or last-frame retention failed.\n", stderr);
+                goto done;
+            }
+            if (++cinema_frames == 3) puts("Verified cinema fade, retained camera pixels and both captured eye fades");
             continue;
         }
 #ifdef SVENVR_HAVE_WORLD

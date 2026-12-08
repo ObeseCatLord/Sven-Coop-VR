@@ -415,12 +415,15 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
         vr->scope_placement = vr_scope_follow(head, grip, (float[3]){pitch_degrees, yaw_degrees}, yaw);
         if (vr->scope_placement.width <= 0) return false;
     }
+    if (getenv("SVENVR_PROBE_CINEMA")) vr->world_dark = .5f;
     bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
         scoped ? zoom_matrix : NULL, scope_origin, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
     if ((scoped || captured_scope) && !vr->scope_ready) drawn = false;
     if (captured_scope && (vr->eyes[0].vk_upload.pixels || vr->eyes[1].vk_upload.pixels ||
         vr->eyes[0].staging_texture || vr->eyes[1].staging_texture)) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
+    if (vr->world_dark && drawn && complete) puts("Submitted the native stereo fade over the world");
+    vr->world_dark = 0;
     vr->aim_beam.valid = false;
     vr->comfort_level = 0;
     if (height && complete && drawn) printf("Submitted stereo with a %.3f m eye height adjustment\n", adjustment);

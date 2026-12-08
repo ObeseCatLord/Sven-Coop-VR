@@ -55,6 +55,26 @@ bool vr_scripted_camera(int max_clients, int view_entity, bool spectator)
     return !spectator && max_clients > 0 && view_entity > max_clients;
 }
 
+void vr_cinema_update(VrCinema *state, bool available, bool camera, uint32_t now, float seconds)
+{
+    if (!available || !(seconds > 0)) {
+        *state = (VrCinema){0};
+        return;
+    }
+    float step = fminf(now - state->updated, 100.f) / (seconds * 1000.f);
+    if (camera) {
+        if (state->camera || state->panel_light > 0)
+            state->panel_light = fminf(1, state->panel_light + step);
+        state->world_dark = 1;
+    } else if (state->panel_light > 0) {
+        state->panel_light = fmaxf(0, state->panel_light - step);
+    } else if (!state->camera) {
+        state->world_dark = fmaxf(0, state->world_dark - step);
+    }
+    state->camera = camera;
+    state->updated = now;
+}
+
 VrScoreboardEvent vr_scoreboard_input(VrScoreboard *state, bool available, bool pressed, uint32_t now)
 {
     /* Leave time for the two-stick menu chord to resolve. */

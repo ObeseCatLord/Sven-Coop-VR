@@ -41,6 +41,7 @@ static PFNGLGETFRAMEBUFFERATTACHMENTPARAMETERIVPROC glGetFramebufferAttachmentPa
 static PFNGLBINDBUFFERPROC glBindBuffer;
 static PFNGLACTIVETEXTUREPROC glActiveTexture;
 static PFNGLUSEPROGRAMPROC glUseProgram;
+static PFNGLBLENDEQUATIONPROC glBlendEquation;
 
 static void (APIENTRY *wgl_proc(const char *name))(void)
 {
@@ -62,6 +63,7 @@ static bool load_gl(void)
     glBindBuffer = (PFNGLBINDBUFFERPROC)wgl_proc("glBindBuffer");
     glActiveTexture = (PFNGLACTIVETEXTUREPROC)wgl_proc("glActiveTexture");
     glUseProgram = (PFNGLUSEPROGRAMPROC)wgl_proc("glUseProgram");
+    glBlendEquation = (PFNGLBLENDEQUATIONPROC)wgl_proc("glBlendEquation");
     return glGenFramebuffers && glDeleteFramebuffers && glBindFramebuffer &&
         glFramebufferTexture2D && glCheckFramebufferStatus && glBlitFramebuffer &&
         glGetFramebufferAttachmentParameteriv && glBindBuffer;
@@ -593,6 +595,8 @@ void vr_session_destroy(VrSession *vr)
     if (vr->blit_fbo) glDeleteFramebuffers(1, &vr->blit_fbo);
     if (vr->resolve_fbo) glDeleteFramebuffers(1, &vr->resolve_fbo);
     if (vr->resolve_texture) glDeleteTextures(1, &vr->resolve_texture);
+    if (vr->cinema_fbo) glDeleteFramebuffers(1, &vr->cinema_fbo);
+    if (vr->cinema_texture) glDeleteTextures(1, &vr->cinema_texture);
     if (vr->keyboard_fbo) glDeleteFramebuffers(1, &vr->keyboard_fbo);
     if (vr->keyboard_texture) glDeleteTextures(1, &vr->keyboard_texture);
     for (unsigned eye = 0; eye < 2; ++eye) destroy_image(&vr->eyes[eye]);
@@ -840,7 +844,7 @@ static void scope_ring(float inside, float outside, float brightness, float opac
     glEnd();
 }
 
-static void mask_scope(const VrImage *image)
+static void draw_capture_overlay(const VrImage *image, bool lens, float darkness)
 {
     glPushAttrib(GL_ENABLE_BIT | GL_TEXTURE_BIT | GL_TRANSFORM_BIT | GL_VIEWPORT_BIT |
         GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT | GL_POLYGON_BIT);
@@ -881,13 +885,30 @@ static void mask_scope(const VrImage *image)
     glPushMatrix();
     glLoadIdentity();
 
-    /* The stock renderer can leave arbitrary alpha, including inside the lens. */
-    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
-    glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    scope_ring(VR_SCOPE_RING_INNER, 1, 0, 1);
-    scope_ring(1, 2, 0, 0);
+    if (lens) {
+        /* The stock renderer can leave arbitrary alpha, including inside the lens. */
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        scope_ring(VR_SCOPE_RING_INNER, 1, 0, 1);
+        scope_ring(1, 2, 0, 0);
+    } else {
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+        glEnable(GL_BLEND);
+#ifdef _WIN32
+        if (glBlendEquation)
+#endif
+            glBlendEquation(GL_FUNC_ADD);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glColor4f(0, 0, 0, darkness);
+        glBegin(GL_TRIANGLE_STRIP);
+        glVertex2f(-1, -1);
+        glVertex2f(1, -1);
+        glVertex2f(-1, 1);
+        glVertex2f(1, 1);
+        glEnd();
+    }
 
     glPopMatrix();
     glMatrixMode(GL_PROJECTION);
@@ -985,7 +1006,32 @@ static bool resolve_capture_source(VrSession *vr, unsigned source, int width, in
     return true;
 }
 
-static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, int width, int height)
+static void cache_cinema_pixels(VrSession *vr, const VrImage *image, bool flip)
+{
+    if (!vr->cinema_fbo) glGenFramebuffers(1, &vr->cinema_fbo);
+    if (!vr->cinema_fbo) return;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, vr->blit_fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vr->cinema_fbo);
+    if (!vr->cinema_texture) {
+        glGenTextures(1, &vr->cinema_texture);
+        GLint encoding = GL_LINEAR;
+        glGetFramebufferAttachmentParameteriv(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+            GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING, &encoding);
+        GLenum format = encoding == GL_SRGB ? GL_SRGB8_ALPHA8 : GL_RGBA8;
+        if (vr->cinema_texture && !allocate_color_attachment(vr->cinema_texture, format, image->width, image->height)) {
+            glDeleteTextures(1, &vr->cinema_texture);
+            vr->cinema_texture = 0;
+        }
+    }
+    vr->cinema_cached = vr->cinema_texture != 0;
+    if (vr->cinema_cached)
+        glBlitFramebuffer(0, flip ? image->height : 0, image->width, flip ? 0 : image->height,
+            0, 0, image->width, image->height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vr->blit_fbo);
+}
+
+static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, int width, int height,
+    float darkness, bool save_camera)
 {
     if (!vr->begun || !vr->render || vr->stopping || !image->swapchain || width <= 0 || height <= 0) return false;
 #ifdef SVENVR_HAVE_VULKAN
@@ -1020,12 +1066,13 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
         glBlitFramebuffer(0, 0, width, height, 0, flip ? image->height : 0,
                           image->width, flip ? 0 : image->height,
                           GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        if (save_camera) cache_cinema_pixels(vr, image, flip);
         if (image == &vr->panel) {
             if (vr->keyboard.visible && !vr->keyboard.external) draw_keyboard(vr, image, flip);
             if (vr->panel_pointer.inside) draw_marker(image, vr->panel_pointer, flip, PanelPointer);
         }
         if (image == &vr->scope) {
-            mask_scope(image);
+            draw_capture_overlay(image, true, 0);
             draw_marker(image, (VrPanelHit){.u = .5f, .v = .5f}, flip, ScopeReticle);
         }
         if (image == &vr->eyes[0] || image == &vr->eyes[1]) {
@@ -1033,6 +1080,7 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
             if (dot.inside) draw_marker(image, dot, flip, AimDot);
             vr_draw_eye_mask(image->width, image->height, vr->comfort_level);
         }
+        if (darkness > 0) draw_capture_overlay(image, false, darkness);
 #ifdef _WIN32
         if (vr->d3d_device) {
             if (image->d3d_images[index].texture) upload_d3d_image(vr, image, index);
@@ -1081,7 +1129,18 @@ bool vr_capture(VrSession *vr, VrImage *image, unsigned source, int width, int h
     if (vr->begun && vr->render && !vr->stopping && width > 0 && height > 0 && !image->swapchain &&
         (image == &vr->eyes[0] || image == &vr->eyes[1]) && !vr_session_prepare_ordinary_eyes(vr))
         return false;
-    return capture_framebuffer(vr, image, source, width, height);
+    bool eye = image == &vr->eyes[0] || image == &vr->eyes[1];
+    return capture_framebuffer(vr, image, source, width, height, eye ? vr->world_dark : 0, false);
+}
+
+bool vr_capture_cinema(VrSession *vr, bool camera, int width, int height, float light)
+{
+    if (camera) {
+        vr->cinema_cached = false;
+        return capture_framebuffer(vr, &vr->panel, 0, width, height, 1-light, true);
+    }
+    return vr->cinema_cached && capture_framebuffer(vr, &vr->panel, vr->cinema_fbo,
+        vr->panel.width, vr->panel.height, 1-light, false);
 }
 
 #ifdef SVENVR_HAVE_WORLD
@@ -1177,7 +1236,7 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     enum { MaxFrameLayers = 2 };
 #endif
     const XrCompositionLayerBaseHeader *layers[MaxFrameLayers] = {stereo ? (const void *)&view : (const void *)&screen};
-    bool show_scope = stereo && vr->scope_ready && vr->scope.swapchain;
+    bool show_scope = stereo && !vr->world_dark && vr->scope_ready && vr->scope.swapchain;
     unsigned layer_count = 1;
 #ifdef SVENVR_HAVE_WORLD
     XrCompositionLayerQuad wrist[VrHudRegions];
@@ -1185,7 +1244,7 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
         .layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT,
         .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = {.orientation.w = 1,
             .position = {0, -.20f, -1.65f}}, .size = {1.25f,0}};
-    if (stereo && vr->hud_ready && vr->hud.swapchain && vr->hud_width > 0 &&
+    if (stereo && !vr->world_dark && vr->hud_ready && vr->hud.swapchain && vr->hud_width > 0 &&
         vr->hud_height > 0 && vr->max_layers >= 2u + show_scope) {
         hud.size.height = hud.size.width * (float)vr->hud_height / (float)vr->hud_width;
         hud.subImage.swapchain = vr->hud.swapchain;

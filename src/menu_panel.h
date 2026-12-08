@@ -24,6 +24,14 @@ VrPanelEvents vr_panel_input(VrPanelInput *input, bool active, VrPanelHit hit,
 bool vr_scripted_camera(int max_clients, int view_entity, bool spectator);
 
 typedef struct {
+    float panel_light, world_dark;
+    uint32_t updated;
+    bool camera;
+} VrCinema;
+
+void vr_cinema_update(VrCinema *state, bool available, bool camera, uint32_t now, float seconds);
+
+typedef struct {
     uint32_t pressed_at;
     bool armed, pressed, visible;
 } VrScoreboard;

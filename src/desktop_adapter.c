@@ -162,7 +162,9 @@ static bool tried, enable_stereo, enable_trace, enable_openxr, restart_requested
 static bool capture_left, projection_pending, seen_menu, seen_stereo, seen_refdef;
 static bool warned_stereo;
 static bool centered, snap_held, world_input, menu_down, trigger_consumed;
-static bool scripted_camera;
+static bool scripted_camera, cinema_refdef;
+static VrCinema cinema;
+static float cinema_fade = .2f;
 static bool menu_screen, relative_play, menu_released_mouse;
 static VrPanelInput menu_input;
 static VrScoreboard scoreboard;
@@ -601,6 +603,7 @@ static void refdef(RefParams *params)
     if (weapon_recoil && event_punch_angles)
         memcpy(event_punch, event_punch_angles, sizeof(event_punch));
     real_refdef(params);
+    cinema_refdef = true;
     /* Use the same entity boundary as Sven's own scripted-camera branch. */
     scripted_camera = vr_scripted_camera(params->max_clients, params->view_entity, params->spectator != 0);
     world_input = !scripted_camera && !params->paused && !params->intermission &&
@@ -613,7 +616,12 @@ static void refdef(RefParams *params)
     }
     bool stock_menu = !scoreboard.visible && !vr.keyboard.visible &&
         relative_play && !relative && SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE;
-    world_input = world_input && !menu_screen && !stock_menu;
+    vr_cinema_update(&cinema, enable_stereo && vr.session && !vr.stopping && !menu_screen &&
+        !stock_menu && !scoreboard.visible && !vr.keyboard.visible && !params->intermission &&
+        !params->spectator && params->max_clients > 0 && params->view_entity > 0,
+        scripted_camera, SDL_GetTicks(), cinema_fade);
+    vr.world_dark = cinema.world_dark;
+    world_input = world_input && !menu_screen && !stock_menu && !cinema.panel_light;
     if (eye == -1) {
         float clean_yaw = params->client_angles[1];
         network_yaw = isfinite(clean_yaw) ? clean_yaw : params->angles[1];
@@ -767,6 +775,10 @@ static void reset_hud(void)
     scope_proximity = (VrScopeProximity){0};
     world_input = false;
     scripted_camera = false;
+    cinema_refdef = false;
+    cinema = (VrCinema){0};
+    vr.world_dark = 0;
+    vr.cinema_cached = false;
     vr.comfort_level = 0;
     comfort_moving = false;
     recenter();
@@ -1242,7 +1254,8 @@ static void menu_events(SDL_Window *win, bool panel)
     bool keyboard = vr.keyboard.visible;
     if (down && !menu_down) {
         if (keyboard) close_keyboard(win, true);
-        else if (push_key(win, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE) && (menu_screen || world_input || scripted_camera)) {
+        else if (push_key(win, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE) &&
+            (menu_screen || world_input || scripted_camera || cinema.panel_light)) {
             menu_screen = !menu_screen;
             menu_released_mouse = false;
             if (enable_trace) vr_log("SvenVR: controller menu %s\n", menu_screen ? "opened" : "closed");
@@ -1313,6 +1326,7 @@ static void stop_openxr_input(SDL_Window *win)
     recenter();
     menu_events(win, false);
     menu_screen = menu_released_mouse = false;
+    cinema = (VrCinema){0};
     seen_stereo = seen_menu = warned_stereo = false;
     scope_proximity = (VrScopeProximity){0};
 #ifdef SVENVR_HAVE_WORLD
@@ -1326,6 +1340,13 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     poll_keyboard(win);
     vr_avatar_poll(world_input);
     VrGameplayFeedback feedback = vr_avatar_take_feedback();
+    if (!cinema_refdef) {
+        scripted_camera = false;
+        cinema = (VrCinema){0};
+        vr.world_dark = 0;
+        vr.cinema_cached = false;
+    }
+    cinema_refdef = false;
     if (vr.begun) {
         int width, height;
         drawable(&width, &height);
@@ -1397,18 +1418,22 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             vr_log("SvenVR: Sven did not complete a second view; submitting the panel\n");
             warned_stereo = true;
         }
+        bool fading_panel = cinema.camera || cinema.panel_light > 0;
         if (!stereo) {
             if (!scoreboard.visible && !vr.keyboard.visible) world_input = false;
             vr.comfort_level = 0;
             comfort_moving = false;
-            vr.panel_layout = (VrPanelLayout){panel_width,
-                width > 0 ? panel_width * (float)height / (float)width : 0,
-                panel_distance, panel_offset};
+            if (cinema.camera || !fading_panel)
+                vr.panel_layout = (VrPanelLayout){panel_width,
+                    width > 0 ? panel_width * (float)height / (float)width : 0,
+                    panel_distance, panel_offset};
         }
-        bool cinema = scripted_camera && !menu_screen && !vr.keyboard.visible;
-        vr.panel_pointer = stereo || cinema || scoreboard.visible || vr.keyboard.external ?
+        bool watch_only = (scripted_camera || fading_panel) && !menu_screen && !vr.keyboard.visible;
+        vr.panel_pointer = stereo || watch_only || scoreboard.visible || vr.keyboard.external ?
             (VrPanelHit){0} : menu_hit(vr.panel_layout);
-        bool panel = !stereo && vr_capture(&vr, &vr.panel, 0, width, height);
+        bool panel = !stereo && (fading_panel ?
+            vr_capture_cinema(&vr, cinema.camera, width, height, cinema.panel_light) :
+            vr_capture(&vr, &vr.panel, 0, width, height));
         uint32_t haptic_time = SDL_GetTicks();
         bool haptic_play = gameplay_haptics && stereo && world_input && !menu_down &&
             !scoreboard.visible && !vr.keyboard.visible && !controller_menu_pressed();
@@ -1470,6 +1495,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         panel_width = float_setting("SVENVR_PANEL_WIDTH", 2, .75f, 4);
         panel_distance = float_setting("SVENVR_PANEL_DISTANCE", 2, .75f, 5);
         panel_offset = float_setting("SVENVR_PANEL_OFFSET", 0, -1, 1);
+        cinema_fade = float_setting("SVENVR_CINEMA_FADE", .2f, 0, 2);
         comfort_strength = float_setting("SVENVR_COMFORT_MASK", 0, 0, 1);
         eye_height_adjust = float_setting("SVENVR_HEIGHT_ADJUST", 0, -1, 1);
         const char *crouch = getenv("SVENVR_PHYSICAL_CROUCH");
@@ -1561,7 +1587,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             !one_hand && vr.hands[1-dominant_hand].stick_click, scope_default_stable);
         update_scoreboard(active && !keyboard_held && !vr.keyboard.visible);
         bool keyboard_available = frame && vr.render && vr.focused && !scoreboard.visible &&
-            (!scripted_camera || menu_screen || vr.keyboard.visible) &&
+            ((!scripted_camera && !cinema.panel_light) || menu_screen || vr.keyboard.visible) &&
             !menu_down && !controller_menu_pressed();
         if (vr_keyboard_toggle(&vr.keyboard, keyboard_available, keyboard_held)) {
             if (!vr.keyboard.visible) close_keyboard(win, true);

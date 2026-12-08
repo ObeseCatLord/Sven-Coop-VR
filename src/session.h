@@ -45,6 +45,8 @@ typedef struct {
     unsigned blit_fbo, keyboard_fbo, keyboard_texture;
     unsigned resolve_fbo, resolve_texture, resolve_format;
     int resolve_width, resolve_height;
+    unsigned cinema_fbo, cinema_texture;
+    bool cinema_cached;
     int keyboard_hover;
     bool keyboard_shifted;
     VrKeyboard keyboard;
@@ -71,6 +73,7 @@ typedef struct {
     VrPanelHit panel_pointer, aim_dot[2];
     VrAimBeam aim_beam;
     float comfort_level;
+    float world_dark;
     float eye_height_adjust; /* Applied vertical offset in tracking metres. */
     bool running, focused, begun, render, stopping, position_tracked;
 } VrSession;
@@ -90,4 +93,5 @@ int vr_capture_hud(VrSession *vr, int width, int height, int (*redraw)(float, in
     float time, int intermission);
 #endif
 bool vr_end_frame(VrSession *vr, bool stereo, bool panel);
+bool vr_capture_cinema(VrSession *vr, bool camera, int width, int height, float light);
 #endif
