@@ -102,6 +102,12 @@ const char *vr_controls_inventory_step(VrInventoryStick *input, const VrHand *ha
     uint32_t now, uint32_t hold_ms);
 
 typedef struct {
+    uint32_t last_step;
+    bool pending, trigger_ready;
+} VrInventorySelection;
+bool vr_controls_inventory_confirm(VrInventorySelection *selection, float trigger, uint32_t now);
+
+typedef struct {
     uint32_t stick_pressed;
     unsigned buttons, blocked;
     VrInventoryStick inventory;

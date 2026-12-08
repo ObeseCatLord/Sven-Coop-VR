@@ -412,6 +412,22 @@ static bool inventory_hold(void)
     return !vr_controls_inventory_step(&input, &hand, 4460, 150) && !input.ready;
 }
 
+static bool inventory_confirmation(void)
+{
+    VrInventorySelection selection = {.last_step = 100, .pending = true};
+    if (vr_controls_inventory_confirm(&selection, .95f, 110) || !selection.pending ||
+        vr_controls_inventory_confirm(&selection, .45f, 120) || !selection.trigger_ready ||
+        vr_controls_inventory_confirm(&selection, .52f, 130) ||
+        !vr_controls_inventory_confirm(&selection, .56f, 140) || selection.pending ||
+        vr_controls_inventory_confirm(&selection, .90f, 150)) return false;
+    selection = (VrInventorySelection){.last_step = 200, .pending = true, .trigger_ready = true};
+    if (vr_controls_inventory_confirm(&selection, NAN, 201) || selection.pending) return false;
+    selection = (VrInventorySelection){.last_step = UINT32_MAX - 100, .pending = true, .trigger_ready = true};
+    if (vr_controls_inventory_confirm(&selection, 0, 3898) || !selection.pending ||
+        vr_controls_inventory_confirm(&selection, .9f, 3899) || selection.pending) return false;
+    return true;
+}
+
 static bool backpack_gestures(void)
 {
     const XrVector3f head = {0, 1.7f, 0}, forward = {0, 0, -1};
@@ -1059,7 +1075,7 @@ int main(void)
     if (!weapon_gestures()) return 13;
     if (!support_face_button()) return 14;
     if (!viewmodel_orientation()) return 15;
-    if (!inventory_gestures() || !inventory_hold()) return 16;
+    if (!inventory_gestures() || !inventory_hold() || !inventory_confirmation()) return 16;
     if (!backpack_gestures()) return 17;
     if (!reach_use_gestures()) return 18;
     if (!one_hand_controls()) return 19;

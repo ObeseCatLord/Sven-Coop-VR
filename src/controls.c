@@ -709,6 +709,8 @@ VrWeaponActions vr_controls_weapon(VrWeaponInput *input, const VrHand *hand,
     return actions;
 }
 
+enum { InventoryIdleMs = 4000 };
+
 const char *vr_controls_inventory_step(VrInventoryStick *input, const VrHand *hand,
     uint32_t now, uint32_t hold_ms)
 {
@@ -728,12 +730,26 @@ const char *vr_controls_inventory_step(VrInventoryStick *input, const VrHand *ha
         input->direction = direction;
         input->held_since = now;
     }
-    if ((!input->stepped || now - input->last_step > 4000) && now - input->held_since < hold_ms)
+    if ((!input->stepped || now - input->last_step >= InventoryIdleMs) &&
+        now - input->held_since < hold_ms)
         return NULL;
     input->last_step = now;
     input->ready = false;
     input->stepped = true;
     return direction > 0 ? "invprev" : "invnext";
+}
+
+bool vr_controls_inventory_confirm(VrInventorySelection *selection, float trigger, uint32_t now)
+{
+    if (!selection->pending) return false;
+    if (!isfinite(trigger) || now - selection->last_step >= InventoryIdleMs) {
+        selection->pending = false;
+        return false;
+    }
+    if (trigger <= .45f) selection->trigger_ready = true;
+    if (!selection->trigger_ready || trigger <= .55f) return false;
+    selection->pending = false;
+    return true;
 }
 
 VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,

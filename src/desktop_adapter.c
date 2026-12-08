@@ -198,6 +198,7 @@ typedef enum { ConfirmIdle, ConfirmPressed, ConfirmReleasing } WeaponConfirm;
 static WeaponConfirm weapon_confirm;
 static uint32_t weapon_confirm_at;
 static VrInventoryStick inventory_stick;
+static VrInventorySelection inventory_selection;
 static uint32_t inventory_hold_ms = 150;
 static VrBackpack backpack;
 static int backpack_weapon = SVENVR_WEAPON_CROWBAR;
@@ -277,6 +278,13 @@ static void update_weapon_confirm(uint32_t now, bool gameplay)
     }
 }
 
+static void confirm_weapon(uint32_t now)
+{
+    weapon_confirm = ConfirmPressed;
+    weapon_confirm_at = now;
+    client_command("+attack -3");
+}
+
 static void reset_controller_gestures(void)
 {
     vr_controls_chooser(&chooser, false, false, 0);
@@ -287,6 +295,7 @@ static void reset_controller_gestures(void)
     vr_controls_one_hand(&one_hand_input, NULL, false, 0);
     one_hand_stick = (VrOneHandStick){0};
     inventory_stick = (VrInventoryStick){0};
+    inventory_selection = (VrInventorySelection){0};
     room_motion.valid = false;
     snap_held = true;
     update_support_button(NULL);
@@ -868,6 +877,8 @@ static void reset_hud(void)
 
 static void client_disconnect(void)
 {
+    inventory_selection.pending = false;
+    update_weapon_confirm(SDL_GetTicks(), false);
     vr_pose_net_disconnect();
     vr_avatar_reset();
     real_client_disconnect();
@@ -986,27 +997,36 @@ static void move(float frametime, UserCmd *cmd, int active)
     VrHand weapon_hand = *dominant;
     if (grab.consume_grip || (one_hand && dominant->bumper)) weapon_hand.grip_valid = false;
     VrChooserActions select = {0};
+    bool manual_switch = client_command && get_cvar_float && get_cvar_float("hud_fastswitch") == 0;
     if (control_layout == VR_LAYOUT_ALT) {
         select = vr_controls_chooser(&chooser, support->grip_valid && dominant->aim_valid && client_command,
             support->secondary, dominant->stick_active ? dominant->stick.x : NAN);
-        if (select.confirm && client_command && get_cvar_float && get_cvar_float("hud_fastswitch") == 0 &&
-            weapon_confirm == ConfirmIdle) {
-            weapon_confirm = ConfirmPressed;
-            weapon_confirm_at = now;
-            client_command("+attack -3");
-        }
+        if (select.confirm && manual_switch && weapon_confirm == ConfirmIdle) confirm_weapon(now);
     }
+    if (cmd->buttons & 1u) inventory_selection.pending = false;
+    float inventory_trigger = manual_switch && centered && dominant->aim_valid && !trigger_consumed &&
+        !grab.command && weapon_confirm == ConfirmIdle ? dominant->trigger : NAN;
+    if (vr_controls_inventory_confirm(&inventory_selection, inventory_trigger, now))
+        confirm_weapon(now);
     bool selection_active = chooser.choosing || select.confirm || weapon_confirm != ConfirmIdle;
     if (selection_active) cmd->buttons &= ~1u;
     VrWeaponActions weapon = vr_controls_weapon(&weapon_input, &weapon_hand,
-        trigger_consumed || selection_active, now);
+        trigger_consumed || selection_active || inventory_selection.pending, now);
     VrOneHandActions solo = {0};
     if (one_hand) solo = vr_controls_one_hand(&one_hand_input, dominant, weapon.shifted, now);
-    bool can_cycle = client_command && !grab.consume_grip && !grab.command;
+    bool can_cycle = client_command && weapon_confirm == ConfirmIdle && !grab.consume_grip && !grab.command;
     const char *inventory = one_hand ? solo.inventory : control_layout == VR_LAYOUT_ALT ?
         select.inventory : vr_controls_inventory_step(&inventory_stick, can_cycle ? turn_hand : NULL,
                                                       now, inventory_hold_ms);
-    if (inventory && can_cycle) client_command(inventory);
+    if (inventory && can_cycle) {
+        client_command(inventory);
+        if (manual_switch && control_layout != VR_LAYOUT_ALT) {
+            inventory_selection = (VrInventorySelection){.last_step = now,
+                .pending = true, .trigger_ready = inventory_trigger <= .45f};
+            weapon.fire = weapon_input.fire = VR_FIRE_NONE;
+            weapon_input.trigger_blocked = true;
+        }
+    }
     bool vr_jump = one_hand ? solo.jump : jump_action == VR_JUMP_NORMAL ||
         (!quick_jump_enabled && jump_hand->aim_valid && jump_pressed);
     bool vr_duck = solo.duck || jump_action == VR_JUMP_DUCK ||
@@ -1046,14 +1066,16 @@ static void move(float frametime, UserCmd *cmd, int active)
         bool secondary = one_hand ? solo.secondary : weapon.fire == VR_FIRE_SECONDARY ||
             (control_layout == VR_LAYOUT_DEFAULT && dominant->secondary);
         if (aim_valid && primary) cmd->buttons |= 1u; /* attack */
-        if (aim_valid && secondary) cmd->buttons |= 1u << 11; /* attack2 */
+        if (aim_valid && secondary && !inventory_selection.pending && !selection_active)
+            cmd->buttons |= 1u << 11; /* attack2 */
         if (weapon.reload || (!one_hand && dominant->bumper)) cmd->buttons |= 1u << 13; /* reload */
         if (one_hand ? solo.use : dominant->stick_click) cmd->buttons |= SVEN_USE_BUTTON;
     } else {
         scope_aim.valid = false;
     }
     bool swing_ready = physical_melee && aim_valid && vr.position_tracked && dominant->grip_valid &&
-        !selection_active && !inventory && !grab.command && !grab.consume_grip && !over_shoulder &&
+        !selection_active && !inventory_selection.pending && !inventory &&
+        !grab.command && !grab.consume_grip && !over_shoulder &&
         !trigger_consumed && !weapon.shifted && !(cmd->buttons & (1u | (1u << 11)));
     if (vr_controls_melee(&melee_swing, swing_ready ? weapon_id : 0, head, dominant->grip.position, vr.time))
         cmd->buttons |= 1u;
