@@ -8,7 +8,8 @@ layout(location = 0) out vec3 vertex_color;
 layout(location = 1) out vec2 material_uv;
 layout(location = 2) flat out vec4 material_tile;
 layout(location = 3) out vec2 lightmap_uv;
-layout(push_constant) uniform Camera { mat4 view_projection; } camera;
+layout(location = 4) out vec3 sky_direction;
+layout(push_constant) uniform Camera { mat4 view_projection; vec4 eye_origin; } camera;
 
 void main()
 {
@@ -17,4 +18,5 @@ void main()
     material_uv = uv;
     material_tile = tile;
     lightmap_uv = light_uv;
+    sky_direction = position - camera.eye_origin.xyz;
 }

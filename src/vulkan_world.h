@@ -16,5 +16,6 @@ void vr_vulkan_world_destroy(VrVulkanWorld *world);
 void vr_vulkan_world_bind(const VrVulkanWorld *world, VkCommandBuffer commands, VkExtent2D extent,
     VkBuffer vertices, VkDescriptorSet atlas);
 void vr_vulkan_world_matrix(const VrVulkanWorld *world, VkCommandBuffer commands, const float matrix[16]);
+void vr_vulkan_world_eye_origin(const VrVulkanWorld *world, VkCommandBuffer commands, const float origin[3]);
 
 #endif

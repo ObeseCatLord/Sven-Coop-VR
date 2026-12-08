@@ -19,7 +19,7 @@ typedef struct {
     unsigned model_count;
     uint32_t count;
     unsigned char *atlas;
-    uint32_t atlas_width, atlas_height, materials, lightmaps;
+    uint32_t atlas_width, atlas_height, materials, lightmaps, sky_faces;
 } VrBspWorld;
 
 /* Decode the static world and inline brush models from a little-endian GoldSrc BSP v30. */

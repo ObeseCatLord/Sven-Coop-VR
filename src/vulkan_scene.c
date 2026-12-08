@@ -140,12 +140,13 @@ static void update_studio(VrSession *vr, struct VrVulkanScene *scene, const VrSt
 }
 
 static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
-    const float matrix[16], const VrBrushFrame *brushes, const VrWorldMesh *spans,
+    const float matrix[16], const float origin[3], const VrBrushFrame *brushes, const VrWorldMesh *spans,
     uint32_t span_count, const VrStudioFrame *studio)
 {
     const VrVulkanWorld *renderer = &scene->renderer[eye];
     vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices, scene->atlas.descriptor);
     vr_vulkan_world_matrix(renderer, cmd, matrix);
+    vr_vulkan_world_eye_origin(renderer, cmd, origin);
     if (!spans) vkCmdDraw(cmd, scene->models[0].count, 1, 0, 0);
     else {
         for (uint32_t i = 0; i < span_count; ++i)
@@ -195,7 +196,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
 }
 
 static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVulkanScene *scene,
-    unsigned eye, const float matrix[16], const VrBrushFrame *brushes,
+    unsigned eye, const float matrix[16], const float origin[3], const VrBrushFrame *brushes,
     const VrWorldMesh *spans, uint32_t span_count, const VrStudioFrame *studio, unsigned *drawn)
 {
     if (vr_vulkan_upload_begin(upload) != VK_SUCCESS) return false;
@@ -212,7 +213,7 @@ static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVul
         vkBeginCommandBuffer(cmd, &begin) == VK_SUCCESS &&
         vr_vulkan_eye_begin(&scene->targets[eye], index, cmd, (VkClearColorValue){.float32 = {0,0,0,1}});
     if (ok) {
-        *drawn = draw_world(scene, eye, cmd, matrix, brushes, spans, span_count, studio);
+        *drawn = draw_world(scene, eye, cmd, matrix, origin, brushes, spans, span_count, studio);
         vkCmdEndRenderPass(cmd);
         VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
             .commandBufferCount = 1, .pCommandBuffers = &cmd};
@@ -366,6 +367,7 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
     mesh.visibility = NULL;
     mesh.models = NULL;
     vr_log("SvenVR: native map uses %u material tiles and %u baked lightmaps\n", mesh.materials, mesh.lightmaps);
+    if (mesh.sky_faces) vr_log("SvenVR: loaded skybox for %u BSP sky portals\n", mesh.sky_faces);
     vr_bsp_world_destroy(&mesh);
     return true;
 fail:
@@ -417,7 +419,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     unsigned drawn = 0;
     for (unsigned i = 0; i < 2; ++i) {
         XrSwapchain swapchain = scene->foveated ? vr->foveated_eyes[i].handle : vr->eyes[i].swapchain;
-        if (!draw_eye(&vr->eyes[i].vk_upload, swapchain, scene, i, matrices[i], brushes, spans,
+        if (!draw_eye(&vr->eyes[i].vk_upload, swapchain, scene, i, matrices[i], origins[i], brushes, spans,
             span_count, studio, &drawn)) {
             vr->stopping = true;
             return false;
@@ -425,8 +427,10 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     }
     if (scope_matrix && scene->renderer[ScopeView].pipeline) {
         unsigned scope_brushes;
+        float center[3];
+        for (unsigned axis = 0; axis < 3; ++axis) center[axis] = (origins[0][axis] + origins[1][axis]) * .5f;
         vr->scope_ready = draw_eye(&vr->scope.vk_upload, vr->scope.swapchain, scene, ScopeView,
-            scope_matrix, brushes, spans, span_count, studio, &scope_brushes);
+            scope_matrix, center, brushes, spans, span_count, studio, &scope_brushes);
         if (!vr->scope_ready) {
             vr->stopping = true;
             return false;

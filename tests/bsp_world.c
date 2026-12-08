@@ -1,7 +1,9 @@
 #include "bsp_world.h"
+#include "world_sky.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static void write_u32(unsigned char *out, uint32_t value)
 {
@@ -70,6 +72,72 @@ static bool check_samples(const VrBspWorld *world)
         pixel(world, x, y-1)[2] == 203 && pixel(world, x+15, y+15)[3] == 0 &&
         pixel(world, lx, ly)[0] == 61 && pixel(world, lx+1, ly+1)[1] == 145 &&
         pixel(world, lx+2, ly+1)[1] == 145;
+}
+
+static bool check_sky(unsigned char *bsp, size_t size)
+{
+    const unsigned char compressed[] = {
+        0,0,10, 0,0,0,0,0, 0,0,0,0, 2,0,2,0,24,0x30,
+        0x81, 0,0,250, 1, 0,0,150, 0,0,50,
+    };
+    VrSkyImage image = {0};
+    if (vr_sky_decode(&image, compressed, sizeof(compressed)-1) ||
+        !vr_sky_decode(&image, compressed, sizeof(compressed))) return false;
+    bool valid = image.width == 2 && image.height == 2 && image.rgb[0] == 250 &&
+        image.rgb[6] == 50 && image.rgb[9] == 150;
+    free(image.rgb);
+    if (!valid) return false;
+
+    static const char *const suffix[] = {"rt", "lf", "bk", "ft", "up", "dn"};
+    char directory[] = "svenvr-sky.XXXXXX";
+    if (!mkdtemp(directory)) return false;
+    char gfx[96], env[96], map[96], paths[VrSkyFaceCount][96] = {0};
+    snprintf(gfx, sizeof(gfx), "%s/gfx", directory);
+    snprintf(env, sizeof(env), "%s/gfx/env", directory);
+    snprintf(map, sizeof(map), "%s/maps/fixture.bsp", directory);
+    valid = mkdir(gfx, 0700) == 0 && mkdir(env, 0700) == 0;
+    for (unsigned i = 0; valid && i < VrSkyFaceCount; ++i) {
+        unsigned char tga[] = {
+            0,0,2, 0,0,0,0,0, 0,0,0,0, 2,0,2,0,24,0,
+            0,0,1, 0,0,2, 0,0,(unsigned char)(21+i), 0,0,4,
+        };
+        snprintf(paths[i], sizeof(paths[i]), "%s/gfx/env/testsky%s.tga", directory, suffix[i]);
+        FILE *file = fopen(paths[i], "wb");
+        if (!file) { valid = false; break; }
+        valid = fwrite(tga, 1, sizeof(tga), file) == sizeof(tga);
+        valid = fclose(file) == 0 && valid;
+    }
+
+    const unsigned char entities[] = "{\n\"skyname\" \"testsky\"\n}";
+    memset(bsp+TextureOffset+8, 0, 16);
+    memcpy(bsp+TextureOffset+8, "sky", 3);
+    memcpy(bsp+1580, entities, sizeof(entities));
+    set_lump(bsp, 0, 1580, sizeof(entities));
+    write_u32(bsp+172+36, 1);
+    VrBspWorld world = {0};
+    if (valid) {
+        valid = vr_bsp_world_decode_map(&world, bsp, size, map) && world.sky_faces == 1 &&
+            !world.lightmaps && world.models[0].count == 6 && !world.models[1].count &&
+            world.vertices[0].tile[2] == -2 && world.vertices[0].tile[3] == 2;
+        if (valid) {
+            unsigned x = (unsigned)world.vertices[0].tile[0], y = (unsigned)world.vertices[0].tile[1];
+            for (unsigned i = 0; i < VrSkyFaceCount; ++i) {
+                unsigned sx = x+(i%3)*4, sy = y+(i/3)*4;
+                if (pixel(&world, sx, sy)[0] != 21+i || pixel(&world, sx-1, sy)[0] != 21+i ||
+                    pixel(&world, sx, sy+1)[0] != 1) valid = false;
+            }
+        }
+    }
+    vr_bsp_world_destroy(&world);
+    for (unsigned i = 0; i < VrSkyFaceCount; ++i)
+        if (paths[i][0]) remove(paths[i]);
+    if (valid) valid = vr_bsp_world_decode_map(&world, bsp, size, map) &&
+        !world.sky_faces && world.vertices[0].tile[2] == 0;
+    vr_bsp_world_destroy(&world);
+    remove(env);
+    remove(gfx);
+    remove(directory);
+    return valid;
 }
 
 static int parse_fixture(void)
@@ -157,6 +225,8 @@ static int parse_fixture(void)
     write_u32(file + ModelOffset + 64 + 56, 1);
     set_lump(file, 3, 0xffffffffu, 48);
     if (vr_bsp_world_decode(&world, file, sizeof(file))) return 8;
+    set_lump(file, 3, 124, 48);
+    if (!check_sky(file, sizeof(file))) return 9;
     return 0;
 }
 
@@ -176,8 +246,9 @@ int main(int argc, char **argv)
     free(bytes);
     if (!decoded) return 7;
     printf("Decoded %u world triangles and %u inline triangles across %u submodels. "
-           "%u material tiles and %u baked lightmaps\n", world.models[0].count/3,
-        (world.count-world.models[0].count)/3, world.model_count-1, world.materials, world.lightmaps);
+           "%u material tiles, %u baked lightmaps and %u textured sky portals\n", world.models[0].count/3,
+        (world.count-world.models[0].count)/3, world.model_count-1, world.materials, world.lightmaps,
+        world.sky_faces);
     vr_bsp_world_destroy(&world);
     return 0;
 }

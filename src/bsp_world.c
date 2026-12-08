@@ -1,6 +1,7 @@
 #include "bsp_world.h"
 #include "bsp_wad.h"
 #include "world_brush.h"
+#include "world_sky.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -111,14 +112,27 @@ static Tile add_miptex(Atlas *atlas, const unsigned char *mip, size_t size)
     return tile;
 }
 
+static const unsigned char *miptex(Lump textures, uint32_t index, uint32_t count)
+{
+    if (index >= count) return NULL;
+    uint32_t offset = u32(textures.data + 4 + index*4);
+    if (offset < 4 + count*4 || offset > textures.count || textures.count-offset < 40)
+        return NULL;
+    return textures.data + offset;
+}
+
+static bool sky_surface(Lump textures, const unsigned char *mapping, uint32_t count)
+{
+    const unsigned char *mip = miptex(textures, u32(mapping+32), count);
+    return mip && (mip[0] | 32) == 's' && (mip[1] | 32) == 'k' && (mip[2] | 32) == 'y';
+}
+
 static Tile read_texture(Atlas *atlas, Lump textures, uint32_t index, uint32_t count,
     VrBspWad *wads, size_t wad_count)
 {
-    uint32_t offset = u32(textures.data + 4 + index*4);
-    if (offset < 4 + count*4 || offset > textures.count || textures.count-offset < 40)
-        return (Tile){0};
-    const unsigned char *mip = textures.data + offset;
-    if (u32(mip+24)) return add_miptex(atlas, mip, textures.count-offset);
+    const unsigned char *mip = miptex(textures, index, count);
+    if (!mip) return (Tile){0};
+    if (u32(mip+24)) return add_miptex(atlas, mip, textures.count-(size_t)(mip-textures.data));
     for (size_t i = 0; i < wad_count; ++i) {
         size_t size;
         unsigned char *bytes = vr_bsp_wad_texture(&wads[i], mip, &size);
@@ -128,6 +142,22 @@ static Tile read_texture(Atlas *atlas, Lump textures, uint32_t index, uint32_t c
         if (tile.w) return tile;
     }
     return (Tile){0};
+}
+
+static Tile pack_sky(Atlas *atlas, const char *path, Lump entities)
+{
+    VrSkyImage images[VrSkyFaceCount] = {0};
+    if (!vr_sky_read(images, path, entities.data, entities.count)) return (Tile){0};
+    const unsigned width = images[0].width, height = images[0].height;
+    Tile block = reserve_tile(atlas, 3*(width+2), 2*(height+2));
+    if (block.w) {
+        for (unsigned i = 0; i < VrSkyFaceCount; ++i) {
+            Tile face = {block.x+1+(i%3)*(width+2), block.y+1+(i/3)*(height+2), width, height};
+            paint_tile(atlas, face, images[i].rgb, NULL, false);
+        }
+    }
+    vr_sky_free(images);
+    return block.w ? (Tile){block.x+1, block.y+1, width, height} : (Tile){0};
 }
 
 static bool surface_uv(float uv[2], const float position[3], const unsigned char *texinfo)
@@ -202,6 +232,10 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
         !read_lump(file, size, LumpEntities, 1, &entities))
         return false;
     uint32_t capacity = 0;
+    uint32_t sky_faces = 0;
+    uint32_t texture_count = textures.count >= 4 ? u32(textures.data) : 0;
+    if (texture_count > MaxTextures || (texture_count && 4 + texture_count*4 > textures.count))
+        texture_count = 0;
     uint16_t max_corners = 0;
     for (unsigned model = 0; model < models.count; ++model) {
         const unsigned char *entry = models.data + model*64;
@@ -213,7 +247,11 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
             uint32_t start = u32(face+4);
             if (corners < 3 || texture >= texinfo.count || start > surfedges.count ||
                 corners > surfedges.count-start) return false;
-            if (u32(texinfo.data + texture*40u + 36u) & 1u) continue;
+            const unsigned char *mapping = texinfo.data + texture*40u;
+            if (u32(mapping+36) & 1u) {
+                if (model || !path || !sky_surface(textures, mapping, texture_count)) continue;
+                ++sky_faces;
+            }
             uint32_t added = 3u*(corners-2u);
             if (added > MaxWorldVertices-capacity) return false;
             capacity += added;
@@ -226,9 +264,6 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
     VrWorldMesh *model_meshes = calloc(models.count, sizeof(*model_meshes));
     VrWorldVertex *corners = malloc(max_corners * sizeof(*corners));
     Atlas atlas = {.pixels = calloc((size_t)AtlasSize*AtlasSize, 4)};
-    uint32_t texture_count = textures.count >= 4 ? u32(textures.data) : 0;
-    if (texture_count > MaxTextures || (texture_count && 4 + texture_count*4 > textures.count))
-        texture_count = 0;
     Tile *materials = calloc(texture_count ? texture_count : 1, sizeof(*materials));
     if (!model_meshes || !mesh || !corners || !atlas.pixels || !materials) goto fail;
     const unsigned char white[] = {255, 255, 255}, unlit[] = {170, 170, 170};
@@ -252,30 +287,35 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
             const unsigned char *face = faces.data + (first+i)*20u;
             uint16_t corner_count = u16(face+8);
             const unsigned char *mapping = texinfo.data + u16(face+10)*40u;
-            if (u32(mapping+36) & 1u) continue;
+            bool sky = (u32(mapping+36) & 1u) != 0;
+            if (sky && (model || !path || !sky_surface(textures, mapping, texture_count))) continue;
             uint32_t image = u32(mapping+32), start = u32(face+4);
             Tile material = image < texture_count && materials[image].w ? materials[image] : blank;
             float minimum[2] = {INFINITY, INFINITY}, maximum[2] = {-INFINITY, -INFINITY};
             for (uint16_t j = 0; j < corner_count; ++j) {
+                if (sky) corners[j] = (VrWorldVertex){.tile = {0,0,-1,1}};
                 if (!read_corner(&corners[j], vertices, edges, surfedges, start+j) ||
-                    !surface_uv(corners[j].uv, corners[j].position, mapping)) goto fail;
+                    (!sky && !surface_uv(corners[j].uv, corners[j].position, mapping))) goto fail;
+                if (sky) continue;
                 for (unsigned axis = 0; axis < 2; ++axis) {
                     minimum[axis] = fminf(minimum[axis], corners[j].uv[axis]);
                     maximum[axis] = fmaxf(maximum[axis], corners[j].uv[axis]);
                 }
             }
-            float grid[2] = {0};
-            Tile light = add_lightmap(&atlas, lighting, face, minimum, maximum, grid);
-            const unsigned char *fallback_rgb = NULL;
-            if (light.w) ++lightmap_count;
-            else {
-                uint32_t offset = u32(face+16);
-                fallback_rgb = face[12] != 255 && offset <= lighting.count && lighting.count-offset >= 3 ?
-                    lighting.data+offset : unlit;
-                light = blank;
+            if (!sky) {
+                float grid[2] = {0};
+                Tile light = add_lightmap(&atlas, lighting, face, minimum, maximum, grid);
+                const unsigned char *fallback_rgb = NULL;
+                if (light.w) ++lightmap_count;
+                else {
+                    uint32_t offset = u32(face+16);
+                    fallback_rgb = face[12] != 255 && offset <= lighting.count && lighting.count-offset >= 3 ?
+                        lighting.data+offset : unlit;
+                    light = blank;
+                }
+                for (uint16_t j = 0; j < corner_count; ++j)
+                    material_vertex(&corners[j], material, light, grid, fallback_rgb);
             }
-            for (uint16_t j = 0; j < corner_count; ++j)
-                material_vertex(&corners[j], material, light, grid, fallback_rgb);
             uint32_t first_vertex = written;
             for (uint16_t j = 2; j < corner_count; ++j) {
                 mesh[written++] = corners[0];
@@ -287,10 +327,19 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
         }
         model_meshes[model] = (VrWorldMesh){start_vertex, written-start_vertex};
     }
+    Tile sky = sky_faces ? pack_sky(&atlas, path, entities) : (Tile){0};
+    if (sky_faces)
+        for (uint32_t i = 0; i < model_meshes[0].count; ++i)
+            if (mesh[i].tile[2] < 0) {
+                mesh[i].tile[0] = (float)sky.x;
+                mesh[i].tile[1] = (float)sky.y;
+                mesh[i].tile[2] = -(float)sky.w;
+                mesh[i].tile[3] = (float)sky.h;
+            }
     *world = (VrBspWorld){.vertices = mesh, .models = model_meshes, .model_count = (unsigned)models.count,
         .count = written, .visibility = visibility, .atlas = atlas.pixels,
         .atlas_width = AtlasSize, .atlas_height = atlas.y + atlas.row_height,
-        .materials = material_count, .lightmaps = lightmap_count};
+        .materials = material_count, .lightmaps = lightmap_count, .sky_faces = sky.w ? sky_faces : 0};
     free(materials);
     free(corners);
     return true;

@@ -69,29 +69,38 @@ static bool quoted(const unsigned char **cursor, const unsigned char *end,
     return true;
 }
 
-static size_t wad_names(const unsigned char **names, const unsigned char *entities, size_t length)
+size_t vr_bsp_worldspawn_value(const unsigned char *entities, size_t length, const char *name,
+    const unsigned char **out)
 {
     const unsigned char *end = entities + length;
     while (entities < end && *entities && *entities <= ' ') ++entities;
     if (entities == end || *entities++ != '{') return 0;
     const unsigned char *key, *value;
+    size_t name_length = strlen(name);
     size_t key_length, value_length;
     while (quoted(&entities, end, &key, &key_length) && quoted(&entities, end, &value, &value_length)) {
-        if (key_length == 3 && !memcmp(key, "wad", 3)) {
-            *names = value;
+        if (key_length == name_length && !memcmp(key, name, name_length)) {
+            *out = value;
             return value_length;
         }
     }
     return 0;
 }
 
-static bool open_relative(VrBspWad *wad, const char *map, const unsigned char *name, size_t length)
+const char *vr_bsp_maps_path(const char *map)
 {
-    char path[512];
+    if (!map) return NULL;
     const char *maps = NULL;
     for (const char *p = map; *p; ++p)
         if ((p == map || p[-1] == '/' || p[-1] == '\\') &&
             (!strncmp(p, "maps/", 5) || !strncmp(p, "maps\\", 5))) maps = p;
+    return maps;
+}
+
+static bool open_relative(VrBspWad *wad, const char *map, const unsigned char *name, size_t length)
+{
+    char path[512];
+    const char *maps = vr_bsp_maps_path(map);
     if (!maps) return false;
     size_t prefix = (size_t)(maps - map);
     if (length <= 4 || length >= sizeof(path) || prefix >= sizeof(path) - length ||
@@ -115,7 +124,7 @@ size_t vr_bsp_wads_open(VrBspWad wads[VrBspMaxWads], const char *map_path,
 {
     const unsigned char *list = NULL;
     if (!map_path) return 0;
-    size_t count = 0, remaining = wad_names(&list, entities, length);
+    size_t count = 0, remaining = vr_bsp_worldspawn_value(entities, length, "wad", &list);
     while (remaining && count < VrBspMaxWads) {
         size_t entry = 0, basename = 0;
         for (; entry < remaining && list[entry] != ';'; ++entry)

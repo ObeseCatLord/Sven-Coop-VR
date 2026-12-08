@@ -18,7 +18,7 @@ VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *
     shader.pCode = vr_world_frag;
     result = vkCreateShaderModule(device, &shader, NULL, &modules[1]);
     if (result != VK_SUCCESS) goto done;
-    VkPushConstantRange push = {.stageFlags = VK_SHADER_STAGE_VERTEX_BIT, .size = 16*sizeof(float)};
+    VkPushConstantRange push = {.stageFlags = VK_SHADER_STAGE_VERTEX_BIT, .size = 20*sizeof(float)};
     VkPipelineLayoutCreateInfo layout = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
         .setLayoutCount = 1, .pSetLayouts = &atlas,
         .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
@@ -101,4 +101,10 @@ void vr_vulkan_world_bind(const VrVulkanWorld *world, VkCommandBuffer commands, 
 void vr_vulkan_world_matrix(const VrVulkanWorld *world, VkCommandBuffer commands, const float matrix[16])
 {
     vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 16*sizeof(float), matrix);
+}
+
+void vr_vulkan_world_eye_origin(const VrVulkanWorld *world, VkCommandBuffer commands, const float origin[3])
+{
+    const float value[4] = {origin[0], origin[1], origin[2], 0};
+    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_VERTEX_BIT, 16*sizeof(float), sizeof(value), value);
 }

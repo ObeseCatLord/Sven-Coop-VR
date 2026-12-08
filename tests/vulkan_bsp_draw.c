@@ -95,36 +95,38 @@ static unsigned textured_vertices(const VrStudioFrame *studio)
     return textured;
 }
 
-static void world_axis(float out[3], XrVector3f vector, float yaw)
+static void world_axis(float out[3], XrVector3f vector, float yaw, float pitch)
 {
     float sine = sinf(yaw), cosine = cosf(yaw);
-    out[0] = -vector.z*cosine + vector.x*sine;
-    out[1] = -vector.z*sine - vector.x*cosine;
-    out[2] = vector.y;
+    float horizontal = vector.z*cosf(pitch) - vector.y*sinf(pitch);
+    out[0] = -horizontal*cosine + vector.x*sine;
+    out[1] = -horizontal*sine - vector.x*cosine;
+    out[2] = vector.y*cosf(pitch) + vector.z*sinf(pitch);
 }
 
 bool probe_bsp_draw(VrSession *vr, const char *path)
 {
     const char *camera = getenv("SVENVR_PROBE_CAMERA");
-    float position[3], degrees;
-    if (!camera || sscanf(camera, "%f %f %f %f", &position[0], &position[1], &position[2], &degrees) != 4) {
-        fputs("Provide SVENVR_PROBE_CAMERA with X Y Z and yaw in game coordinates.\n", stderr);
+    float position[3], yaw_degrees, pitch_degrees = 0;
+    if (!camera || sscanf(camera, "%f %f %f %f %f", &position[0], &position[1], &position[2],
+        &yaw_degrees, &pitch_degrees) < 4) {
+        fputs("Provide SVENVR_PROBE_CAMERA with X Y Z and yaw (optionally pitch) in game coordinates.\n", stderr);
         return false;
     }
     if (!vr_vulkan_scene_prepare(vr, path)) return false;
     float matrices[2][16], origins[2][3];
-    float yaw = degrees * .01745329252f;
+    float yaw = yaw_degrees * .01745329252f, pitch = pitch_degrees * .01745329252f;
     float zoom_matrix[16];
     bool scoped = getenv("SVENVR_PROBE_NATIVE_SCOPE") != NULL;
     if (scoped && (!vr_vulkan_scope_prepare(vr) ||
-        !vr_world_scope_projection(zoom_matrix, position, 0, yaw, .025f))) return false;
+        !vr_world_scope_projection(zoom_matrix, position, pitch, yaw, .025f))) return false;
     for (unsigned i = 0; i < 2; ++i) {
         const XrView *view = &vr->views[i];
         XrQuaternionf q = view->pose.orientation;
         float right[3], up[3], forward[3];
-        world_axis(right, vr_tracking_rotate(q, (XrVector3f){1,0,0}), yaw);
-        world_axis(up, vr_tracking_rotate(q, (XrVector3f){0,1,0}), yaw);
-        world_axis(forward, vr_tracking_rotate(q, (XrVector3f){0,0,-1}), yaw);
+        world_axis(right, vr_tracking_rotate(q, (XrVector3f){1,0,0}), yaw, pitch);
+        world_axis(up, vr_tracking_rotate(q, (XrVector3f){0,1,0}), yaw, pitch);
+        world_axis(forward, vr_tracking_rotate(q, (XrVector3f){0,0,-1}), yaw, pitch);
         for (unsigned axis = 0; axis < 3; ++axis)
             origins[i][axis] = position[axis] + (i ? 1.25f : -1.25f) * right[axis];
         if (!vr_world_view_projection(matrices[i], origins[i], right, up, forward,
