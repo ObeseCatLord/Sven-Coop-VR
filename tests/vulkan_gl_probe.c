@@ -159,6 +159,35 @@ static unsigned check_remote_input(const VrSession *vr, unsigned stage)
     return stage;
 }
 
+static bool begin_drawable_frame(VrSession *vr)
+{
+    for (unsigned attempt = 0; attempt < 80 && !vr->stopping; ++attempt) {
+        if (vr_begin_frame(vr)) {
+            if (vr->render) return true;
+            vr_end_frame(vr, false, false);
+        }
+        SDL_Delay(10);
+    }
+    return false;
+}
+
+static bool check_runtime_restart(VrSession *vr, unsigned source, int width, int height)
+{
+    if (!begin_drawable_frame(vr)) return false;
+    vr->stopping = true;
+    if (!vr_session_restart(vr) || vr->begun || vr->stopping || !vr->panel.swapchain ||
+        !vr->scope.swapchain || !begin_drawable_frame(vr)) return false;
+
+    paint(width, height);
+    bool stereo = vr_capture(vr, &vr->eyes[0], source, width, height) &&
+        vr_capture(vr, &vr->eyes[1], source, width, height);
+    vr->scope_ready = stereo && vr_capture(vr, &vr->scope, source, width, height);
+    bool captured = vr->scope_ready;
+    if (!vr_end_frame(vr, stereo, false) || !captured) return false;
+    puts("Recreated the OpenXR session after a simulated loss and submitted both eyes and the scope");
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 2) return 1;
@@ -333,6 +362,8 @@ done:
     if (!status && wrist_fixture && !vr.reported_wrist_hud) status = 9;
     if (!status) puts("Ordinary eye swapchains reused both command slots");
 #endif
+    if (!status && getenv("SVENVR_PROBE_RESTART") && !check_runtime_restart(&vr, source, width, height))
+        status = 10;
     if (source) glDeleteFramebuffers(1, &source);
     if (source_color) glDeleteRenderbuffers(1, &source_color);
     vr_session_destroy(&vr);

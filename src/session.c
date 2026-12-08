@@ -563,6 +563,14 @@ bool vr_session_create(VrSession *vr)
     return false;
 }
 
+bool vr_session_restart(VrSession *vr)
+{
+    /* An already begun frame still needs to end before destroying its swapchains. */
+    if (vr->begun) vr_end_frame(vr, false, false);
+    vr_session_destroy(vr);
+    return vr_session_create(vr);
+}
+
 void vr_session_destroy(VrSession *vr)
 {
 #ifdef SVENVR_HAVE_WORLD

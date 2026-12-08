@@ -76,6 +76,7 @@ typedef struct {
 } VrSession;
 
 bool vr_session_create(VrSession *vr);
+bool vr_session_restart(VrSession *vr);
 void vr_session_destroy(VrSession *vr);
 bool vr_session_prepare_ordinary_eyes(VrSession *vr);
 #ifdef SVENVR_HAVE_WORLD

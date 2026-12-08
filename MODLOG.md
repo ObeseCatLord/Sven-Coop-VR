@@ -531,3 +531,8 @@
 
 - OpenGL capture, native Vulkan rendering and the preflight now require a successful OpenXR wait before drawing to an acquired image. Gameplay requests a 250 ms wait and returns to the desktop when image acquisition, waiting or release fails. A timeout leaves the image untouched until the swapchain is torn down. [OpenXR swapchain rules](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/rendering.adoc)
 - The mock tests cover successful acquisition and release, a positive timeout result, and pending session loss during acquire, wait and release. With simulated Monado and CPU rendering, injected timeouts caused capture, the native eye draw and the preflight to stop without drawing to or releasing the timed-out image. Ordinary stereo and scope submission still passed. Linux and both Windows configurations built, and all 21 isolated tests passed.
+
+## Restart OpenXR inside the game
+
+- Added the `svenvr_restart_openxr` console command for Linux and Windows. It queues a fresh OpenXR session on the render thread after a runtime loss or failed startup. The adapter releases held VR input, closes the keyboard and scoreboard, and recenters tracking. The game connection and co-op subscription stay in place. [OpenXR session lifecycle](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/session.adoc)
+- The isolated software probe simulated loss during an open frame, recreated the session, and submitted both eyes and the scope again. This passed after regular capture and after the native map renderer allocated 4× MSAA targets. Linux, both Windows builds and all 21 isolated tests passed. The console command still needs verification in an authenticated headset session.

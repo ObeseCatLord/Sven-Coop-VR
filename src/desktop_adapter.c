@@ -150,7 +150,7 @@ void vr_desktop_set_particle_pool(const void *pool_pointer, const void *count_po
 static VrSession vr;
 static RefParams base;
 static SDL_Window *window;
-static bool tried, enable_stereo, enable_trace;
+static bool tried, enable_stereo, enable_trace, enable_openxr, restart_requested;
 static bool capture_left, projection_pending, seen_menu, seen_stereo, seen_refdef;
 static bool warned_stereo;
 static bool centered, snap_held, world_input, menu_down, trigger_consumed;
@@ -644,6 +644,12 @@ static void refdef(RefParams *params)
 #endif
 }
 
+static void restart_openxr(void)
+{
+    /* Keep session changes on the thread with the current graphics context. */
+    restart_requested = true;
+}
+
 static void cycle_aim_sight(void)
 {
     aim_sight = (aim_sight + 1) % AimSightCount;
@@ -688,6 +694,7 @@ static int initialize(const void *engine, int version)
             memcpy(&add_command, (const unsigned char *)engine + 17*sizeof(void *), sizeof(add_command));
             if (add_command) {
                 add_command("svenvr_recenter", recenter);
+                add_command("svenvr_restart_openxr", restart_openxr);
                 add_command("svenvr_cycle_aim_sight", cycle_aim_sight);
             }
             /* pfnClientCmd queues stock inventory commands on the local client. */
@@ -1248,6 +1255,22 @@ static float float_setting(const char *key, float fallback, float minimum, float
     return *end || !isfinite(parsed) || parsed < minimum || parsed > maximum ? fallback : parsed;
 }
 
+static void stop_openxr_input(SDL_Window *win)
+{
+    vr.focused = false;
+    wand_action = vr_controls_wand_shortcut(&wand_shortcut, NULL, 0);
+    update_scoreboard(false);
+    close_keyboard(win, true);
+    recenter();
+    menu_events(win, false);
+    menu_screen = menu_released_mouse = false;
+    seen_stereo = seen_menu = warned_stereo = false;
+    scope_proximity = (VrScopeProximity){0};
+#ifdef SVENVR_HAVE_WORLD
+    vr_studio_frame_destroy(&studio_frame);
+#endif
+}
+
 void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
 {
     window = win;
@@ -1428,18 +1451,24 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             (direction && !strcmp(direction, "hand") ? VR_MOVE_HAND :
                 (!direction && one_hand ? VR_MOVE_HEAD : VR_MOVE_BODY));
         const char *openxr = getenv("SVENVR_OPENXR");
-        if (!openxr || strcmp(openxr, "0")) vr_session_create(&vr);
+        enable_openxr = !openxr || strcmp(openxr, "0");
+        if (enable_openxr && !restart_requested) vr_session_create(&vr);
+    }
+    if (restart_requested) {
+        restart_requested = false;
+        if (!enable_openxr) {
+            vr_log("SvenVR: OpenXR is disabled by SVENVR_OPENXR=0\n");
+        } else if (vr.session && !vr.stopping) {
+            vr_log("SvenVR: OpenXR session is already active\n");
+        } else {
+            stop_openxr_input(win);
+            if (!vr_session_restart(&vr))
+                vr_log("SvenVR: OpenXR restart failed, continuing in desktop mode\n");
+        }
     }
     if (vr.stopping) {
-        wand_action = vr_controls_wand_shortcut(&wand_shortcut, NULL, 0);
-        update_scoreboard(false);
-        close_keyboard(win, true);
-        reset_controller_gestures();
-        menu_events(win, false);
+        stop_openxr_input(win);
         vr_log("SvenVR: runtime lost, continuing in desktop mode\n");
-#ifdef SVENVR_HAVE_WORLD
-        vr_studio_frame_destroy(&studio_frame);
-#endif
         vr_session_destroy(&vr);
     } else {
         bool frame = vr_begin_frame(&vr);
