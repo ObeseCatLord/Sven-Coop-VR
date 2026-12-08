@@ -1,5 +1,6 @@
 #include <GL/gl.h>
 #include <SDL.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -94,6 +95,34 @@ static bool check_native_capture_fallback(VrSession *vr, int width, int height)
 
 #endif
 
+static unsigned check_remote_input(const VrSession *vr, unsigned stage)
+{
+    const VrHand *left = &vr->hands[0], *right = &vr->hands[1];
+    if (!vr->focused || !left->aim_valid || !left->grip_valid ||
+        !right->aim_valid || !right->grip_valid || !left->stick_active) return stage;
+
+    if (stage == 0 && right->trigger > .8f && right->squeeze > .8f && left->stick.y > .6f &&
+        right->grip.position.y > left->grip.position.y + .15f) {
+        XrPath index = XR_NULL_PATH;
+        if (XR_FAILED(xrStringToPath(vr->instance, "/interaction_profiles/valve/index_controller", &index)))
+            return stage;
+        for (unsigned hand = 0; hand < 2; ++hand) {
+            XrInteractionProfileState state = {.type = XR_TYPE_INTERACTION_PROFILE_STATE};
+            if (XR_FAILED(xrGetCurrentInteractionProfile(vr->session, vr->controls.hands[hand], &state)) ||
+                state.interactionProfile != index) return stage;
+        }
+        puts("OpenXR remote input: detected a raised hand, trigger, grip and stick on the Index profile");
+        fflush(stdout);
+        return 1;
+    }
+    if (stage == 1 && right->trigger < .1f && right->squeeze < .1f && fabsf(left->stick.y) < .05f) {
+        puts("OpenXR remote input: detected trigger, grip and stick release");
+        fflush(stdout);
+        return 2;
+    }
+    return stage;
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 2) return 1;
@@ -127,15 +156,23 @@ int main(int argc, char **argv)
     if (properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) goto done;
     vr.panel_layout = (VrPanelLayout){.width = 1.6f, .height = .9f, .distance = 2};
     unsigned stereo_frames = 0, panel_frames = 0;
+    bool remote = getenv("SVENVR_PROBE_REMOTE_INPUT") != NULL;
+    unsigned input_stage = remote ? 0 : 2, attempts = remote ? 500 : 40;
     int width, height;
     SDL_GL_GetDrawableSize(window, &width, &height);
-    for (unsigned attempt = 0; attempt < 40 && panel_frames < 2 && !vr.stopping; ++attempt) {
+    for (unsigned attempt = 0; attempt < attempts && panel_frames < 2 && !vr.stopping; ++attempt) {
         if (!vr_begin_frame(&vr)) {
             SDL_Delay(20);
             continue;
         }
         if (!vr.render) {
             vr_end_frame(&vr, false, false);
+            continue;
+        }
+        if (input_stage < 2) {
+            input_stage = check_remote_input(&vr, input_stage);
+            vr_end_frame(&vr, false, false);
+            SDL_Delay(10);
             continue;
         }
 #ifdef SVENVR_HAVE_WORLD

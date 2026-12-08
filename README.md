@@ -34,7 +34,7 @@ Set `SVENVR_KEYBOARD=wayvr` to use a running WayVR installation on Linux. The la
 
 Set `SVENVR_KEYBOARD=steamvr` to request SteamVR’s OpenVR keyboard. Build with the OpenVR SDK headers and supply a compatible 32-bit OpenVR library via `SVENVR_OPENVR_LIBRARY` if it is outside the normal library search path. Menu text uses SteamVR’s masked-input mode. Accepting the native keyboard passes the text to the game. The in-game keyboard opens if the selected provider is unavailable. [OpenVR keyboard API](https://github.com/ValveSoftware/openvr/blob/master/headers/openvr_capi.h)
 
-During co-op play, hold the off-hand stick click to view Sven’s scoreboard on the floating panel. Releasing it returns to stereo. The two-stick menu shortcut still takes priority.
+During co-op play, hold the off-hand stick click while unzoomed to view Sven’s scoreboard on the floating panel. Releasing it returns to stereo. The two-stick menu shortcut still takes priority.
 
 The menu follows the headset. To adjust it on Linux or Windows, set `SVENVR_PANEL_WIDTH` (default 2 m), `SVENVR_PANEL_DISTANCE` (default 2 m), or `SVENVR_PANEL_OFFSET` (default 0 m). Positive offset moves the panel up.
 
@@ -48,7 +48,7 @@ Squeeze the off-hand grip with the controllers within 50 cm to steady your aim w
 
 In experimental stereo mode, the first-person weapon model follows the dominant grip position and the controller aim, including two-handed aiming. The two eyes share the same weapon pose. Set `SVENVR_TRACKED_VIEWMODEL=0` to use the stock head-mounted model. With `SVENVR_HANDEDNESS=left`, Sven mirrors the tracked viewmodel using its stock Studio rendering path. Weapon-specific grip alignment still needs work. This rendering change leaves Sven’s stock firing origin in use.
 
-In stereo mode, use a weapon’s normal zoom control to open a **picture-in-picture scope**. The surrounding view stays at normal magnification. The centered inset has a crosshair and shows a separate render using the same controller or two-handed aim as the shot command. Its camera starts at Sven’s predicted player eye position, so leaning your headset does not shift the reticle’s line of sight. The scope camera accounts for the inset’s size so Sven’s weapon zoom magnifies the target inside it. The experimental native Vulkan renderer draws the inset directly and retains foveation on runtimes that support it. The OpenGL capture path can supply the scope when native rendering is unavailable. Both paths require an OpenXR runtime that supports two simultaneous composition layers. Live weapon gameplay still needs verification.
+In stereo mode, use a weapon’s normal zoom control to open a **picture-in-picture scope**. The surrounding view stays at normal magnification. The centered inset has a crosshair and shows a separate render using the same controller or two-handed aim as the shot command. Its camera starts at Sven’s predicted player eye position, so leaning your headset does not shift the reticle’s line of sight. The scope camera accounts for the inset’s size so Sven’s weapon zoom magnifies the target inside it. The experimental native Vulkan renderer draws the inset directly and retains foveation on runtimes that support it. The OpenGL capture path can supply the scope when native rendering is unavailable. Both paths require an OpenXR runtime that supports two simultaneous composition layers. Each zoom starts with Lambda1VR-style aim stabilization. Click the off-hand stick while zoomed to toggle it. The scope camera and the shot command share the filtered aim, and snap turning stays immediate. Set `SVENVR_SCOPE_STABILIZE=0` to start zooms without stabilization. Live weapon gameplay still needs verification.
 
 Push the dominant stick up for the previous weapon or down for the next weapon. Return the stick to center before cycling again. Sven’s normal weapon selection settings apply. With fast switch disabled, use the trigger to confirm the highlighted weapon.
 
@@ -162,6 +162,14 @@ Use the dedicated-server test to exercise the AngelScript scheduler and relay in
 
 ```sh
 ./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-relay.sh" "/path/to/Sven Co-op"
+```
+
+For a live OpenXR controller smoke test, build the in-process 32-bit Monado runtime with `XRT_BUILD_DRIVER_REMOTE=ON` and `XRT_MODULE_AUX_VIVE=ON`. Use a runtime that supports the `mndrmt3` protocol. This fixture reuses Lambda1VR-PC’s Monado input sender to drive both Index hand poses, trigger, grip and stick inside the isolated runner. [Lambda1VR-PC controller fixture](https://github.com/ObeseCatLord/Lambda1VR-PC/blob/faeefc5067e0ec48d54036064445ad6a555f237b/tests/monado-remote-input.py)
+
+```sh
+SVENVR_LAVAPIPE_ICD=/path/to/lvp_icd.json ./scripts/run-isolated-test.sh --x11 -- \
+  bash "$PWD/tests/run-monado-controls.sh" /path/to/monado32/openxr_monado-dev.json \
+  /path/to/32-bit-libraries
 ```
 
 Run the desktop comfort-mask pixel check under the private software display.

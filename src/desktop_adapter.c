@@ -68,6 +68,8 @@ static int (*real_update_client_data)(void *, float);
 static float (*get_cvar_float)(const char *);
 static int (*client_command)(const char *);
 static double scope_tangent;
+static VrScopeAim scope_aim;
+static bool scope_default_stable = true;
 static float scope_origin[3], scope_angles[3];
 static float hud_fov, nominal_fov = 90;
 static bool capture_right;
@@ -199,11 +201,16 @@ static void reset_controller_gestures(void)
     memset(reach_use, 0, sizeof(reach_use));
 }
 
+static bool scope_zoomed(void)
+{
+    return vr.scope.swapchain && vr_scope_tangent(hud_fov, nominal_fov) > 0;
+}
+
 static bool scoreboard_pressed(void)
 {
     const VrHand *hand = &vr.hands[one_hand ? dominant_hand : 1-dominant_hand];
-    if (control_layout == VR_LAYOUT_ALT2) return vr.hands[dominant_hand].secondary || hand->stick_click;
-    if (!one_hand) return hand->stick_click;
+    if (control_layout == VR_LAYOUT_ALT2 && vr.hands[dominant_hand].secondary) return true;
+    if (!one_hand) return hand->stick_click && (!scope_zoomed() || !vr.hands[dominant_hand].aim_valid);
     return hand->grip_valid && hand->squeeze > .75f &&
         ((hand->stick_click && hand->secondary) || (hand->pad_left && hand->pad_gripped));
 }
@@ -243,6 +250,7 @@ static void recenter(void)
 {
     vr_avatar_set_viewmodel(NULL, NULL, false);
     centered = false;
+    scope_aim.valid = false;
     snap_held = false;
     turn_yaw = 0;
     aim_brace = (VrAimBrace){.grip_down = true};
@@ -376,6 +384,17 @@ static void track_viewmodel(void)
     vr_avatar_set_viewmodel(get_viewmodel(), &pose, dominant_hand == 0);
 }
 
+static bool weapon_aim_angles(XrQuaternionf aim, const XrVector3f *brace, float body, float angles[3])
+{
+    if (!vr_controls_aim_angles(aim, brace, 0, angles)) {
+        scope_aim.valid = false;
+        return false;
+    }
+    vr_scope_filter(&scope_aim, scope_zoomed(), angles, vr.time);
+    angles[1] += body * 57.295779513f;
+    return true;
+}
+
 static double prepare_scope(void)
 {
     const VrHand *hand = &vr.hands[dominant_hand];
@@ -386,7 +405,7 @@ static double prepare_scope(void)
     XrVector3f direction;
     bool braced = vr_controls_brace_aim(&brace, hand, &vr.hands[1-dominant_hand], &direction);
     float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
-    if (!vr_controls_aim_angles(hand->aim.orientation, braced ? &direction : NULL, body, scope_angles) ||
+    if (!weapon_aim_angles(hand->aim.orientation, braced ? &direction : NULL, body, scope_angles) ||
         !vr_scope_origin(scope_origin, base.sim_origin, base.view_height))
         return 0;
     scope_angles[2] = 0;
@@ -706,7 +725,7 @@ static void move(float frametime, UserCmd *cmd, int active)
             }
             float body = base.angles[1] * pi/180 + turn_yaw - center_yaw;
             float angles[3];
-            aim_valid = vr_controls_aim_angles(dominant->aim.orientation,
+            aim_valid = weapon_aim_angles(dominant->aim.orientation,
                 braced ? &braced_aim : NULL, body, angles);
             if (aim_valid) {
                 cmd->angles[0] = angles[0];
@@ -722,6 +741,7 @@ static void move(float frametime, UserCmd *cmd, int active)
         if (weapon.reload || (!one_hand && dominant->bumper)) cmd->buttons |= 1u << 13; /* reload */
         if (one_hand ? solo.use : dominant->stick_click) cmd->buttons |= SVEN_USE_BUTTON;
     } else {
+        scope_aim.valid = false;
         snap_held = false;
     }
     VrMoveAxes desktop = vr_move_to_command((VrMoveAxes){cmd->forward, cmd->side}, stock_yaw, command_yaw);
@@ -1109,6 +1129,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const char *reach = getenv("SVENVR_GESTURE_USE");
         gesture_use = reach && !strcmp(reach, "1");
         gesture_boundary = panel_setting("SVENVR_GESTURE_USE_DISTANCE", .35f, .20f, .70f);
+        const char *scope_stable = getenv("SVENVR_SCOPE_STABILIZE");
+        scope_default_stable = !scope_stable || strcmp(scope_stable, "0");
         const char *quick_jump = getenv("SVENVR_QUICK_CROUCH_JUMP");
         quick_crouch_jump = !quick_jump || strcmp(quick_jump, "0");
         standing_view_height = NAN;
@@ -1144,6 +1166,9 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         bool active = frame && enable_stereo && vr.render && vr.focused && world_input &&
             !menu_screen && !menu_down && !controller_menu_pressed();
         bool keyboard_chord = keyboard_chord_pressed();
+        vr_scope_select(&scope_aim, scope_zoomed(),
+            active && vr.hands[dominant_hand].aim_valid && !keyboard_chord && !vr.keyboard.visible && !scoreboard.visible,
+            !one_hand && vr.hands[1-dominant_hand].stick_click, scope_default_stable);
         update_scoreboard(active && !keyboard_chord && !vr.keyboard.visible);
         bool keyboard_available = frame && vr.render && vr.focused && !scoreboard.visible &&
             !menu_down && !controller_menu_pressed();

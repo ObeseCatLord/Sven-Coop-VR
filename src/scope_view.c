@@ -25,3 +25,35 @@ bool vr_scope_origin(float origin[3], const float player[3], const float view_he
     }
     return true;
 }
+
+void vr_scope_select(VrScopeAim *state, bool scoped, bool available, bool pressed, bool default_stable)
+{
+    if (!scoped || !state->scoped) state->stable = default_stable;
+    else if (available && pressed && !state->switch_held) state->stable = !state->stable;
+    state->scoped = scoped;
+    state->switch_held = pressed;
+    if (!scoped || !available || !state->stable) state->valid = false;
+}
+
+void vr_scope_filter(VrScopeAim *state, bool scoped, float angles[3], int64_t sample_time)
+{
+    if (!scoped || !state->stable || !isfinite(angles[0]) || !isfinite(angles[1])) {
+        state->valid = false;
+        return;
+    }
+    double elapsed = ((double)sample_time - (double)state->sample_time) * 1e-9;
+    if (!state->valid || elapsed < 0 || elapsed > .25) {
+        state->pitch = angles[0];
+        state->yaw = angles[1];
+        state->valid = true;
+    } else if (sample_time != state->sample_time) {
+        /* Lambda1VR moves 1/8 of the way to its target per sample. Use
+           the equivalent at 72 Hz so other refresh rates feel the same. */
+        float weight = (float)-expm1(log(.875) * 72 * elapsed);
+        state->pitch += weight * (angles[0] - state->pitch);
+        state->yaw += weight * remainderf(angles[1] - state->yaw, 360);
+    }
+    state->sample_time = sample_time;
+    angles[0] = state->pitch;
+    angles[1] = state->yaw;
+}

@@ -3,6 +3,7 @@
 
 /* The square inset and its distance determine its apparent field of view. */
 #include <stdbool.h>
+#include <stdint.h>
 
 #define VR_SCOPE_WIDTH_M .38f
 #define VR_SCOPE_DISTANCE_M 1.5f
@@ -11,7 +12,17 @@ float vr_scope_default_fov(float default_fov);
 /* Returns zero for an unzoomed or unavailable Sven HUD FOV. */
 double vr_scope_tangent(float hud_fov, float default_fov);
 
-#endif
-
 /* The stock shot uses the simulation origin and view height, without VR lean. */
 bool vr_scope_origin(float origin[3], const float player[3], const float view_height[3]);
+
+typedef struct {
+    float pitch, yaw;
+    int64_t sample_time;
+    bool scoped, stable, switch_held, valid;
+} VrScopeAim;
+
+void vr_scope_select(VrScopeAim *state, bool scoped, bool available, bool pressed, bool default_stable);
+/* Filter tracking-relative aim once per OpenXR sample. Apply body turning afterward. */
+void vr_scope_filter(VrScopeAim *state, bool scoped, float angles[3], int64_t sample_time);
+
+#endif
