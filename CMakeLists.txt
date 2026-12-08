@@ -25,7 +25,7 @@ else()
   target_link_libraries(svenvr_openxr INTERFACE OpenXR::openxr_loader)
 endif()
 
-add_executable(svenvr_xr_info tools/xr_info.c src/foveation.c src/controls.c)
+add_executable(svenvr_xr_info tools/xr_info.c src/foveation.c src/controls.c src/xr_refresh.c)
 target_include_directories(svenvr_xr_info PRIVATE src)
 target_link_libraries(svenvr_xr_info PRIVATE svenvr_openxr)
 if(NOT WIN32)
@@ -38,9 +38,9 @@ if(SVENVR_BUILD_DESKTOP)
   endif()
   find_package(OpenGL REQUIRED)
   set(desktop_sources src/desktop_adapter.c src/aim_beam_gl.c src/scope_view.c src/locomotion.c src/menu_panel.c src/menu_keyboard.c src/external_keyboard.c src/avatar.c
-    src/avatar_ik.c src/pose_net.c src/pose_tracking.c src/session.c src/controls.c src/foveation.c src/eye_mask.c)
+    src/avatar_ik.c src/pose_net.c src/pose_tracking.c src/session.c src/controls.c src/foveation.c src/xr_refresh.c src/eye_mask.c)
   if(WIN32)
-    add_library(svenvr_wgl STATIC src/session.c src/controls.c src/foveation.c src/eye_mask.c src/menu_keyboard.c)
+    add_library(svenvr_wgl STATIC src/session.c src/controls.c src/foveation.c src/xr_refresh.c src/eye_mask.c src/menu_keyboard.c)
     target_link_libraries(svenvr_wgl PUBLIC svenvr_openxr OpenGL::GL d3d11 dxgi dxguid)
     if(SVENVR_STOCK_SDL_DLL)
       if(NOT MINGW)
@@ -93,6 +93,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT SVENVR_BUILD_DESKTOP)
 endif()
 
 include(CTest)
+if(BUILD_TESTING AND NOT WIN32)
+  add_executable(xr_refresh_test tests/xr_refresh.c src/xr_refresh.c)
+  target_include_directories(xr_refresh_test PRIVATE src)
+  target_link_libraries(xr_refresh_test PRIVATE svenvr_openxr m)
+  add_test(NAME xr_refresh COMMAND xr_refresh_test)
+endif()
 if(BUILD_TESTING AND TARGET svenvr_win)
   add_executable(windows_frame_mode_test tests/windows_frame_mode.c src/windows_frame_check.c)
   target_include_directories(windows_frame_mode_test PRIVATE src)
@@ -312,7 +318,7 @@ if(Vulkan_FOUND)
     if(PkgConfig_FOUND AND TARGET OpenGL::GLX AND X11_FOUND)
       pkg_check_modules(SDL_PROBE QUIET IMPORTED_TARGET sdl2)
       if(SDL_PROBE_FOUND)
-        add_executable(vulkan_gl_probe tests/vulkan_gl_probe.c src/session.c src/controls.c
+        add_executable(vulkan_gl_probe tests/vulkan_gl_probe.c src/session.c src/controls.c src/xr_refresh.c
           src/eye_mask.c src/menu_panel.c src/menu_keyboard.c)
         target_compile_definitions(vulkan_gl_probe PRIVATE SVENVR_HAVE_VULKAN)
         target_link_options(vulkan_gl_probe PRIVATE "-Wl,--wrap=xrCreateSession" "-Wl,--wrap=xrCreateSwapchain" "-Wl,--wrap=xrSyncActions" "-Wl,--wrap=xrEndFrame"
@@ -326,7 +332,7 @@ if(Vulkan_FOUND)
             src/vulkan_scene.c src/scope_view.c src/locomotion.c src/pose_tracking.c src/pose_net.c)
           target_compile_definitions(vulkan_gl_probe PRIVATE SVENVR_HAVE_WORLD)
 
-          add_executable(vulkan_projection_test tests/vulkan_projection.c src/session.c src/controls.c
+          add_executable(vulkan_projection_test tests/vulkan_projection.c src/session.c src/controls.c src/xr_refresh.c
             src/eye_mask.c src/menu_panel.c src/menu_keyboard.c src/vulkan_scene.c)
           target_compile_definitions(vulkan_projection_test PRIVATE SVENVR_HAVE_VULKAN SVENVR_HAVE_WORLD)
           target_link_libraries(vulkan_projection_test PRIVATE svenvr_vulkan_foveation

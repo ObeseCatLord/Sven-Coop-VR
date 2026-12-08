@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "controls.h"
 #include "xr_proc.h"
+#include "xr_refresh.h"
 #include "vulkan_device.h"
 #include "vulkan_foveation.h"
 #include "xr_view_size.h"
@@ -310,6 +311,10 @@ static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace 
         XrResult status;
         while ((status = xrPollEvent(instance, &event)) == XR_SUCCESS) {
             if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) return false;
+            if (event.type == XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB) {
+                const XrEventDataDisplayRefreshRateChangedFB *change = (const void *)&event;
+                printf("OpenXR display refresh changed to %.2f Hz\n", change->toDisplayRefreshRate);
+            }
             if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
                 const XrEventDataSessionStateChanged *change = (const void *)&event;
                 if (change->session != session) {
@@ -562,7 +567,7 @@ done:
 #endif
 
 bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bool submit_frame, bool require_eye_tracking,
-    VrFoveationExtensions foveation, XrFoveationLevelFB strength, VrControls *controls)
+    VrFoveationExtensions foveation, XrFoveationLevelFB strength, VrControls *controls, bool refresh_rate)
 {
 #ifndef SVENVR_HAVE_WORLD
     (void)require_eye_tracking;
@@ -594,6 +599,16 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
     stage = "xrCreateSession with Vulkan";
     result = xrCreateSession(instance, &create, &session);
     if (result != XR_SUCCESS) goto done;
+    if (refresh_rate) {
+        char report[VrRefreshReportSize];
+        XrResult refresh = vr_xr_refresh_rate(instance, session, submit_frame ? getenv(SVENVR_REFRESH_ENV) : NULL, report);
+        puts(report);
+        if (vr_xr_session_lost(refresh)) {
+            stage = "OpenXR display refresh rate query";
+            result = refresh;
+            goto done;
+        }
+    }
     if (controls) {
         stage = "OpenXR controller action attachment";
         result = vr_controls_attach(controls, session);

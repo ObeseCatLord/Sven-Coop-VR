@@ -1,5 +1,6 @@
 #include "controls.h"
 #include "foveation.h"
+#include "xr_refresh.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,7 +8,7 @@
 enum { FrameNeedsLayers = 2 };
 #ifdef SVENVR_HAVE_VULKAN
 bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bool submit_frame, bool require_eye_tracking,
-    VrFoveationExtensions foveation, XrFoveationLevelFB strength, VrControls *controls);
+    VrFoveationExtensions foveation, XrFoveationLevelFB strength, VrControls *controls, bool refresh_rate);
 #endif
 
 static const char *process_architecture(void)
@@ -82,15 +83,17 @@ int main(int argc, char **argv)
     result = xrEnumerateInstanceExtensionProperties(NULL, count, &count, extensions);
     if (XR_FAILED(result)) { free(extensions); goto failure; }
     bool vulkan_available = has_extension(extensions, count, vulkan);
+    bool refresh_rate = has_extension(extensions, count, XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
     unsigned controller_profiles = vr_controller_extensions(extensions, count);
     bool frame = (controller_profiles & VR_PROFILE_FRAME) != 0;
     VrFoveationExtensions foveation = vr_foveation_extensions(extensions, count);
     XrFoveationLevelFB strength = vr_foveation_level(getenv("SVENVR_FOVEATION_LEVEL"));
     bool use_foveation = strength != XR_FOVEATION_LEVEL_NONE_FB;
     free(extensions);
-    const char *requested[1 + VR_PROFILE_EXTENSION_COUNT + 6] = {0};
+    const char *requested[2 + VR_PROFILE_EXTENSION_COUNT + 6] = {0};
     unsigned count_requested = 0;
     if (vulkan_available) requested[count_requested++] = vulkan;
+    if (refresh_rate && require_vulkan) requested[count_requested++] = XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME;
     unsigned requested_profiles = check_controllers ? controller_profiles :
         require_frame ? controller_profiles & VR_PROFILE_FRAME : 0;
     count_requested += vr_controller_request(requested_profiles, requested + count_requested);
@@ -102,6 +105,7 @@ int main(int argc, char **argv)
         vulkan_available ? "advertised" : "unavailable", frame ? "advertised" : "unavailable",
         !use_foveation ? "disabled by configuration" : foveation_count ? "advertised" : "incomplete",
         (int)strength);
+    printf("OpenXR display refresh rate extension: %s\n", refresh_rate ? "advertised" : "unavailable");
     XrInstanceCreateInfo create = {.type = XR_TYPE_INSTANCE_CREATE_INFO,
         .applicationInfo = {.applicationName = "SvenVR capability check", .apiVersion = XR_MAKE_VERSION(1, 1, 0)},
         .enabledExtensionCount = count_requested,
@@ -168,7 +172,7 @@ int main(int argc, char **argv)
             if (!ready) fprintf(stderr, "Controller action creation failed (OpenXR %d)\n", (int)result);
         }
         if (ready) ready = check_vulkan(instance, system, require_frame, submit_frame, require_eye_tracking, foveation, strength,
-            check_controllers ? &controls : NULL);
+            check_controllers ? &controls : NULL, refresh_rate);
         if (controls.set) xrDestroyActionSet(controls.set);
 #else
         fputs("Rebuild svenvr_xr_info with Vulkan development libraries for the graphics check.\n", stderr);

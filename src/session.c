@@ -25,6 +25,7 @@
 #endif
 #include "foveation.h"
 #include "xr_proc.h"
+#include "xr_refresh.h"
 #include "xr_swapchain.h"
 #include <math.h>
 #include <stdio.h>
@@ -381,12 +382,13 @@ static void make_foveated_views(VrSession *vr, XrSystemId system, int64_t format
 #endif
 
 static bool initialize_session(VrSession *vr, const char *graphics, unsigned controller_profiles,
-    VrFoveationExtensions foveation)
+    VrFoveationExtensions foveation, bool refresh_rate)
 {
     uint32_t count = 0;
     bool stopping;
-    const char *extensions[1 + VR_PROFILE_EXTENSION_COUNT + 6] = {graphics};
+    const char *extensions[2 + VR_PROFILE_EXTENSION_COUNT + 6] = {graphics};
     unsigned base_count = 1 + vr_controller_request(controller_profiles, extensions + 1);
+    if (refresh_rate) extensions[base_count++] = XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME;
     unsigned extra = vr_foveation_request(foveation, true, extensions + base_count);
     XrInstanceCreateInfo instance = {.type = XR_TYPE_INSTANCE_CREATE_INFO,
         .enabledExtensionCount = base_count + extra, .enabledExtensionNames = extensions};
@@ -506,6 +508,15 @@ static bool initialize_session(VrSession *vr, const char *graphics, unsigned con
 #endif
     glGenFramebuffers(1, &vr->blit_fbo);
     if (!vr->blit_fbo) goto fail;
+    if (refresh_rate) {
+        char report[VrRefreshReportSize];
+        result = vr_xr_refresh_rate(vr->instance, vr->session, getenv(SVENVR_REFRESH_ENV), report);
+        vr_log("SvenVR: %s\n", report);
+        if (vr_xr_session_lost(result)) {
+            vr->stopping = true;
+            goto fail;
+        }
+    }
     vr_log("SvenVR: OpenXR session initialized (left %dx%d, right %dx%d)\n",
         vr->eyes[0].width, vr->eyes[0].height, vr->eyes[1].width, vr->eyes[1].height);
     return true;
@@ -517,7 +528,8 @@ fail:
 }
 
 #ifdef SVENVR_HAVE_VULKAN
-static bool initialize_vulkan_session(VrSession *vr, unsigned controller_profiles, VrFoveationExtensions advertised)
+static bool initialize_vulkan_session(VrSession *vr, unsigned controller_profiles,
+    VrFoveationExtensions advertised, bool refresh_rate)
 {
 #ifdef SVENVR_HAVE_WORLD
     const char *native = getenv("SVENVR_VULKAN_WORLD");
@@ -526,7 +538,7 @@ static bool initialize_vulkan_session(VrSession *vr, unsigned controller_profile
     if (native && !strcmp(native, "1") && stereo && !strcmp(stereo, "1") &&
         vr_foveation_level(getenv("SVENVR_FOVEATION_LEVEL")) != XR_FOVEATION_LEVEL_NONE_FB &&
         vr_foveation_request(advertised, true, extensions)) {
-        if (initialize_session(vr, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, controller_profiles, advertised))
+        if (initialize_session(vr, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, controller_profiles, advertised, refresh_rate))
             return true;
         if (vr->stopping) return false;
     }
@@ -534,7 +546,7 @@ static bool initialize_vulkan_session(VrSession *vr, unsigned controller_profile
     (void)advertised;
 #endif
     return initialize_session(vr, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, controller_profiles,
-        (VrFoveationExtensions){0});
+        (VrFoveationExtensions){0}, refresh_rate);
 }
 #endif
 
@@ -549,6 +561,7 @@ bool vr_session_create(VrSession *vr)
     result = xrEnumerateInstanceExtensionProperties(NULL, count, &count, properties);
     unsigned controller_profiles = XR_SUCCEEDED(result) ? vr_controller_extensions(properties, count) : 0;
     bool gl = XR_SUCCEEDED(result) && extension(properties, count, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME);
+    bool refresh_rate = XR_SUCCEEDED(result) && extension(properties, count, XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
 #ifdef SVENVR_HAVE_VULKAN
     bool vulkan = XR_SUCCEEDED(result) && extension(properties, count, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME);
 #endif
@@ -561,27 +574,30 @@ bool vr_session_create(VrSession *vr)
         controller_profiles & VR_PROFILE_FRAME ? "available" : "unavailable",
         advertised.vulkan_images ? "advertised" : "unavailable");
     free(properties);
+    const char *refresh_setting = getenv(SVENVR_REFRESH_ENV);
+    if (!refresh_rate && refresh_setting && *refresh_setting && strcmp(refresh_setting, "0"))
+        vr_log("SvenVR: OpenXR runtime does not advertise display refresh rate control\n");
     const char *graphics = getenv("SVENVR_GRAPHICS");
     const VrFoveationExtensions ordinary = {0};
     bool require_vulkan = graphics && !strcmp(graphics, "vulkan");
     bool prefer_vulkan = require_vulkan || (graphics && !strcmp(graphics, "prefer-vulkan"));
     if (prefer_vulkan) {
 #ifdef SVENVR_HAVE_VULKAN
-        if (vulkan && initialize_vulkan_session(vr, controller_profiles, advertised)) return true;
+        if (vulkan && initialize_vulkan_session(vr, controller_profiles, advertised, refresh_rate)) return true;
 #endif
         if (vr->stopping) return false;
         vr_log("SvenVR: Vulkan OpenXR transport unavailable%s\n",
             require_vulkan ? "" : ", trying the platform's other OpenXR bindings");
         if (require_vulkan) return false;
     }
-    if (gl && initialize_session(vr, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME, controller_profiles, ordinary)) return true;
+    if (gl && initialize_session(vr, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME, controller_profiles, ordinary, refresh_rate)) return true;
     if (vr->stopping) return false;
 #ifdef _WIN32
-    if (d3d && initialize_session(vr, XR_KHR_D3D11_ENABLE_EXTENSION_NAME, controller_profiles, ordinary)) return true;
+    if (d3d && initialize_session(vr, XR_KHR_D3D11_ENABLE_EXTENSION_NAME, controller_profiles, ordinary, refresh_rate)) return true;
     if (vr->stopping) return false;
 #endif
 #ifdef SVENVR_HAVE_VULKAN
-    if (!prefer_vulkan && vulkan) return initialize_vulkan_session(vr, controller_profiles, advertised);
+    if (!prefer_vulkan && vulkan) return initialize_vulkan_session(vr, controller_profiles, advertised, refresh_rate);
 #endif
     return false;
 }
@@ -686,6 +702,10 @@ bool vr_begin_frame(VrSession *vr)
     bool input_interrupted = false;
     while ((result = xrPollEvent(vr->instance, &event)) == XR_SUCCESS) {
         if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) vr->stopping = true;
+        if (event.type == XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB) {
+            const XrEventDataDisplayRefreshRateChangedFB *change = (const void *)&event;
+            vr_log("SvenVR: OpenXR display refresh changed to %.2f Hz\n", change->toDisplayRefreshRate);
+        }
         if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
             const XrEventDataReferenceSpaceChangePending *change = (const void *)&event;
             if (change->session == vr->session && change->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL &&
