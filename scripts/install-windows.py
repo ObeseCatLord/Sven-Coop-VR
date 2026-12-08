@@ -16,22 +16,31 @@ STOCK_FILES = {
 def matches(file, digest):
     return file.is_file() and hashlib.sha256(file.read_bytes()).hexdigest() == digest
 
-def is_i386_dll(path):
+def is_i386_pe(path, *, dll):
     with path.open("rb") as file:
         dos = file.read(64)
         if len(dos) != 64 or dos[:2] != b"MZ":
             return False
         file.seek(struct.unpack_from("<I", dos, 60)[0])
         header = file.read(24)
-        return (len(header) == 24 and header[:6] == b"PE\0\0\x4c\x01"
-                and struct.unpack_from("<H", header, 22)[0] & 0x2000 != 0)
+        if len(header) != 24 or header[:6] != b"PE\0\0\x4c\x01":
+            return False
+        characteristics = struct.unpack_from("<H", header, 22)[0]
+        return bool(characteristics & 0x0002) and bool(characteristics & 0x2000) == dll
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", type=Path, help="isolated Windows game copy")
     parser.add_argument("adapter", type=Path, help="built SvenVR SDL2.dll")
     parser.add_argument("loader", type=Path, help="32-bit OpenXR SDK openxr_loader.dll")
+    parser.add_argument("--probe", type=Path, help="built i386 svenvr_xr_info.exe")
     args = parser.parse_args()
+    probe = args.probe or args.adapter.with_name("svenvr_xr_info.exe")
+    if args.probe or probe.exists():
+        if not probe.is_file() or not is_i386_pe(probe, dll=False):
+            parser.error(f"Expected an i386 Windows probe executable: {probe}")
+    else:
+        probe = None
     game = args.game.resolve()
     existing = game / "SDL2.dll"
     backup = game / "svenvr_stock_sdl2.dll"
@@ -42,7 +51,7 @@ def main():
     for file in (args.adapter, args.loader):
         if not file.is_file():
             parser.error(f"File missing: {file}")
-        if not is_i386_dll(file):
+        if not is_i386_pe(file, dll=True):
             parser.error(f"Expected an i386 Windows DLL: {file}")
     if matches(args.adapter, STOCK_FILES["SDL2.dll"]):
         parser.error("Pass the built SvenVR DLL as the adapter.")
@@ -50,10 +59,14 @@ def main():
         staging = Path(directory)
         shutil.copyfile(args.adapter, staging / "SDL2.dll")
         shutil.copyfile(args.loader, staging / "openxr_loader.dll")
+        if probe:
+            shutil.copyfile(probe, staging / "svenvr_xr_info.exe")
         if not backup.exists():
             shutil.copyfile(stock, staging / backup.name)
             (staging / backup.name).replace(backup)
         (staging / "openxr_loader.dll").replace(game / "openxr_loader.dll")
+        if probe:
+            (staging / "svenvr_xr_info.exe").replace(game / "svenvr_xr_info.exe")
         (staging / "SDL2.dll").replace(existing)
     print(f"SvenVR installed in {game}")
 

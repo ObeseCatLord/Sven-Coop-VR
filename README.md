@@ -206,11 +206,11 @@ Use an i686 MinGW toolchain, Python 3, SDL2 development headers and the 32-bit O
 
 ```powershell
 cmake -S . -B build-win32 -G Ninja -DCMAKE_TOOLCHAIN_FILE=path/to/mingw-i686.cmake -DSVENVR_STOCK_SDL_DLL=path/to/original/SDL2.dll
-cmake --build build-win32 --target svenvr_win
+cmake --build build-win32 --target svenvr_win svenvr_xr_info
 python scripts/install-windows.py "C:\Games\Sven VR Test" build-win32/SDL2.dll path/to/x86/openxr_loader.dll
 ```
 
-Use an isolated copy of the Steam game files for installation. The installer checks the game build and retains the stock SDL library as `svenvr_stock_sdl2.dll`. To undo the installation in that copy, restore that file to `SDL2.dll`.
+Use an isolated copy of the Steam game files for installation. The installer checks the game build, retains the stock SDL library as `svenvr_stock_sdl2.dll`, and copies `svenvr_xr_info.exe` when it is next to the built adapter. Use `--probe PATH` if the probe is elsewhere. To undo the installation in that copy, restore that file to `SDL2.dll`.
 
 Start the 32-bit OpenXR runtime and keep Steam running. Launch from the game copy and enable stereo with the same environment setting as on Linux.
 
@@ -247,23 +247,21 @@ To preflight in that same compatibility environment, prefix the launch options w
 
 The preflight checks the game build, the i386 loader, Valve’s native controller profile, the foveation extensions, and the compositor’s layer limit. It allocates foveated eye framebuffers with depth and density maps and submits stereo and a scope quad while the headset is awake. The controller check requires both native Frame controllers to have simultaneous tracked aim and grip poses. Gameplay and physical controller behavior still need an on-device test.
 
-For the Windows x86 version, build `svenvr_xr_info` alongside the Vulkan-enabled adapter. Copy `svenvr_xr_info.exe` beside `openxr_loader.dll` in the game copy. Run the probe in the same Windows compatibility environment you will use to launch Sven.
+For the Windows x86 version under Proton, install the Vulkan-enabled adapter and the i386 probe beside the game using the Windows installer. To check the same Proton prefix Steam uses for Sven, set one of the following as the Steam title’s launch options. The game stays in desktop mode during the check, starts the probe in its own Windows environment, and writes the result to `frame-check.log` beside `svencoop.exe`.
 
-```powershell
-.\svenvr_xr_info.exe --require-frame
-$env:SVENVR_STEREO = "1"
-$env:SVENVR_GRAPHICS = "vulkan"
-$env:SVENVR_VULKAN_WORLD = "1"
-.\svencoop.exe -windowed
+```sh
+SVENVR_FRAME_MODE=preflight %command%
+SVENVR_FRAME_MODE=controllers %command%
+SVENVR_FRAME_MODE=vulkan %command%
 ```
 
-With the Windows adapter installed under Proton, use the Steam title’s launch options to pass the same settings into that environment.
+Use `preflight` for the Frame foveation check, `controllers` to also check both controller profiles and poses, and `vulkan` to check ordinary Vulkan stereo and scope submission. For gameplay, use these launch options instead.
 
 ```sh
 SVENVR_STEREO=1 SVENVR_GRAPHICS=vulkan SVENVR_VULKAN_WORLD=1 %command%
 ```
 
-Add `--check-controllers` to the Windows probe command to verify both hands on the native profile. Run `--check-controllers` by itself on either platform to test a runtime without requiring Steam Frame’s profile or foveation. The input check uses the same action set and grip and aim spaces as gameplay. [Khronos interaction profiles](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/input.adoc)
+On native Windows, run `.\svenvr_xr_info.exe --require-frame` beside the game or set `SVENVR_FRAME_MODE` in the same environment from which you start Sven. Add `--check-controllers` to the standalone probe to verify both hands on the native profile. Run `--check-controllers` by itself on either platform to test a runtime without requiring Steam Frame’s profile or foveation. The input check uses the same action set and grip and aim spaces as gameplay. [Khronos interaction profiles](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/input.adoc)
 
 The Windows probe needs the x86 Vulkan loader and the runtime’s Vulkan OpenXR binding. `--check-vulkan` checks ordinary swapchain allocation if the runtime lacks the Steam Frame extension set. [Valve’s standalone compatibility guide](https://partner.steamgames.com/doc/steamhardware/steamframe/compatibility)
 

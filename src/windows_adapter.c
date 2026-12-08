@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "desktop_adapter.h"
+#include "windows_frame_check.h"
 
 /* Only the verified stock renderer's import slots are changed. Both slots
  * must still contain the ordinary loader bindings before activating VR. */
@@ -111,6 +112,7 @@ static bool attach_renderer(void)
 int SDLCALL svenvr_sdl_init(Uint32 flags)
 {
     static bool tried;
+    if (vr_windows_frame_check()) return SDL_InitSubSystem(flags);
     if (!tried && GetModuleHandleW(L"hw.dll")) {
         tried = true;
         active = attach_renderer();
@@ -121,7 +123,7 @@ int SDLCALL svenvr_sdl_init(Uint32 flags)
 
 void SDLCALL svenvr_sdl_swap(SDL_Window *window)
 {
-    if (active)
+    if (!vr_windows_frame_check() && active)
         vr_desktop_swap(window, SDL_GL_SwapWindow);
     else
         SDL_GL_SwapWindow(window);

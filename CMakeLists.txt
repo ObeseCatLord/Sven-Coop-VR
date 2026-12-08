@@ -54,7 +54,7 @@ if(SVENVR_BUILD_DESKTOP)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/windows-sdl-proxy.py"
           "${CMAKE_OBJDUMP}" "${CMAKE_DLLTOOL}" "${SVENVR_STOCK_SDL_DLL}" "${proxy_dir}"
         DEPENDS "${SVENVR_STOCK_SDL_DLL}" scripts/windows-sdl-proxy.py VERBATIM)
-      add_library(svenvr_win SHARED src/windows_adapter.c ${desktop_sources} "${proxy_def}")
+      add_library(svenvr_win SHARED src/windows_adapter.c src/windows_frame_check.c ${desktop_sources} "${proxy_def}")
       add_custom_target(svenvr_win_imports DEPENDS "${stock_imports}")
       add_dependencies(svenvr_win svenvr_win_imports)
       set_target_properties(svenvr_win PROPERTIES PREFIX "" OUTPUT_NAME SDL2)
