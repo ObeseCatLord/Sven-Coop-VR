@@ -155,6 +155,10 @@ if(BUILD_TESTING AND NOT WIN32)
     target_link_libraries(avatar_subscription_test PRIVATE PkgConfig::SDL m)
     add_test(NAME avatar_subscription COMMAND avatar_subscription_test)
     add_test(NAME avatar_loopback COMMAND avatar_subscription_test --loopback)
+    add_executable(wayvr_keyboard_test tests/wayvr_keyboard.c src/external_keyboard.c)
+    target_include_directories(wayvr_keyboard_test PRIVATE src)
+    target_link_libraries(wayvr_keyboard_test PRIVATE PkgConfig::SDL)
+    add_test(NAME wayvr_keyboard COMMAND wayvr_keyboard_test)
 
     # The software GL probe runs separately under the private Xvfb sandbox.
     add_executable(eye_mask_gl_probe tests/eye_mask_gl.c src/eye_mask.c src/aim_beam_gl.c)

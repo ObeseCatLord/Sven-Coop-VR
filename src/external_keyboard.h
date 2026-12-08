@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 typedef enum {
-    VR_EXTERNAL_PENDING, VR_EXTERNAL_FAILED, VR_EXTERNAL_ACCEPTED, VR_EXTERNAL_CANCELED,
+    VR_EXTERNAL_PENDING, VR_EXTERNAL_FAILED, VR_EXTERNAL_ACCEPTED, VR_EXTERNAL_CANCELED, VR_EXTERNAL_DISMISSED,
 } VrExternalKeyboardResult;
 
 bool vr_external_keyboard_open(const char *provider, bool password);

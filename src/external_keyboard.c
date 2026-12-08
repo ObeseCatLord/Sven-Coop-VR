@@ -1,3 +1,6 @@
+#if !defined(_WIN32) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include "external_keyboard.h"
 #include <SDL.h>
 #include <stdlib.h>
@@ -14,9 +17,12 @@
 #endif
 #ifndef _WIN32
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/ioctl.h>
 #include <sys/wait.h>
+#include <unistd.h>
 extern char **environ;
 #endif
 
@@ -24,11 +30,16 @@ typedef enum { ProviderNone, ProviderWayVR, ProviderSteamVR } Provider;
 static Provider current;
 
 #ifndef _WIN32
+typedef enum { WayVRShow, WayVRHide, WayVRList } WayVRRequest;
+enum { WayVRTimeout = 1500, WayVRRetry = 150, WayVRRefresh = 750 };
 static pid_t wayvr_child;
-static uint32_t wayvr_deadline;
-static bool wayvr_hide, wayvr_timed_out;
+static WayVRRequest wayvr_request;
+static int wayvr_output = -1;
+static unsigned wayvr_match;
+static uint32_t wayvr_deadline, wayvr_opened_at, wayvr_next_query;
+static bool wayvr_hide, wayvr_timed_out, wayvr_listed, wayvr_verified;
 
-static bool spawn_wayvr(bool show)
+static bool spawn_wayvr(WayVRRequest request)
 {
     if (wayvr_child) return false;
     size_t count = 0;
@@ -40,36 +51,111 @@ static bool spawn_wayvr(bool show)
         if (strncmp(environ[i], "LD_PRELOAD=", 11) && strncmp(environ[i], "LD_LIBRARY_PATH=", 16))
             env[used++] = environ[i];
     }
-    char *const args[] = {"wayvrctl", "window-set-visible", "kbd", show ? "1" : "0", NULL};
+    char *const visibility[] = {"wayvrctl", "window-set-visible", "kbd",
+        request == WayVRShow ? "1" : "0", NULL};
+    char *const list[] = {"wayvrctl", "window-list", "--visible", NULL};
+    int fds[2] = {-1, -1};
+    posix_spawn_file_actions_t actions;
+    int result = posix_spawn_file_actions_init(&actions);
     pid_t child;
-    int result = posix_spawnp(&child, args[0], NULL, NULL, args, env);
+    if (!result) {
+        if (request == WayVRList) {
+            int nonblocking = 1;
+            if (pipe2(fds, O_CLOEXEC) || ioctl(fds[0], FIONBIO, &nonblocking) == -1)
+                result = errno;
+            else
+                result = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+        }
+        if (!result) result = posix_spawnp(&child, "wayvrctl", &actions, NULL,
+            request == WayVRList ? list : visibility, env);
+        posix_spawn_file_actions_destroy(&actions);
+    }
     free(env);
-    if (result) return false;
+    if (fds[1] >= 0) close(fds[1]);
+    if (result) {
+        if (fds[0] >= 0) close(fds[0]);
+        return false;
+    }
     wayvr_child = child;
-    wayvr_deadline = SDL_GetTicks() + 1500;
-    wayvr_timed_out = false;
+    wayvr_request = request;
+    wayvr_output = fds[0];
+    wayvr_match = 0;
+    wayvr_listed = wayvr_timed_out = false;
+    wayvr_deadline = SDL_GetTicks() + WayVRTimeout;
     return true;
 }
 
-static bool poll_wayvr(void)
+static void read_wayvr(void)
 {
-    if (!wayvr_child) return true;
+    if (wayvr_output < 0) return;
+    static const char keyboard[] = "kbd";
+    char output[1024];
+    for (unsigned batch = 0; batch < 4; ++batch) {
+        ssize_t length = read(wayvr_output, output, sizeof(output));
+        if (length <= 0) break;
+        for (ssize_t i = 0; i < length; ++i) {
+            if (output[i] == '\n') {
+                wayvr_listed |= wayvr_match == sizeof(keyboard)-1;
+                wayvr_match = 0;
+            } else if (wayvr_match < sizeof(keyboard)-1 && output[i] == keyboard[wayvr_match]) {
+                ++wayvr_match;
+            } else {
+                wayvr_match = sizeof(keyboard);
+            }
+        }
+    }
+}
+
+static VrExternalKeyboardResult wayvr_unavailable(void)
+{
+    current = ProviderNone;
+    spawn_wayvr(WayVRHide);
+    return VR_EXTERNAL_FAILED;
+}
+
+static VrExternalKeyboardResult poll_wayvr(void)
+{
+    uint32_t now = SDL_GetTicks();
+    if (!wayvr_child) {
+        if (current == ProviderWayVR && (int32_t)(now - wayvr_next_query) >= 0 && !spawn_wayvr(WayVRList))
+            return wayvr_unavailable();
+        return VR_EXTERNAL_PENDING;
+    }
+    read_wayvr();
     int status = 0;
     pid_t child = waitpid(wayvr_child, &status, WNOHANG);
     if (child == 0 || (child < 0 && errno == EINTR)) {
-        if (!wayvr_timed_out && (int32_t)(SDL_GetTicks() - wayvr_deadline) >= 0) {
+        if (!wayvr_timed_out && (int32_t)(now - wayvr_deadline) >= 0) {
             kill(wayvr_child, SIGKILL);
             wayvr_timed_out = true;
         }
-        return true;
+        return VR_EXTERNAL_PENDING;
     }
+    read_wayvr();
+    if (wayvr_output >= 0) close(wayvr_output);
+    wayvr_output = -1;
     wayvr_child = 0;
-    bool ok = child > 0 && !wayvr_timed_out && WIFEXITED(status) && WEXITSTATUS(status) == 0;
     if (wayvr_hide) {
         wayvr_hide = false;
-        if (ok) spawn_wayvr(false);
+        spawn_wayvr(WayVRHide);
     }
-    return ok;
+    if (current != ProviderWayVR) return VR_EXTERNAL_PENDING;
+    if (child < 0 || wayvr_timed_out || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        return wayvr_unavailable();
+    if (wayvr_request == WayVRShow) {
+        wayvr_opened_at = wayvr_next_query = now;
+    } else if (wayvr_listed) {
+        wayvr_verified = true;
+        wayvr_next_query = now + WayVRRefresh;
+    } else if (wayvr_verified) {
+        current = ProviderNone;
+        return VR_EXTERNAL_DISMISSED;
+    } else if (now - wayvr_opened_at >= WayVRTimeout) {
+        return wayvr_unavailable();
+    } else {
+        wayvr_next_query = now + WayVRRetry;
+    }
+    return VR_EXTERNAL_PENDING;
 }
 #endif
 
@@ -162,8 +248,9 @@ bool vr_external_keyboard_open(const char *provider, bool password)
     (void)password;
     if (!provider || current != ProviderNone) return false;
 #ifndef _WIN32
-    if (!strcmp(provider, "wayvr") && spawn_wayvr(true)) {
+    if (!strcmp(provider, "wayvr") && spawn_wayvr(WayVRShow)) {
         current = ProviderWayVR;
+        wayvr_verified = false;
         return true;
     }
 #endif
@@ -181,10 +268,8 @@ VrExternalKeyboardResult vr_external_keyboard_poll(char *text, size_t size)
     (void)text;
     (void)size;
 #ifndef _WIN32
-    if (!poll_wayvr() && current == ProviderWayVR) {
-        current = ProviderNone;
-        return VR_EXTERNAL_FAILED;
-    }
+    VrExternalKeyboardResult wayvr = poll_wayvr();
+    if (wayvr != VR_EXTERNAL_PENDING) return wayvr;
 #endif
 #ifdef SVENVR_HAVE_OPENVR
     if (current == ProviderSteamVR) return poll_steamvr(text, size);
@@ -197,7 +282,7 @@ void vr_external_keyboard_close(void)
 #ifndef _WIN32
     if (current == ProviderWayVR) {
         if (wayvr_child) wayvr_hide = true;
-        else spawn_wayvr(false);
+        else spawn_wayvr(WayVRHide);
     }
 #endif
 #ifdef SVENVR_HAVE_OPENVR

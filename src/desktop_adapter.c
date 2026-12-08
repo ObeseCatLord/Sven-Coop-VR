@@ -1177,8 +1177,8 @@ static void poll_keyboard(SDL_Window *win)
     if (result == VR_EXTERNAL_FAILED) {
         vr.keyboard.external = false;
         vr.keyboard.ready = false;
-    } else if (result == VR_EXTERNAL_CANCELED) {
-        close_keyboard(win, true);
+    } else if (result == VR_EXTERNAL_CANCELED || result == VR_EXTERNAL_DISMISSED) {
+        close_keyboard(win, result == VR_EXTERNAL_CANCELED);
     } else if (result == VR_EXTERNAL_ACCEPTED) {
         bool submitted = push_text(win, text);
         if (submitted && vr.keyboard.chat) submitted = push_key(win, SDLK_RETURN, SDL_SCANCODE_RETURN);

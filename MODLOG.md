@@ -580,3 +580,9 @@
 - A hand just inside the supported pose radius can round to an integer offset beyond the server’s limit. The client now rounds toward the origin in this case so the observer keeps tracking the wrist. The server’s range checks and the observer’s fixed arm lengths still apply.
 - The stock-server fixture accepts `--full-roster`. Both installed Sven 5.26 versions passed the replay with 101 player rigs and 35 arm-attached models. The fixture checks skinned vertex motion, rigid transforms, every parent-to-child length, and exact return to stock animation. It pairs each player with the crowbar and each weapon with Gordon. The two head-attached headcrab models are outside this arm test.
 - Linux and both Windows configurations built. All 21 isolated tests passed. Both server rehearsals used private loopback and GPU isolation. The replay uses installed reference poses and still needs live animation and headset verification.
+
+## WayVR keyboard visibility and fallback
+
+- WayVR’s CLI can exit successfully without displaying the keyboard. The adapter now checks the visible overlay list for the keyboard’s exact name and opens its built-in keyboard if WayVR never shows it. A subprocess timeout also returns to the built-in keyboard. [WayVR CLI source](https://github.com/wayvr-org/wayvr/blob/5b6e49a5a285ca8c08daff37d2e3bffc42a38c0d/wayvrctl/src/helper.rs)
+- Dismissing the overlay directly also clears Sven VR’s keyboard mode and leaves text entry to the game. Closing through Sven while the helper is still opening the keyboard queues a hide request after that helper exits.
+- All 22 isolated tests passed, including mocked visibility, dismissal, close during startup and timeout. Linux and both Windows configurations built. The Valve Sniper payload still requires glibc 2.27 for the adapter. Live WayVR input focus and on-device text entry remain unverified.
