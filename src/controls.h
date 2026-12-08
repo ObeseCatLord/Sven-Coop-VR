@@ -51,9 +51,15 @@ typedef struct {
     bool grip_valid, aim_valid, stick_active, stick_is_trackpad;
     XrVector2f stick;
     float trigger, squeeze;
+    uint32_t buttons_ready; /* Available buttons, including any aliases from the trackpad. */
     bool stick_click, primary, secondary, menu, bumper, pad_left, pad_right, pad_gripped;
     bool keyboard, scoreboard;
 } VrHand;
+
+static inline bool vr_hand_button_ready(const VrHand *hand, VrAction action)
+{
+    return (hand->buttons_ready & (1u << action)) != 0;
+}
 
 typedef enum { VR_LAYOUT_DEFAULT, VR_LAYOUT_ALT, VR_LAYOUT_ALT2, VR_LAYOUT_ONE_HAND } VrControlLayout;
 typedef struct {

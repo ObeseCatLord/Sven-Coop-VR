@@ -254,7 +254,7 @@ static float pose_yaw(XrQuaternionf orientation)
 
 static void update_support_button(const VrHand *hand)
 {
-    bool available = hand && hand->grip_valid;
+    bool available = hand && hand->grip_valid && vr_hand_button_ready(hand, VR_SECONDARY);
     VrSupportAction action = vr_controls_support_button(&support_button, available,
         available && hand->secondary, available && client_command ? hand->squeeze : 0);
     if (action == VR_SUPPORT_TOGGLE_LIGHT) flashlight_pending = !flashlight_pending;
@@ -999,7 +999,8 @@ static void move(float frametime, UserCmd *cmd, int active)
     VrChooserActions select = {0};
     bool manual_switch = client_command && get_cvar_float && get_cvar_float("hud_fastswitch") == 0;
     if (control_layout == VR_LAYOUT_ALT) {
-        select = vr_controls_chooser(&chooser, support->grip_valid && dominant->aim_valid && client_command,
+        select = vr_controls_chooser(&chooser,
+            support->grip_valid && dominant->aim_valid && client_command && vr_hand_button_ready(support, VR_SECONDARY),
             support->secondary, dominant->stick_active ? dominant->stick.x : NAN);
         if (select.confirm && manual_switch && weapon_confirm == ConfirmIdle) confirm_weapon(now);
     }
@@ -1104,8 +1105,13 @@ static void move(float frametime, UserCmd *cmd, int active)
         if (solo.voice) {
             extra_button.secondary = true;
             extra_button.squeeze = 1;
+            extra_button.buttons_ready |= 1u << VR_SECONDARY;
         }
-    } else if (roles.light_first) extra_button.secondary = extra_button.primary;
+    } else if (roles.light_first) {
+        extra_button.secondary = extra_button.primary;
+        extra_button.buttons_ready &= ~(1u << VR_SECONDARY);
+        if (vr_hand_button_ready(&extra_button, VR_PRIMARY)) extra_button.buttons_ready |= 1u << VR_SECONDARY;
+    }
     update_support_button(&extra_button);
     if (flashlight_pending && cmd->impulse == 0) {
         cmd->impulse = SVEN_FLASHLIGHT_IMPULSE;
@@ -1766,7 +1772,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const VrHand *support = &vr.hands[1-dominant_hand];
         if (vr_sight_shortcut(&sight_shortcut,
                 active && !one_hand && !zoomed && !scoreboard.visible && !keyboard_held &&
-                !vr.keyboard.visible && (support->grip_valid || support->aim_valid),
+                !vr.keyboard.visible && (support->grip_valid || support->aim_valid) &&
+                vr_hand_button_ready(support, VR_STICK_CLICK),
                 support->stick_click, SDL_GetTicks()))
             cycle_aim_sight();
         bool keyboard_available = frame && vr.render && vr.focused && !scoreboard.visible &&

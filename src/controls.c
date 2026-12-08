@@ -211,7 +211,7 @@ static bool pose(const VrControls *controls, XrSession session, unsigned hand, V
     XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT |
         XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
     if (grip) required |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
-    if (XR_FAILED(xrLocateSpace(source, base, time, &location)) ||
+    if (xrLocateSpace(source, base, time, &location) != XR_SUCCESS ||
         (location.locationFlags & required) != required) return false;
     XrPosef sample = location.pose;
     float norm = hypotf(hypotf(sample.orientation.x, sample.orientation.y),
@@ -234,14 +234,19 @@ static XrActionStateBoolean button_state(const VrControls *controls, XrSession s
     return value;
 }
 
-static bool button(VrControls *controls, XrSession session, unsigned hand, VrAction action)
+static bool button(VrControls *controls, XrSession session, unsigned hand, VrAction action, VrHand *out)
 {
     XrActionStateBoolean state = button_state(controls, session, hand, action);
     uint32_t bit = 1u << action;
-    if ((controls->release_pending[hand] & bit) && state.isActive && !state.currentState)
+    if (!state.isActive) {
+        controls->release_pending[hand] |= bit;
+        return false;
+    }
+    if (!state.currentState)
         controls->release_pending[hand] &= ~bit;
     if (controls->release_pending[hand] & bit) return false;
-    return state.isActive && state.currentState;
+    out->buttons_ready |= bit;
+    return state.currentState;
 }
 
 static float analog_or_click(const VrControls *controls, XrSession session, unsigned hand,
@@ -260,8 +265,12 @@ static float analog_or_click(const VrControls *controls, XrSession session, unsi
 static float rearm_analog(VrControls *controls, unsigned hand, VrAction action, float value)
 {
     uint32_t bit = 1u << action;
+    if (!(value >= 0 && value <= 1)) {
+        controls->release_pending[hand] |= bit;
+        return NAN;
+    }
     if (!(controls->release_pending[hand] & bit)) return value;
-    if (!(value >= 0 && value < .25f)) return NAN;
+    if (value >= .25f) return NAN;
     controls->release_pending[hand] &= ~bit;
     return value;
 }
@@ -344,19 +353,20 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
             analog_or_click(controls, session, hand, VR_TRIGGER, VR_TRIGGER_CLICK));
         out->squeeze = rearm_analog(controls, hand, VR_SQUEEZE,
             analog_or_click(controls, session, hand, VR_SQUEEZE, VR_SQUEEZE_CLICK));
-        out->stick_click = button(controls, session, hand, VR_STICK_CLICK);
-        out->primary = button(controls, session, hand, VR_PRIMARY);
-        out->secondary = button(controls, session, hand, VR_SECONDARY);
-        out->menu = button(controls, session, hand, VR_MENU);
-        out->bumper = button(controls, session, hand, VR_BUMPER);
-        out->keyboard = button(controls, session, hand, VR_KEYBOARD);
-        out->scoreboard = button(controls, session, hand, VR_SCOREBOARD);
+        out->stick_click = button(controls, session, hand, VR_STICK_CLICK, out);
+        out->primary = button(controls, session, hand, VR_PRIMARY, out);
+        out->secondary = button(controls, session, hand, VR_SECONDARY, out);
+        out->menu = button(controls, session, hand, VR_MENU, out);
+        out->bumper = button(controls, session, hand, VR_BUMPER, out);
+        out->keyboard = button(controls, session, hand, VR_KEYBOARD, out);
+        out->scoreboard = button(controls, session, hand, VR_SCOREBOARD, out);
         XrActionStateBoolean pad_state = button_state(controls, session, hand, VR_PAD_CLICK);
         bool pad_down = pad_state.isActive && pad_state.currentState;
+        info.action = controls->actions[VR_PAD_POSITION];
+        XrActionStateVector2f pad = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
+        bool separate = pad_state.isActive &&
+            xrGetActionStateVector2f(session, &info, &pad) == XR_SUCCESS && pad.isActive;
         if (pad_down) {
-            info.action = controls->actions[VR_PAD_POSITION];
-            XrActionStateVector2f pad = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
-            bool separate = xrGetActionStateVector2f(session, &info, &pad) == XR_SUCCESS && pad.isActive;
             XrVector2f position = {NAN, NAN};
             if (separate) position = pad.currentState;
             else if (untouched) position = (XrVector2f){0};
@@ -375,6 +385,11 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
             out->bumper |= binding == VR_PAD_LEFT || binding == VR_PAD_RIGHT;
             if (!separate) out->stick = (XrVector2f){0};
         } else controls->pad_button[hand] = VR_PAD_NONE;
+        if (pad_state.isActive && (!pad_down || controls->pad_button[hand] != VR_PAD_NONE)) {
+            out->buttons_ready |= (1u << VR_PAD_CLICK) | (1u << VR_PRIMARY) |
+                (1u << VR_SECONDARY) | (1u << VR_BUMPER);
+            if (!separate) out->buttons_ready |= 1u << VR_STICK_CLICK;
+        }
         controls->pad_held[hand] = !pad_state.isActive || pad_down;
     }
     return true;
@@ -825,7 +840,7 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
 VrWandAction vr_controls_wand_shortcut(VrWandShortcut *state, const VrHand *hand, uint32_t now)
 {
     enum { HoldForKeyboardMs = 550 };
-    if (!hand || !hand->grip_valid || !hand->aim_valid) {
+    if (!hand || !hand->grip_valid || !hand->aim_valid || !vr_hand_button_ready(hand, VR_PAD_CLICK)) {
         *state = (VrWandShortcut){.held = true};
         return VR_WAND_NO_SHORTCUT;
     }
@@ -851,6 +866,8 @@ VrWandAction vr_controls_wand_shortcut(VrWandShortcut *state, const VrHand *hand
 VrHand vr_controls_one_hand_light(VrHand hand)
 {
     hand.secondary = hand.bumper;
+    hand.buttons_ready &= ~(1u << VR_SECONDARY);
+    if (vr_hand_button_ready(&hand, VR_BUMPER)) hand.buttons_ready |= 1u << VR_SECONDARY;
     /* A single shared wand pad cannot hold a face button and a stick click. */
     if (hand.pad_left || hand.pad_right) {
         hand.secondary = !hand.pad_gripped;
