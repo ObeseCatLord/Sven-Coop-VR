@@ -327,6 +327,7 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
         XrActionStateBoolean touch_state = button_state(controls, session, hand, VR_TRACKPAD_TOUCH);
         if (XR_SUCCEEDED(xrGetActionStateVector2f(session, &info, &stick)) && stick.isActive) {
             out->stick_active = true;
+            out->stick_is_trackpad = touch_state.isActive;
             if (!touch_state.isActive || touch_state.currentState)
                 out->stick = stick.currentState;
         }
@@ -719,6 +720,7 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
         input->buttons = 0;
         input->blocked = Face1 | Face2 | Stick;
         input->shifted = input->inventory_ready = input->duck_toggled = false;
+        input->extra_ready = input->stick_voice = false;
         input->wait_center = true;
         return action;
     }
@@ -743,8 +745,22 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
         if (!action.use)
             action.inventory = vr_controls_inventory_step(&input->inventory_ready, hand);
         else input->inventory_ready = false;
+        /* Horizontal shifted stick gestures provide the support controls on
+           controllers without a bumper. Leave Vive pad clicks authoritative. */
+        bool extra = !buttons && hand->grip_valid && hand->stick_active && !hand->stick_is_trackpad &&
+            !hand->bumper && hand->trigger <= .45f && isfinite(hand->stick.x) && fabsf(hand->stick.y) < .40f;
+        if (!extra || action.inventory) input->extra_ready = false;
+        else if (fabsf(hand->stick.x) < .30f && fabsf(hand->stick.y) < .30f) input->extra_ready = true;
+        if (!extra || hand->stick.x >= -.30f) input->stick_voice = false;
+        if (input->extra_ready && fabsf(hand->stick.x) > .70f) {
+            input->extra_ready = input->inventory_ready = false;
+            input->stick_voice = hand->stick.x < 0;
+            action.flashlight = !input->stick_voice;
+        }
+        action.voice = input->stick_voice;
         return action;
     }
+    input->extra_ready = input->stick_voice = false;
 
     if (pressed & Face1) input->duck_toggled = !input->duck_toggled;
     if (pressed & Stick) {

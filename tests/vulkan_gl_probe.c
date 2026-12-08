@@ -156,7 +156,10 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, u
         return RemoteAwaitRecovery;
     }
     if (!right->aim_valid || !right->grip_valid) return stage;
-    if (stage == RemoteAwaitNeutral && right->trigger == 0 && right->squeeze == 0) {
+    /* The first sync can queue a profile-change event for the next frame. Wait
+       for the adapter to process both profiles before sending a held input. */
+    if (stage == RemoteAwaitNeutral && vr->controls.profiles[0] && vr->controls.profiles[1] &&
+        right->trigger == 0 && right->squeeze == 0) {
         puts("OpenXR remote input: initial controls released");
         fflush(stdout);
         return RemoteAwaitPress;

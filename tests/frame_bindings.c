@@ -602,6 +602,45 @@ static bool one_hand_controls(void)
     return vr_controls_one_hand(&input, &hand, false, 710).secondary;
 }
 
+static bool one_hand_support(void)
+{
+    VrOneHandInput input = {0};
+    VrHand hand = {.aim_valid = true, .grip_valid = true, .stick_active = true, .stick.x = .9f};
+    if (vr_controls_one_hand(&input, &hand, true, 0).flashlight) return false;
+    hand.stick.x = 0;
+    vr_controls_one_hand(&input, &hand, true, 10);
+    hand.stick.x = .9f;
+    if (!vr_controls_one_hand(&input, &hand, true, 20).flashlight ||
+        vr_controls_one_hand(&input, &hand, true, 30).flashlight) return false;
+    hand.stick.x = -.9f;
+    if (vr_controls_one_hand(&input, &hand, true, 40).voice) return false;
+    hand.stick.x = 0;
+    vr_controls_one_hand(&input, &hand, true, 50);
+    hand.stick.x = -.9f;
+    if (!vr_controls_one_hand(&input, &hand, true, 60).voice) return false;
+    hand.stick.x = -.4f;
+    if (!vr_controls_one_hand(&input, &hand, true, 70).voice ||
+        vr_controls_one_hand(&input, NULL, false, 80).voice) return false;
+    hand.stick.x = -.9f;
+    if (vr_controls_one_hand(&input, &hand, true, 90).voice) return false;
+    hand.stick.x = 0;
+    vr_controls_one_hand(&input, &hand, true, 100);
+    hand.trigger = 1;
+    hand.stick.x = -.9f;
+    if (vr_controls_one_hand(&input, &hand, true, 110).voice) return false;
+    hand.trigger = 0;
+    if (vr_controls_one_hand(&input, &hand, true, 120).voice) return false;
+    hand.stick_is_trackpad = true;
+    hand.stick.x = 0;
+    vr_controls_one_hand(&input, &hand, true, 130);
+    hand.stick.x = .9f;
+    if (vr_controls_one_hand(&input, &hand, true, 140).flashlight) return false;
+    hand.stick = (XrVector2f){0};
+    vr_controls_one_hand(&input, &hand, true, 150);
+    hand.stick.y = .9f;
+    return vr_controls_one_hand(&input, &hand, true, 160).inventory != NULL;
+}
+
 static bool wand_shortcuts(void)
 {
     VrWandShortcut state = {0};
@@ -948,6 +987,7 @@ int main(void)
     if (!backpack_gestures()) return 17;
     if (!reach_use_gestures()) return 18;
     if (!one_hand_controls()) return 19;
+    if (!one_hand_support()) return 49;
     if (!alternate_layouts()) return 29;
     if (!wand_shortcuts()) return 30;
 

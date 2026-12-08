@@ -48,7 +48,7 @@ typedef struct {
 
 typedef struct {
     XrPosef grip, aim;
-    bool grip_valid, aim_valid, stick_active;
+    bool grip_valid, aim_valid, stick_active, stick_is_trackpad;
     XrVector2f stick;
     float trigger, squeeze;
     bool stick_click, primary, secondary, menu, bumper, pad_left, pad_right, pad_gripped;
@@ -98,13 +98,13 @@ const char *vr_controls_inventory_step(bool *ready, const VrHand *hand);
 typedef struct {
     uint32_t stick_pressed;
     unsigned buttons, blocked;
-    bool shifted, inventory_ready, wait_center;
+    bool shifted, inventory_ready, wait_center, extra_ready, stick_voice;
     bool duck_first, duck_toggled, running;
 } VrOneHandInput;
 typedef struct {
     const char *inventory;
     float speed;
-    bool jump, duck, use, secondary;
+    bool jump, duck, use, secondary, flashlight, voice;
 } VrOneHandActions;
 VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
     bool shifted, uint32_t now);

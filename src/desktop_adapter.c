@@ -1026,8 +1026,14 @@ static void move(float frametime, UserCmd *cmd, int active)
     cmd->forward = desktop.forward;
     cmd->side = desktop.side;
     VrHand extra_button = vr.hands[roles.light];
-    if (one_hand) extra_button = vr_controls_one_hand_light(*dominant);
-    else if (roles.light_first) extra_button.secondary = extra_button.primary;
+    if (one_hand) {
+        extra_button = vr_controls_one_hand_light(*dominant);
+        if (solo.flashlight) flashlight_pending = !flashlight_pending;
+        if (solo.voice) {
+            extra_button.secondary = true;
+            extra_button.squeeze = 1;
+        }
+    } else if (roles.light_first) extra_button.secondary = extra_button.primary;
     update_support_button(&extra_button);
     if (flashlight_pending && cmd->impulse == 0) {
         cmd->impulse = SVEN_FLASHLIGHT_IMPULSE;

@@ -165,6 +165,7 @@ for finer low-speed control. The thumbstick also scrolls when a menu is open.
 | Click stick | Jump, then crouch if held for 250 ms |
 | First face button | Toggle crouch |
 | Hold grip for 200 ms and move stick up or down | Cycle weapons |
+| Hold grip for 200 ms and move the thumbstick right or hold it left | Toggle flashlight or hold for push-to-talk, respectively |
 | Hold grip and click stick | Use |
 | Hold grip and press first or second face button | Swap the jump and crouch order, or toggle faster movement, respectively |
 | Grip and both face buttons | Toggle menu |
@@ -177,6 +178,8 @@ With one Vive wand, hold grip and tap the right side of the pad to toggle the me
 The two-hand mode remains the default. In one-controller mode, releasing the
 grip after cycling weapons requires returning the stick to center before it
 moves the player again.
+Center the thumbstick after holding grip to arm the flashlight and voice
+gestures. Release grip or return the stick toward center to stop transmitting.
 
 ## Optional multiplayer pose server
 
