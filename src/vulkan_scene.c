@@ -48,7 +48,7 @@ struct VrVulkanScene {
     bool reported_translucent, reported_additive, reported_solid_color;
     bool reported_fog, reported_flashlight;
     VrBspVisibility *visibility;
-    bool foveated, reported_eye_tracking, reported_fixed_fallback;
+    bool foveated;
     bool reported_brushes, reported_visibility, reported_scope_visibility, reported_studio;
     VrVulkanAtlas atlas, studio_atlas, sky_atlas;
     char map_sky[VrSkyNameSize], attempted_sky[VrSkyNameSize], active_sky[VrSkyNameSize];
@@ -1051,9 +1051,9 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
             return false;
         }
     }
+    bool tracked = false;
     if (scene->foveated && vr->foveation.eye_tracked) {
         const XrSwapchain eyes[] = {vr->foveated_eyes[0].handle, vr->foveated_eyes[1].handle};
-        bool tracked;
         XrResult status = vr_foveation_prepare_frame(&vr->foveation, vr->session, eyes, &tracked);
         if (status == XR_SESSION_LOSS_PENDING || status == XR_ERROR_SESSION_LOST ||
             status == XR_ERROR_INSTANCE_LOST) {
@@ -1072,12 +1072,6 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
                 if (fallback == VK_ERROR_DEVICE_LOST) vr->stopping = true;
                 return false;
             }
-        } else if (tracked && !scene->reported_eye_tracking) {
-            vr_log("SvenVR: valid eye-tracked foveation state\n");
-            scene->reported_eye_tracking = true;
-        } else if (!tracked && !scene->reported_fixed_fallback) {
-            vr_log("SvenVR: eye tracking unavailable, using fixed foveation\n");
-            scene->reported_fixed_fallback = true;
         }
     }
     uint32_t span_count;
@@ -1155,6 +1149,6 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
         vr_log("SvenVR: submitted %u inline brush instances per eye\n", drawn);
         scene->reported_brushes = true;
     }
-    vr->foveated_frame = scene->foveated;
+    vr->foveated_frame = !scene->foveated ? VrFoveatedNone : tracked ? VrFoveatedEyeTracked : VrFoveatedFixed;
     return true;
 }

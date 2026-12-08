@@ -12,6 +12,7 @@ static unsigned ended_empty;
 static unsigned swapchains_created, swapchains_counted, swapchains_destroyed;
 static bool focus_cycle;
 static XrResult wait_result = XR_SUCCESS;
+static XrResult compositor_result = XR_SUCCESS;
 static float trigger;
 
 XRAPI_ATTR XrResult XRAPI_CALL xrPollEvent(XrInstance instance, XrEventDataBuffer *event)
@@ -191,7 +192,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrEndFrame(XrSession session, const XrFrameEndInf
             scope->pose.position.z != -VR_SCOPE_DISTANCE_M)
             return XR_ERROR_VALIDATION_FAILURE;
     }
-    return XR_SUCCESS;
+    return compositor_result;
 }
 
 static bool interrupted_input(void)
@@ -224,7 +225,7 @@ static bool interrupted_input(void)
 
 int main(void)
 {
-    VrSession vr = {.begun = true, .render = true, .foveated_frame = true};
+    VrSession vr = {.begun = true, .render = true, .foveated_frame = VrFoveatedEyeTracked};
     for (unsigned i = 0; i < 2; ++i) {
         vr.eyes[i].swapchain = swapchain(i + 1);
         vr.eyes[i].width = (int)(i + 1) * 10;
@@ -233,14 +234,22 @@ int main(void)
     }
     vr.panel.swapchain = swapchain(5);
     expected = FOVEATED;
+    compositor_result = XR_ERROR_LAYER_INVALID;
+    if (vr_end_frame(&vr, true, false) || vr.reported_foveated_layers || vr.foveated_frame) return 23;
+    compositor_result = XR_SUCCESS;
+    vr.begun = true;
+    vr.foveated_frame = VrFoveatedEyeTracked;
     if (!vr_end_frame(&vr, true, false) || vr.foveated_frame || vr.begun || vr.render)
         return 1;
+    unsigned accepted_tracking = vr.reported_foveated_layers;
+    if (!accepted_tracking) return 24;
     vr.begun = true;
     expected = REGULAR;
     if (!vr_end_frame(&vr, true, false)) return 2;
     vr.begun = true;
+    vr.foveated_frame = VrFoveatedFixed;
     expected = PANEL;
-    if (!vr_end_frame(&vr, false, true)) return 3;
+    if (!vr_end_frame(&vr, false, true) || vr.reported_foveated_layers != accepted_tracking) return 3;
     vr.head = (XrSpace)(uintptr_t)1;
     vr.scope = (VrImage){.swapchain = swapchain(6), .width = 512, .height = 512};
     vr.begun = vr.scope_ready = true;
@@ -252,7 +261,8 @@ int main(void)
     vr.begun = vr.scope_ready = true;
     expected = PANEL;
     if (!vr_end_frame(&vr, false, true) || vr.scope_ready) return 6;
-    vr.begun = vr.scope_ready = vr.foveated_frame = true;
+    vr.begun = vr.scope_ready = true;
+    vr.foveated_frame = VrFoveatedFixed;
     expected = FOVEATED_SCOPED;
     if (!vr_end_frame(&vr, true, false) || vr.foveated_frame || vr.scope_ready) return 7;
     vr.hud = (VrImage){.swapchain = swapchain(7), .width = 960, .height = 540};
@@ -266,9 +276,14 @@ int main(void)
     expected = SCOPED;
     if (!vr_end_frame(&vr, true, false) || vr.hud_ready) return 9;
     vr.max_layers = 3;
-    vr.begun = vr.scope_ready = vr.hud_ready = vr.foveated_frame = true;
+    unsigned accepted_scope = vr.reported_foveated_layers;
+    if (accepted_scope == accepted_tracking) return 25;
+    vr.begun = vr.scope_ready = vr.hud_ready = true;
+    vr.foveated_frame = VrFoveatedEyeTracked;
     expected = FOVEATED_ALL;
     if (!vr_end_frame(&vr, true, false) || vr.hud_ready || vr.scope_ready) return 10;
+    unsigned accepted_overlays = vr.reported_foveated_layers;
+    if (accepted_overlays == accepted_scope) return 26;
     vr.begun = vr.hud_ready = true;
     expected = PANEL;
     if (!vr_end_frame(&vr, false, true) || vr.hud_ready) return 11;
@@ -303,14 +318,16 @@ int main(void)
     expected = WITH_HUD;
     if (!vr_end_frame(&vr, true, false)) return 15;
     vr.hands[1].aim_valid = true;
-    vr.begun = vr.hud_ready = vr.scope_ready = vr.foveated_frame = true;
+    vr.begun = vr.hud_ready = vr.scope_ready = true;
+    vr.foveated_frame = VrFoveatedEyeTracked;
     expected = FOVEATED_ALL;
-    if (!vr_end_frame(&vr, true, false)) return 16;
+    if (!vr_end_frame(&vr, true, false) || vr.reported_foveated_layers != accepted_overlays) return 16;
     vr.begun = vr.hud_ready = true;
     vr.max_layers = 2;
     expected = WITH_HUD;
     if (!vr_end_frame(&vr, true, false)) return 17;
-    vr.begun = vr.hud_ready = vr.scope_ready = vr.foveated_frame = true;
+    vr.begun = vr.hud_ready = vr.scope_ready = true;
+    vr.foveated_frame = VrFoveatedFixed;
     vr.world_dark = .5f;
     expected = FOVEATED;
     if (!vr_end_frame(&vr, true, false)) return 18;

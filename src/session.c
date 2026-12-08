@@ -1314,6 +1314,9 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
         }
     }
 #endif
+#ifdef SVENVR_HAVE_WORLD
+    bool show_hud = stereo && layer_count > 1;
+#endif
     if (show_scope) layers[layer_count++] = (const void *)&scope;
     XrFrameEndInfo end = {.type = XR_TYPE_FRAME_END_INFO, .displayTime = vr->time,
         .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE,
@@ -1321,14 +1324,26 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     end.layers = end.layerCount ? layers : NULL;
     XrResult result = xrEndFrame(vr->session, &end);
     ok(vr, result, "xrEndFrame");
+    bool submitted = result == XR_SUCCESS && end.layerCount != 0;
     vr->begun = false;
     vr->render = false;
     vr->scope_ready = false;
     vr->scope_placement = (VrScopePlacement){0};
     vr->eye_height_adjust = 0;
 #ifdef SVENVR_HAVE_WORLD
-    vr->foveated_frame = false;
+    if (submitted && stereo && vr->foveated_frame != VrFoveatedNone) {
+        bool tracked = vr->foveated_frame == VrFoveatedEyeTracked;
+        /* Report the first accepted frame for each mode and overlay combination. */
+        unsigned combination = 1u << (4u * tracked + 2u * show_scope + show_hud);
+        if (!(vr->reported_foveated_layers & combination)) {
+            vr_log("SvenVR: OpenXR accepted %s foveated gameplay stereo (%s images, HUD %s, scope %s)\n",
+                tracked ? "eye-tracked" : "fixed", vr->foveated_eyes[0].subsampled ? "subsampled" : "non-subsampled",
+                show_hud ? "included" : "off", show_scope ? "included" : "off");
+            vr->reported_foveated_layers |= combination;
+        }
+    }
+    vr->foveated_frame = VrFoveatedNone;
     vr->hud_ready = false;
 #endif
-    return result == XR_SUCCESS && end.layerCount != 0;
+    return submitted;
 }

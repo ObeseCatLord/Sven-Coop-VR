@@ -1164,3 +1164,8 @@
 
 - The Vulkan probe uploads and submits an alpha-blended HUD alongside stereo and the scope. When the runtime supports two layers, it checks the HUD and scope on separate stereo frames. Foveated stereo and the separate floating menu remain part of the strict check.
 - Isolated Monado and Lavapipe runs exercise both layer limits. The probe treats an injected HUD layer rejection as a failure. The Windows probe and the Sniper ARM64 probe built. The ARM64 executable and loader require glibc symbols through 2.17, and the executable loaded a mock OpenXR runtime under isolated QEMU. Physical Steam Frame density-map rendering remains open.
+
+## Report foveated gameplay after OpenXR accepts the frame
+
+- Gameplay records whether the native renderer used fixed or eye-tracked foveation for the frame. It reports the mode, density-image layout, HUD, and scope only after OpenXR accepts a stereo submission. A rejected projection, a menu frame, or an ordinary Vulkan frame adds no foveated submission report.
+- The mocked compositor regression checks rejection, fixed and eye-tracked acceptance, and distinct overlay combinations. A software-only native scene on `svencoop1` exercised ordinary stereo and the scope separately from the foveated test.

@@ -10,6 +10,7 @@
 #ifdef SVENVR_HAVE_WORLD
 #include "vulkan_foveation.h"
 #include "hud_wrist.h"
+typedef enum { VrFoveatedNone, VrFoveatedFixed, VrFoveatedEyeTracked } VrFoveatedFrame;
 #endif
 
 typedef struct {
@@ -56,7 +57,8 @@ typedef struct {
 #ifdef SVENVR_HAVE_WORLD
     VrFoveation foveation;
     VrVulkanEye foveated_eyes[2];
-    bool foveated_frame;
+    VrFoveatedFrame foveated_frame;
+    unsigned reported_foveated_layers;
     struct VrVulkanScene *native_scene;
     VrImage hud;
     unsigned hud_fbo, hud_texture;
