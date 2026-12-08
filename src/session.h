@@ -1,7 +1,7 @@
 #ifndef SVEN_VR_SESSION_H
 #define SVEN_VR_SESSION_H
 #include "controls.h"
-#include "menu_panel.h"
+#include "menu_keyboard.h"
 #ifdef SVENVR_HAVE_VULKAN
 #include "vulkan_upload.h"
 #endif
@@ -37,7 +37,10 @@ typedef struct {
     VrImage eyes[2], panel, scope;
     bool scope_ready;
     uint32_t max_layers;
-    unsigned blit_fbo;
+    unsigned blit_fbo, keyboard_fbo, keyboard_texture;
+    int keyboard_hover;
+    bool keyboard_shifted;
+    VrKeyboard keyboard;
 #ifdef SVENVR_HAVE_VULKAN
     VrVulkanDevice vulkan;
 #endif

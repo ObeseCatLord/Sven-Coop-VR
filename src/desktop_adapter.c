@@ -1,6 +1,7 @@
 #include "diagnostics.h"
 #include "desktop_adapter.h"
 #include "session.h"
+#include "external_keyboard.h"
 #include "scope_view.h"
 #include "pose_net.h"
 #include "avatar.h"
@@ -173,6 +174,28 @@ static void update_scoreboard(bool available)
     if (event == VR_SCOREBOARD_NONE || !client_command) return;
     /* Give the controller its own token in Sven’s held-command state. */
     client_command(event == VR_SCOREBOARD_SHOW ? "+showscores -2" : "-showscores -2");
+}
+
+static bool push_key(SDL_Window *win, SDL_Keycode key, SDL_Scancode scan)
+{
+    if (!win) return false;
+    SDL_Event event = {.type = SDL_KEYDOWN};
+    event.key.windowID = SDL_GetWindowID(win);
+    event.key.state = SDL_PRESSED;
+    event.key.keysym.sym = key;
+    event.key.keysym.scancode = scan;
+    if (SDL_PushEvent(&event) != 1) return false;
+    event.type = SDL_KEYUP;
+    event.key.state = SDL_RELEASED;
+    SDL_PushEvent(&event);
+    return true;
+}
+
+static void close_keyboard(SDL_Window *win, bool cancel_chat)
+{
+    if (vr.keyboard.chat && cancel_chat) push_key(win, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+    if (vr.keyboard.external) vr_external_keyboard_close();
+    vr.keyboard.visible = vr.keyboard.chat = vr.keyboard.ready = vr.keyboard.external = false;
 }
 
 static void recenter(void)
@@ -378,7 +401,8 @@ static void refdef(RefParams *params)
         if (!relative) menu_released_mouse = true;
         else if (menu_released_mouse) menu_screen = menu_released_mouse = false;
     }
-    bool stock_menu = !scoreboard.visible && relative_play && !relative && SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE;
+    bool stock_menu = !scoreboard.visible && !vr.keyboard.visible &&
+        relative_play && !relative && SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE;
     world_input = world_input && !menu_screen && !stock_menu;
     network_yaw = params->angles[1];
     static int traced = -1;
@@ -390,7 +414,8 @@ static void refdef(RefParams *params)
         vr_log("SvenVR: refdef flags=%d nextView=%d pass=%d\n", flags, params->next_view, eye);
         traced = flags;
     }
-    if (!enable_stereo || !vr.render || !world_input || scoreboard.visible || params->next_view || eye != -1)
+    if (!enable_stereo || !vr.render || !world_input || scoreboard.visible ||
+        vr.keyboard.visible || params->next_view || eye != -1)
         return;
     base = *params;
     crouch_compensation = 0;
@@ -481,6 +506,7 @@ static int studio_init(int version, void **interface, const void *engine)
 static void reset_hud(void)
 {
     update_scoreboard(false);
+    close_keyboard(window, false);
     vr_avatar_reset();
     vr_pose_net_reset();
     vr_avatar_reset_local_hud();
@@ -540,12 +566,19 @@ static bool controller_menu_pressed(void)
         (vr.hands[0].stick_click && vr.hands[1].stick_click);
 }
 
+static bool keyboard_chord_pressed(void)
+{
+    const VrHand *hand = &vr.hands[1-dominant_hand];
+    return hand->grip_valid && hand->squeeze > .75f && hand->stick_click;
+}
+
 static void move(float frametime, UserCmd *cmd, int active)
 {
     real_move(frametime, cmd, active);
     comfort_moving = false;
     bool gameplay = active && vr.focused && world_input && vr.running && vr.render &&
-        !menu_down && !controller_menu_pressed() && !scoreboard.visible;
+        !menu_down && !controller_menu_pressed() && !scoreboard.visible &&
+        !vr.keyboard.visible && !keyboard_chord_pressed();
     uint32_t now = SDL_GetTicks();
     int weapon_id = vr_avatar_active_weapon();
     bool crowbar_owned = (weapon_bits & (UINT32_C(1) << SVEN_CROWBAR_WEAPON)) != 0;
@@ -701,7 +734,8 @@ static int update_client_data(void *data, float time)
         memcpy(&weapon_bits, bytes + 0x18, sizeof(weapon_bits));
         unsigned char *fov = (unsigned char *)data + 0x1c;
         memcpy(&hud_fov, fov, sizeof(hud_fov));
-        if (enable_stereo && vr.focused && world_input && !scoreboard.visible && vr.scope.swapchain &&
+        if (enable_stereo && vr.focused && world_input && !scoreboard.visible &&
+            !vr.keyboard.visible && vr.scope.swapchain &&
             vr.hands[dominant_hand].aim_valid) {
             nominal_fov = vr_scope_default_fov(get_cvar_float ? get_cvar_float("default_fov") : 90);
             /* Keep the engine culling frustum wide, including the peripheral passes. */
@@ -768,25 +802,65 @@ static VrPanelHit menu_hit(VrPanelLayout layout)
     return vr_panel_hit(layout, origin, direction);
 }
 
+static bool push_text(SDL_Window *win, const char *text)
+{
+    while (*text) {
+        SDL_Event event = {.type = SDL_TEXTINPUT};
+        event.text.windowID = SDL_GetWindowID(win);
+        size_t bytes = strlen(text);
+        if (bytes >= sizeof(event.text.text)) {
+            bytes = sizeof(event.text.text)-1;
+            while (bytes && ((unsigned char)text[bytes] & 0xc0) == 0x80) --bytes;
+        }
+        if (!bytes) return false;
+        memcpy(event.text.text, text, bytes);
+        if (SDL_PushEvent(&event) != 1) return false;
+        text += bytes;
+    }
+    return true;
+}
+
+static void poll_keyboard(SDL_Window *win)
+{
+    char text[1024] = {0};
+    VrExternalKeyboardResult result = vr_external_keyboard_poll(text, sizeof(text));
+    if (!vr.keyboard.external) return;
+    if (result == VR_EXTERNAL_FAILED) {
+        vr.keyboard.external = false;
+        vr.keyboard.ready = false;
+    } else if (result == VR_EXTERNAL_CANCELED) {
+        close_keyboard(win, true);
+    } else if (result == VR_EXTERNAL_ACCEPTED) {
+        bool submitted = push_text(win, text);
+        if (submitted && vr.keyboard.chat) submitted = push_key(win, SDLK_RETURN, SDL_SCANCODE_RETURN);
+        close_keyboard(win, !submitted);
+    }
+}
+
+static void keyboard_action(SDL_Window *win, int key)
+{
+    if (key == VR_KEY_DONE) {
+        close_keyboard(win, true);
+    } else if (key == VR_KEY_ENTER) {
+        if (push_key(win, SDLK_RETURN, SDL_SCANCODE_RETURN)) close_keyboard(win, false);
+    } else if (key == VR_KEY_BACK) {
+        push_key(win, SDLK_BACKSPACE, SDL_SCANCODE_BACKSPACE);
+    } else if (key >= 32 && key <= 126) {
+        push_text(win, (const char[2]){(char)key, 0});
+    }
+}
+
 static void menu_events(SDL_Window *win, bool panel)
 {
     uint32_t window_id = SDL_GetWindowID(win);
     bool down = vr.focused && controller_menu_pressed();
+    bool keyboard = vr.keyboard.visible;
     if (down && !menu_down) {
-        SDL_Event event = {.type = SDL_KEYDOWN};
-        event.key.windowID = window_id;
-        event.key.state = SDL_PRESSED;
-        event.key.keysym.sym = SDLK_ESCAPE;
-        event.key.keysym.scancode = SDL_SCANCODE_ESCAPE;
-        if (SDL_PushEvent(&event) == 1) {
-            if (menu_screen || world_input) {
-                menu_screen = !menu_screen;
-                menu_released_mouse = false;
-                if (enable_trace) vr_log("SvenVR: controller menu %s\n", menu_screen ? "opened" : "closed");
-            }
-            event.type = SDL_KEYUP;
-            event.key.state = SDL_RELEASED;
-            SDL_PushEvent(&event);
+        if (keyboard) close_keyboard(win, true);
+        else if (push_key(win, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE) && (menu_screen || world_input)) {
+            menu_screen = !menu_screen;
+            menu_released_mouse = false;
+            if (enable_trace) vr_log("SvenVR: controller menu %s\n", menu_screen ? "opened" : "closed");
         }
     }
     menu_down = down;
@@ -797,7 +871,10 @@ static void menu_events(SDL_Window *win, bool panel)
     else if ((panel || scoreboard.visible) && trigger > .55f) trigger_consumed = true;
 
     VrPanelHit hit = vr.panel_pointer;
-    VrPanelEvents events = vr_panel_input(&menu_input, panel && vr.focused && !scoreboard.visible, hit,
+    if (vr.keyboard.visible && !vr.keyboard.external) keyboard_action(win,
+        vr_keyboard_press(&vr.keyboard, vr_keyboard_hit(hit), panel && vr.focused ? trigger : NAN));
+    VrPanelEvents events = vr_panel_input(&menu_input,
+        panel && vr.focused && !scoreboard.visible && !keyboard, hit,
         trigger, vr.hands[1 - dominant_hand].stick.y, SDL_GetTicks());
     int x, y;
     SDL_GetMouseState(&x, &y);
@@ -844,6 +921,7 @@ static float panel_setting(const char *key, float fallback, float minimum, float
 void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
 {
     window = win;
+    poll_keyboard(win);
     vr_avatar_poll(world_input);
     if (vr.begun) {
         int width, height;
@@ -869,14 +947,15 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             warned_stereo = true;
         }
         if (!stereo) {
-            if (!scoreboard.visible) world_input = false;
+            if (!scoreboard.visible && !vr.keyboard.visible) world_input = false;
             vr.comfort_level = 0;
             comfort_moving = false;
             vr.panel_layout = (VrPanelLayout){panel_width,
                 width > 0 ? panel_width * (float)height / (float)width : 0,
                 panel_distance, panel_offset};
         }
-        vr.panel_pointer = stereo || scoreboard.visible ? (VrPanelHit){0} : menu_hit(vr.panel_layout);
+        vr.panel_pointer = stereo || scoreboard.visible || vr.keyboard.external ?
+            (VrPanelHit){0} : menu_hit(vr.panel_layout);
         bool panel = !stereo && vr_capture(&vr, &vr.panel, width, height);
         menu_events(win, panel);
         if (!stereo || !vr.focused || menu_down)
@@ -944,6 +1023,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     }
     if (vr.stopping) {
         update_scoreboard(false);
+        close_keyboard(win, true);
         reset_controller_gestures();
         menu_events(win, false);
         vr_log("SvenVR: runtime lost, continuing in desktop mode\n");
@@ -955,8 +1035,19 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         bool frame = vr_begin_frame(&vr);
         bool active = frame && enable_stereo && vr.render && vr.focused && world_input &&
             !menu_screen && !menu_down && !controller_menu_pressed();
-        update_scoreboard(active);
-        if (!active || scoreboard.visible || !vr.hands[1-dominant_hand].grip_valid)
-            update_support_button(NULL);
+        bool keyboard_chord = keyboard_chord_pressed();
+        update_scoreboard(active && !keyboard_chord && !vr.keyboard.visible);
+        bool keyboard_available = frame && vr.render && vr.focused && !scoreboard.visible &&
+            !menu_down && !controller_menu_pressed();
+        if (vr_keyboard_toggle(&vr.keyboard, keyboard_available, keyboard_chord)) {
+            if (!vr.keyboard.visible) close_keyboard(win, true);
+            else {
+                if (world_input && !menu_screen && client_command)
+                    vr.keyboard.chat = client_command("messagemode") != 0;
+                vr.keyboard.external = vr_external_keyboard_open(getenv("SVENVR_KEYBOARD"), !vr.keyboard.chat);
+            }
+        }
+        if (!active || scoreboard.visible || vr.keyboard.visible || keyboard_chord ||
+            !vr.hands[1-dominant_hand].grip_valid) update_support_button(NULL);
     }
 }

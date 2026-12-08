@@ -513,6 +513,8 @@ void vr_session_destroy(VrSession *vr)
     if (vr->vulkan.binding.device) vkDeviceWaitIdle(vr->vulkan.binding.device);
 #endif
     if (vr->blit_fbo) glDeleteFramebuffers(1, &vr->blit_fbo);
+    if (vr->keyboard_fbo) glDeleteFramebuffers(1, &vr->keyboard_fbo);
+    if (vr->keyboard_texture) glDeleteTextures(1, &vr->keyboard_texture);
     for (unsigned eye = 0; eye < 2; ++eye) destroy_image(&vr->eyes[eye]);
     destroy_image(&vr->panel);
     destroy_image(&vr->scope);
@@ -641,6 +643,60 @@ static void upload_d3d_image(VrSession *vr, const VrImage *image, uint32_t index
 }
 #endif
 
+static bool update_keyboard_texture(VrSession *vr, int hover)
+{
+    bool refresh = !vr->keyboard_texture || vr->keyboard_hover != hover ||
+        vr->keyboard_shifted != vr->keyboard.shifted;
+    if (!refresh) return true;
+    uint8_t *pixels = malloc(VrKeyboardWidth * VrKeyboardHeight * 4);
+    if (!pixels) return false;
+    vr_keyboard_pixels(pixels, vr->keyboard.shifted, hover);
+
+    GLint texture, buffer, row_length, skip_rows, skip_pixels;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &buffer);
+    glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row_length);
+    glGetIntegerv(GL_UNPACK_SKIP_ROWS, &skip_rows);
+    glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &skip_pixels);
+    if (!vr->keyboard_texture) glGenTextures(1, &vr->keyboard_texture);
+    if (vr->keyboard_texture) {
+        glBindTexture(GL_TEXTURE_2D, vr->keyboard_texture);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+        glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, VrKeyboardWidth, VrKeyboardHeight,
+            0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, row_length);
+        glPixelStorei(GL_UNPACK_SKIP_ROWS, skip_rows);
+        glPixelStorei(GL_UNPACK_SKIP_PIXELS, skip_pixels);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer);
+        vr->keyboard_hover = hover;
+        vr->keyboard_shifted = vr->keyboard.shifted;
+    }
+    free(pixels);
+    return vr->keyboard_texture != 0;
+}
+
+static void draw_keyboard(VrSession *vr, const VrImage *image, bool flipped)
+{
+    if (!update_keyboard_texture(vr, vr_keyboard_hit(vr->panel_pointer))) return;
+    if (!vr->keyboard_fbo) glGenFramebuffers(1, &vr->keyboard_fbo);
+    if (!vr->keyboard_fbo) return;
+
+    GLint read;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, vr->keyboard_fbo);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, vr->keyboard_texture, 0);
+    if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+        int y = (int)(image->height * VR_KEYBOARD_TOP);
+        glBlitFramebuffer(0, 0, VrKeyboardWidth, VrKeyboardHeight, 0, flipped ? y : image->height-y,
+            image->width, flipped ? image->height : 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+}
+
 static void draw_marker(const VrImage *image, VrPanelHit hit, bool flipped, bool reticle)
 {
     GLint previous_box[4];
@@ -746,8 +802,10 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
         glBlitFramebuffer(0, 0, width, height, 0, flip ? image->height : 0,
                           image->width, flip ? 0 : image->height,
                           GL_COLOR_BUFFER_BIT, GL_NEAREST);
-        if (image == &vr->panel && vr->panel_pointer.inside)
-            draw_marker(image, vr->panel_pointer, flip, false);
+        if (image == &vr->panel) {
+            if (vr->keyboard.visible && !vr->keyboard.external) draw_keyboard(vr, image, flip);
+            if (vr->panel_pointer.inside) draw_marker(image, vr->panel_pointer, flip, false);
+        }
         if (image == &vr->scope)
             draw_marker(image, (VrPanelHit){.u = .5f, .v = .5f}, flip, true);
         if (image == &vr->eyes[0] || image == &vr->eyes[1])

@@ -28,6 +28,16 @@ static bool top_down_pixels(const VrImage *image)
         top[3] == 255 && bottom[3] == 255;
 }
 
+static bool keyboard_panel_pixels(const VrImage *image)
+{
+    const unsigned char *top = image->vk_upload.pixels;
+    const unsigned char *keyboard = top + (size_t)(image->height * .51f) * image->width * 4;
+    bool bgra = image->staging_read_format == GL_BGRA;
+    return top[bgra ? 2 : 0] == 255 && top[1] == 0 &&
+        keyboard[bgra ? 2 : 0] == 12 && keyboard[1] == 18 &&
+        keyboard[bgra ? 0 : 2] == 28 && keyboard[3] == 255;
+}
+
 #ifdef SVENVR_HAVE_WORLD
 bool probe_bsp_draw(VrSession *vr, const char *path);
 
@@ -162,8 +172,10 @@ int main(int argc, char **argv)
                 goto done;
             ++stereo_frames;
         } else {
+            vr.keyboard.visible = panel_frames == 1;
             bool panel = vr_capture(&vr, &vr.panel, width, height);
-            if (!vr_end_frame(&vr, false, panel) || !top_down_pixels(&vr.panel)) goto done;
+            if (!vr_end_frame(&vr, false, panel) ||
+                !(vr.keyboard.visible ? keyboard_panel_pixels(&vr.panel) : top_down_pixels(&vr.panel))) goto done;
             ++panel_frames;
         }
     }

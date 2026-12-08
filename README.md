@@ -29,6 +29,12 @@ With Steam and an OpenXR runtime running, launch from a separate local copy of y
 
 The launcher checks the hashes of the game client and renderer before loading the adapter. Point the dominant controller at the panel and use its trigger to click or drag. The off-hand thumbstick scrolls where you point. Press both thumbsticks together, or use Steam Frame’s left View or right Menu button, to open or close Sven’s menu. Selecting **Resume game** returns to stereo gameplay. The controller mappings still need testing on physical hardware.
 
+To open the VR keyboard, squeeze the off-hand grip and click its stick. In menus, first point and click the text field. In gameplay, the shortcut opens Sven’s chat. Point at a key and pull the dominant trigger. Use **Done** to close the keyboard or **Enter** to submit. The in-game keyboard includes letters, numbers, punctuation and Shift.
+
+Set `SVENVR_KEYBOARD=wayvr` to use a running WayVR installation on Linux. The launcher invokes `wayvrctl window-set-visible kbd 1` and the same grip-and-stick shortcut closes it. WayVR sends keystrokes to the desktop or app you last interacted with in its overlay. [WayVR keyboard](https://github.com/wayvr-org/wayvr/blob/main/README.md#the-keyboard)
+
+Set `SVENVR_KEYBOARD=steamvr` to request SteamVR’s OpenVR keyboard. Build with the OpenVR SDK headers and supply a compatible 32-bit OpenVR library via `SVENVR_OPENVR_LIBRARY` if it is outside the normal library search path. Menu text uses SteamVR’s masked-input mode. Accepting the native keyboard passes the text to the game. The in-game keyboard opens if the selected provider is unavailable. [OpenVR keyboard API](https://github.com/ValveSoftware/openvr/blob/master/headers/openvr_capi.h)
+
 During co-op play, hold the off-hand stick click to view Sven’s scoreboard on the floating panel. Releasing it returns to stereo. The two-stick menu shortcut still takes priority.
 
 The menu follows the headset. To adjust it on Linux or Windows, set `SVENVR_PANEL_WIDTH` (default 2 m), `SVENVR_PANEL_DISTANCE` (default 2 m), or `SVENVR_PANEL_OFFSET` (default 0 m). Positive offset moves the panel up.

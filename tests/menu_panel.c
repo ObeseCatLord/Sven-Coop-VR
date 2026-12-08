@@ -1,4 +1,4 @@
-#include "menu_panel.h"
+#include "menu_keyboard.h"
 #include <math.h>
 
 static bool scoreboard_hold(void)
@@ -24,6 +24,37 @@ static bool scoreboard_hold(void)
     vr_scoreboard_input(&state, true, true, 320);
     return vr_scoreboard_input(&state, true, true, 480) == VR_SCOREBOARD_SHOW &&
         vr_scoreboard_input(&state, true, false, 500) == VR_SCOREBOARD_HIDE && !state.visible;
+}
+
+static bool keyboard(void)
+{
+    VrKeyboard state = {0};
+    if (vr_keyboard_toggle(&state, true, true) ||
+        vr_keyboard_toggle(&state, true, false) ||
+        !vr_keyboard_toggle(&state, true, true) || !state.visible) return false;
+    const VrPanelHit letter = {.u = .055f, .v = .60f, .inside = true};
+    int key = vr_keyboard_hit(letter);
+    if (key != 10 || vr_keyboard_press(&state, key, 1) ||
+        vr_keyboard_press(&state, key, 0) ||
+        vr_keyboard_press(&state, key, 1) != 'q' ||
+        vr_keyboard_press(&state, key, 1)) return false;
+    const VrPanelHit shift = {.u = .15f, .v = .98f, .inside = true};
+    vr_keyboard_press(&state, vr_keyboard_hit(shift), 0);
+    if (vr_keyboard_press(&state, vr_keyboard_hit(shift), 1) != VR_KEY_SHIFT || !state.shifted)
+        return false;
+    vr_keyboard_press(&state, key, 0);
+    if (vr_keyboard_press(&state, key, 1) != 'Q' || state.shifted ||
+        vr_keyboard_hit((VrPanelHit){.u = .2f, .v = .2f, .inside = true}) != -1) return false;
+    uint8_t pixels[VrKeyboardWidth * VrKeyboardHeight * 4];
+    vr_keyboard_pixels(pixels, false, 10);
+    const uint8_t *hover = pixels + (25 * VrKeyboardWidth + 2) * 4;
+    if (hover[0] != 40 || hover[1] != 101 || hover[2] != 152 || hover[3] != 255)
+        return false;
+    if (vr_keyboard_toggle(&state, false, true) ||
+        vr_keyboard_toggle(&state, true, true) || !state.visible)
+        return false;
+    vr_keyboard_toggle(&state, true, false);
+    return vr_keyboard_toggle(&state, true, true) && !state.visible;
 }
 
 int main(void)
@@ -66,5 +97,6 @@ int main(void)
         vr_panel_input(&input, true, outside, 0, -1, 700).scroll)
         return 8;
     if (!scoreboard_hold()) return 9;
+    if (!keyboard()) return 10;
     return 0;
 }
