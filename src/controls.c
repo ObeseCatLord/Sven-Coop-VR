@@ -187,12 +187,20 @@ XrResult vr_controls_attach(VrControls *controls, XrSession session)
     return xrAttachSessionActionSets(session, &attach);
 }
 
-static bool pose(XrSpace source, XrSpace base, XrTime time, bool tracked_position, XrPosef *out)
+static bool pose(const VrControls *controls, XrSession session, unsigned hand, VrAction action,
+    XrSpace base, XrTime time, XrPosef *out)
 {
+    XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
+        .action = controls->actions[action], .subactionPath = controls->hands[hand]};
+    XrActionStatePose state = {.type = XR_TYPE_ACTION_STATE_POSE};
+    if (xrGetActionStatePose(session, &info, &state) != XR_SUCCESS || !state.isActive)
+        return false;
+    bool grip = action == VR_GRIP;
+    XrSpace source = grip ? controls->grip[hand] : controls->aim[hand];
     XrSpaceLocation location = {.type = XR_TYPE_SPACE_LOCATION};
     XrSpaceLocationFlags required = XR_SPACE_LOCATION_POSITION_VALID_BIT |
         XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
-    if (tracked_position) required |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+    if (grip) required |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
     if (XR_FAILED(xrLocateSpace(source, base, time, &location)) ||
         (location.locationFlags & required) != required) return false;
     XrPosef sample = location.pose;
@@ -203,15 +211,6 @@ static bool pose(XrSpace source, XrSpace base, XrTime time, bool tracked_positio
         return false;
     *out = sample;
     return true;
-}
-
-static float analog(const VrControls *controls, XrSession session, unsigned hand, VrAction action)
-{
-    XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
-        .action = controls->actions[action], .subactionPath = controls->hands[hand]};
-    XrActionStateFloat value = {.type = XR_TYPE_ACTION_STATE_FLOAT};
-    return XR_SUCCEEDED(xrGetActionStateFloat(session, &info, &value)) && value.isActive ?
-        value.currentState : 0.0f;
 }
 
 static XrActionStateBoolean button_state(const VrControls *controls, XrSession session,
@@ -229,6 +228,20 @@ static bool button(const VrControls *controls, XrSession session, unsigned hand,
 {
     XrActionStateBoolean state = button_state(controls, session, hand, action);
     return state.isActive && state.currentState;
+}
+
+static float analog_or_click(const VrControls *controls, XrSession session, unsigned hand,
+    VrAction analog_action, VrAction click_action)
+{
+    XrActionStateBoolean click = button_state(controls, session, hand, click_action);
+    if (click.isActive && click.currentState) return 1;
+    XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
+        .action = controls->actions[analog_action], .subactionPath = controls->hands[hand]};
+    XrActionStateFloat value = {.type = XR_TYPE_ACTION_STATE_FLOAT};
+    if (xrGetActionStateFloat(session, &info, &value) == XR_SUCCESS && value.isActive)
+        return value.currentState;
+    /* Gesture latches require an active input to report a release. */
+    return click.isActive ? 0 : NAN;
 }
 
 void vr_controls_clear_input(VrControls *controls)
@@ -261,8 +274,8 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
     }
     for (unsigned hand = 0; hand < 2; ++hand) {
         VrHand *out = &hands[hand];
-        out->grip_valid = pose(controls->grip[hand], space, time, true, &out->grip);
-        out->aim_valid = pose(controls->aim[hand], space, time, false, &out->aim);
+        out->grip_valid = pose(controls, session, hand, VR_GRIP, space, time, &out->grip);
+        out->aim_valid = pose(controls, session, hand, VR_AIM, space, time, &out->aim);
         XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
             .action = controls->actions[VR_STICK], .subactionPath = controls->hands[hand]};
         XrActionStateVector2f stick = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
@@ -272,10 +285,8 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
             if (!touch_state.isActive || touch_state.currentState)
                 out->stick = stick.currentState;
         }
-        out->trigger = button(controls, session, hand, VR_TRIGGER_CLICK) ?
-            1.0f : analog(controls, session, hand, VR_TRIGGER);
-        out->squeeze = button(controls, session, hand, VR_SQUEEZE_CLICK) ?
-            1.0f : analog(controls, session, hand, VR_SQUEEZE);
+        out->trigger = analog_or_click(controls, session, hand, VR_TRIGGER, VR_TRIGGER_CLICK);
+        out->squeeze = analog_or_click(controls, session, hand, VR_SQUEEZE, VR_SQUEEZE_CLICK);
         out->stick_click = button(controls, session, hand, VR_STICK_CLICK);
         out->primary = button(controls, session, hand, VR_PRIMARY);
         out->secondary = button(controls, session, hand, VR_SECONDARY);
@@ -283,7 +294,8 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
         out->bumper = button(controls, session, hand, VR_BUMPER);
         out->keyboard = button(controls, session, hand, VR_KEYBOARD);
         out->scoreboard = button(controls, session, hand, VR_SCOREBOARD);
-        bool pad_down = button(controls, session, hand, VR_PAD_CLICK);
+        XrActionStateBoolean pad_state = button_state(controls, session, hand, VR_PAD_CLICK);
+        bool pad_down = pad_state.isActive && pad_state.currentState;
         if (pad_down) {
             info.action = controls->actions[VR_PAD_POSITION];
             XrActionStateVector2f pad = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
@@ -303,7 +315,7 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
             out->bumper |= binding == VR_PAD_LEFT || binding == VR_PAD_RIGHT;
             if (!separate) out->stick = (XrVector2f){0};
         } else controls->pad_button[hand] = VR_PAD_NONE;
-        controls->pad_held[hand] = pad_down;
+        controls->pad_held[hand] = !pad_state.isActive || pad_down;
     }
     return true;
 }
@@ -554,7 +566,7 @@ bool vr_controls_viewmodel_angles(XrQuaternionf aim, const XrVector3f *brace,
 bool vr_controls_brace_aim(VrAimBrace *brace, const VrHand *dominant,
     const VrHand *support, XrVector3f *aim)
 {
-    if (!dominant->grip_valid || !support->grip_valid) {
+    if (!dominant->grip_valid || !support->grip_valid || !isfinite(support->squeeze)) {
         /* Tracking recovery requires a fresh squeeze. */
         *brace = (VrAimBrace){.grip_down = true};
         return false;

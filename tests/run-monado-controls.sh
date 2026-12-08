@@ -21,19 +21,23 @@ cleanup() {
 }
 trap cleanup EXIT
 printf '%s\n' '{"left":{"thumbstick":[0,0.8]},"right":{"trigger_value":1,"squeeze_value":1,"pose":[0,0,0,1,0.2,1.65,-0.5]}}' >&7
-detected=false
-for ((i=0; i<125; ++i)); do
-    if rg -q 'detected a raised hand' probe.log; then
-        detected=true
-        break
-    fi
-    kill -0 "$probe" "$sender" 2>/dev/null || break
-    sleep .05
-done
-if $detected; then
-    printf '%s\n' '{"left":{"thumbstick":[0,0]},"right":{"trigger_value":0,"squeeze_value":0}}' >&7
-fi
-if ! wait "$probe" || ! $detected || ! rg -q 'detected trigger, grip and stick release' probe.log; then
+wait_for_input() {
+    local message=$1 i
+    for ((i=0; i<125; ++i)); do
+        if rg -q "$message" probe.log; then return 0; fi
+        kill -0 "$probe" "$sender" 2>/dev/null || break
+        sleep .05
+    done
+    return 1
+}
+
+if ! { wait_for_input 'detected a raised hand' &&
+    printf '%s\n' '{"right":{"active":false}}' >&7 &&
+    wait_for_input 'detected inactive right hand' &&
+    printf '%s\n' '{"right":{"active":true}}' >&7 &&
+    wait_for_input 'recovered tracking with held inputs still blocked' &&
+    printf '%s\n' '{"left":{"thumbstick":[0,0]},"right":{"trigger_value":0,"squeeze_value":0}}' >&7 &&
+    wait "$probe" && rg -q 'detected trigger, grip and stick release' probe.log; }; then
     tail -n 35 probe.log sender.log >&2
     exit 1
 fi

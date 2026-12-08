@@ -131,12 +131,26 @@ static bool check_native_capture_fallback(VrSession *vr, int width, int height)
 
 #endif
 
-static unsigned check_remote_input(const VrSession *vr, unsigned stage)
+enum { RemoteInputComplete = 4 };
+
+static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, unsigned stage)
 {
     const VrHand *left = &vr->hands[0], *right = &vr->hands[1];
-    if (!vr->focused || !left->aim_valid || !left->grip_valid ||
-        !right->aim_valid || !right->grip_valid || !left->stick_active) return stage;
+    if (!vr->focused || !left->aim_valid || !left->grip_valid || !left->stick_active)
+        return stage;
+    uint32_t now = SDL_GetTicks();
 
+    if (stage == 1) {
+        if (right->aim_valid || right->grip_valid || !isnan(right->trigger) || !isnan(right->squeeze))
+            return stage;
+        VrWeaponActions action = vr_controls_weapon(weapon, right, false, now);
+        if (action.fire || action.reload || !weapon->trigger_blocked || !weapon->grip_blocked)
+            return stage;
+        puts("OpenXR remote input: detected inactive right hand without an attack or reload");
+        fflush(stdout);
+        return 2;
+    }
+    if (!right->aim_valid || !right->grip_valid) return stage;
     if (stage == 0 && right->trigger > .8f && right->squeeze > .8f && left->stick.y > .6f &&
         right->grip.position.y > left->grip.position.y + .15f) {
         XrPath index = XR_NULL_PATH;
@@ -147,14 +161,25 @@ static unsigned check_remote_input(const VrSession *vr, unsigned stage)
             if (XR_FAILED(xrGetCurrentInteractionProfile(vr->session, vr->controls.hands[hand], &state)) ||
                 state.interactionProfile != index) return stage;
         }
+        if (vr_controls_weapon(weapon, right, false, now).fire != VR_FIRE_PRIMARY) return stage;
         puts("OpenXR remote input: detected a raised hand, trigger, grip and stick on the Index profile");
         fflush(stdout);
         return 1;
     }
-    if (stage == 1 && right->trigger < .1f && right->squeeze < .1f && fabsf(left->stick.y) < .05f) {
+    if (stage == 2 && right->trigger > .8f && right->squeeze > .8f) {
+        VrWeaponActions action = vr_controls_weapon(weapon, right, false, now);
+        if (action.fire || action.reload || weapon->grip_down) return stage;
+        puts("OpenXR remote input: recovered tracking with held inputs still blocked");
+        fflush(stdout);
+        return 3;
+    }
+    if (stage == 3 && right->trigger < .1f && right->squeeze < .1f && fabsf(left->stick.y) < .05f) {
+        VrWeaponActions action = vr_controls_weapon(weapon, right, false, now);
+        if (action.fire || action.reload || weapon->trigger_blocked || weapon->grip_blocked)
+            return stage;
         puts("OpenXR remote input: detected trigger, grip and stick release");
         fflush(stdout);
-        return 2;
+        return RemoteInputComplete;
     }
     return stage;
 }
@@ -233,7 +258,8 @@ int main(int argc, char **argv)
     vr.panel_layout = (VrPanelLayout){.width = 1.6f, .height = .9f, .distance = 2};
     unsigned stereo_frames = 0, panel_frames = 0;
     bool remote = getenv("SVENVR_PROBE_REMOTE_INPUT") != NULL;
-    unsigned input_stage = remote ? 0 : 2, attempts = remote ? 500 : 40;
+    unsigned input_stage = remote ? 0 : RemoteInputComplete, attempts = remote ? 500 : 40;
+    VrWeaponInput remote_weapon = {0};
     int width, height;
     SDL_GL_GetDrawableSize(window, &width, &height);
     if (multisample) {
@@ -258,8 +284,8 @@ int main(int argc, char **argv)
             vr_end_frame(&vr, false, false);
             continue;
         }
-        if (input_stage < 2) {
-            input_stage = check_remote_input(&vr, input_stage);
+        if (input_stage < RemoteInputComplete) {
+            input_stage = check_remote_input(&vr, &remote_weapon, input_stage);
             vr_end_frame(&vr, false, false);
             SDL_Delay(10);
             continue;

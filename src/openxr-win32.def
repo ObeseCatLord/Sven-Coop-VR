@@ -27,6 +27,7 @@ EXPORTS
   xrEnumerateViewConfigurationViews@32
   xrGetActionStateBoolean@16
   xrGetActionStateFloat@16
+  xrGetActionStatePose@16
   xrGetActionStateVector2f@16
   xrGetCurrentInteractionProfile@20
   xrGetInputSourceLocalizedName@24

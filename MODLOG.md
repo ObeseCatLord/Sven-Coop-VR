@@ -596,3 +596,8 @@
 
 - Exposed separate OpenXR keyboard and scoreboard actions. On Steam Frame, D-pad Up and right Y toggle the keyboard. D-pad Left and right X hold the scoreboard, including while zoomed. Either hand can use the shortcuts, and existing gestures remain available on all profiles. The Steam Frame controller preflight checks both new bindings. [Valve’s Steam Frame input paths](https://partner.steamgames.com/doc/steamhardware/steamframe/input)
 - All 23 isolated tests passed. Tests cover the native paths on both hands and independent action reads. The software OpenXR probe also verified simulated Index grip, trigger, and stick behavior and submitted stereo and scope frames. Both Windows configurations and the Steam Sniper payload built. Native Steam Frame button behavior remains unverified on hardware.
+
+## Controller tracking loss and held inputs
+
+- Grip and aim spaces now require an active OpenXR pose action as well as valid tracking. An inactive trigger or grip now reports an unavailable input. This cancels the weapon gesture without sending a shot or reload and requires a genuine release before rearming it. Trackpad gestures use the same release rule after an inactive action. [Khronos pose actions](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrGetActionStatePose.html) · [Khronos action synchronization](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrSyncActions.html)
+- All 23 isolated tests passed. The software Monado probe disabled a simulated Index controller with the trigger and grip still held, restored its tracking, and verified that both inputs stayed blocked until release. It then submitted stereo, scope, and floating panel frames through the CPU renderer. Both Windows configurations and the Steam Sniper payload built.

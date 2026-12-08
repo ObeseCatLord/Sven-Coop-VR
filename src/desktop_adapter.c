@@ -1216,7 +1216,8 @@ static void menu_events(SDL_Window *win, bool panel)
     }
     menu_down = down;
 
-    float trigger = vr.hands[dominant_hand].trigger;
+    const VrHand *pointer = &vr.hands[dominant_hand];
+    float trigger = pointer->aim_valid ? pointer->trigger : NAN;
     if (!vr.focused || !isfinite(trigger)) trigger_consumed = true;
     else if (trigger <= .45f) trigger_consumed = false;
     else if ((panel || scoreboard.visible) && trigger > .55f) trigger_consumed = true;
