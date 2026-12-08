@@ -18,6 +18,39 @@ VrPanelHit vr_panel_hit(VrPanelLayout panel, const float origin[3], const float 
     return hit;
 }
 
+void vr_panel_anchor_update(VrPanelAnchor *anchor, bool available, const float head[3],
+    float head_yaw, float room_yaw)
+{
+    if (!available) {
+        anchor->active = false;
+        return;
+    }
+    if (anchor->active || !isfinite(head_yaw) ||
+        !isfinite(head[0]) || !isfinite(head[1]) || !isfinite(head[2])) return;
+    /* Lambda1VR-PC uses the recentered heading when it is still in view. */
+    const float turn = 6.28318530718f, limit = .6108652382f; /* 35 degrees */
+    float yaw = isfinite(room_yaw) && fabsf(remainderf(head_yaw-room_yaw, turn)) <= limit
+        ? room_yaw : head_yaw;
+    *anchor = (VrPanelAnchor){.origin = {head[0], head[1], head[2]}, .yaw = yaw, .active = true};
+}
+
+void vr_panel_anchor_center(VrPanelLayout panel, const VrPanelAnchor *anchor, float center[3])
+{
+    center[0] = anchor->origin[0] - sinf(anchor->yaw)*panel.distance;
+    center[1] = anchor->origin[1] + panel.center_y;
+    center[2] = anchor->origin[2] - cosf(anchor->yaw)*panel.distance;
+}
+
+VrPanelHit vr_panel_anchor_hit(VrPanelLayout panel, const VrPanelAnchor *anchor,
+    const float origin[3], const float ray[3])
+{
+    float x = origin[0]-anchor->origin[0], z = origin[2]-anchor->origin[2];
+    float cosine = cosf(anchor->yaw), sine = sinf(anchor->yaw);
+    const float from[3] = {cosine*x - sine*z, origin[1]-anchor->origin[1], sine*x + cosine*z};
+    const float direction[3] = {cosine*ray[0] - sine*ray[2], ray[1], sine*ray[0] + cosine*ray[2]};
+    return vr_panel_hit(panel, from, direction);
+}
+
 VrPanelEvents vr_panel_input(VrPanelInput *input, bool active, VrPanelHit hit,
     float trigger, float scroll_axis, uint32_t now)
 {

@@ -416,6 +416,12 @@ int main(int argc, char **argv)
             ++stereo_frames;
         } else {
             vr.keyboard.visible = panel_frames == 1;
+            if (vr.keyboard.visible) {
+                const XrVector3f head = vr.views[0].pose.position;
+                vr_panel_anchor_update(&vr.panel_anchor, true,
+                    (float[3]){head.x, head.y, head.z}, .2f, .2f);
+                if (!vr.panel_anchor.active) goto done;
+            }
             bool panel = vr_capture(&vr, &vr.panel, source, width, height);
             if (!vr_end_frame(&vr, false, panel) ||
                 !(vr.keyboard.visible ? keyboard_panel_pixels(&vr.panel) : top_down_pixels(&vr.panel))) goto done;

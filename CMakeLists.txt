@@ -252,7 +252,8 @@ if(Vulkan_FOUND)
     if(PkgConfig_FOUND AND TARGET OpenGL::GLX AND X11_FOUND)
       pkg_check_modules(SDL_PROBE QUIET IMPORTED_TARGET sdl2)
       if(SDL_PROBE_FOUND)
-        add_executable(vulkan_gl_probe tests/vulkan_gl_probe.c src/session.c src/controls.c src/eye_mask.c src/menu_keyboard.c)
+        add_executable(vulkan_gl_probe tests/vulkan_gl_probe.c src/session.c src/controls.c
+          src/eye_mask.c src/menu_panel.c src/menu_keyboard.c)
         target_compile_definitions(vulkan_gl_probe PRIVATE SVENVR_HAVE_VULKAN)
         target_link_libraries(vulkan_gl_probe PRIVATE svenvr_vulkan_foveation
           PkgConfig::SDL_PROBE OpenGL::GL OpenGL::GLX X11::X11 m)
@@ -262,7 +263,7 @@ if(Vulkan_FOUND)
           target_compile_definitions(vulkan_gl_probe PRIVATE SVENVR_HAVE_WORLD)
 
           add_executable(vulkan_projection_test tests/vulkan_projection.c src/session.c src/controls.c
-            src/eye_mask.c src/menu_keyboard.c src/vulkan_scene.c)
+            src/eye_mask.c src/menu_panel.c src/menu_keyboard.c src/vulkan_scene.c)
           target_compile_definitions(vulkan_projection_test PRIVATE SVENVR_HAVE_VULKAN SVENVR_HAVE_WORLD)
           target_link_libraries(vulkan_projection_test PRIVATE svenvr_vulkan_foveation
             PkgConfig::SDL_PROBE OpenGL::GL OpenGL::GLX X11::X11 m)

@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 typedef struct { float width, height, distance, center_y; } VrPanelLayout;
+typedef struct { float origin[3], yaw; bool active; } VrPanelAnchor;
 typedef struct { float u, v; bool valid, inside; } VrPanelHit;
 
 typedef struct {
@@ -19,6 +20,11 @@ typedef struct {
 } VrPanelEvents;
 
 VrPanelHit vr_panel_hit(VrPanelLayout panel, const float origin[3], const float ray[3]);
+void vr_panel_anchor_update(VrPanelAnchor *anchor, bool available, const float head[3],
+    float head_yaw, float room_yaw);
+void vr_panel_anchor_center(VrPanelLayout panel, const VrPanelAnchor *anchor, float center[3]);
+VrPanelHit vr_panel_anchor_hit(VrPanelLayout panel, const VrPanelAnchor *anchor,
+    const float origin[3], const float ray[3]);
 VrPanelEvents vr_panel_input(VrPanelInput *input, bool active, VrPanelHit hit,
     float trigger, float scroll_axis, uint32_t now);
 bool vr_scripted_camera(int max_clients, int view_entity, bool spectator);

@@ -170,6 +170,7 @@ static bool menu_screen, relative_play, menu_released_mouse;
 static VrPanelInput menu_input;
 static VrScoreboard scoreboard;
 static float panel_width, panel_distance, panel_offset;
+static bool panel_follow_head;
 static bool smooth_turn;
 static bool comfort_moving;
 static float comfort_strength;
@@ -337,6 +338,7 @@ static void recenter(void)
 {
     vr_avatar_set_viewmodel(NULL, NULL, false);
     centered = false;
+    vr.panel_anchor.active = false;
     scope_aim.valid = false;
     turn_yaw = 0;
     aim_brace = (VrAimBrace){.grip_down = true};
@@ -1221,19 +1223,44 @@ void *vr_desktop_client_export(const char *name, void *address)
 
 static VrPanelHit menu_hit(VrPanelLayout layout)
 {
-    if (!vr.focused || !vr.hands[dominant_hand].aim_valid || !(layout.height > 0))
+    const VrHand *hand = &vr.hands[dominant_hand];
+    if (!vr.focused || !hand->aim_valid || !(layout.height > 0))
         return (VrPanelHit){0};
-    XrSpaceLocation aim = {.type = XR_TYPE_SPACE_LOCATION};
-    XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT |
-        XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-    if (XR_FAILED(xrLocateSpace(vr.controls.aim[dominant_hand], vr.head, vr.time, &aim)) ||
-        (aim.locationFlags & valid) != valid)
-        return (VrPanelHit){0};
-    XrVector3f ray = vr_tracking_rotate(aim.pose.orientation, (XrVector3f){0, 0, -1});
-    XrVector3f from = aim.pose.position;
+    XrPosef aim = hand->aim;
+    if (!vr.panel_anchor.active) {
+        XrSpaceLocation relative = {.type = XR_TYPE_SPACE_LOCATION};
+        XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT |
+            XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        if (XR_FAILED(xrLocateSpace(vr.controls.aim[dominant_hand], vr.head, vr.time, &relative)) ||
+            (relative.locationFlags & valid) != valid)
+            return (VrPanelHit){0};
+        aim = relative.pose;
+    }
+    XrVector3f ray = vr_tracking_rotate(aim.orientation, (XrVector3f){0, 0, -1});
+    XrVector3f from = aim.position;
     const float origin[3] = {from.x, from.y, from.z};
     const float direction[3] = {ray.x, ray.y, ray.z};
+    if (vr.panel_anchor.active)
+        return vr_panel_anchor_hit(layout, &vr.panel_anchor, origin, direction);
     return vr_panel_hit(layout, origin, direction);
+}
+
+static void update_panel_anchor(bool stereo, bool watch_only)
+{
+    static bool previous_watch_only;
+    if (watch_only != previous_watch_only) vr.panel_anchor.active = false;
+    previous_watch_only = watch_only;
+    bool place = !stereo && !scoreboard.visible && !panel_follow_head && vr.position_tracked;
+    XrVector3f head = head_position();
+    XrQuaternionf orientation = vr.views[0].pose.orientation;
+    XrVector3f forward = vr_tracking_rotate(orientation, (XrVector3f){0, 0, -1});
+    float yaw = yaw_from(forward);
+    if (forward.x*forward.x + forward.z*forward.z <= .01f) {
+        XrVector3f right = vr_tracking_rotate(orientation, (XrVector3f){1, 0, 0});
+        yaw = atan2f(-right.z, right.x);
+    }
+    vr_panel_anchor_update(&vr.panel_anchor, place, (float[3]){head.x, head.y, head.z},
+        yaw, centered ? center_yaw : NAN);
 }
 
 static bool push_text(SDL_Window *win, const char *text)
@@ -1466,6 +1493,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
                     panel_distance, panel_offset};
         }
         bool watch_only = (scripted_camera || fading_panel) && !menu_screen && !vr.keyboard.visible;
+        if (vr.render) update_panel_anchor(stereo, watch_only);
         vr.panel_pointer = stereo || watch_only || scoreboard.visible || vr.keyboard.external ?
             (VrPanelHit){0} : menu_hit(vr.panel_layout);
         bool panel = !stereo && (fading_panel ?
@@ -1503,7 +1531,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             seen_stereo = true;
         }
         if (panel && submitted && !seen_menu) {
-            vr_log("SvenVR: submitted head-relative Sven panel\n");
+            vr_log("SvenVR: submitted %s Sven panel\n", vr.panel_anchor.active ? "room-anchored" : "head-relative");
             seen_menu = true;
         }
     }
@@ -1532,6 +1560,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         panel_width = float_setting("SVENVR_PANEL_WIDTH", 2, .75f, 4);
         panel_distance = float_setting("SVENVR_PANEL_DISTANCE", 2, .75f, 5);
         panel_offset = float_setting("SVENVR_PANEL_OFFSET", 0, -1, 1);
+        const char *follow_head = getenv("SVENVR_PANEL_FOLLOW_HEAD");
+        panel_follow_head = follow_head && !strcmp(follow_head, "1");
         cinema_fade = float_setting("SVENVR_CINEMA_FADE", .2f, 0, 2);
         comfort_strength = float_setting("SVENVR_COMFORT_MASK", 0, 0, 1);
         eye_height_adjust = float_setting("SVENVR_HEIGHT_ADJUST", 0, -1, 1);

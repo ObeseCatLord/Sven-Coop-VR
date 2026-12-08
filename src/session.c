@@ -636,6 +636,11 @@ bool vr_begin_frame(VrSession *vr)
     XrResult result;
     while ((result = xrPollEvent(vr->instance, &event)) == XR_SUCCESS) {
         if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) vr->stopping = true;
+        if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
+            const XrEventDataReferenceSpaceChangePending *change = (const void *)&event;
+            if (change->session == vr->session && change->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL)
+                vr->panel_origin_change = change->changeTime;
+        }
         if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
             const XrEventDataInteractionProfileChanged *change = (const void *)&event;
             if (change->session == vr->session) {
@@ -681,6 +686,10 @@ bool vr_begin_frame(VrSession *vr)
     if (!ok(vr, result, "xrBeginFrame")) return false;
     vr->begun = true;
     vr->time = state.predictedDisplayTime;
+    if (vr->panel_origin_change && vr->time >= vr->panel_origin_change) {
+        vr->panel_anchor.active = false;
+        vr->panel_origin_change = 0;
+    }
     vr->render = false;
     vr->position_tracked = false;
     if (!state.shouldRender || result == XR_FRAME_DISCARDED || vr->stopping) {
@@ -1217,6 +1226,14 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
         .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = {.orientation.w = 1,
             .position = {0, vr->panel_layout.center_y, -vr->panel_layout.distance}},
         .size = {vr->panel_layout.width, vr->panel_layout.height}};
+    if (vr->panel_anchor.active) {
+        float center[3];
+        vr_panel_anchor_center(vr->panel_layout, &vr->panel_anchor, center);
+        float half_yaw = vr->panel_anchor.yaw*.5f;
+        screen.space = vr->local;
+        screen.pose = (XrPosef){.orientation = {.y = sinf(half_yaw), .w = cosf(half_yaw)},
+            .position = {center[0], center[1], center[2]}};
+    }
     screen.subImage.swapchain = vr->panel.swapchain;
     screen.subImage.imageRect.extent = (XrExtent2Di){vr->panel.width, vr->panel.height};
     XrCompositionLayerQuad scope = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = vr->head,

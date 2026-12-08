@@ -3,7 +3,10 @@
 #include <math.h>
 #include <stdint.h>
 
-static enum { REGULAR, FOVEATED, PANEL, SCOPED, FOVEATED_SCOPED, WITH_HUD, FOVEATED_ALL, WRIST, WRIST_DOCKED } expected;
+static enum {
+    REGULAR, FOVEATED, PANEL, ANCHORED_PANEL, SCOPED, FOVEATED_SCOPED, WITH_HUD,
+    FOVEATED_ALL, WRIST, WRIST_DOCKED
+} expected;
 
 static XrSwapchain swapchain(unsigned index)
 {
@@ -18,10 +21,21 @@ XRAPI_ATTR XrResult XRAPI_CALL xrEndFrame(XrSession session, const XrFrameEndInf
     bool with_hud = expected == WITH_HUD || expected == FOVEATED_ALL;
     bool wrist = expected == WRIST || expected == WRIST_DOCKED;
     if (end->layerCount != 1u + scoped + with_hud + 3u*wrist || !end->layers) return XR_ERROR_VALIDATION_FAILURE;
-    if (expected == PANEL) {
+    if (expected == PANEL || expected == ANCHORED_PANEL) {
         if (end->layers[0]->type != XR_TYPE_COMPOSITION_LAYER_QUAD) return XR_ERROR_VALIDATION_FAILURE;
         const XrCompositionLayerQuad *panel = (const void *)end->layers[0];
-        return panel->subImage.swapchain == swapchain(5) ? XR_SUCCESS : XR_ERROR_VALIDATION_FAILURE;
+        if (panel->subImage.swapchain != swapchain(5)) return XR_ERROR_VALIDATION_FAILURE;
+        if (expected == ANCHORED_PANEL) {
+            if (panel->space != (XrSpace)(uintptr_t)2 ||
+                fabsf(panel->pose.position.x - 3) > .001f ||
+                fabsf(panel->pose.position.y - 1.5f) > .001f ||
+                fabsf(panel->pose.position.z - 3) > .001f ||
+                fabsf(panel->pose.orientation.y + .70710678f) > .001f ||
+                fabsf(panel->pose.orientation.w - .70710678f) > .001f ||
+                panel->pose.orientation.x || panel->pose.orientation.z)
+                return XR_ERROR_VALIDATION_FAILURE;
+        }
+        return XR_SUCCESS;
     }
     if (end->layers[0]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) return XR_ERROR_VALIDATION_FAILURE;
     const XrCompositionLayerProjection *projection = (const void *)end->layers[0];
@@ -169,5 +183,11 @@ int main(void)
     vr.world_dark = .5f;
     expected = FOVEATED;
     if (!vr_end_frame(&vr, true, false)) return 18;
+    vr.begun = true;
+    vr.local = (XrSpace)(uintptr_t)2;
+    vr.panel_layout = (VrPanelLayout){2, 1.5f, 2, -.25f};
+    vr_panel_anchor_update(&vr.panel_anchor, true, (float[3]){1, 1.75f, 3}, -1.57079633f, NAN);
+    expected = ANCHORED_PANEL;
+    if (!vr_end_frame(&vr, false, true)) return 19;
     return 0;
 }

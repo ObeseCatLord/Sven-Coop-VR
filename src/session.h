@@ -70,6 +70,8 @@ typedef struct {
     struct ID3D11DeviceContext *d3d_context;
 #endif
     VrPanelLayout panel_layout;
+    VrPanelAnchor panel_anchor;
+    XrTime panel_origin_change;
     VrPanelHit panel_pointer, aim_dot[2];
     VrAimBeam aim_beam;
     float comfort_level;

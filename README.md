@@ -1,6 +1,6 @@
 # Sven Co-op VR
 
-Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. The Linux build can show Sven in a head-relative OpenXR panel. The adapter defines tracked aim and grip actions for both controllers and a dominant-hand pointer for the panel. The gameplay stereo path is experimental and opt-in.
+Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. Its floating OpenXR panel supports tracked aim and grip actions for both controllers and a dominant-hand pointer. The gameplay stereo path is experimental and opt-in.
 
 | Target | Status |
 | --- | --- |
@@ -38,7 +38,7 @@ Set `SVENVR_KEYBOARD=steamvr` to request SteamVR’s OpenVR keyboard. Build with
 
 During co-op play, hold the off-hand stick click while unzoomed to view Sven’s scoreboard on the floating panel. Releasing it returns to stereo. The two-stick menu shortcut still takes priority. On Steam Frame’s native profile, hold D-pad Left or X for the scoreboard, including while zoomed. Press D-pad Up or Y to toggle the keyboard. These shortcuts work in either handedness mode.
 
-The menu follows the headset. To adjust it on Linux or Windows, set `SVENVR_PANEL_WIDTH` (default 2 m), `SVENVR_PANEL_DISTANCE` (default 2 m), or `SVENVR_PANEL_OFFSET` (default 0 m). Positive offset moves the panel up.
+The menu and scripted-camera screen open at eye height and stay level in the room while you look around. Close and reopen the menu or run `svenvr_recenter` to place it again. Set `SVENVR_PANEL_FOLLOW_HEAD=1` if you prefer the screen to follow your headset. On Linux or Windows, set `SVENVR_PANEL_WIDTH` (default 2 m), `SVENVR_PANEL_DISTANCE` (default 2 m), or `SVENVR_PANEL_OFFSET` (default 0 m) to adjust the panel. Positive offset moves the panel up.
 
 The default controls are right-handed with 30° snap turning and body-relative movement. In two-handed layouts, small stick movements give finer speed control using Lambda1VR’s squared response curve. Full stick deflection reaches full speed in any direction. Set `SVENVR_HANDEDNESS=left` to swap the dominant hand, `SVENVR_TURN=smooth` for smooth turning, or `SVENVR_MOVE_DIRECTION=head` or `hand` to choose the movement reference. Enter `svenvr_recenter` in the game console to reset the calibrated position and heading.
 

@@ -1,6 +1,31 @@
 #include "menu_keyboard.h"
 #include <math.h>
 
+static bool anchored_panel(void)
+{
+    VrPanelAnchor anchor = {0};
+    const VrPanelLayout layout = {2, 1.5f, 2, -.2f};
+    const float head[3] = {1, 1.6f, 3}, moved[3] = {2, 1.6f, 4};
+    const float quarter = 1.57079632679f;
+    vr_panel_anchor_update(&anchor, true, head, -quarter, 0);
+    vr_panel_anchor_update(&anchor, true, moved, 0, 0);
+    float center[3];
+    vr_panel_anchor_center(layout, &anchor, center);
+    if (!anchor.active || fabsf(center[0]-3) > .001f ||
+        fabsf(center[1]-1.4f) > .001f || fabsf(center[2]-3) > .001f)
+        return false;
+    const float at_center[3] = {1, -.2f, -1}, behind[3] = {-1, 0, 0};
+    VrPanelHit hit = vr_panel_anchor_hit(layout, &anchor, moved, at_center);
+    if (!hit.inside || fabsf(hit.u-.5f) > .001f || fabsf(hit.v-.5f) > .001f ||
+        vr_panel_anchor_hit(layout, &anchor, moved, behind).valid)
+        return false;
+    vr_panel_anchor_update(&anchor, false, moved, 0, 0);
+    if (anchor.active) return false;
+    vr_panel_anchor_update(&anchor, true, moved, .3f, 0);
+    vr_panel_anchor_center(layout, &anchor, center);
+    return anchor.active && center[0] == 2 && center[2] == 2 && anchor.yaw == 0;
+}
+
 static bool scoreboard_hold(void)
 {
     VrScoreboard state = {0};
@@ -78,6 +103,7 @@ static bool cinema_fade(void)
 
 int main(void)
 {
+    if (!anchored_panel()) return 19;
     VrPanelLayout panel = {2, 1.5f, 3, -.3f};
     const float origin[3] = {0, -.3f, 0}, straight[3] = {0, 0, -1};
     VrPanelHit center = vr_panel_hit(panel, origin, straight);
