@@ -191,13 +191,16 @@ bool vr_scope_proximity(VrScopeProximity *state, VrScopeProximityInput input, ui
     /* Lambda1VR enters at 28 cm. A slightly wider release distance avoids tracking jitter. */
     bool tracked = isfinite(input.distance) && input.distance >= 0;
     bool close_to_head = tracked && input.distance < (state->close_to_head ? .33f : .28f);
-    bool entered = input.braced && close_to_head && !state->close_to_head;
+    bool approaching = input.braced && !input.released && close_to_head;
+    bool entered = approaching && !state->close_to_head;
     if (tracked)
         state->close_to_head = close_to_head && !input.released && (input.braced || state->close_to_head);
     if (input.manual) {
         state->stage = VrProximityIdle;
         return false;
     }
+    if (state->stage == VrProximityApproach && !approaching) state->stage = VrProximityIdle;
+    if (state->stage == VrProximityIdle && entered) state->stage = VrProximityApproach;
     if (!isfinite(input.fov) || input.fov < 0) return false;
     bool zoomed = input.fov > 0 && input.fov < vr_scope_default_fov(input.default_fov) - .5f;
     uint32_t elapsed = now-state->toggled_at;
@@ -206,12 +209,13 @@ bool vr_scope_proximity(VrScopeProximity *state, VrScopeProximityInput input, ui
         else if (elapsed >= AcknowledgeMs) state->stage = VrProximityIdle;
     } else if (state->stage == VrProximityExiting) {
         if (!zoomed || elapsed >= AcknowledgeMs) state->stage = VrProximityIdle;
-    } else if (state->stage == VrProximityScoped && !zoomed) {
+    } else if ((state->stage == VrProximityScoped && !zoomed) ||
+               (state->stage == VrProximityApproach && zoomed)) {
         state->stage = VrProximityIdle;
     }
 
     if (!input.can_toggle || !tracked) return false;
-    if (state->stage == VrProximityIdle && entered && !zoomed) {
+    if (state->stage == VrProximityApproach) {
         state->stage = VrProximityEntering;
     } else if (state->stage == VrProximityScoped && (!close_to_head || input.released) &&
         elapsed >= ToggleIntervalMs) {

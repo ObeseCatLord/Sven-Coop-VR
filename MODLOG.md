@@ -1128,3 +1128,8 @@
 
 - Headset-relative panels use the same pose checks as room-anchored panels and gameplay aim. The pointer requires tracked orientation, a finite position and a usable quaternion. An inferred position remains usable while orientation remains tracked. A session-loss result excludes that hand from pointer selection. [OpenXR space location flags](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/spaces.adoc#spaces)
 - The controller test covers an inferred position, loss of orientation in one hand, pending session loss, and recovery. The simulated Index runtime located both pointers in headset-relative space and passed the existing input loss and recovery check. All 28 isolated tests and both Windows builds passed.
+
+## Keep a scope approach pending while another input takes priority
+
+- A crossbow or sniper approach during a conflicting input no longer consumes the gesture. If the player stays braced inside the release distance, the adapter requests one stock zoom command when input allows it. Moving away, releasing the brace, losing tracking, leaving gameplay or using manual zoom cancels the pending request.
+- The scope regression reproduced the missed approach and verifies that a brief gate preserves a single request within the 28–33 cm hysteresis band. It also checks cancellation after manual input, grip release and tracking loss.

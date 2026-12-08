@@ -56,7 +56,7 @@ void vr_scope_select(VrScopeAim *state, bool scoped, bool available, bool presse
 void vr_scope_filter(VrScopeAim *state, bool scoped, float angles[3], int64_t sample_time);
 
 typedef enum {
-    VrProximityIdle, VrProximityEntering, VrProximityScoped, VrProximityExiting
+    VrProximityIdle, VrProximityApproach, VrProximityEntering, VrProximityScoped, VrProximityExiting
 } VrProximityStage;
 
 typedef struct {

@@ -142,6 +142,35 @@ static bool proximity_scope_release(void)
     return vr_scope_proximity(&state, input, 900);
 }
 
+static bool proximity_scope_deferred(void)
+{
+    VrScopeProximity state = {0};
+    VrScopeProximityInput input = {.weapon = 23, .distance = .27f, .fov = 90, .default_fov = 90,
+        .braced = true, .can_toggle = false};
+    if (vr_scope_proximity(&state, input, 100)) return false;
+    input.distance = .30f;
+    input.can_toggle = true;
+    if (!vr_scope_proximity(&state, input, 200) ||
+        vr_scope_proximity(&state, input, 201) || state.stage != VrProximityEntering) return false;
+
+    /* A manual toggle, release, or tracking break cancels a deferred approach. */
+    for (unsigned interruption = 0; interruption < 3; ++interruption) {
+        state = (VrScopeProximity){0};
+        input.distance = .27f;
+        input.can_toggle = false;
+        if (vr_scope_proximity(&state, input, 300)) return false;
+        input.manual = interruption == 0;
+        input.released = interruption == 1;
+        if (interruption == 2) input.distance = NAN;
+        if (vr_scope_proximity(&state, input, 310)) return false;
+        input.manual = input.released = false;
+        input.can_toggle = true;
+        input.distance = .30f;
+        if (vr_scope_proximity(&state, input, 320)) return false;
+    }
+    return true;
+}
+
 static float aim_trace(float start[3], float end[3])
 {
     if (start[1] < 0) return .5f; /* An obstruction blocks only this eye. */
@@ -247,6 +276,7 @@ int main(void)
         return 4;
     if (!stabilizes_scope()) return 5;
     if (!proximity_scope() || !proximity_scope_release()) return 6;
+    if (!proximity_scope_deferred()) return 11;
     if (!aim_dot()) return 7;
     if (!aim_beam()) return 8;
     if (!follows_aim()) return 9;

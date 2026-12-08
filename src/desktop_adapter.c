@@ -1031,6 +1031,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     int weapon_id = vr_avatar_active_weapon();
     if (!gameplay) {
         if (!active) vr_pose_net_suspend(now);
+        if (scope_proximity.stage == VrProximityApproach) scope_proximity.stage = VrProximityIdle;
         vr_scope_stick(&scope_stick, weapon_id, scope_zoomed(), false, (VrMoveAxes){NAN, NAN});
         vr_controls_backpack(&backpack, NULL, false, weapon_bits, weapon_id, backpack_weapon, now);
         head_crouched = false;
