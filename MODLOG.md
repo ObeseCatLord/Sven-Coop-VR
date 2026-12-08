@@ -977,3 +977,9 @@
 - The pose relay now retries an obstructed sender-viewer pair after 75 ms while the same sample is within its 300 ms delivery window. Once sent, the sample is marked delivered. Solid cover still blocks poses, and each relay tick keeps its existing byte limit.
 - The previous relay failed the stock-window regression when the window became transparent and the sender had published no newer sample. Both Linux and Windows stock servers now delivered the newly visible sample once and kept an expired sample hidden. The UDP replay raised and lowered the wrist with fixed joint lengths across 101 player rigs and 35 held models on Linux.
 - The 32-bot Linux run delivered at least 20 poses for each of 992 directed pairs, with a 164 ms maximum gap and 848 bytes per viewer per tick at peak. All 28 isolated tests passed.
+
+## Windows installer archive and preview packages
+
+- Added a CMake install component and ZIP builder for an i686 MinGW build. The archive stages the adapter, x86 probe, matching OpenXR loader and upstream notices, installer, and README. The installer can find the binaries beside its script. It still accepts explicit build paths.
+- Built a fresh Vulkan-enabled Windows package, installed it twice into a scratch copy of the verified Sven 5.26 binaries, and checked that the original game binaries and saved SDL DLL kept their contents. The packager rejected the stock SDL DLL when passed as the OpenXR loader. All 28 isolated tests passed.
+- Packaged the Steam Linux i386 payload and AngelScript server files alongside the Windows build. All three archives passed the package lint against the corresponding installed game files. The extracted Steam Linux package submitted ordinary Vulkan stereo with its scope and floating menu through the packaged preflight under isolated Monado and Lavapipe. Physical Steam Frame and native Windows headset behavior remain unverified.

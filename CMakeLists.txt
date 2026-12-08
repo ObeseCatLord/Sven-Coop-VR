@@ -83,6 +83,11 @@ if(TARGET svenvr)
   install(FILES scripts/alsa-pipewire.conf DESTINATION svenvr COMPONENT linux-steam)
 endif()
 
+if(TARGET svenvr_win)
+  install(TARGETS svenvr_win svenvr_xr_info RUNTIME DESTINATION . COMPONENT windows-steam)
+  install(FILES scripts/install-windows.py README.md DESTINATION . COMPONENT windows-steam)
+endif()
+
 include(CTest)
 if(BUILD_TESTING AND NOT WIN32)
   find_package(Python3 QUIET COMPONENTS Interpreter)

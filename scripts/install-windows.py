@@ -66,8 +66,11 @@ def install_files(game, files):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", type=Path, help="isolated Windows game copy")
-    parser.add_argument("adapter", type=Path, help="built SvenVR SDL2.dll")
-    parser.add_argument("loader", type=Path, help="32-bit OpenXR SDK openxr_loader.dll")
+    package = Path(__file__).resolve().parent
+    parser.add_argument("adapter", nargs="?", type=Path, default=package / "SDL2.dll",
+                        help="built SvenVR SDL2.dll (defaults to the packaged adapter)")
+    parser.add_argument("loader", nargs="?", type=Path, default=package / "openxr_loader.dll",
+                        help="32-bit OpenXR loader (defaults to the packaged loader)")
     parser.add_argument("--probe", type=Path, help="built i386 svenvr_xr_info.exe")
     args = parser.parse_args()
     probe = args.probe or args.adapter.with_name("svenvr_xr_info.exe")

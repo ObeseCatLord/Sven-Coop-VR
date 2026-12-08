@@ -241,12 +241,20 @@ Run the desktop comfort-mask pixel check under the private software display.
 Use an i686 MinGW toolchain, Python 3, SDL2 development headers and the 32-bit OpenXR SDK. Point `SVENVR_STOCK_SDL_DLL` to the original `SDL2.dll` from the Steam Windows depot for Sven Co-op 5.26. Set `SDL2_DIR` and `OpenXR_DIR` to the corresponding CMake package directories if needed.
 
 ```powershell
-cmake -S . -B build-win32 -G Ninja -DCMAKE_TOOLCHAIN_FILE=path/to/mingw-i686.cmake -DSVENVR_STOCK_SDL_DLL=path/to/original/SDL2.dll
+cmake -S . -B build-win32 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=path/to/mingw-i686.cmake -DSVENVR_STOCK_SDL_DLL=path/to/original/SDL2.dll
 cmake --build build-win32 --target svenvr_win svenvr_xr_info
 python scripts/install-windows.py "C:\Games\Sven VR Test" build-win32/SDL2.dll path/to/x86/openxr_loader.dll
 ```
 
 Use an isolated copy of the Steam game files for installation. The installer checks the game build, retains the stock SDL library as `svenvr_stock_sdl2.dll`, and copies `svenvr_xr_info.exe` when it is next to the built adapter. Use `--probe PATH` if the probe is elsewhere. If replacing a file fails, the installer restores the previous installation. If another file lock also prevents restoration, it prints where it saved the previous files. To undo the installation in that copy, restore `svenvr_stock_sdl2.dll` to `SDL2.dll`.
+
+To create a Windows installer ZIP from a configured i686 build, use the matching x86 loader DLL and OpenXR SDK checkout. Configure with `-DSVENVR_REQUIRE_VULKAN_WORLD=ON` for a package that supports the native Vulkan renderer and Steam Frame preflight. Such a build requires the 32-bit Vulkan loader from the graphics driver. The ZIP contains the adapter, the OpenXR loader and its licenses, the preflight probe, and the installer. It uses the recipient’s own copy of Sven Co-op.
+
+```sh
+python scripts/package-windows.py build-win32 path/to/x86/openxr_loader.dll path/to/OpenXR-SDK svenvr-windows-x86.zip
+```
+
+Extract the ZIP and run `python SvenVR/install-windows.py "C:\Games\Sven VR Test"`. The installer finds the packaged adapter, loader, and probe alongside the script.
 
 Start the 32-bit OpenXR runtime and keep Steam running. Launch from the game copy and enable stereo with the same environment setting as on Linux.
 
