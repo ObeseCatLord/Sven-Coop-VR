@@ -15,6 +15,8 @@ void vr_avatar_reset_local_hud(void);
 void vr_avatar_init(void);
 void vr_avatar_reset(void);
 void vr_avatar_poll(bool in_world);
+void vr_avatar_begin_stereo_frame(void);
+void vr_avatar_end_stereo_frame(void);
 void vr_avatar_request_viewing(bool viewing);
 void vr_avatar_format_pose_status(char *out, size_t size);
 int vr_avatar_studio_interface(VrStudioInit original, int version, void **interface,

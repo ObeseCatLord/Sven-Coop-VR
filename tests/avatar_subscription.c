@@ -1912,6 +1912,25 @@ int main(int argc, char **argv)
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - 20) > .01f) return 87;
 
+    /* A slow second eye or scope pass can straddle pose expiry and an incoming sample. */
+    vr_avatar_begin_stereo_frame();
+    simulate_render(studio);
+    VrBoneMatrix first_eye[sizeof(drawn) / sizeof(*drawn)];
+    memcpy(first_eye, drawn, sizeof(first_eye));
+    ticks += 351;
+    simulate_render(studio);
+    if (memcmp(first_eye, drawn, sizeof(first_eye))) return 103;
+    snprintf(packet, sizeof(packet), "%d 2 8 4 2 60 0 0 0 8 8 26", rejoin_nonce);
+    deliver_pose('2', packet);
+    simulate_render(studio);
+    if (memcmp(first_eye, drawn, sizeof(first_eye)) ||
+        fabsf(length_between(0, 1) - 12) > .01f || fabsf(length_between(1, 2) - 10) > .01f)
+        return 104;
+    vr_avatar_end_stereo_frame();
+    ticks += 85;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 26) > .01f) return 105;
+
     /* The server uses its connection user ID, including on long-running servers. */
     snprintf(packet, sizeof(packet), "%d 2 2147483647 1 2 0 0 0 0 8 8 24", rejoin_nonce);
     deliver_pose('2', packet);

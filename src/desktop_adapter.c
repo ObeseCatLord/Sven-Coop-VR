@@ -751,6 +751,7 @@ static void refdef(RefParams *params)
         }
     }
     eye = 0;
+    vr_avatar_begin_stereo_frame();
     projection_pending = true;
     params->next_view = 1;
     vr.comfort_level = vr.focused ?
@@ -1791,6 +1792,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             seen_menu = true;
         }
     }
+    vr_avatar_end_stereo_frame();
     eye = -1;
 #ifdef SVENVR_HAVE_WORLD
     vr_avatar_capture_studio(NULL, NULL);

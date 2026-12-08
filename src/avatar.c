@@ -183,6 +183,9 @@ static const char *pending_model, *studio_model;
 static uint32_t studio_colors;
 #endif
 static RemotePose poses[PlayerSlots+1];
+static RemotePose stereo_poses[PlayerSlots+1];
+static uint32_t stereo_pose_time;
+static bool stereo_poses_valid;
 static unsigned received_samples, applied_wrist_samples;
 static unsigned applied_hand_samples[2];
 static float max_arm_length_delta;
@@ -191,11 +194,26 @@ static char avatar_level[VrLevelNameSize];
 void vr_avatar_reset(void)
 {
     subscription = 0;
+    stereo_poses_valid = false;
     memset(poses, 0, sizeof(poses));
     received_samples = applied_wrist_samples = 0;
     applied_hand_samples[0] = applied_hand_samples[1] = 0;
     max_arm_length_delta = 0;
     traced_pose = traced_mesh = false;
+}
+
+void vr_avatar_begin_stereo_frame(void)
+{
+    stereo_poses_valid = subscription != 0;
+    if (!stereo_poses_valid) return;
+    /* Both eyes and the scope use the pose stream as it stood at the first view. */
+    stereo_pose_time = SDL_GetTicks();
+    memcpy(stereo_poses, poses, sizeof(stereo_poses));
+}
+
+void vr_avatar_end_stereo_frame(void)
+{
+    stereo_poses_valid = false;
 }
 
 static bool avatar_level_current(void)
@@ -1106,8 +1124,9 @@ static void draw_points(void)
         return;
     }
 
-    RemotePose *pose = &poses[player->slot];
-    uint32_t now = SDL_GetTicks();
+    RemotePose *live_pose = &poses[player->slot];
+    const RemotePose *pose = stereo_poses_valid ? &stereo_poses[player->slot] : live_pose;
+    uint32_t now = stereo_poses_valid ? stereo_pose_time : SDL_GetTicks();
     /* The first draw after a peer change can precede both the poll and the next message. */
     if (!pose->active || now-pose->received >= PoseTimeoutMs || !avatar_peer() || !subscription) {
         render_studio_points();
@@ -1160,7 +1179,9 @@ static void draw_points(void)
                 vr_wrist_apply(world, light, parents, header->bones, arm.hand, wrist_rotation(hand, now), orientation);
             for (unsigned j = start; j < start + ArmJoints; ++j)
                 remember_joint(player, j, indices[j], original, world);
-            record_wrist_draw(pose, i, arm, original, world);
+            if (live_pose->active && live_pose->generation == pose->generation &&
+                live_pose->sequence == pose->sequence && live_pose->received == pose->received)
+                record_wrist_draw(live_pose, i, arm, original, world);
             solved = true;
         }
     }
