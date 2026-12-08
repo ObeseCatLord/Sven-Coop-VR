@@ -1300,6 +1300,15 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - 26) >= .01f || fabsf(drawn[2].row[2][2] - .42261826f) >= .001f)
         goto done;
+
+    /* The second wave sample was queued behind an opaque window. The relay
+       delivered it when the window became transparent with the same serial. */
+    if (!read_stock_payload(file, last_pose) ||
+        !stock_wave_sample(last_pose, 11900, remote.index, generation, 4) ||
+        !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
+    ticks += 85;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 20) >= .01f || !attachment_restored) goto done;
     for (unsigned arm = 0; arm < 6; arm += 3)
         if (fabsf(length_between(arm, arm+1) - 12) >= .01f ||
             fabsf(length_between(arm+1, arm+2) - 10) >= .01f) goto done;

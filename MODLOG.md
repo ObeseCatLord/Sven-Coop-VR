@@ -971,3 +971,9 @@
 - Verified the stock Sven 5.26 event registrations and the fire and spin argument fields on both platforms. Linux binds `gauss.sc` at `0xc60e4` and `gaussspin.sc` at `0xbb372`. Windows binds them at image addresses `0x1001c7a0` and `0x1001d6f0`. The callbacks retain the stock handlers and read the damage and pitch fields at `0x30` and `0x38`.
 - Local spin events renew a short dominant-hand vibration. A zero-damage event ends the charge without a shot pulse, while a shot uses Lambda1VR’s 120 ms pulse at 0.5 strength. A weapon change, death, or a 750 ms gap in spin events clears the charge. [Lambda1VR-PC firing haptics](https://github.com/ObeseCatLord/SevenKewp/blob/2bd506a9ead4a969d3cac34cd7bae07eab39500b/cl_dll/weapons/ev_hldm.cpp#L907-L915)
 - The callback and OpenXR mocks checked remote event rejection, local start and stop, the missing-event timeout, death, charge renewal, and gameplay suspension. All 28 isolated tests passed. Both Windows builds and the Steam Linux payload built. Physical Gauss haptics remain unverified.
+
+## Retry visibility for a fresh co-op pose
+
+- The pose relay now retries an obstructed sender-viewer pair after 75 ms while the same sample is within its 300 ms delivery window. Once sent, the sample is marked delivered. Solid cover still blocks poses, and each relay tick keeps its existing byte limit.
+- The previous relay failed the stock-window regression when the window became transparent and the sender had published no newer sample. Both Linux and Windows stock servers now delivered the newly visible sample once and kept an expired sample hidden. The UDP replay raised and lowered the wrist with fixed joint lengths across 101 player rigs and 35 held models on Linux.
+- The 32-bot Linux run delivered at least 20 poses for each of 992 directed pairs, with a 164 ms maximum gap and 848 bytes per viewer per tick at peak. All 28 isolated tests passed.

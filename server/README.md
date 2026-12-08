@@ -32,7 +32,7 @@ The server keeps only each sender’s latest sample. Every 50 ms it rotates
 through nearby senders for each viewer and allows up to 896 bytes of pose or
 beam messages before deferring the next sender. That is a ceiling of 17.9 kB/s
 per viewer for those messages, before game traffic and packet overhead.
-An out-of-range viewer can receive the current sample if the players move within 768 game units before it expires and the visibility check passes. Samples waiting more than 300 ms are dropped. [Sven scheduler](https://wiki.svencoop.com/Scheduler)
+An out-of-range viewer can receive the current sample if the players move within 768 game units before it expires and the visibility check passes. A sample blocked by solid geometry stays eligible for another visibility check after 75 ms. Samples waiting more than 300 ms are dropped. [Sven scheduler](https://wiki.svencoop.com/Scheduler)
 
 Update both the viewer and the plugin to get compact full-wrist poses. The viewer requests subscription mode 10 after the older formats. The plugin encodes the same integer coordinates, full wrist rotation, and head angles into a 53-byte relay message including message overhead. Older viewers and plugins keep using the decimal formats. The reliable lifecycle messages use the same format in either case.
 

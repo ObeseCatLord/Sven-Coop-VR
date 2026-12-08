@@ -6,6 +6,7 @@ int g_retiredSlot = 0, g_retiredGeneration = 0;
 uint g_retireNotices = 0;
 uint g_glassPoses = 0;
 bool g_testingVisibility = false;
+int g_visibilityWindowMode = 0;
 uint g_nextMapNotices = 0, g_nextMapPoses = 0;
 uint g_teleportResets = 0;
 uint g_unseenNotices = 0, g_nextMapRetire = 0;
@@ -133,6 +134,7 @@ void SvenVRLabCheckVisibility()
     }
 
     g_testingVisibility = true;
+    viewer.pev.movetype = sender.pev.movetype = MOVETYPE_NONE;
     const Vector nearby = viewer.pev.origin;
     g_EntityFuncs.SetOrigin(viewer, nearby + Vector(-900, 0, 0));
     g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 26 0 30 30 0 -20 35 -25 50");
@@ -157,18 +159,64 @@ void SvenVRLabCheckVisibility()
         return;
     }
 
-    int renderMode = window.pev.rendermode;
-    window.pev.rendermode = kRenderNormal;
-    SvenVRResetViewer(viewer.entindex());
-    SvenVRRelay();
-    window.pev.rendermode = renderMode;
-    if (g_glassPoses == 1)
+    g_Scheduler.SetTimeout("SvenVRLabQueueBehindCover", 0.12f);
+}
+
+void SvenVRLabQueueBehindCover()
+{
+    CBaseEntity@ window = g_EntityFuncs.FindEntityByString(null, "model", "*29");
+    if (window is null)
     {
-        g_Game.AlertMessage(at_logged, "SvenVR visibility lab PASS: fresh wrist pose delivered upon entering range through glass; opaque blocker still suppressed it\n");
-        g_EngineFuncs.ServerCommand("changelevel svencoop2\n");
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: missing stock window before cover test\n");
+        return;
     }
-    else
-        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: wrist pose relayed through opaque geometry\n");
+    g_visibilityWindowMode = window.pev.rendermode;
+    window.pev.rendermode = kRenderNormal;
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 20 0 30 30 0 -20 35 -25 50");
+    SvenVRRelay();
+    window.pev.rendermode = g_visibilityWindowMode;
+    SvenVRRelay();
+    if (g_glassPoses != 1)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: blocked pose leaked or retried immediately\n");
+        return;
+    }
+    g_Scheduler.SetTimeout("SvenVRLabCheckUncovered", 0.14f);
+}
+
+void SvenVRLabCheckUncovered()
+{
+    SvenVRRelay();
+    SvenVRRelay();
+    if (g_glassPoses != 2)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: uncovering a fresh wrist pose did not deliver it once\n");
+        return;
+    }
+    CBaseEntity@ window = g_EntityFuncs.FindEntityByString(null, "model", "*29");
+    if (window is null)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: missing stock window before expiry test\n");
+        return;
+    }
+    window.pev.rendermode = kRenderNormal;
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 26 0 30 30 0 -20 35 -25 50");
+    SvenVRRelay();
+    g_Scheduler.SetTimeout("SvenVRLabCheckCoverExpiry", 0.35f);
+}
+
+void SvenVRLabCheckCoverExpiry()
+{
+    CBaseEntity@ window = g_EntityFuncs.FindEntityByString(null, "model", "*29");
+    if (window !is null) window.pev.rendermode = g_visibilityWindowMode;
+    SvenVRRelay();
+    if (window is null || g_glassPoses != 2)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: opaque or expired wrist pose was delivered\n");
+        return;
+    }
+    g_Game.AlertMessage(at_logged, "SvenVR visibility lab PASS: entering range and uncovering a fresh wrist pose worked once; opaque and expired poses stayed hidden\n");
+    g_EngineFuncs.ServerCommand("changelevel svencoop2\n");
 }
 
 void SvenVRLabCheckNextMap()

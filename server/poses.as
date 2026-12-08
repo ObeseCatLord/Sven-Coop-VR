@@ -35,6 +35,7 @@ class SvenVRPoseSample
 
 array<SvenVRPoseSample> g_svenVrSamples;
 array<uint> g_svenVrDelivered;
+array<float> g_svenVrRetryVisibilityAt;
 array<uint8> g_svenVrLifecycle;
 array<uint> g_svenVrNextSender;
 uint g_svenVrSerial = 0;
@@ -86,6 +87,7 @@ void SvenVRInitializeRelay()
     const uint slots = g_svenVrViewers.length();
     g_svenVrSamples = array<SvenVRPoseSample>(slots);
     g_svenVrDelivered = array<uint>(slots * slots, 0);
+    g_svenVrRetryVisibilityAt = array<float>(slots * slots, 0);
     g_svenVrLifecycle = array<uint8>(slots * slots, 0);
     g_svenVrNextSender = array<uint>(slots, 1);
     g_svenVrSerial = 0;
@@ -100,6 +102,7 @@ void SvenVRResetViewer(uint viewer, bool clearRelayed = true)
     for (uint slot = 1; slot < slots; ++slot)
     {
         g_svenVrDelivered[viewer * slots + slot] = 0;
+        g_svenVrRetryVisibilityAt[viewer * slots + slot] = 0;
         if (clearRelayed) g_svenVrLifecycle[viewer * slots + slot] = 0;
     }
     g_svenVrNextSender[viewer] = 1;
@@ -394,8 +397,10 @@ void SvenVRRelay()
                 continue;
             SvenVRPoseSample@ sample = g_svenVrSamples[slot];
             uint delivered = i * slots + slot;
-            if (sample.serial == 0 || sample.serial == g_svenVrDelivered[delivered] ||
-                g_Engine.time - sample.received > g_svenVrQueuedLifetime)
+            if (sample.serial == 0 || g_Engine.time - sample.received > g_svenVrQueuedLifetime)
+                continue;
+            float retryAt = g_svenVrRetryVisibilityAt[delivered];
+            if (sample.serial == g_svenVrDelivered[delivered] && (retryAt == 0 || g_Engine.time < retryAt))
                 continue;
             CBasePlayer@ sender = cast<CBasePlayer@>(sample.sender.GetEntity());
             int mode = g_svenVrMode[i];
@@ -413,7 +418,10 @@ void SvenVRRelay()
             g_Utility.TraceLine(viewer.EyePosition(), neck, ignore_monsters, glass, viewer.edict(), trace);
             if (trace.flFraction < 1.0f || trace.fStartSolid != 0)
             {
+                // Retry while the sample is fresh, including when the viewer
+                // rounds a corner or a door opens without a new sender update.
                 g_svenVrDelivered[delivered] = sample.serial;
+                g_svenVrRetryVisibilityAt[delivered] = g_Engine.time + 0.075f;
                 continue;
             }
 
@@ -438,7 +446,7 @@ void SvenVRRelay()
                 remaining = SvenVRBudgetAfter(remaining, payload.Length() + 4);
                 if (remaining < 0) break;
                 SvenVRText(viewer, payload);
-                // Skipped poses are processed too, but only an actual send may need a reliable reset.
+                // Only an actual send may need a reliable reset.
                 g_svenVrLifecycle[delivered] = g_svenVrRelayedPose | g_svenVrResetPending;
             }
             else if (g_svenVrSprite > 0)
@@ -456,6 +464,7 @@ void SvenVRRelay()
             }
             else continue;
             g_svenVrDelivered[delivered] = sample.serial;
+            g_svenVrRetryVisibilityAt[delivered] = 0;
             if (!g_svenVrReported[slot])
             {
                 g_EngineFuncs.ClientPrintf(viewer, print_console, "SvenVR received remote hand pose\n");
