@@ -34,7 +34,10 @@ static EventArgs *last_shot;
 
 typedef struct {
     int index, player;
-    unsigned char before_origin[0xb48 - 2*sizeof(int)];
+    unsigned char before_mode[0x2f8 - 2*sizeof(int)];
+    uint32_t render_mode;
+    int32_t render_amount;
+    unsigned char before_origin[0xb48 - 0x300];
     float origin[3];
     float angles[3];
 } Entity;
@@ -1207,6 +1210,20 @@ int main(int argc, char **argv)
     const StudioInterface *studio = interface;
     if (loopback) return loopback_wave(studio, &api) ? 0 : 40;
     if (stock_relay) return stock_relay_wave(studio, argv[2], (unsigned)(argc - 3) / 2, argv + 3) ? 0 : 54;
+    vr_avatar_capture_studio(&captured, NULL);
+    remote.render_mode = 2;
+    remote.render_amount = 128;
+    simulate_render(studio);
+    float opacity;
+    if (captured.count != 3 ||
+        vr_studio_vertex_blend(&captured.vertices[0], false, &opacity) != VrBrushAlpha ||
+        opacity != 128.f/255) return 81;
+    captured.count = 0;
+    remote.render_amount = 0;
+    simulate_render(studio);
+    if (captured.count) return 82;
+    remote.render_mode = 0;
+    vr_avatar_capture_studio(NULL, NULL);
     deliver_pose('1', "10600 2 7 1 2 0 0 0 0 8 8 26");
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) return 12;

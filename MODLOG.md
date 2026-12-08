@@ -616,3 +616,8 @@
 
 - Extended the stock dedicated-server fixture to kick a sender after live plugin reload and connect a new bot in the freed slot. It captures the reliable retirement packet and the replacement’s first full-wrist pose using their actual Sven user IDs. The observer replay checks that delayed packets from the retired player have no effect before or after the slot is reused.
 - The stock Linux and Windows servers passed the fixture, with Windows running under Wine. The Linux run replayed the server packets against 101 installed player rigs and 35 arm-attached models. All 23 isolated tests passed. The tests used private loopback and no host graphics devices.
+
+## Translucent Studio entities in native Vulkan
+
+- The Studio capture keeps non-opaque entities and applies Sven’s render amount. Native Vulkan uses the existing depth-tested alpha and additive passes in both eyes and the scope. Additive skin textures keep their blend mode and follow the entity’s render amount. A fully transparent entity emits no geometry. [Lambda1VR’s Studio blend rules](https://github.com/Team-Beef-Studios/xash3d-fwgs/blob/d9072f27e868c11fdb669722c5c027d4f9a85640/ref/gl/gl_studio.c#L2994)
+- The isolated tests cover the client capture callback and Studio blend classification. A software Vulkan probe submitted Gordon’s installed Studio model with partial opacity on `svencoop1` through both render modes, including the separate scope. The Linux, Windows and Steam Sniper builds succeeded. Live entity-specific effects and cross-type transparency ordering remain unverified.

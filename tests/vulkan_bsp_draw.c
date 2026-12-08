@@ -9,7 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-static bool load_studio_pose(VrStudioFrame *frame, const char *path, const float position[3], float yaw, uint32_t colors)
+static bool load_studio_pose(VrStudioFrame *frame, const char *path, const float position[3], float yaw,
+    uint32_t colors, unsigned mode, int amount)
 {
     const float origin[] = {position[0] + cosf(yaw)*96, position[1] + sinf(yaw)*96, position[2] - 24};
     StudioReference reference;
@@ -22,6 +23,7 @@ static bool load_studio_pose(VrStudioFrame *frame, const char *path, const float
             reference.bones, reference.count, skin, 0, colors);
     }
     free(reference.data);
+    vr_studio_mark_entity(frame, 0, mode, amount, false);
     return loaded && frame->count > 0;
 }
 
@@ -164,7 +166,12 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         if (sscanf(remap, "%u %u", &top, &bottom) != 2 || top > 255 || bottom > 255) return false;
         colors = VrStudioRemapColors | top | (bottom << 8);
     }
-    bool ready = !model || (load_studio_pose(&studio, model, position, yaw, colors) && has_textured_pose(&studio));
+    unsigned studio_mode = 0;
+    int studio_amount = 255;
+    const char *studio_blend = getenv("SVENVR_PROBE_STUDIO_BLEND");
+    if (studio_blend && sscanf(studio_blend, "%u %d", &studio_mode, &studio_amount) != 2) return false;
+    bool ready = !model || (load_studio_pose(&studio, model, position, yaw, colors, studio_mode, studio_amount) &&
+        has_textured_pose(&studio));
     if (!ready) fputs("Could not build the textured Studio model's reference pose.\n", stderr);
     VrFlashlight flashlight = {0};
     const char *test_flashlight = getenv("SVENVR_PROBE_FLASHLIGHT");
@@ -400,7 +407,8 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         if (vr_begin_frame(vr)) {
             if (refresh) {
                 studio.count = 0;
-                ready = load_studio_pose(&studio, refresh, position, yaw, colors) && has_textured_pose(&studio);
+                ready = load_studio_pose(&studio, refresh, position, yaw, colors, studio_mode, studio_amount) &&
+                    has_textured_pose(&studio);
             }
             if (sky && (vr_vulkan_scene_set_sky(vr, "../invalid-sky") ||
                         vr_vulkan_scene_set_sky(vr, "svenvr_missing_test_sky"))) ready = false;

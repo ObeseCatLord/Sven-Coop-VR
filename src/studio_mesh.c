@@ -136,7 +136,7 @@ static bool vertex(VrWorldVertex *out, const unsigned char *entry, const ModelVe
     for (unsigned i = 0; i < 3; ++i) out->color[i] = lighting;
     if (texture) {
         memcpy(out->tile, texture->tile, sizeof(out->tile));
-        out->light_uv[VrStudioAdditive] = texture->additive;
+        if (texture->additive) out->light_uv[VrStudioOpacity] = VrStudioMaterialGlow;
         if (texture->remappable) out->animation = VrStudioRemapTexture | colors;
         const VrBoneMatrix *basis = &bones[normal_bone];
         if (texture->chrome && isfinite(length) && length > .001f &&
@@ -157,6 +157,32 @@ static bool vertex(VrWorldVertex *out, const unsigned char *entry, const ModelVe
         }
     }
     return true;
+}
+
+void vr_studio_mark_entity(VrStudioFrame *frame, uint32_t first, unsigned mode, int amount, bool viewmodel)
+{
+    enum { NormalMode = 0, AdditiveMode = 5 };
+    if (mode > AdditiveMode || (mode != NormalMode && amount <= 0)) {
+        frame->count = first;
+        return;
+    }
+    float opacity = fminf(amount / 255.0f, 1);
+    for (uint32_t i = first; i < frame->count; ++i) {
+        float *flags = frame->vertices[i].light_uv;
+        flags[VrStudioViewmodel] = viewmodel;
+        if (mode != NormalMode)
+            flags[VrStudioOpacity] = mode == AdditiveMode || flags[VrStudioOpacity] == VrStudioMaterialGlow ?
+                -opacity : opacity;
+    }
+}
+
+VrBrushBlend vr_studio_vertex_blend(const VrWorldVertex *vertex, bool textured, float *opacity)
+{
+    float value = vertex->light_uv[VrStudioOpacity];
+    if (value == VrStudioMaterialGlow) value = textured ? -1 : 0;
+    *opacity = value == 0 ? 1 : fabsf(value);
+    if (value < 0) return VrBrushAdditive;
+    return value > 0 ? VrBrushAlpha : VrBrushOpaque;
 }
 
 static bool reserve(VrStudioFrame *frame, unsigned more)

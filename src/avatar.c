@@ -728,8 +728,9 @@ static void capture_studio_points(void)
     bool viewmodel = (const void *)entity == studio_viewmodel;
     if (!viewmodel && entity->index <= 0) return;
     uint32_t render_mode;
+    int32_t render_amount;
     memcpy(&render_mode, (const unsigned char *)entity + 0x2f8, sizeof(render_mode));
-    if (render_mode) return;
+    memcpy(&render_amount, (const unsigned char *)entity + 0x2fc, sizeof(render_amount));
     const StudioHeader *header = active_header;
     enum { MaxStudioFile = 32 * 1024 * 1024 };
     if (header->length < 244 || header->length > MaxStudioFile) return;
@@ -747,10 +748,7 @@ static void capture_studio_points(void)
     uint32_t first = studio_frame->count;
     vr_studio_append(studio_frame, header, (size_t)header->length, selected_submodel,
         bones, (unsigned)header->bones, material, skin, studio_colors);
-    /* Studio materials leave lightmap coordinates unused. Mark the viewmodel for the scope pass. */
-    if (viewmodel)
-        for (uint32_t i = first; i < studio_frame->count; ++i)
-            studio_frame->vertices[i].light_uv[VrStudioViewmodel] = 1;
+    vr_studio_mark_entity(studio_frame, first, render_mode, render_amount, viewmodel);
 }
 #endif
 

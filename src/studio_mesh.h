@@ -3,6 +3,7 @@
 
 #include "avatar_ik.h"
 #include "bsp_world.h"
+#include "world_brush.h"
 
 enum { VrStudioMaxFrameVertices = 98304 };
 enum { VrStudioAtlasSize = 2048 };
@@ -13,8 +14,10 @@ typedef struct {
     bool additive, chrome, remappable;
 } VrStudioTexture;
 
-/* Studio vertices use these light_uv channels as draw flags instead of BSP lightmaps. */
-enum { VrStudioViewmodel, VrStudioAdditive };
+/* Studio vertices use these light_uv channels instead of BSP lightmaps. */
+enum { VrStudioViewmodel, VrStudioOpacity };
+/* Signed opacity selects alpha or additive blending. Zero means opaque. */
+enum { VrStudioMaterialGlow = -2 };
 /* The two low bytes of a Studio vertex's animation field carry the hue values. */
 enum { VrStudioRemapColors = 1u << 16, VrStudioRemapTexture = 1u << 17 };
 
@@ -37,6 +40,8 @@ const void *vr_studio_body_model(const void *data, size_t size, unsigned part, u
 bool vr_studio_append(VrStudioFrame *frame, const void *data, size_t size,
     const void *submodel, const VrBoneMatrix *bones, unsigned bone_count,
     const VrStudioSkin *skin, unsigned family, uint32_t colors);
+void vr_studio_mark_entity(VrStudioFrame *frame, uint32_t first, unsigned mode, int amount, bool viewmodel);
+VrBrushBlend vr_studio_vertex_blend(const VrWorldVertex *vertex, bool textured, float *opacity);
 /* Mirror an unmirrored pose about the entity's local XZ plane. */
 bool vr_studio_mirror_pose(VrBoneMatrix *out, const VrBoneMatrix *bones, unsigned count,
     const VrBoneMatrix *entity);
