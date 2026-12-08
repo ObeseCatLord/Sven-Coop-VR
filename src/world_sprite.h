@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { VrSpriteAtlasSize = 2048, VrSpriteMaxInstances = 256, VrBeamTrailCapacity = 2048 };
+enum { VrSpriteAtlasSize = 2048, VrSpriteMaxInstances = 256, VrBeamTrailCapacity = 2048, VrParticleMaxCount = 2048 };
 /* GoldSrc HUD_AddEntity types used for native sprites. */
 enum { VrSpriteNetworked = 0, VrSpriteTemporary = 2, VrSpriteBeam = 3, VrSpriteFragmented = 4 };
 typedef struct VrSpriteCache VrSpriteCache;
@@ -34,11 +34,13 @@ typedef struct {
 } VrSpriteInstance;
 
 typedef struct { float position[3], brightness; } VrBeamTrailPoint;
+typedef struct { float position[3]; uint8_t color, alpha; } VrParticleSample;
 
 typedef struct {
     VrSpriteInstance instances[VrSpriteMaxInstances];
     VrBeamTrailPoint trail[VrBeamTrailCapacity];
-    unsigned count, trail_count;
+    VrParticleSample particles[VrParticleMaxCount];
+    unsigned count, trail_count, particle_count;
 } VrSpriteFrame;
 
 typedef struct {
@@ -81,6 +83,8 @@ typedef struct {
 
 void vr_sprite_capture_beams(VrSpriteFrame *frame, const VrEngineBeam *pool, uintptr_t pool_address,
     uintptr_t active, double time, const char *(*model_name)(int), const VrEngineParticlePool *particles);
+void vr_sprite_capture_particles(VrSpriteFrame *frame, const VrEngineParticlePool *pool,
+    uintptr_t active, double time);
 bool vr_sprite_capture(VrSpriteFrame *frame, int type, const void *entity, const char *name);
 void vr_sprite_resolve_beams(VrSpriteFrame *frame, void *(*entity_by_index)(int));
 unsigned vr_beam_span_count(const VrSpriteInstance *sprite);

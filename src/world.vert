@@ -24,10 +24,12 @@ layout(std430, set = 0, binding = 1) readonly buffer Lighting {
     uvec4 point_count;
     uvec4 sky_size;
     mat3x4 brush_rows[1024];
+    uvec4 particles[2048];
 } lights;
 const uint SolidColor = 2u;
 const uint SpriteMode = 3u;
 const uint BeamMode = 4u;
+const uint ParticleMode = 6u;
 layout(push_constant) uniform Camera {
     mat4 view_projection;
     vec4 eye_origin;
@@ -56,8 +58,33 @@ vec2 studio_chrome_uv()
     return (vec2(dot(normal, right), dot(normal, up)) + 1.0) * 32.0;
 }
 
+void draw_particle()
+{
+    uvec4 particle = lights.particles[gl_InstanceIndex];
+    vec3 center = uintBitsToFloat(particle.xyz);
+    vec4 rgba = unpackUnorm4x8(particle.w);
+    mat4 vp = camera.view_projection;
+    vec3 forward = normalize(vec3(vp[0].w, vp[1].w, vp[2].w));
+    vec3 row_x = vec3(vp[0].x, vp[1].x, vp[2].x);
+    vec3 right = normalize(row_x - forward * dot(row_x, forward));
+    vec3 up = cross(right, forward);
+
+    // Match Lambda1VR's depth-dependent radius so distant particles remain visible.
+    float depth = dot(center - camera.eye_origin.xyz, forward) + 1.0;
+    float radius = depth < 20.0 ? 1.0 : 1.0 + depth * 0.002;
+    material_uv = uv * 2.0 - 1.0;
+    vec3 vertex = center + radius * (right * material_uv.x + up * material_uv.y);
+    gl_Position = vp * vec4(vertex, 1);
+    vertex_color = pow(rgba.rgb, vec3(2.2));
+    layer_stride = rgba.a;
+}
+
 void main()
 {
+    if (camera.mode == ParticleMode) {
+        draw_particle();
+        return;
+    }
     vec3 vertex = position;
     if (tile.z > 0.0 && tile.w < 0.0 && camera.mode != SolidColor && camera.wave_bits != 0u) {
         // Xash3D water uses two turbulence phases in the brush's local XY plane.

@@ -374,6 +374,26 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         vr_sprite_capture_beams(&sprites, beams, beam_address, beam_address, 2, transient_beam_model, &pool);
         if (sprites.count != before+1 || sprites.instances[before].beam.trail_count != 4) return false;
     }
+    if (getenv("SVENVR_PROBE_PARTICLES")) {
+        const uintptr_t address = 0x71000000;
+        VrEngineParticle samples[48] = {0};
+        float forward[3], right[3], up[3];
+        world_axis(forward, (XrVector3f){0,0,-1}, yaw, pitch);
+        world_axis(right, (XrVector3f){1,0,0}, yaw, pitch);
+        world_axis(up, (XrVector3f){0,1,0}, yaw, pitch);
+        for (unsigned i = 0; i < 48; ++i) {
+            samples[i].type = 3;
+            samples[i].color = 224 + i%8;
+            samples[i].die = 2.0625f - .0125f*(i%4);
+            samples[i].next = i+1 < 48 ? address+(i+1)*sizeof(*samples) : 0;
+            for (unsigned axis = 0; axis < 3; ++axis)
+                samples[i].origin[axis] = position[axis] + (42.f+i%7)*forward[axis] +
+                    (float)((int)(i%8)-4)*.7f*right[axis] + (float)(i/8)*.75f*up[axis];
+        }
+        const VrEngineParticlePool pool = {samples, address, sizeof(samples)/sizeof(*samples)};
+        vr_sprite_capture_particles(&sprites, &pool, address, 2);
+        if (sprites.particle_count != 48) return false;
+    }
     bool follow_scope = scoped && getenv("SVENVR_PROBE_SCOPE_FOLLOW");
     if (follow_scope) {
         const XrVector3f left = vr->views[0].pose.position, right = vr->views[1].pose.position;

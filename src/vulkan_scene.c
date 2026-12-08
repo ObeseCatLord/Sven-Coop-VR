@@ -29,7 +29,9 @@ struct VrVulkanScene {
     uint32_t reticle_first, sprite_first;
     VrSpriteCache *sprite_cache;
     VrVulkanAtlas sprite_atlas;
-    unsigned sprite_revision;
+    unsigned sprite_revision, particle_count;
+    unsigned char particle_palette[256][3];
+    bool tried_particle_palette, has_particle_palette, reported_particles;
     bool reported_sprites, reported_beams, reported_temp_sprites, reported_temp_beams;
     bool reported_circle_beams, reported_trails;
     VrWorldMesh *models;
@@ -360,6 +362,23 @@ static void draw_sprites(struct VrVulkanScene *scene, unsigned eye, VkCommandBuf
     }
 }
 
+static void draw_particles(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
+    const float matrix[16], const float origin[3], const float fog[4])
+{
+    if (!scene->particle_count) return;
+    const VrVulkanWorld *renderer = &scene->renderer[eye];
+    vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices, scene->atlas.descriptor, VrBrushAlpha);
+    vr_vulkan_world_matrix(renderer, cmd, matrix);
+    vr_vulkan_world_eye_origin(renderer, cmd, origin, 0);
+    vr_vulkan_world_particles(renderer, cmd);
+    vr_vulkan_world_fog(renderer, cmd, fog);
+    vkCmdDraw(cmd, SpriteQuadVertices, scene->particle_count, scene->sprite_first, 0);
+    if (!scene->reported_particles) {
+        scene->reported_particles = true;
+        vr_log("SvenVR: drew native particles in one depth-tested batch\n");
+    }
+}
+
 static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandBuffer cmd,
     const float matrix[16], const float origin[3], const VrBrushFrame *brushes, const VrWorldMesh *spans,
     uint32_t span_count, const VrStudioFrame *studio, const SpriteBatch *sprites, float phase, int animation_tick,
@@ -411,6 +430,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
     }
     draw_studio(scene, eye, cmd, matrix, origin, studio, phase, true);
     draw_sprites(scene, eye, cmd, matrix, origin, sprites, phase, fog, false);
+    draw_particles(scene, eye, cmd, matrix, origin, fog);
     if (beam && beam->valid) draw_aim_beam(scene, eye, cmd, matrix, origin, beam, phase, fog);
     if (eye == ScopeView || dot.inside) {
         float overlay[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
@@ -736,10 +756,38 @@ static VrBspFog scene_fog(const struct VrVulkanScene *scene, const VrBrushFrame 
     return vr_bsp_world_fog(scene->visibility, center);
 }
 
+static void prepare_particles(struct VrVulkanScene *scene, VrWorldLighting *lighting, const VrSpriteFrame *effects)
+{
+    scene->particle_count = 0;
+    if (!effects || !effects->particle_count || effects->particle_count > VrParticleMaxCount) return;
+    if (!scene->tried_particle_palette) {
+        scene->tried_particle_palette = true;
+        const char *paths[] = {"svencoop_addon/gfx/palette.lmp", "svencoop/gfx/palette.lmp"};
+        for (unsigned i = 0; i < sizeof(paths)/sizeof(*paths) && !scene->has_particle_palette; ++i) {
+            FILE *file = fopen(paths[i], "rb");
+            if (!file) continue;
+            size_t read = fread(scene->particle_palette, 1, sizeof(scene->particle_palette), file);
+            scene->has_particle_palette = read == sizeof(scene->particle_palette) && fgetc(file) == EOF && !ferror(file);
+            fclose(file);
+        }
+    }
+    if (!scene->has_particle_palette) return;
+    for (unsigned i = 0; i < effects->particle_count; ++i) {
+        const VrParticleSample *sample = &effects->particles[i];
+        VrVulkanParticle *particle = &lighting->particles[i];
+        const unsigned char *color = scene->particle_palette[sample->color];
+        memcpy(particle->position, sample->position, sizeof(particle->position));
+        particle->rgba = (uint32_t)color[0] | (uint32_t)color[1] << 8 |
+            (uint32_t)color[2] << 16 | (uint32_t)sample->alpha << 24;
+    }
+    scene->particle_count = effects->particle_count;
+}
+
 static bool update_lighting(VrSession *vr, struct VrVulkanScene *scene, const int32_t *styles,
-    const VrDynamicLights *dynamic, const VrBrushFrame *brushes)
+    const VrDynamicLights *dynamic, const VrBrushFrame *brushes, const VrSpriteFrame *effects)
 {
     VrWorldLighting lighting = {0};
+    prepare_particles(scene, &lighting, effects);
     for (unsigned i = 0; i < VrLightStyleCount; ++i)
         lighting.styles[i] = styles ? fminf(fmaxf(styles[i], 0), 550)/256 : 1;
     if (dynamic) lighting.dynamic = *dynamic;
@@ -795,7 +843,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     if (!scene || !scene->models || !vr->begun || !vr->render) return false;
     vr_vulkan_atlas_retire_upload(&scene->atlas);
     if (scene->sky_atlas.device) vr_vulkan_atlas_retire_upload(&scene->sky_atlas);
-    if (!update_lighting(vr, scene, light_styles, dynamic, brushes)) return false;
+    if (!update_lighting(vr, scene, light_styles, dynamic, brushes, sprites)) return false;
     update_studio(vr, scene, studio);
     SpriteBatch sprite_batch = {0};
     prepare_sprites(vr, scene, &sprite_batch, sprites);

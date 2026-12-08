@@ -257,6 +257,37 @@ static bool beam_trail(void)
     return !frame.count && !frame.trail_count;
 }
 
+static bool standalone_particles(void)
+{
+    const uint32_t base = 0x71000000;
+    VrEngineParticle items[] = {
+        {.origin = {1,0,0}, .die = 1.125f, .color = 111, .next = base+0x38},
+        {.origin = {2,0,0}, .die = 1.03125f, .color = 184, .type = 3, .next = base+2*0x38},
+        {.origin = {3,0,0}, .die = 1.03125f, .color = 166, .next = base+3*0x38},
+        {.origin = {4,0,0}, .die = .75f, .color = 166, .type = 3, .next = base+4*0x38},
+        {.origin = {5,0,0}, .die = 2, .color = 500, .type = 3, .next = base+5*0x38},
+        {.origin = {6,0,0}, .die = 2, .color = 82, .type = 6, .next = base+6*0x38},
+        {.origin = {7,0,0}, .die = 2, .color = 82, .type = 6, .context = 255, .next = base},
+    };
+    const VrEngineParticlePool pool = {items, base, sizeof(items)/sizeof(*items)};
+    VrSpriteFrame frame = {0};
+    vr_sprite_capture_particles(&frame, &pool, base, 1);
+    if (frame.particle_count != 4 || frame.particles[0].color != 111 ||
+        frame.particles[1].color != 184 || frame.particles[1].alpha != 128 ||
+        frame.particles[2].color != 166 || frame.particles[2].alpha != 255 ||
+        frame.particles[3].position[0] != 7 || frame.particles[3].color != 82 ||
+        frame.trail_count || frame.count)
+        return false;
+    frame.particle_count = 0;
+    vr_sprite_capture_particles(&frame, &pool, base+1, 1);
+    vr_sprite_capture_particles(&frame, &pool, base+sizeof(items), 1);
+    if (frame.particle_count) return false;
+    frame.particle_count = VrParticleMaxCount-1;
+    vr_sprite_capture_particles(&frame, &pool, base, 1);
+    return frame.particle_count == VrParticleMaxCount &&
+        frame.particles[VrParticleMaxCount-1].color == 111;
+}
+
 int main(void)
 {
     unsigned char bytes[900] = {0};
@@ -303,6 +334,7 @@ int main(void)
     if (!transient_beams()) return 7;
     if (!circular_beams()) return 8;
     if (!beam_trail()) return 9;
+    if (!standalone_particles()) return 10;
     vr_sprite_cache_destroy(cache);
     return 0;
 }

@@ -31,6 +31,7 @@ const uint SolidColor = 2u;
 const uint SpriteMode = 3u;
 const uint BeamMode = 4u;
 const uint ScopeMaskMode = 5u;
+const uint ParticleMode = 6u;
 const uint RemapColors = 1u << 16u;
 const uint RemapTexture = 1u << 17u;
 
@@ -204,6 +205,17 @@ vec3 surface_color()
 
 void main()
 {
+    if (material.mode_color.x == ParticleMode) {
+        float alpha = layer_stride * (1.0 - smoothstep(0.6, 1.0, length(material_uv)));
+        if (alpha <= 0.0) discard;
+        vec3 color = vertex_color;
+        if (material.fog.w > 0) {
+            float visibility = exp(-material.fog.w / max(gl_FragCoord.w, 0.000001));
+            color = mix(material.fog.xyz, color, visibility);
+        }
+        pixel = vec4(color, alpha);
+        return;
+    }
     if (material.mode_color.x == ScopeMaskMode) {
         float radius = length(surface_position.xy);
         if (radius < material.parameters.x) discard;

@@ -166,6 +166,16 @@ void vr_vulkan_world_sprite(const VrVulkanWorld *world, VkCommandBuffer commands
     vkCmdPushConstants(commands, world->layout, WorldPushStages, 28*sizeof(float), sizeof(color), &color);
 }
 
+_Static_assert(sizeof(VrVulkanParticle) == 16 && offsetof(VrWorldLighting, particles) == 50720,
+    "Particle storage layout must match the world vertex shader");
+
+void vr_vulkan_world_particles(const VrVulkanWorld *world, VkCommandBuffer commands)
+{
+    enum { ParticleMode = 6 };
+    const struct { float time, opacity; uint32_t mode, extra; } material = {.mode = ParticleMode};
+    vkCmdPushConstants(commands, world->layout, WorldPushStages, 20*sizeof(float), sizeof(material), &material);
+}
+
 void vr_vulkan_world_scope_mask(const VrVulkanWorld *world, VkCommandBuffer commands)
 {
     enum { ScopeMaskMode = 5 };

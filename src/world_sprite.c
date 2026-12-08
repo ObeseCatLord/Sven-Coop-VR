@@ -334,6 +334,48 @@ _Static_assert(sizeof(VrEngineBeam) == 0x7c && offsetof(VrEngineBeam, model) == 
 _Static_assert(sizeof(VrEngineParticle) == 0x38 && offsetof(VrEngineParticle, next) == 0x10 &&
     offsetof(VrEngineParticle, die) == 0x24, "Sven 5.26 particle pool layout");
 
+enum { ParticlePoolLimit = 65536 };
+
+static bool particle_index(const VrEngineParticlePool *pool, uintptr_t address, unsigned *index)
+{
+    if (!pool || !pool->items || !pool->address || pool->count > ParticlePoolLimit ||
+        address < pool->address) return false;
+    uintptr_t offset = address - pool->address;
+    if (offset >= pool->count*sizeof(*pool->items) || offset % sizeof(*pool->items)) return false;
+    *index = offset/sizeof(*pool->items);
+    return true;
+}
+
+void vr_sprite_capture_particles(VrSpriteFrame *frame, const VrEngineParticlePool *pool,
+    uintptr_t active, double time)
+{
+    enum { StaticParticle = 0, BlobParticle = 6 };
+    if (!isfinite(time)) return;
+    uint8_t visited[ParticlePoolLimit/8] = {0};
+    unsigned index;
+    while (frame->particle_count < VrParticleMaxCount && particle_index(pool, active, &index)) {
+        unsigned byte = index/8, mask = 1u << (index % 8);
+        if (visited[byte] & mask) break;
+        visited[byte] |= mask;
+        VrEngineParticle particle;
+        memcpy(&particle, pool->items + index, sizeof(particle));
+        active = particle.next;
+        if (!isfinite(particle.die) || particle.die <= time || particle.color > 255 ||
+            (particle.type == BlobParticle && (particle.context & 255u) != 255) ||
+            !isfinite(particle.origin[0]) || !isfinite(particle.origin[1]) || !isfinite(particle.origin[2]))
+            continue;
+
+        /* Use Lambda1VR's final 1/16-second fade for moving particles. */
+        uint8_t alpha = particle.type == StaticParticle ? 255 :
+            (uint8_t)lround(fmin(1, (particle.die - time)*16)*255);
+        if (!alpha) continue;
+        VrParticleSample *sample = &frame->particles[frame->particle_count++];
+        memcpy(sample->position, particle.origin, sizeof(sample->position));
+        sample->color = particle.color;
+        sample->alpha = alpha;
+    }
+}
+
 static void trail_point(VrSpriteFrame *frame, unsigned first, const float position[3], float brightness)
 {
     if (frame->trail_count == VrBeamTrailCapacity ||
@@ -352,23 +394,21 @@ static bool capture_trail(VrSpriteFrame *frame, VrWorldBeam *beam, const VrEngin
     double time, const VrEngineParticlePool *pool)
 {
     enum { MaxTrailLinks = 64, StartVisible = 0x10000000 };
-    if (!pool || !pool->items || !pool->address || !pool->count || pool->count > 65536 ||
-        !(node->amplitude > 0) || !isfinite(node->amplitude) || !node->particles) return false;
+    if (!(node->amplitude > 0) || !isfinite(node->amplitude) || !node->particles) return false;
 
     unsigned first = frame->trail_count;
     if ((node->flags & (StartVisible | 1u)) == (StartVisible | 1u))
         trail_point(frame, first, node->source, 1);
     uintptr_t address = node->particles;
     uintptr_t visited[MaxTrailLinks];
-    for (unsigned i = 0; i < MaxTrailLinks && address >= pool->address; ++i) {
-        uintptr_t offset = address - pool->address;
-        if (offset >= pool->count*sizeof(*pool->items) || offset % sizeof(*pool->items)) break;
+    unsigned index;
+    for (unsigned i = 0; i < MaxTrailLinks && particle_index(pool, address, &index); ++i) {
         for (unsigned j = 0; j < i; ++j)
             if (visited[j] == address) goto finish;
         visited[i] = address;
 
         VrEngineParticle particle;
-        memcpy(&particle, pool->items + offset/sizeof(*pool->items), sizeof(particle));
+        memcpy(&particle, pool->items + index, sizeof(particle));
         address = particle.next;
         if (isfinite(particle.die) && particle.die > time)
             trail_point(frame, first, particle.origin, fmin(1, (particle.die-time)/node->amplitude));
