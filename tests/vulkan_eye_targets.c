@@ -3,7 +3,7 @@
 #include <stdlib.h>
 
 static bool use_depth, dynamic_density, fail_second_framebuffer;
-static unsigned passes, views, framebuffers, begun;
+static unsigned passes, views, framebuffers, begun, masked;
 static VkImageView attached_depth[2];
 static VkRenderPass active_pass;
 static VkFramebuffer active_framebuffer[2];
@@ -76,6 +76,29 @@ VKAPI_ATTR void VKAPI_CALL vkCmdBeginRenderPass(VkCommandBuffer commands,
     ++begun;
 }
 
+VKAPI_ATTR void VKAPI_CALL vkCmdClearAttachments(VkCommandBuffer commands,
+    uint32_t attachment_count, const VkClearAttachment *attachments,
+    uint32_t rect_count, const VkClearRect *rects)
+{
+    CHECK(commands == HANDLE(VkCommandBuffer, 1) && begun > masked);
+    CHECK(attachment_count == 1 && rect_count == 4);
+    const VkClearAttachment *color = &attachments[0];
+    CHECK(color->aspectMask == VK_IMAGE_ASPECT_COLOR_BIT && color->colorAttachment == 0);
+    CHECK(color->clearValue.color.float32[0] == 0 && color->clearValue.color.float32[1] == 0 &&
+        color->clearValue.color.float32[2] == 0 && color->clearValue.color.float32[3] == 1);
+    const VkRect2D expected[] = {
+        {{0,0},{1280,180}}, {{0,540},{1280,180}},
+        {{0,180},{320,360}}, {{960,180},{320,360}},
+    };
+    for (unsigned i = 0; i < rect_count; ++i) {
+        CHECK(rects[i].baseArrayLayer == 0 && rects[i].layerCount == 1);
+        CHECK(rects[i].rect.offset.x == expected[i].offset.x && rects[i].rect.offset.y == expected[i].offset.y);
+        CHECK(rects[i].rect.extent.width == expected[i].extent.width &&
+            rects[i].rect.extent.height == expected[i].extent.height);
+    }
+    ++masked;
+}
+
 VKAPI_ATTR void VKAPI_CALL vkDestroyFramebuffer(VkDevice device, VkFramebuffer framebuffer,
     const VkAllocationCallbacks *allocator)
 {
@@ -127,6 +150,10 @@ int main(void)
     info.density_features.fragmentDensityMapNonSubsampledImages = VK_TRUE;
     CHECK(vr_vulkan_eye_targets_create(&targets, device, &eye, &info) == VK_SUCCESS);
     CHECK(vr_vulkan_eye_begin(&targets, 1, HANDLE(VkCommandBuffer, 1), (VkClearColorValue){0}));
+    vr_vulkan_eye_mask(HANDLE(VkCommandBuffer, 1), targets.extent, 0);
+    CHECK(masked + 1 == begun);
+    vr_vulkan_eye_mask(HANDLE(VkCommandBuffer, 1), targets.extent, .5f);
+    CHECK(masked == begun);
     CHECK(!vr_vulkan_eye_begin(&targets, 2, HANDLE(VkCommandBuffer, 1), (VkClearColorValue){0}));
     vr_vulkan_eye_targets_destroy(&targets);
     CHECK(!targets.device && begun == 1 && !passes && !views && !framebuffers);
@@ -145,6 +172,10 @@ int main(void)
     fail_second_framebuffer = false;
     CHECK(vr_vulkan_eye_targets_create(&targets, device, &eye, &info) == VK_SUCCESS);
     CHECK(vr_vulkan_eye_begin(&targets, 1, HANDLE(VkCommandBuffer, 1), (VkClearColorValue){0}));
+    vr_vulkan_eye_mask(HANDLE(VkCommandBuffer, 1), targets.extent, 0);
+    CHECK(masked + 1 == begun);
+    vr_vulkan_eye_mask(HANDLE(VkCommandBuffer, 1), targets.extent, .5f);
+    CHECK(masked == begun);
     vr_vulkan_eye_targets_destroy(&targets);
     CHECK(!targets.device && begun == 2 && !passes && !views && !framebuffers);
     return 0;

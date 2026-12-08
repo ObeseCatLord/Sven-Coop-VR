@@ -316,7 +316,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
 static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVulkanScene *scene,
     unsigned eye, const float matrix[16], const float origin[3], const VrBrushFrame *brushes,
     const VrWorldMesh *spans, uint32_t span_count, const VrStudioFrame *studio, float phase, int animation_tick,
-    float wave_height, const float fog[4], const VrFlashlight *light, VrPanelHit dot, const VrAimBeam *beam, unsigned *drawn)
+    float wave_height, const float fog[4], const VrFlashlight *light, VrPanelHit dot, const VrAimBeam *beam, float comfort_level, unsigned *drawn)
 {
     if (vr_vulkan_upload_begin(upload) != VK_SUCCESS) return false;
     XrSwapchainImageAcquireInfo acquire = {.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -334,6 +334,7 @@ static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVul
         vr_vulkan_eye_begin(&scene->targets[eye], index, cmd, clear);
     if (ok) {
         *drawn = draw_world(scene, eye, cmd, matrix, origin, brushes, spans, span_count, studio, phase, animation_tick, wave_height, fog, light, dot, beam);
+        vr_vulkan_eye_mask(cmd, scene->targets[eye].extent, comfort_level);
         vkCmdEndRenderPass(cmd);
         VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
             .commandBufferCount = 1, .pCommandBuffers = &cmd};
@@ -700,7 +701,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     for (unsigned i = 0; i < 2; ++i) {
         XrSwapchain swapchain = scene->foveated ? vr->foveated_eyes[i].handle : vr->eyes[i].swapchain;
         if (!draw_eye(&vr->eyes[i].vk_upload, swapchain, scene, i, matrices[i], origins[i], brushes, spans,
-            span_count, studio, phase, animation_tick, wave_height, fog, light, vr->aim_dot[i], &vr->aim_beam, &drawn)) {
+            span_count, studio, phase, animation_tick, wave_height, fog, light, vr->aim_dot[i], &vr->aim_beam, vr->comfort_level, &drawn)) {
             vr->stopping = true;
             return false;
         }
@@ -709,7 +710,7 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
         unsigned scope_brushes;
         vr->scope_ready = draw_eye(&vr->scope.vk_upload, vr->scope.swapchain, scene, ScopeView,
             scope_matrix, scope_origin, brushes, spans, span_count, studio, phase, animation_tick, wave_height, fog, light,
-            (VrPanelHit){0}, NULL, &scope_brushes);
+            (VrPanelHit){0}, NULL, 0, &scope_brushes);
         if (!vr->scope_ready) {
             vr->stopping = true;
             return false;

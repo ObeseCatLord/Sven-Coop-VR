@@ -7,10 +7,9 @@
 
 void vr_draw_eye_mask(int width, int height, float level)
 {
-    if (!(level > 0 && level <= 1) || width <= 0 || height <= 0) return;
-    int inset_x = (int)(width * (level * .5f) + .5f);
-    int inset_y = (int)(height * (level * .5f) + .5f);
-    if (!inset_x && !inset_y) return;
+    VrEyeMaskRect rects[4];
+    unsigned count = vr_eye_mask_rects(rects, width, height, level);
+    if (!count) return;
 
     GLint previous_box[4];
     GLfloat previous_clear[4];
@@ -23,14 +22,11 @@ void vr_draw_eye_mask(int width, int height, float level)
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
     glClearColor(0, 0, 0, 1);
 
-    glScissor(0, 0, width, inset_y);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glScissor(0, height - inset_y, width, inset_y);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glScissor(0, 0, inset_x, height);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glScissor(width - inset_x, 0, inset_x, height);
-    glClear(GL_COLOR_BUFFER_BIT);
+    for (unsigned i = 0; i < count; ++i) {
+        const VrEyeMaskRect *rect = &rects[i];
+        glScissor(rect->x, rect->y, rect->width, rect->height);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
 
     glScissor(previous_box[0], previous_box[1], previous_box[2], previous_box[3]);
     glClearColor(previous_clear[0], previous_clear[1], previous_clear[2], previous_clear[3]);

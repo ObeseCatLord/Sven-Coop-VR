@@ -337,3 +337,9 @@
 - A stock Sven 5.26 dedicated server spawned the relevant weapons and returned their IDs. The crowbar is 1, RPG is 8, and hand grenades, tripmines, satchels and snarks are 12–15.
 - Added visual forward, side and up offsets at the grip. They follow the aligned model axes, mirror the side offset for the left hand, and leave the firing origin and network wrist pose alone. Per-model defaults still need live calibration.
 - Linux and both Windows builds passed. All 18 isolated tests passed, including pitch limits, mirrored offsets and scope aim reuse. The stock-server relay test again applied a fixed-length IK wave to the observer mesh and restored stock animation on death.
+
+## Native Vulkan comfort mask
+
+- Native Vulkan now applies the same movement and turning mask as the OpenGL capture path. Both paths share the pixel border calculation. The Vulkan pass clears four or fewer border rectangles in each eye after the scene and aim indicator. The scope, menu and HUD keep their own clear images.
+- The mask uses the existing color attachment, including in the fragment-density-map render pass. Vulkan permits a clear edge to follow density fragment boundaries. [Vulkan attachment clears](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdClearAttachments.html)
+- The Linux and Windows builds and all 18 isolated tests passed. The OpenGL probe checked the border pixels. The Vulkan mocks checked the clear rectangles on foveated render-pass configurations, and Monado with llvmpipe submitted native stereo with the mask and a separate scope. Hardware foveation still needs verification.

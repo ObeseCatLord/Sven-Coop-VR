@@ -1,4 +1,7 @@
+#include "eye_mask.h"
 #include "vulkan_foveation.h"
+
+#include <limits.h>
 
 #include <stdlib.h>
 
@@ -154,4 +157,25 @@ bool vr_vulkan_eye_begin(const VrVulkanEyeTargets *targets, uint32_t image_index
     };
     vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
     return true;
+}
+
+
+void vr_vulkan_eye_mask(VkCommandBuffer commands, VkExtent2D extent, float level)
+{
+    if (extent.width > INT_MAX || extent.height > INT_MAX) return;
+    VrEyeMaskRect borders[4];
+    unsigned count = vr_eye_mask_rects(borders, (int)extent.width, (int)extent.height, level);
+    if (!count) return;
+
+    VkClearRect rects[4];
+    for (unsigned i = 0; i < count; ++i) {
+        const VrEyeMaskRect *border = &borders[i];
+        rects[i] = (VkClearRect){
+            .rect = {{border->x, border->y}, {(uint32_t)border->width, (uint32_t)border->height}},
+            .layerCount = 1,
+        };
+    }
+    const VkClearAttachment color = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+        .colorAttachment = 0, .clearValue.color.float32 = {0, 0, 0, 1}};
+    vkCmdClearAttachments(commands, 1, &color, count, rects);
 }

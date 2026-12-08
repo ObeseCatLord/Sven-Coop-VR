@@ -70,4 +70,7 @@ void vr_vulkan_eye_targets_destroy(VrVulkanEyeTargets *targets);
 bool vr_vulkan_eye_begin(const VrVulkanEyeTargets *targets, uint32_t image_index,
     VkCommandBuffer commands, VkClearColorValue color);
 
+/* Apply the comfort border inside the active eye render pass, after scene draws. */
+void vr_vulkan_eye_mask(VkCommandBuffer commands, VkExtent2D extent, float level);
+
 #endif

@@ -248,12 +248,16 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         }
         vr->aim_beam.valid = true;
     }
+    bool mask = getenv("SVENVR_PROBE_COMFORT_MASK") != NULL;
+    vr->comfort_level = mask ? .6f : 0;
     bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,
         scoped ? zoom_matrix : NULL, position, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
     if (scoped && !vr->scope_ready) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
     vr->aim_beam.valid = false;
+    vr->comfort_level = 0;
     if (beam && complete && drawn) puts("Submitted native stereo with a synthetic aim beam");
+    if (mask && complete && drawn) puts("Submitted native stereo with the comfort mask");
     if (drawn && complete && (refresh || test_light_styles || test_wave || test_dlight || next_sky || (brushes.count && brushes.instances[0].wave_height))) {
         if (vr_begin_frame(vr)) {
             if (refresh) {
