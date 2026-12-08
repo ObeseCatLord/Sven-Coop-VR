@@ -129,6 +129,22 @@ static XrSwapchainSubImage sub_image(const VrVulkanEye *eye)
         .imageRect.extent = {(int32_t)eye->extent.width, (int32_t)eye->extent.height}};
 }
 
+static bool upload_menu(VrVulkanUpload *upload, const VrVulkanEye *menu)
+{
+    uint32_t index;
+    XrResult status = vr_xr_wait_image(menu->handle, VrSwapchainWaitNs, &index);
+    if (status != XR_SUCCESS) {
+        fprintf(stderr, "Probe menu swapchain acquire or wait failed (OpenXR %d)\n", (int)status);
+        return false;
+    }
+    VkResult vk = index < menu->count ? vr_vulkan_upload_submit(upload, menu->images[index].color) :
+        VK_ERROR_INITIALIZATION_FAILED;
+    status = vr_xr_release_image(menu->handle);
+    if (vk != VK_SUCCESS || status != XR_SUCCESS)
+        fprintf(stderr, "Probe menu transfer or release failed (Vulkan %d, OpenXR %d)\n", (int)vk, (int)status);
+    return vk == VK_SUCCESS && status == XR_SUCCESS;
+}
+
 typedef struct {
     VrHand hands[2];
     char profiles[2][XR_MAX_PATH_LENGTH];
@@ -264,10 +280,11 @@ static void print_bound_sources(XrSession session, const VrControls *controls)
     }
 }
 
-static bool submit_stereo_frame(XrInstance instance, XrSession session, XrSpace local, XrSpace head,
-    const VrVulkanEye eyes[3], CheckTarget targets[3], const VrFoveation *profile, VrControls *controls)
+static bool submit_probe_frames(XrInstance instance, XrSession session, XrSpace local, XrSpace head,
+    const VrVulkanEye eyes[3], CheckTarget targets[3], const VrVulkanEye *menu,
+    VrVulkanUpload *menu_upload, const VrFoveation *profile, VrControls *controls)
 {
-    bool running = false, focused = false, submitted = false;
+    bool running = false, focused = false, submitted_stereo = false, submitted_menu = false;
     ControllerSample sample = {0};
     if (controls) puts("Wake the headset and hold both controllers where they can be tracked.");
     /* The headset can need time to wake up before the runtime asks us to render. */
@@ -331,8 +348,8 @@ static bool submit_stereo_frame(XrInstance instance, XrSession session, XrSpace 
 
         bool controls_ready = !controls || (focused &&
             sample_controllers(&sample, controls, instance, session, local, frame.predictedDisplayTime, profile != NULL));
-        bool tracked = false, drawn = submitted;
-        if (!submitted) {
+        bool tracked = false, drawn;
+        if (!submitted_stereo) {
             const XrSwapchain foveated[2] = {eyes[0].handle, eyes[1].handle};
             XrResult update = profile ? vr_foveation_prepare_frame(profile, session, foveated, &tracked) : XR_SUCCESS;
             if (update != XR_SUCCESS) fprintf(stderr, "Probe foveation update failed (OpenXR %d)\n", (int)update);
@@ -340,7 +357,7 @@ static bool submit_stereo_frame(XrInstance instance, XrSession session, XrSpace 
                 draw_color(&targets[0], eyes[0].handle, (VkClearColorValue){.float32 = {.04f,.10f,.16f,1}}) &&
                 draw_color(&targets[1], eyes[1].handle, (VkClearColorValue){.float32 = {.04f,.10f,.16f,1}}) &&
                 draw_color(&targets[2], eyes[2].handle, (VkClearColorValue){.float32 = {.10f,.20f,.32f,1}});
-        }
+        } else drawn = submitted_menu || upload_menu(menu_upload, menu);
 
         XrCompositionLayerProjectionView projection_views[2];
         for (unsigned i = 0; i < 2; ++i)
@@ -349,20 +366,31 @@ static bool submit_stereo_frame(XrInstance instance, XrSession session, XrSpace 
         XrCompositionLayerProjection projection = {.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION,
             .space = local, .viewCount = 2, .views = projection_views};
         XrCompositionLayerQuad scope = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = head,
+            .layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT,
             .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .subImage = sub_image(&eyes[2]),
             .pose = {.orientation = {.w = 1}, .position = {.z = -1}}, .size = {.width = .25f, .height = .25f}};
-        const XrCompositionLayerBaseHeader *layers[2] = {(const void *)&projection, (const void *)&scope};
-        if (drawn) {
-            end.layers = layers;
-            end.layerCount = 2;
-        }
+        XrCompositionLayerQuad panel = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = head,
+            .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .subImage = sub_image(menu),
+            .pose = {.orientation = {.w = 1}, .position = {.z = -2}},
+            .size = {.width = 2, .height = 2.f * menu->extent.height / menu->extent.width}};
+        const XrCompositionLayerBaseHeader *layers[2] = {
+            submitted_stereo ? (const void *)&panel : (const void *)&projection, (const void *)&scope};
+        end.layers = drawn ? layers : NULL;
+        end.layerCount = drawn ? (submitted_stereo ? 1 : 2) : 0;
         status = xrEndFrame(session, &end);
-        if (status != XR_SUCCESS) fprintf(stderr, "Probe xrEndFrame failed (OpenXR %d)\n", (int)status);
+        if (status != XR_SUCCESS)
+            fprintf(stderr, "Probe %s xrEndFrame failed (OpenXR %d)\n",
+                submitted_stereo ? "menu" : "stereo", (int)status);
         if (!drawn || status != XR_SUCCESS) return false;
-        if (!submitted) {
+        if (!submitted_stereo) {
             printf("Submitted stereo and scope frame (%s)\n",
                 profile ? (tracked ? "eye-tracked foveation" : "fixed foveation") : "ordinary Vulkan");
-            submitted = true;
+            submitted_stereo = true;
+            continue;
+        }
+        if (!submitted_menu) {
+            puts("Submitted floating menu frame (Vulkan transfer)");
+            submitted_menu = true;
         }
         if (controls_ready) {
             if (!controls) return true;
@@ -371,10 +399,12 @@ static bool submit_stereo_frame(XrInstance instance, XrSession session, XrSpace 
             return !profile || check_frame_bindings(session, controls);
         }
     }
-    if (controls && submitted) {
+    if (controls && submitted_menu) {
         fputs(profile ? "Both hands must track on the native Steam Frame controller profile.\n" :
             "Both controllers must report aim and grip tracking in the same frame.\n", stderr);
         print_controllers(stderr, &sample);
+    } else if (submitted_stereo) {
+        fputs("No renderable floating menu frame arrived. Wake the headset and run the check again.\n", stderr);
     } else {
         fputs("No renderable OpenXR frame arrived. Wake the headset and run the check again.\n", stderr);
     }
@@ -388,6 +418,8 @@ static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSes
     VrFoveation profile = {0};
     VrVulkanEye eyes[3] = {0};
     CheckTarget targets[3] = {0};
+    VrVulkanEye menu = {0};
+    VrVulkanUpload menu_upload = {0};
     XrSpace local = XR_NULL_HANDLE, head = XR_NULL_HANDLE;
     bool ok = false;
     if (density) {
@@ -402,6 +434,19 @@ static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSes
             if (!read_color_images(&eyes[i], swapchains[i], format, extents[i])) goto done;
     }
     if (!read_color_images(&eyes[2], swapchains[3], format, (VkExtent2D){512,512})) goto done;
+    if (!read_color_images(&menu, swapchains[2], format, (VkExtent2D){1280,720})) {
+        fputs("Probe could not enumerate the menu swapchain images.\n", stderr);
+        goto done;
+    }
+    VkResult menu_result = vr_vulkan_upload_create(&menu_upload, device, menu.extent.width, menu.extent.height);
+    if (menu_result == VK_SUCCESS) menu_result = vr_vulkan_upload_stage(&menu_upload, device->binding.physicalDevice);
+    if (menu_result != VK_SUCCESS) {
+        fprintf(stderr, "Probe menu transfer setup failed (Vulkan %d)\n", (int)menu_result);
+        goto done;
+    }
+    uint32_t *menu_pixels = menu_upload.pixels;
+    for (size_t i = 0; i < (size_t)menu.extent.width * menu.extent.height; ++i)
+        menu_pixels[i] = UINT32_C(0xff303030);
     for (unsigned i = 0; i < 3; ++i) {
         VkResult vk = prepare_target(&targets[i], device, &eyes[i], density && i < 2);
         if (vk != VK_SUCCESS) {
@@ -422,8 +467,8 @@ static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSes
         status = xrCreateReferenceSpace(session, &create, &head);
     }
     if (status != XR_SUCCESS) fprintf(stderr, "Probe reference space setup failed (OpenXR %d)\n", (int)status);
-    else ok = submit_stereo_frame(instance, session, local, head, eyes, targets,
-        density ? &profile : NULL, controls);
+    else ok = submit_probe_frames(instance, session, local, head, eyes, targets, &menu,
+        &menu_upload, density ? &profile : NULL, controls);
 done:
     vkDeviceWaitIdle(device->binding.device);
     if (head) xrDestroySpace(head);
@@ -434,6 +479,8 @@ done:
         if (density && i < 2) vr_vulkan_eye_destroy(&eyes[i]);
         else free(eyes[i].images);
     }
+    vr_vulkan_upload_destroy(&menu_upload);
+    free(menu.images);
     vr_foveation_destroy(&profile);
     return ok;
 }
