@@ -422,9 +422,17 @@ static int text_message(const char *name, int length, void *message)
             VrVec3 previous = continuous ? hand_target(hand, now) : target;
             float twist = (float)v[12+i];
             float previous_twist = continuous ? hand_twist(hand, now) : twist;
-            bool recovering = hand->valid && (hand->fading || now-hand->received >= PoseTimeoutMs);
-            float recovery_from = recovering ? hand_weight(hand, now) : hand->valid ? hand->recovery_from : 1;
-            uint32_t regained = recovering || !hand->valid ? now : hand->regained;
+            float recovery_from = hand->recovery_from;
+            uint32_t regained = hand->regained;
+            if (!hand->valid) {
+                /* A newly tracked hand blends in once this stream is already visible. */
+                recovery_from = same && pose->relative == relative ? 0 : 1;
+                regained = now;
+            } else if (hand->fading || now-hand->received >= PoseTimeoutMs-PoseFadeMs) {
+                /* Preserve the current weight even if reception resumes mid-fade. */
+                recovery_from = hand_weight(hand, now);
+                regained = now;
+            }
             const float radians = .01745329252f;
             float old_weight = continuous ? wrist_orientation_weight(hand, now) : (float)wrists;
             VrWristRotation rotation = {.w = 1};

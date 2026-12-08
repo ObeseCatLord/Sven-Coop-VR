@@ -661,3 +661,7 @@
 
 - Adapted Lambda1VR-PC’s squared analog response for the two-handed layouts. Sven applies it to the existing radial stick magnitude so the player can steer at low speed and reach full speed diagonally. Stock movement buttons keep their previous activation thresholds for ladders and scripts. [Lambda1VR-PC movement input](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/engine/client/vr/vr_client.c#L1491)
 - The isolated locomotion test covers the dead zone, partial diagonal input, and full deflection. All 23 isolated tests passed, and the Linux and both Windows desktop configurations built.
+
+## Networked hand tracking recovery
+
+- In an active pose stream, a newly tracked hand blends in from stock animation. If a packet arrives during the timeout fade, the viewer keeps the current arm pose on the arrival frame and blends back to tracking. Both hands keep their stock bone lengths. The isolated UDP replay checks both cases at the rendered Studio matrices.

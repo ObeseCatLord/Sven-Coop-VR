@@ -827,9 +827,45 @@ static bool loopback_wave(const StudioInterface *studio, const void *api)
     if (!deliver_datagram(relay, &observer_address, observer, payload)) goto done;
     ticks += 85;
     simulate_render(studio);
-    ok = fabsf(drawn[2].row[2][3] - 22) <= .01f &&
-        fabsf(length_between(0, 1) - 12) <= .01f && fabsf(length_between(1, 2) - 10) <= .01f &&
-        impaired_wave(studio, relay, observer, &observer_address, nonce, 0, NULL);
+    if (fabsf(drawn[2].row[2][3] - 22) > .01f ||
+        fabsf(length_between(0, 1) - 12) > .01f || fabsf(length_between(1, 2) - 10) > .01f ||
+        !impaired_wave(studio, relay, observer, &observer_address, nonce, 0, NULL)) goto done;
+
+    /* The second hand first becomes tracked after a head-and-one-hand stream. */
+    snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 9 1 1 0 8 -8 24 0 0 0 0 0 30 0", nonce);
+    if (!deliver_datagram(relay, &observer_address, observer, payload)) goto done;
+    ticks += 85;
+    simulate_render(studio);
+    if (memcmp(drawn, stock, 3*sizeof(*stock))) goto done;
+    snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 9 2 3 0 8 -8 24 8 8 26 0 30 30 0", nonce);
+    if (!deliver_datagram(relay, &observer_address, observer, payload)) goto done;
+    simulate_render(studio);
+    if (memcmp(drawn, stock, 3*sizeof(*stock))) goto done;
+    ticks += 85;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 26) > .01f) goto done;
+
+    /* A packet arriving midway through the timeout fade preserves the
+       displayed pose, then brings both hands back to full weight. */
+    ticks += 210;
+    simulate_render(studio);
+    VrBoneMatrix fading_arms[6];
+    memcpy(fading_arms, drawn, sizeof(fading_arms));
+    if (!(drawn[2].row[2][3] > stock[2].row[2][3] && drawn[2].row[2][3] < 26)) goto done;
+    snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 9 3 3 0 8 -8 24 8 8 26 0 30 30 0", nonce);
+    if (!deliver_datagram(relay, &observer_address, observer, payload)) goto done;
+    simulate_render(studio);
+    if (memcmp(drawn, fading_arms, sizeof(fading_arms))) goto done;
+    ticks += 42;
+    simulate_render(studio);
+    if (!(drawn[2].row[2][3] > fading_arms[2].row[2][3] && drawn[2].row[2][3] < 26)) goto done;
+    for (unsigned arm = 0; arm < 6; arm += 3)
+        if (fabsf(length_between(arm, arm+1) - 12) > .01f ||
+            fabsf(length_between(arm+1, arm+2) - 10) > .01f) goto done;
+    ticks += 43;
+    simulate_render(studio);
+    ok = fabsf(drawn[2].row[2][3] - 26) <= .01f &&
+        fabsf(drawn[5].row[2][3] - 24) <= .01f;
 done:
     vr_studio_frame_destroy(&captured);
     if (sender_socket >= 0) close(sender_socket);
@@ -1329,7 +1365,7 @@ int main(int argc, char **argv)
     remote.origin[0] = remote.origin[1] = 0;
     deliver_pose('2', "11800 2 7 3 3 0 8 -8 26 8 8 26");
     simulate_render(studio);
-    if (fabsf(drawn[5].row[2][3] - 26) > .01f) return 22;
+    if (memcmp(&drawn[3], &stock[3], 3 * sizeof(*stock))) return 22;
     ticks += 85;
     deliver_pose('2', "11800 2 7 4 2 0 0 0 0 8 8 26");
     simulate_render(studio);
