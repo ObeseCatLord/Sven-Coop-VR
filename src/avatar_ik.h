@@ -8,6 +8,7 @@ typedef struct { float x, y, z; } VrVec3;
 typedef struct { float row[3][4]; } VrBoneMatrix;
 typedef struct { int upper, lower, hand; } VrArmChain;
 
+/* wrist_twist is a continuous angle in radians, weighted by blend inside the solver. */
 bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
     VrArmChain arm, VrVec3 target, VrVec3 outward, float blend, float wrist_twist);
 /* Apply each matched joint's world rotation while preserving the held rig's own offsets. */

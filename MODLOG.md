@@ -1197,3 +1197,8 @@
 
 - Default, Alt, and Alt2 can exchange their jump and duck inputs in either handedness. The same swapped jump input drives quick crouch-jump and swim ascent. Physical crouch now accepts a configurable headset drop with a 9 cm release margin. [Lambda1VR-PC input settings](https://github.com/ObeseCatLord/xash3d-fwgs/blob/5ffb9ccd9228d5f10c44dae0f808c3793abc67f5/engine/client/vr/vr_client.c#L24-L42)
 - Simulated Monado exercised the lower crouch threshold, partial rise, full release, and remapped Index A button before sending the same tracked wave through the stock relay. The Linux observer's Gordon and Egon models retained their joint lengths. All 28 isolated tests passed and the Windows adapter compiled.
+
+## Keep a recovering networked wrist from flipping at 180°
+
+- The observer keeps the interpolated legacy roll angle continuous while a hand blends back in after tracking loss. Full wrist rotations supply their own roll, so they apply it only once.
+- A replay crossed from +175° to −175° while the arm was recovering. The legacy wrist jumped between frames 4 ms apart before the fix. The same regression now passes for both legacy twists and full wrist orientations. It checks both arm segment lengths as well as wrist rotation.

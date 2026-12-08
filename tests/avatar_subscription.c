@@ -2024,6 +2024,34 @@ int main(int argc, char **argv)
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) return 119;
 
+    /* A wrist crossing +/-180 during a partial recovery should not flip
+       around the forearm after only a few milliseconds. */
+    for (unsigned version = 3; version <= 5; version += 2) {
+        char wrapped_pose[96];
+        const char *orientation = version == 5 ? " 0 0 0 0 0 0" : "";
+        snprintf(wrapped_pose, sizeof(wrapped_pose), "11800 2 %u 1 2 0 0 0 0 8 8 26 0 175%s", 7 + version, orientation);
+        deliver_pose('0' + version, wrapped_pose);
+        ticks += 85;
+        snprintf(wrapped_pose, sizeof(wrapped_pose), "11800 2 %u 2 1 0 8 -8 24 0 0 0 0 0%s", 7 + version, orientation);
+        deliver_pose('0' + version, wrapped_pose);
+        ticks += 66;
+        snprintf(wrapped_pose, sizeof(wrapped_pose), "11800 2 %u 3 2 0 0 0 0 8 8 26 0 -175%s", 7 + version, orientation);
+        deliver_pose('0' + version, wrapped_pose);
+        ticks += 40;
+        simulate_render(studio);
+        VrBoneMatrix before_wrap = drawn[2];
+        ticks += 4;
+        simulate_render(studio);
+        float wrist_dot = 0;
+        for (unsigned axis = 0; axis < 3; ++axis)
+            wrist_dot += before_wrap.row[axis][2] * drawn[2].row[axis][2];
+        if (wrist_dot < .95f || fabsf(length_between(0, 1) - 12) > .01f ||
+            fabsf(length_between(1, 2) - 10) > .01f) {
+            fprintf(stderr, "SVIK%u wrist twist flipped in four milliseconds (similarity %.3f).\n", version, wrist_dot);
+            return 120;
+        }
+    }
+
     toggle();
     vr_avatar_reset();
     poll_avatar(true);

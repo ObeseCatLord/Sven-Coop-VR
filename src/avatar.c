@@ -368,7 +368,7 @@ static VrVec3 hand_target(const RemoteHand *hand, uint32_t now)
 static float hand_twist(const RemoteHand *hand, uint32_t now)
 {
     float blend = pose_fraction(now - hand->received, hand->interval);
-    return hand->previous_twist + blend * remainderf(hand->twist - hand->previous_twist, 360);
+    return hand->previous_twist + blend * (hand->twist - hand->previous_twist);
 }
 
 static float wrist_orientation_weight(const RemoteHand *hand, uint32_t now)
@@ -602,6 +602,11 @@ static int text_message(const char *name, int length, void *message)
             VrVec3 previous = continuous ? hand_target(hand, now) : target;
             float twist = (float)v[12+i];
             float previous_twist = continuous ? hand_twist(hand, now) : twist;
+            /* Whole turns are interchangeable only while the arm is fully posed.
+               Keep the same unwrapped branch across partial loss and recovery. */
+            if (continuous && hand_weight(hand, now) == 1)
+                previous_twist = remainderf(previous_twist, 360);
+            twist = previous_twist + remainderf(twist - previous_twist, 360);
             float recovery_from = hand->recovery_from;
             uint32_t regained = hand->regained;
             if (!hand->valid) {
@@ -1254,13 +1259,15 @@ static void draw_points(void)
             if (!(dx*dx + dy*dy + dz*dz <= LegacyPoseRadius * LegacyPoseRadius)) continue;
         }
         VrVec3 pole = {side*right.x, side*right.y, -.8f};
-        float twist = hand_twist(hand, now) * .01745329252f;
+        float orientation = wrist_orientation_weight(hand, now);
+        /* A full wrist rotation already includes roll. Only use the legacy
+           forearm twist in the portion without an absolute orientation. */
+        float twist = hand_twist(hand, now) * radians * (1 - orientation);
         unsigned start = i * ArmJoints;
         VrArmChain arm = {indices[start], indices[start+1], indices[start+2]};
         if (vr_arm_apply(world, light, parents, header->bones, arm, target, pole, blend, twist)) {
-            float orientation = wrist_orientation_weight(hand, now)*blend;
             if (orientation > 0)
-                vr_wrist_apply(world, light, parents, header->bones, arm.hand, wrist_rotation(hand, now), orientation);
+                vr_wrist_apply(world, light, parents, header->bones, arm.hand, wrist_rotation(hand, now), orientation*blend);
             for (unsigned j = start; j < start + ArmJoints; ++j)
                 remember_joint(player, j, indices[j], original, world);
             if (live_pose->active && live_pose->generation == pose->generation &&

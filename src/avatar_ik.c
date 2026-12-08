@@ -184,7 +184,9 @@ bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents
         shift(scale(lower, 1/b), scale(lower_goal, 1/length(lower_goal)), old_elbow, elbow),
     };
     VrVec3 wrist = add(shoulder, scale(direction, reach));
-    float angle = remainderf(wrist_twist, 6.28318530718f) * blend;
+    /* The caller has unwrapped this angle. Wrapping before weighting would
+       make a smooth crossing of +/-pi flip a partly blended wrist. */
+    float angle = wrist_twist * blend;
     Shift twist = {scale(lower_goal, 1/length(lower_goal)), wrist, wrist, sinf(angle), cosf(angle)};
 
     int branches[VR_STUDIO_BONES];
