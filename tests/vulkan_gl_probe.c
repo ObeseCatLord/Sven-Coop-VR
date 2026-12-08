@@ -435,23 +435,27 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, V
 }
 
 #ifdef SVENVR_HAVE_WORLD
-static bool record_remote_pose(const VrSession *vr, const char *path, unsigned stage)
+static bool write_remote_pose(FILE *file, const VrSession *vr, const XrVector3f *center, int expected_mask)
 {
-    XrVector3f left = vr->views[0].pose.position, right = vr->views[1].pose.position;
-    XrVector3f head = {(left.x+right.x)*.5f, (left.y+right.y)*.5f, (left.z+right.z)*.5f};
-    /* The recovery frame has tracked hands again. Replay it without a positional reference. */
-    const XrVector3f *center = stage == RemoteAwaitRelease ? NULL : &head;
-    int expected_mask = !center ? 0 : stage == RemoteAwaitRecovery ? 1 : 3;
     VrTrackedPose sample;
     char command[112];
-    if (!vr->position_tracked ||
-        !vr_pose_track_sample(vr->hands, vr->views[0].pose.orientation, center, false, 0, 26, &sample) ||
-        sample.mask != expected_mask ||
-        !vr_pose_format_command(command, sizeof(command), 4, sample.mask, sample.yaw,
-            sample.hands, sample.twist, sample.head_tilt, sample.wrist)) return false;
+    return vr_pose_track_sample(vr->hands, vr->views[0].pose.orientation, center, false, 0, 26, &sample) &&
+        sample.mask == expected_mask &&
+        vr_pose_format_command(command, sizeof(command), 4, sample.mask, sample.yaw,
+            sample.hands, sample.twist, sample.head_tilt, sample.wrist) &&
+        fprintf(file, "%s\n", command) > 0;
+}
+
+static bool record_remote_pose(const VrSession *vr, const char *path, unsigned stage)
+{
+    if (!vr->position_tracked) return false;
+    XrVector3f left = vr->views[0].pose.position, right = vr->views[1].pose.position;
+    XrVector3f head = {(left.x+right.x)*.5f, (left.y+right.y)*.5f, (left.z+right.z)*.5f};
     FILE *file = fopen(path, stage == RemoteAwaitPress ? "w" : "a");
     if (!file) return false;
-    bool written = fprintf(file, "%s\n", command) > 0;
+    bool written = write_remote_pose(file, vr, &head, stage == RemoteAwaitRecovery ? 1 : 3);
+    /* After actual controller recovery, replay the tracked head without a positional reference. */
+    if (written && stage == RemoteAwaitRelease) written = write_remote_pose(file, vr, NULL, 0);
     return fclose(file) == 0 && written;
 }
 #endif

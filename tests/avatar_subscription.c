@@ -1150,7 +1150,7 @@ typedef struct {
     char held_name[64];
     int left, right, held_right, held_left, head, held_head;
     float low_wrist;
-    VrBoneMatrix stationary_hand, stationary_held, tracked_left;
+    VrBoneMatrix stationary_hand, stationary_held, peak_left, peak_right, peak_held;
     bool left_wave;
     float (*low_mesh)[3];
     uint32_t mesh_count;
@@ -1162,7 +1162,7 @@ static float joint_distance(const VrBoneMatrix *parent, const VrBoneMatrix *chil
         parent->row[2][3] - child->row[2][3]);
 }
 
-typedef enum { WaveStart, WavePeak, WaveEnd, WaveReset, WaveHeadOnly, WaveRightLost } WaveStage;
+typedef enum { WaveStart, WavePeak, WaveEnd, WaveReset, WaveHeadOnly, WaveRightLost, WaveRightRecovered } WaveStage;
 
 static bool rigid_transform(const VrBoneMatrix *transform)
 {
@@ -1254,9 +1254,13 @@ static bool observe_model(const StudioInterface *studio, WaveModel *probe, WaveS
         return true;
     }
     if (stage == WaveRightLost)
-        return same_transform(&reference_observed[probe->left], &probe->tracked_left) &&
+        return same_transform(&reference_observed[probe->left], &probe->peak_left) &&
             same_transform(&reference_observed[probe->right], &reference->bones[probe->right]) &&
             (probe->held_right < 0 || same_transform(&held_observed[probe->held_right], &held->bones[probe->held_right]));
+    if (stage == WaveRightRecovered)
+        return same_transform(&reference_observed[probe->left], &probe->peak_left) &&
+            same_transform(&reference_observed[probe->right], &probe->peak_right) &&
+            (probe->held_right < 0 || same_transform(&held_observed[probe->held_right], &probe->peak_held));
     if (probe->held_head >= 0) return observe_head_model(probe, player_vertices, stage);
     if (stage == WaveHeadOnly)
         return same_transform(&reference_observed[probe->left], &reference->bones[probe->left]) &&
@@ -1350,7 +1354,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     int sender_generation = 0;
     float low_wrist = 0;
     VrBoneMatrix stationary_hand, peak_hands[2];
-    enum { MonadoLow, MonadoPeak, MonadoRightLost, MonadoHeadOnly, MonadoReturn, MonadoSamples };
+    enum { MonadoLow, MonadoPeak, MonadoRightLost, MonadoRightRecovered, MonadoHeadOnly, MonadoReturn, MonadoSamples };
     unsigned wave_samples = monado ? MonadoSamples : sizeof(right_heights) / sizeof(*right_heights);
     for (unsigned i = 0; i < wave_samples; ++i) {
         int fields[20];
@@ -1376,6 +1380,22 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
                 goto done;
             }
         }
+        if (monado && i == MonadoRightRecovered) {
+            simulate_render(studio);
+            if (fields[4] != 3 || !same_transform(&peak_hands[0], &drawn[5]) ||
+                !same_transform(&stock[2], &drawn[2])) {
+                fputs("The returning right wrist did not start from stock with the left wrist still tracked.\n", stderr);
+                goto done;
+            }
+            ticks += 42;
+            simulate_render(studio);
+            if (!same_transform(&peak_hands[0], &drawn[5]) ||
+                same_transform(&stock[2], &drawn[2]) || same_transform(&peak_hands[1], &drawn[2]) ||
+                fabsf(length_between(0, 1) - 12) > .01f || fabsf(length_between(1, 2) - 10) > .01f) {
+                fputs("The right wrist did not blend back to tracking with fixed joint lengths.\n", stderr);
+                goto done;
+            }
+        }
         ticks = delivered_at + 200;
         captured.count = 0;
         vr_avatar_capture_studio(&captured, NULL);
@@ -1397,6 +1417,16 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
                 for (unsigned m = 0; m < model_count; ++m) {
                     if (observe_model(studio, &models[m], WaveRightLost)) continue;
                     fprintf(stderr, "%s with %s failed the right-controller fade.\n", paths[2*m], paths[2*m+1]);
+                    goto done;
+                }
+                continue;
+            }
+            if (i == MonadoRightRecovered) {
+                if (!same_transform(&peak_hands[0], &drawn[5]) || !same_transform(&peak_hands[1], &drawn[2]))
+                    goto done;
+                for (unsigned m = 0; m < model_count; ++m) {
+                    if (observe_model(studio, &models[m], WaveRightRecovered)) continue;
+                    fprintf(stderr, "%s with %s failed the right-controller recovery.\n", paths[2*m], paths[2*m+1]);
                     goto done;
                 }
                 continue;
@@ -1440,9 +1470,13 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
                     fprintf(stderr, "%s with %s failed Monado wave sample %u\n", paths[2*m], paths[2*m+1], i + 1);
                     goto done;
                 }
-                if (i == MonadoPeak) probe->tracked_left = reference_observed[probe->left];
                 const VrBoneMatrix *still = &reference_observed[left_wave ? probe->right : probe->left];
                 const VrBoneMatrix *held = probe->held_right >= 0 ? &held_observed[probe->held_right] : NULL;
+                if (i == MonadoPeak) {
+                    probe->peak_left = reference_observed[probe->left];
+                    probe->peak_right = reference_observed[probe->right];
+                    if (held) probe->peak_held = *held;
+                }
                 if (!i) {
                     probe->stationary_hand = *still;
                     if (held) probe->stationary_held = *held;
@@ -1702,7 +1736,7 @@ done:
     if (monado) {
         if (ok) printf("Monado tracking through the stock Sven relay and UDP replay drove the Gordon model and held Egon. "
             "The %s wrist rose and returned, the %s held still during tracking, and both arms preserved their joint lengths. "
-            "Losing the right controller faded only the right arm and attachment. "
+            "The right arm and attachment faded during controller loss and blended back on recovery. "
             "Headset position loss restored both stock arms and the held model.\n",
             left_wave ? "left" : "right", left_wave ? "right" : "left");
         else fputs("The Monado wave failed the stock Sven relay or observer IK check.\n", stderr);

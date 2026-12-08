@@ -1356,3 +1356,8 @@
 
 - The wave fixture now captures a five-sample sequence. Monado disconnects the virtual right controller during the raised pose while leaving the left controller tracked. The original sender turns that into a left-only pose, the stock Sven relay forwards it, and the observer checks the right wrist midway through its fade and after it returns to stock. The left wrist keeps its transmitted pose, the held Egon returns with the right arm, and both rigs retain their joint lengths.
 - Both wave directions passed on the stock Linux dedicated server. The left-hand wave and dropout also passed through the stock Windows server and Windows observer under Wine. The fixture still checks the separate head-only sample for simulated headset position loss. All 30 isolated tests passed.
+
+## Verify a returning controller against the stock relay
+
+- The simulated Monado trace now includes the first real sample after reconnecting the right controller, before the separate head-only sample. The observer checks that the returning wrist starts at stock, reaches an intermediate pose at 42 ms, and returns to the tracked pose and held Egon attachment. The left wrist keeps its tracked pose throughout, and both arms keep their joint lengths.
+- Both wave directions passed with the stock Linux server. The left-hand wave with right-controller recovery also passed with the stock Windows server and observer under Wine. All 30 isolated tests passed.
