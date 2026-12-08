@@ -183,10 +183,34 @@ void SvenVRLabCheckNextMap()
 
 void SvenVRLabCheckNextMapRelay()
 {
-    if (g_nextMapNotices == 1 && g_nextMapPoses == 1)
-        g_Game.AlertMessage(at_logged, "SvenVR map transition lab PASS: changelevel cleared the old stream and fresh poses reached the viewer\n");
-    else
+    if (g_nextMapNotices != 1 || g_nextMapPoses != 1)
+    {
         g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: expected old subscription rejection and one new pose\n");
+        return;
+    }
+    SvenVRLabTrackingStep(1);
+}
+
+void SvenVRLabTrackingStep(int step)
+{
+    if (int(g_nextMapPoses) != step)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: tracking step %1 received %2 poses\n",
+            step, g_nextMapPoses);
+        return;
+    }
+    if (step == 4)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab PASS: new poses, independent hand loss and recovery reached the viewer\n");
+        return;
+    }
+    if (step == 1)
+        g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 1 0 8 -8 24 0 0 0 0 0 30 0 -20 35 0 0");
+    else if (step == 2)
+        g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 0 0 0 0 0 0 0 0 0 0 30 0 0 0 0 0");
+    else
+        g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 26 0 30 30 0 -20 35 -25 50");
+    g_Scheduler.SetTimeout("SvenVRLabTrackingStep", 0.25f, step + 1);
 }
 
 void SvenVRLabCaptureReload(CBasePlayer@ recipient, const string& in payload, bool reliable)

@@ -665,3 +665,8 @@
 ## Networked hand tracking recovery
 
 - In an active pose stream, a newly tracked hand blends in from stock animation. If a packet arrives during the timeout fade, the viewer keeps the current arm pose on the arrival frame and blends back to tracking. Both hands keep their stock bone lengths. The isolated UDP replay checks both cases at the rendered Studio matrices.
+
+## Stock relay tracking states
+
+- After `svencoop2` loads, the stock-server fixture schedules one-hand loss, head-only tracking and recovery through the production pose command parser. The UDP replay checks the message sequence and hand masks, continuity on receipt, ongoing head tracking and fixed arm lengths in the Studio matrices. [Sven scheduler API](https://wiki.svencoop.com/Scheduler)
+- A fresh stock Linux client launch inside the software-only runner exited at Steam authentication before connecting to the LAN server. The dedicated-server fixture and UDP observer run independently of Steam login.
