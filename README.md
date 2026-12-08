@@ -240,7 +240,7 @@ cmake --build build-win32 --target svenvr_win svenvr_xr_info
 python scripts/install-windows.py "C:\Games\Sven VR Test" build-win32/SDL2.dll path/to/x86/openxr_loader.dll
 ```
 
-Use an isolated copy of the Steam game files for installation. The installer checks the game build, retains the stock SDL library as `svenvr_stock_sdl2.dll`, and copies `svenvr_xr_info.exe` when it is next to the built adapter. Use `--probe PATH` if the probe is elsewhere. To undo the installation in that copy, restore that file to `SDL2.dll`.
+Use an isolated copy of the Steam game files for installation. The installer checks the game build, retains the stock SDL library as `svenvr_stock_sdl2.dll`, and copies `svenvr_xr_info.exe` when it is next to the built adapter. Use `--probe PATH` if the probe is elsewhere. If replacing a file fails, the installer restores the previous installation. If another file lock also prevents restoration, it prints where it saved the previous files. To undo the installation in that copy, restore `svenvr_stock_sdl2.dll` to `SDL2.dll`.
 
 Start the 32-bit OpenXR runtime and keep Steam running. Launch from the game copy and enable stereo with the same environment setting as on Linux.
 

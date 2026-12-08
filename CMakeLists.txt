@@ -85,6 +85,11 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING AND NOT WIN32)
+  find_package(Python3 QUIET COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME windows_install COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_install.py")
+  endif()
+
   add_executable(xr_swapchain_test tests/xr_swapchain.c)
   target_include_directories(xr_swapchain_test PRIVATE src)
   target_link_libraries(xr_swapchain_test PRIVATE svenvr_openxr)

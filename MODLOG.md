@@ -815,3 +815,8 @@
 - Graphics procedure lookup now preserves `XR_ERROR_INSTANCE_LOST` and other runtime results. Session startup stops on runtime loss, including during optional eye-tracked foveation setup. The Vulkan device path skips queue setup after loss and cleans up any handles already returned. The Steam Frame preflight also stops when allocation returns a loss status. [Khronos OpenXR procedure lookup](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrGetInstanceProcAddr.html)
 - Mock tests cover instance loss during required and optional foveation lookup, instance loss during Vulkan lookup, and a pending-loss result after Vulkan returns a device handle.
 - An isolated Monado and Lavapipe run submitted ordinary stereo and scope frames. Injecting instance loss at Vulkan procedure lookup made the preflight exit with the original status before a Vulkan device or any swapchain was created. All 25 isolated tests passed. Linux, both Windows configurations and the Steam Linux payload built. Physical Steam Frame foveation remains unverified.
+
+## Roll back a failed Windows adapter install
+
+- The installer saves the current adapter, OpenXR loader, and probe before replacing any of them. If a replacement fails, it restores the files already changed and removes files added by the failed installation. If a file lock also prevents rollback, the error gives the directory containing the previous files.
+- All 26 isolated tests passed. The installer tests simulate a locked adapter during a first install and during an upgrade, and verify recovery files survive a failed rollback. A separate isolated run installed the current Windows build using verified Sven 5.26 depot files, upgraded to the Vulkan build, and restored the stock SDL library.

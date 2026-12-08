@@ -28,6 +28,41 @@ def is_i386_pe(path, *, dll):
         characteristics = struct.unpack_from("<H", header, 22)[0]
         return bool(characteristics & 0x0002) and bool(characteristics & 0x2000) == dll
 
+def install_files(game, files):
+    staging = Path(tempfile.mkdtemp(prefix=".svenvr-install-", dir=game))
+    previous = staging / "previous"
+    changed = []
+    keep_staging = False
+    try:
+        previous.mkdir()
+        for name, source in files.items():
+            shutil.copyfile(source, staging / name)
+            installed = game / name
+            if installed.exists() or installed.is_symlink():
+                shutil.copy2(installed, previous / name, follow_symlinks=False)
+        for name in files:
+            (staging / name).replace(game / name)
+            changed.append(name)
+    except OSError as error:
+        failed = []
+        for name in reversed(changed):
+            saved = previous / name
+            try:
+                if saved.exists() or saved.is_symlink():
+                    saved.replace(game / name)
+                else:
+                    (game / name).unlink(missing_ok=True)
+            except OSError:
+                failed.append(name)
+        if failed:
+            keep_staging = True
+            raise OSError(f"{error}. Could not restore {', '.join(failed)}. "
+                          f"Recovery files are in {staging}") from error
+        raise
+    finally:
+        if not keep_staging:
+            shutil.rmtree(staging, ignore_errors=True)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", type=Path, help="isolated Windows game copy")
@@ -55,19 +90,15 @@ def main():
             parser.error(f"Expected an i386 Windows DLL: {file}")
     if matches(args.adapter, STOCK_FILES["SDL2.dll"]):
         parser.error("Pass the built SvenVR DLL as the adapter.")
-    with tempfile.TemporaryDirectory(dir=game) as directory:
-        staging = Path(directory)
-        shutil.copyfile(args.adapter, staging / "SDL2.dll")
-        shutil.copyfile(args.loader, staging / "openxr_loader.dll")
-        if probe:
-            shutil.copyfile(probe, staging / "svenvr_xr_info.exe")
-        if not backup.exists():
-            shutil.copyfile(stock, staging / backup.name)
-            (staging / backup.name).replace(backup)
-        (staging / "openxr_loader.dll").replace(game / "openxr_loader.dll")
-        if probe:
-            (staging / "svenvr_xr_info.exe").replace(game / "svenvr_xr_info.exe")
-        (staging / "SDL2.dll").replace(existing)
+    files = {} if backup.exists() else {backup.name: stock}
+    files["openxr_loader.dll"] = args.loader
+    if probe:
+        files["svenvr_xr_info.exe"] = probe
+    files[existing.name] = args.adapter
+    try:
+        install_files(game, files)
+    except OSError as error:
+        parser.exit(1, f"SvenVR installation failed: {error}\n")
     print(f"SvenVR installed in {game}")
 
 if __name__ == "__main__":
