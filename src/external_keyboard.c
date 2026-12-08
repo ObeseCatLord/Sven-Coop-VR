@@ -165,6 +165,9 @@ static void (*steamvr_shutdown)(void);
 static struct VR_IVROverlay_FnTable *steamvr_overlay;
 static struct VR_IVRSystem_FnTable *steamvr_system;
 static uint64_t steamvr_token;
+static uint32_t steamvr_closed_at;
+static bool steamvr_closed;
+enum { SteamVRCloseGraceMs = 120 };
 
 static void release_steamvr(void)
 {
@@ -174,6 +177,7 @@ static void release_steamvr(void)
     steamvr_library = NULL;
     steamvr_overlay = NULL;
     steamvr_system = NULL;
+    steamvr_closed = false;
 }
 
 static bool open_steamvr(bool password)
@@ -186,22 +190,22 @@ static bool open_steamvr(bool password)
 #endif
     steamvr_library = SDL_LoadObject(path && *path ? path : library);
     if (!steamvr_library) return false;
-    typedef intptr_t (*VrInit)(EVRInitError *, EVRApplicationType);
-    typedef intptr_t (*VrInterface)(const char *, EVRInitError *);
+    typedef uint32_t (*VrInit)(EVRInitError *, EVRApplicationType);
+    typedef void *(*VrInterface)(const char *, EVRInitError *);
     VrInit init = (VrInit)SDL_LoadFunction(steamvr_library, "VR_InitInternal");
     VrInterface get_interface = (VrInterface)SDL_LoadFunction(steamvr_library, "VR_GetGenericInterface");
     void (*shutdown)(void) = (void (*)(void))SDL_LoadFunction(steamvr_library, "VR_ShutdownInternal");
     if (!init || !get_interface || !shutdown) goto fail;
-    EVRInitError error;
+    EVRInitError error = EVRInitError_VRInitError_Unknown;
     init(&error, EVRApplicationType_VRApplication_Overlay);
     if (error != EVRInitError_VRInitError_None) goto fail;
     steamvr_shutdown = shutdown;
     char interface[48];
     SDL_snprintf(interface, sizeof(interface), "FnTable:%s", IVROverlay_Version);
-    steamvr_overlay = (void *)get_interface(interface, &error);
+    steamvr_overlay = get_interface(interface, &error);
     if (error != EVRInitError_VRInitError_None || !steamvr_overlay) goto fail;
     SDL_snprintf(interface, sizeof(interface), "FnTable:%s", IVRSystem_Version);
-    steamvr_system = (void *)get_interface(interface, &error);
+    steamvr_system = get_interface(interface, &error);
     if (error != EVRInitError_VRInitError_None || !steamvr_system) goto fail;
     char label[] = "Sven Co-op VR";
     char initial[] = "";
@@ -220,8 +224,12 @@ fail:
 static VrExternalKeyboardResult poll_steamvr(char *text, size_t size)
 {
     struct VREvent_t event;
-    bool closed = false;
     for (unsigned i = 0; i < 32 && steamvr_system->PollNextEvent(&event, sizeof(event)); ++i) {
+        if (event.eventType == EVREventType_VREvent_Quit) {
+            release_steamvr();
+            current = ProviderNone;
+            return VR_EXTERNAL_FAILED;
+        }
         if (event.eventType != EVREventType_VREvent_KeyboardDone &&
             event.eventType != EVREventType_VREvent_KeyboardClosed) continue;
         if (event.data.keyboard.uUserValue != steamvr_token) continue;
@@ -234,9 +242,14 @@ static VrExternalKeyboardResult poll_steamvr(char *text, size_t size)
             current = ProviderNone;
             return VR_EXTERNAL_ACCEPTED;
         }
-        closed = true;
+        if (!steamvr_closed) {
+            steamvr_closed = true;
+            steamvr_closed_at = SDL_GetTicks();
+        }
     }
-    if (!closed) return VR_EXTERNAL_PENDING;
+    /* A close can be dequeued before Done when the event queue spans frames. */
+    if (!steamvr_closed || SDL_GetTicks() - steamvr_closed_at < SteamVRCloseGraceMs)
+        return VR_EXTERNAL_PENDING;
     release_steamvr();
     current = ProviderNone;
     return VR_EXTERNAL_CANCELED;
