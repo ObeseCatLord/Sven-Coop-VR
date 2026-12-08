@@ -1,3 +1,4 @@
+#include "game_files.h"
 #include "vulkan_scene.h"
 #include "bsp_world.h"
 #include "diagnostics.h"
@@ -13,7 +14,7 @@
 enum { ScopeView = 2, SceneViewCount = 3, ReticleVertices = 24, AimDotVertices = 12, AimBeamVertices = 6, SpriteQuadVertices = 6 };
 
 struct VrVulkanScene {
-    char path[256];
+    char path[VrGamePathSize];
     VkBuffer vertices;
     VkDeviceMemory memory;
     VkBuffer lighting;

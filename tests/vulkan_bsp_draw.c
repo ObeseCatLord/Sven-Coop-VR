@@ -1,3 +1,4 @@
+#include "game_files.h"
 #include "controls.h"
 #include "vulkan_scene.h"
 #include "bsp_world.h"
@@ -65,6 +66,11 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         &yaw_degrees, &pitch_degrees) < 4) {
         fputs("Provide SVENVR_PROBE_CAMERA with X Y Z and yaw (optionally pitch) in game coordinates.\n", stderr);
         return false;
+    }
+    char resolved[VrGamePathSize];
+    if (getenv("SVENVR_PROBE_LEVEL_PATH")) {
+        if (!vr_game_map_path(path, resolved)) return false;
+        path = resolved;
     }
     if (!vr_vulkan_scene_prepare(vr, path)) return false;
     float matrices[2][16], origins[2][3];

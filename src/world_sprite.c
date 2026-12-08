@@ -1,3 +1,4 @@
+#include "game_files.h"
 #include "world_sprite.h"
 #include "view_axes.h"
 #include <ctype.h>
@@ -202,18 +203,9 @@ const VrSpriteAsset *vr_sprite_load(VrSpriteCache **cache, const char *name)
     VrSpriteAsset *asset = new_asset(cache);
     if (!asset) return NULL;
     strcpy(asset->name, canonical);
-    static const char *const roots[] = {"svencoop_addon", "svencoop", "svencoop_downloads"};
-    char path[160];
-    FILE *file = NULL;
-    for (unsigned i = 0; i < sizeof(roots)/sizeof(*roots) && !file; ++i) {
-        snprintf(path, sizeof(path), "%s/%s", roots[i], name);
-        file = fopen(path, "rb");
-        /* Old map entities can capitalize names stored in lowercase on disk. */
-        if (!file && strcmp(name, canonical)) {
-            snprintf(path, sizeof(path), "%s/%s", roots[i], canonical);
-            file = fopen(path, "rb");
-        }
-    }
+    FILE *file = vr_game_open_file(name, NULL, 0);
+    /* Old map entities can capitalize names stored in lowercase on disk. */
+    if (!file && strcmp(name, canonical)) file = vr_game_open_file(canonical, NULL, 0);
     if (!file) return asset;
     long length = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
     if (length > 0 && length <= MaxFile && fseek(file, 0, SEEK_SET) == 0) {

@@ -9,6 +9,7 @@
 #include "locomotion.h"
 #ifdef SVENVR_HAVE_WORLD
 #include "vulkan_scene.h"
+#include "game_files.h"
 #include "world_camera.h"
 #endif
 #include <math.h>
@@ -99,6 +100,8 @@ static float weapon_pitch, crowbar_pitch, viewmodel_offset[3];
 static TraceLine trace_line;
 #ifdef SVENVR_HAVE_WORLD
 static const char *(*get_level_name)(void);
+static char native_level[VrLevelNameSize], native_map_path[VrGamePathSize];
+static uint32_t native_map_checked_at;
 static void *(*entity_by_index)(int);
 static int (*real_add_entity)(int, void *, const char *);
 static int (*real_hud_redraw)(float, int);
@@ -413,13 +416,14 @@ static bool prepare_native_frame(void)
 {
     if (!enable_native_world || !vr.vulkan.binding.device || !get_level_name) return false;
     const char *map = get_level_name();
-    if (!map || (strncmp(map, "maps/", 5) && strncmp(map, "maps\\", 5))) return false;
-    const char *name = map + 5;
-    size_t name_length = strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-");
-    if (!name_length || name_length > 63 || strcmp(name + name_length, ".bsp")) return false;
-    char path[96];
-    snprintf(path, sizeof(path), "svencoop/maps/%.*s.bsp", (int)name_length, name);
-    if (!vr_vulkan_scene_prepare(&vr, path)) return false;
+    if (!map || !*map || strlen(map) >= sizeof(native_level)) return false;
+    uint32_t now = SDL_GetTicks();
+    if (strcmp(map, native_level) || (!native_map_path[0] && now-native_map_checked_at >= 1000)) {
+        strcpy(native_level, map);
+        native_map_checked_at = now;
+        if (!vr_game_map_path(map, native_map_path)) native_map_path[0] = 0;
+    }
+    if (!native_map_path[0] || !vr_vulkan_scene_prepare(&vr, native_map_path)) return false;
 
     for (unsigned i = 0; i < 2; ++i) {
         const XrView *view = &vr.views[i];
@@ -688,6 +692,8 @@ static int initialize(const void *engine, int version)
         trace_line = NULL;
 #ifdef SVENVR_HAVE_WORLD
         get_level_name = NULL;
+        native_level[0] = native_map_path[0] = 0;
+        vr_game_files_bind(NULL);
         entity_by_index = NULL;
 #endif
         if (engine && version == 7) {
@@ -704,6 +710,10 @@ static int initialize(const void *engine, int version)
             memcpy(&trace_line, (const unsigned char *)engine + 59*sizeof(void *), sizeof(trace_line));
 #ifdef SVENVR_HAVE_WORLD
             memcpy(&get_level_name, (const unsigned char *)engine + 74*sizeof(void *), sizeof(get_level_name));
+            /* COM_ExpandFilename, used by the stock client to find loose game files. */
+            VrExpandGamePath expand;
+            memcpy(&expand, (const unsigned char *)engine + 91*sizeof(void *), sizeof(expand));
+            vr_game_files_bind(expand);
             memcpy(&entity_by_index, (const unsigned char *)engine + 53*sizeof(void *), sizeof(entity_by_index));
 #endif
             /* GetViewModel in the stock Sven 5.26 i386 client table. */
@@ -744,6 +754,7 @@ static void reset_hud(void)
     sprites.particle_count = 0;
     sprites.tracer_count = 0;
     studio_frame.count = 0;
+    native_level[0] = native_map_path[0] = 0;
     vr_studio_clear_materials(&studio_frame);
 #endif
     real_hud_reset();

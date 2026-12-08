@@ -1,4 +1,5 @@
 #include "bsp_wad.h"
+#include "game_files.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -32,9 +33,9 @@ void vr_bsp_wad_close(VrBspWad *wad)
     *wad = (VrBspWad){0};
 }
 
-static bool open_wad(VrBspWad *wad, const char *path)
+static bool open_wad(VrBspWad *wad, FILE *file)
 {
-    wad->file = fopen(path, "rb");
+    wad->file = file;
     if (!wad->file) return false;
     unsigned char header[12];
     long size = fseek(wad->file, 0, SEEK_END) ? -1 : ftell(wad->file);
@@ -99,24 +100,22 @@ const char *vr_bsp_maps_path(const char *map)
 
 static bool open_relative(VrBspWad *wad, const char *map, const unsigned char *name, size_t length)
 {
-    char path[512];
+    char filename[256];
     const char *maps = vr_bsp_maps_path(map);
-    if (!maps) return false;
-    size_t prefix = (size_t)(maps - map);
-    if (length <= 4 || length >= sizeof(path) || prefix >= sizeof(path) - length ||
-        name[length-4] != '.' || ascii_lower(name[length-3]) != 'w' ||
-        ascii_lower(name[length-2]) != 'a' || ascii_lower(name[length-1]) != 'd') return false;
-    memcpy(path, map, prefix);
+    if (!maps || length <= 4 || length >= sizeof(filename) || name[length-4] != '.' ||
+        ascii_lower(name[length-3]) != 'w' || ascii_lower(name[length-2]) != 'a' ||
+        ascii_lower(name[length-1]) != 'd') return false;
     for (size_t i = 0; i < length; ++i) {
         unsigned char ch = ascii_lower(name[i]);
         if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
               ch == '-' || ch == '_' || ch == '.' || ch == ' ')) return false;
-        path[prefix + i] = (char)name[i];
+        filename[i] = (char)name[i];
     }
-    path[prefix + length] = 0;
-    if (open_wad(wad, path)) return true;
-    for (size_t i = 0; i < length; ++i) path[prefix + i] = (char)ascii_lower(name[i]);
-    return open_wad(wad, path);
+    filename[length] = 0;
+    size_t prefix = (size_t)(maps - map);
+    if (open_wad(wad, vr_game_open_file(filename, map, prefix))) return true;
+    for (size_t i = 0; i < length; ++i) filename[i] = (char)ascii_lower(name[i]);
+    return open_wad(wad, vr_game_open_file(filename, map, prefix));
 }
 
 size_t vr_bsp_wads_open(VrBspWad wads[VrBspMaxWads], const char *map_path,

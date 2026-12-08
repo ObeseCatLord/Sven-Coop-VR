@@ -1,3 +1,4 @@
+#include "game_files.h"
 #include "studio_mesh.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -155,13 +156,7 @@ const VrStudioSkin *vr_studio_skin_decode(VrStudioFrame *frame, const void *data
 
 static unsigned char *load_model(const char *name, size_t *size)
 {
-    static const char *const roots[] = {"svencoop_addon", "svencoop", "svencoop_downloads"};
-    FILE *file = NULL;
-    char path[96];
-    for (unsigned i = 0; i < sizeof(roots)/sizeof(*roots) && !file; ++i) {
-        snprintf(path, sizeof(path), "%s/%s", roots[i], name);
-        file = fopen(path, "rb");
-    }
+    FILE *file = vr_game_open_file(name, NULL, 0);
     if (!file) return NULL;
     long length = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
     unsigned char *data = NULL;

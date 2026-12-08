@@ -1,3 +1,4 @@
+#include "game_files.h"
 #include "world_sky.h"
 #include "bsp_wad.h"
 #include <stdlib.h>
@@ -114,17 +115,21 @@ bool vr_sky_map_name(char sky[VrSkyNameSize], const unsigned char *entities, siz
 bool vr_sky_read_named(VrSkyImage images[VrSkyFaceCount], const char *map, const char *sky)
 {
     const char *maps = vr_bsp_maps_path(map);
-    if (!maps || maps-map > 400 || !sky || !valid_name(sky)) return false;
+    if (!maps || !sky || !valid_name(sky)) return false;
 
     /* Faces in +X, -X, +Y, -Y, +Z, -Z order. */
     static const char *const suffix[] = {"rt", "lf", "bk", "ft", "up", "dn"};
     static const char *const roots[] = {"svencoop_addon", "svencoop_downloads", "svencoop"};
     for (unsigned i = 0; i < VrSkyFaceCount; ++i) {
-        char path[512];
-        snprintf(path, sizeof(path), "%.*sgfx/env/%s%s.tga", (int)(maps-map), map, sky, suffix[i]);
-        bool loaded = read_face(&images[i], path);
+        char logical[96], path[VrGamePathSize];
+        snprintf(logical, sizeof(logical), "gfx/env/%s%s.tga", sky, suffix[i]);
+        bool loaded = vr_game_expanded_path(logical, path) && read_face(&images[i], path);
+        if (!loaded && (size_t)(maps-map) <= VrGamePathSize - sizeof(logical)) {
+            snprintf(path, sizeof(path), "%.*s%s", (int)(maps-map), map, logical);
+            loaded = read_face(&images[i], path);
+        }
         for (unsigned root = 0; !loaded && root < sizeof(roots)/sizeof(*roots); ++root) {
-            snprintf(path, sizeof(path), "%s/gfx/env/%s%s.tga", roots[root], sky, suffix[i]);
+            snprintf(path, sizeof(path), "%s/%s", roots[root], logical);
             loaded = read_face(&images[i], path);
         }
         if (!loaded || images[i].width != images[0].width || images[i].height != images[0].height) {

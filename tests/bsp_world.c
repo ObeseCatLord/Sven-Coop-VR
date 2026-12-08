@@ -1,4 +1,5 @@
 #include "bsp_world.h"
+#include "game_files.h"
 #include "world_sky.h"
 #include <math.h>
 #include <stdio.h>
@@ -55,6 +56,48 @@ static bool write_wad(const char *path, const unsigned char *mip)
     if (!output) return false;
     bool ok = fwrite(wad, 1, sizeof(wad), output) == sizeof(wad);
     return fclose(output) == 0 && ok;
+}
+
+static char mounted_wad[96];
+
+static int expand_test_path(const char *name, char *path, int size)
+{
+    const char *mounted = NULL;
+    if (!strcmp(name, "maps/fixture.bsp")) mounted = "svencoop_downloads/maps/fixture.bsp";
+    else if (!strcmp(name, "svenvr-fixture.wad")) mounted = mounted_wad;
+    if (!mounted) return 0;
+    int length = snprintf(path, (size_t)size, "%s", mounted);
+    return length >= 0 && length < size;
+}
+
+static bool check_map_paths(void)
+{
+    const char *const bases[] = {"svencoop_addon", "svencoop_downloads"};
+    const char *const paths[] = {"svencoop_addon/maps/fixture.bsp", "svencoop_downloads/maps/fixture.bsp"};
+    char path[VrGamePathSize];
+    bool valid = true;
+    for (unsigned i = 0; i < 2; ++i) {
+        char maps[40];
+        snprintf(maps, sizeof(maps), "%s/maps", bases[i]);
+        if (mkdir(bases[i], 0700) || mkdir(maps, 0700)) return false;
+        FILE *file = fopen(paths[i], "wb");
+        if (!file || fclose(file)) return false;
+        valid = valid && vr_game_map_path("maps/fixture.bsp", path) && !strcmp(path, paths[0]);
+    }
+    vr_game_files_bind(expand_test_path);
+    valid = valid && vr_game_map_path("maps\\fixture.bsp", path) && !strcmp(path, paths[1]) &&
+        !vr_game_map_path("maps/../fixture.bsp", path) && !vr_game_map_path("maps/fixture.bsp.bak", path);
+    vr_game_files_bind(NULL);
+    remove(paths[0]);
+    valid = valid && vr_game_map_path("maps/fixture.bsp", path) && !strcmp(path, paths[1]);
+    remove(paths[1]);
+    for (unsigned i = 0; i < 2; ++i) {
+        char maps[40];
+        snprintf(maps, sizeof(maps), "%s/maps", bases[i]);
+        remove(maps);
+        remove(bases[i]);
+    }
+    return valid;
 }
 
 static const unsigned char *pixel(const VrBspWorld *world, unsigned x, unsigned y)
@@ -311,10 +354,16 @@ static int parse_fixture(void)
     memset(mip + 24, 0, 16);
     bool external = vr_bsp_world_decode_map(&world, file, sizeof(file), map) &&
         check_samples(&world);
+    vr_bsp_world_destroy(&world);
+    snprintf(mounted_wad, sizeof(mounted_wad), "%s", wad);
+    vr_game_files_bind(expand_test_path);
+    bool cross_mount = vr_bsp_world_decode_map(&world, file, sizeof(file), "svencoop_downloads/maps/test.bsp") &&
+        check_samples(&world);
+    vr_game_files_bind(NULL);
     remove(wad);
     remove(directory);
     vr_bsp_world_destroy(&world);
-    if (!external) return 5;
+    if (!external || !cross_mount) return 5;
 
     set_lump(file, 2, TextureOffset, 8 + TextureLength);
     make_texture(mip);
@@ -360,7 +409,7 @@ static int parse_fixture(void)
 
 int main(int argc, char **argv)
 {
-    if (argc == 1) return parse_fixture();
+    if (argc == 1) return check_map_paths() ? parse_fixture() : 13;
     if (argc != 2) return 5;
     FILE *input = fopen(argv[1], "rb");
     if (!input || fseek(input, 0, SEEK_END)) return 6;
