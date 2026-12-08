@@ -925,3 +925,9 @@
 - The adapter retries a rejected SDL key-up on later swaps, even after the OpenXR panel closes. A rejected key-down creates no release, and a destroyed window clears the pending release.
 - The isolated SteamVR mock exposed unterminated text chunks with Sven’s bundled SDL2 and a CPU crash when the host’s sdl2-compat library received a synthetic `SDL_TEXTINPUT` event. Each chunk now ends with a null byte and keeps UTF-8 characters intact. The adapter declines synthetic text on sdl2-compat. [SDL2 compatibility event conversion](https://github.com/libsdl-org/sdl2-compat/blob/release-2.32.72/src/sdl2_compat.c)
 - The isolated fixture received the exact SteamVR mock text and Enter release with bundled SDL2. The host compatibility layer canceled cleanly without a crash. All 28 CTests passed, both Windows adapters built, and the Steam Linux payload built. Physical SteamVR and WayVR keyboard testing remains open.
+
+## Keep eye-tracked foveation available after startup
+
+- Both Vulkan eye swapchains start with the fixed profile. The adapter keeps the eye-tracked profile and requests it when rendering a frame. If the runtime rejects either eye’s update or gaze is unavailable, the adapter restores fixed foveation on both eyes. [Khronos eye-tracked foveation specification](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/extensions/meta/meta_foveation_eye_tracked.adoc)
+- The mocked runtime rejects gaze-based updates before gaze is ready. The prior build failed to create the eye pair in that test. The current build creates both eyes, restores both fixed profiles after an interrupted right-eye update, and switches both eyes to tracked mode once updates succeed.
+- All 28 isolated CTests passed. The software preflight submitted ordinary Vulkan stereo, scope, and menu frames. Both Windows adapters and the Steam Linux payload built. Physical Steam Frame foveation and authenticated two-headset co-op remain open.

@@ -2,7 +2,10 @@
 
 static unsigned created, destroyed, updated, invalid_eye;
 static unsigned loss_on_create, loss_on_update;
-static bool expect_subsampled, drop_map;
+static bool expect_subsampled, drop_map, gaze_ready;
+static unsigned tracked_updates, gaze_queries;
+static XrSwapchain blocked_tracking_eye;
+static XrFoveationProfileFB applied[32];
 
 XRAPI_ATTR XrResult XRAPI_CALL xrCreateSwapchain(XrSession session,
     const XrSwapchainCreateInfo *info, XrSwapchain *out)
@@ -51,8 +54,51 @@ static XrResult XRAPI_CALL apply(XrSwapchain handle, const XrSwapchainStateBaseH
 {
     if (!handle || (uintptr_t)handle > created || state->type != XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB)
         return XR_ERROR_VALIDATION_FAILURE;
+    const XrSwapchainStateFoveationFB *profile = (const void *)state;
+    if ((uintptr_t)profile->profile == 2) {
+        ++tracked_updates;
+        if (!gaze_ready || handle == blocked_tracking_eye) return XR_ERROR_FEATURE_UNSUPPORTED;
+    }
+    applied[(uintptr_t)handle] = profile->profile;
     updated |= 1u << (uintptr_t)handle;
     return (uintptr_t)handle == loss_on_update ? XR_SESSION_LOSS_PENDING : XR_SUCCESS;
+}
+
+static XrResult XRAPI_CALL gaze(XrSession session, XrFoveationEyeTrackedStateMETA *state)
+{
+    (void)session;
+    ++gaze_queries;
+    if (gaze_ready) state->flags = XR_FOVEATION_EYE_TRACKED_STATE_VALID_BIT_META;
+    return XR_SUCCESS;
+}
+
+static bool check_deferred_tracking(const VkExtent2D extents[2])
+{
+    VrFoveation profile = {.profile = (XrFoveationProfileFB)2, .fixed_profile = (XrFoveationProfileFB)1,
+        .eye_tracked = true, .update_swapchain = apply, .get_eye_state = gaze};
+    VrVulkanEye stereo[2] = {0};
+    if (vr_vulkan_eye_pair_create(stereo, &profile, XR_NULL_HANDLE, VK_FORMAT_R8G8B8A8_SRGB,
+        extents, false) != XR_SUCCESS)
+        return false;
+
+    XrSwapchain eyes[2] = {stereo[0].handle, stereo[1].handle};
+    uintptr_t left = (uintptr_t)eyes[0], right = (uintptr_t)eyes[1];
+    bool tracked = true;
+    bool fixed_at_creation = !tracked_updates && !gaze_queries &&
+        applied[left] == profile.fixed_profile && applied[right] == profile.fixed_profile;
+    bool fixed_without_gaze = vr_foveation_prepare_frame(&profile, XR_NULL_HANDLE, eyes, &tracked) == XR_SUCCESS &&
+        !tracked && !gaze_queries && applied[left] == profile.fixed_profile && applied[right] == profile.fixed_profile;
+
+    gaze_ready = true;
+    blocked_tracking_eye = eyes[1];
+    bool fixed_for_both = vr_foveation_prepare_frame(&profile, XR_NULL_HANDLE, eyes, &tracked) == XR_SUCCESS &&
+        !tracked && !gaze_queries && applied[left] == profile.fixed_profile && applied[right] == profile.fixed_profile;
+    blocked_tracking_eye = XR_NULL_HANDLE;
+    bool tracked_in_frame = vr_foveation_prepare_frame(&profile, XR_NULL_HANDLE, eyes, &tracked) == XR_SUCCESS &&
+        tracked && gaze_queries == 1 && applied[left] == profile.profile && applied[right] == profile.profile;
+    vr_vulkan_eye_destroy(&stereo[0]);
+    vr_vulkan_eye_destroy(&stereo[1]);
+    return fixed_at_creation && fixed_without_gaze && fixed_for_both && tracked_in_frame;
 }
 
 int main(void)
@@ -108,5 +154,5 @@ int main(void)
         destroyed != (3u << (loss_on_update - 1)) || destroyed != updated ||
         stereo[0].handle || stereo[1].handle)
         return 9;
-    return 0;
+    return check_deferred_tracking(extents) ? 0 : 10;
 }

@@ -58,7 +58,7 @@ XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
         eye->images[i] = (VrVulkanEyeImage){colors[i].image, maps[i].image,
             {maps[i].width, maps[i].height}};
     }
-    result = vr_foveation_apply(profile, eye->handle);
+    result = vr_foveation_apply_initial(profile, eye->handle);
     if (result == XR_SUCCESS) {
         eye->count = count;
         eye->color_format = (VkFormat)format;
@@ -92,16 +92,8 @@ XrResult vr_vulkan_foveated_pair_open(VrVulkanEye eyes[2], VrFoveation *profile,
     const VkExtent2D extents[2], bool subsampled, bool eye_tracked, XrFoveationLevelFB strength)
 {
     XrResult status = vr_foveation_create(profile, instance, system, session, eye_tracked, strength);
-    if (status == XR_SUCCESS)
-        status = vr_vulkan_eye_pair_create(eyes, profile, session, format, extents, subsampled);
-    if (XR_FAILED(status) && status != XR_ERROR_SESSION_LOST && status != XR_ERROR_INSTANCE_LOST &&
-        profile->eye_tracked) {
-        vr_foveation_destroy(profile);
-        status = vr_foveation_create(profile, instance, system, session, false, strength);
-        if (status == XR_SUCCESS)
-            status = vr_vulkan_eye_pair_create(eyes, profile, session, format, extents, subsampled);
-    }
-    return status;
+    if (status != XR_SUCCESS) return status;
+    return vr_vulkan_eye_pair_create(eyes, profile, session, format, extents, subsampled);
 }
 
 void vr_vulkan_eye_destroy(VrVulkanEye *eye)

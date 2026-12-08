@@ -24,7 +24,7 @@ unsigned vr_foveation_request(VrFoveationExtensions caps, bool density_maps,
 XrFoveationLevelFB vr_foveation_level(const char *value);
 XrResult vr_foveation_create(VrFoveation *foveation, XrInstance instance,
     XrSystemId system, XrSession session, bool request_eye_tracking, XrFoveationLevelFB strength);
-XrResult vr_foveation_apply(const VrFoveation *foveation, XrSwapchain swapchain);
+XrResult vr_foveation_apply_initial(const VrFoveation *foveation, XrSwapchain swapchain);
 XrResult vr_foveation_prepare_frame(const VrFoveation *foveation, XrSession session,
     const XrSwapchain eyes[2], bool *tracked);
 void vr_foveation_destroy(VrFoveation *foveation);

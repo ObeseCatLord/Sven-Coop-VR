@@ -457,8 +457,8 @@ static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSes
     printf("Framebuffer samples: left %ux, right %ux, scope %ux\n",
         targets[0].targets.samples, targets[1].targets.samples, targets[2].targets.samples);
     if (density)
-        printf("Foveated eye framebuffers: %s profile, density maps and depth ready\n",
-            profile.eye_tracked ? "eye-tracked" : "fixed");
+        printf("Foveated eye framebuffers: fixed profile, density maps and depth ready%s\n",
+            profile.eye_tracked ? "; eye tracking will be tested in-frame" : "");
     XrReferenceSpaceCreateInfo create = {.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO,
         .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL, .poseInReferenceSpace.orientation.w = 1};
     XrResult status = xrCreateReferenceSpace(session, &create, &local);

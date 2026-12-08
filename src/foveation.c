@@ -110,9 +110,11 @@ static XrResult apply(const VrFoveation *foveation, XrSwapchain swapchain, XrFov
     return foveation->update_swapchain(swapchain, (const XrSwapchainStateBaseHeaderFB *)&state);
 }
 
-XrResult vr_foveation_apply(const VrFoveation *foveation, XrSwapchain swapchain)
+XrResult vr_foveation_apply_initial(const VrFoveation *foveation, XrSwapchain swapchain)
 {
-    return apply(foveation, swapchain, foveation->profile);
+    /* Swapchains can be created before the session is ready to supply gaze. */
+    XrFoveationProfileFB fixed = foveation->eye_tracked ? foveation->fixed_profile : foveation->profile;
+    return apply(foveation, swapchain, fixed);
 }
 
 XrResult vr_foveation_prepare_frame(const VrFoveation *foveation, XrSession session,
@@ -120,8 +122,8 @@ XrResult vr_foveation_prepare_frame(const VrFoveation *foveation, XrSession sess
 {
     *tracked = false;
     if (!foveation->eye_tracked) return XR_SUCCESS;
-    XrResult result = vr_foveation_apply(foveation, eyes[0]);
-    if (result == XR_SUCCESS) result = vr_foveation_apply(foveation, eyes[1]);
+    XrResult result = apply(foveation, eyes[0], foveation->profile);
+    if (result == XR_SUCCESS) result = apply(foveation, eyes[1], foveation->profile);
     if (result == XR_SUCCESS) {
         XrFoveationEyeTrackedStateMETA state = {.type = XR_TYPE_FOVEATION_EYE_TRACKED_STATE_META};
         result = foveation->get_eye_state(session, &state);

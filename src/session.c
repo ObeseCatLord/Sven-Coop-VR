@@ -375,8 +375,8 @@ static void make_foveated_views(VrSession *vr, XrSystemId system, int64_t format
             return;
         }
     }
-    vr_log("SvenVR: Vulkan foveation swapchains ready (%s, level %d)\n",
-        vr->foveation.eye_tracked ? "eye-tracked" : "fixed", (int)strength);
+    vr_log("SvenVR: Vulkan foveation swapchains ready (fixed level %d%s)\n",
+        (int)strength, vr->foveation.eye_tracked ? ", eye tracking available in-frame" : "");
 }
 #endif
 
