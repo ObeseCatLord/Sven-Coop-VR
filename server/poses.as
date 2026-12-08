@@ -3,6 +3,7 @@ array<EHandle> g_svenVrViewers;
 array<int> g_svenVrNonce;
 array<int> g_svenVrMode;
 array<int> g_svenVrSequence;
+array<int> g_svenVrGeneration;
 array<float> g_svenVrNextPose;
 array<float> g_svenVrNextCapability;
 array<float> g_svenVrNextHeadCapability;
@@ -17,6 +18,7 @@ void PluginInit()
 {
     g_Module.ScriptInfo.SetAuthor("Sven Co-op VR");
     g_Module.ScriptInfo.SetContactInfo("https://github.com/ObeseCatLord/Sven-Coop-VR");
+    g_Hooks.RegisterHook(Hooks::Player::ClientDisconnect, @SvenVRDisconnect);
 }
 
 void MapInit()
@@ -25,6 +27,7 @@ void MapInit()
     g_svenVrNonce.resize(0);
     g_svenVrMode.resize(0);
     g_svenVrSequence.resize(0);
+    g_svenVrGeneration.resize(0);
     g_svenVrNextPose.resize(0);
     g_svenVrNextCapability.resize(0);
     g_svenVrNextHeadCapability.resize(0);
@@ -34,6 +37,7 @@ void MapInit()
     g_svenVrNonce.resize(g_Engine.maxClients + 1);
     g_svenVrMode.resize(g_Engine.maxClients + 1);
     g_svenVrSequence.resize(g_Engine.maxClients + 1);
+    g_svenVrGeneration.resize(g_Engine.maxClients + 1);
     g_svenVrNextPose.resize(g_Engine.maxClients + 1);
     g_svenVrNextCapability.resize(g_Engine.maxClients + 1);
     g_svenVrNextHeadCapability.resize(g_Engine.maxClients + 1);
@@ -51,7 +55,7 @@ void SvenVRWatch(const CCommand@ args)
     if (slot <= 0 || uint(slot) >= g_svenVrViewers.length())
         return;
     int mode, nonce;
-    if (args.ArgC() == 3 && SvenVRInt(args[1], 2, 5, mode) &&
+    if (args.ArgC() == 3 && SvenVRInt(args[1], 2, 6, mode) &&
         SvenVRInt(args[2], 10000, 99999, nonce))
     {
         bool alreadyViewing = g_svenVrViewers[slot].GetEntity() is player && g_svenVrNonce[slot] == nonce;
@@ -129,12 +133,43 @@ void SvenVRArm(CBasePlayer@ viewer, const Vector& in shoulder, const Vector& in 
     SvenVRBeam(viewer, elbow, wrist, left);
 }
 
-void SvenVRText(CBasePlayer@ recipient, const string& in payload)
+void SvenVRText(CBasePlayer@ recipient, const string& in payload, bool reliable = false)
 {
-    NetworkMessage message(MSG_ONE_UNRELIABLE, NetworkMessages::TextMsg, recipient.edict());
+    NetworkMessage message(reliable ? MSG_ONE : MSG_ONE_UNRELIABLE, NetworkMessages::TextMsg, recipient.edict());
     message.WriteByte(2);
     message.WriteString(payload);
     message.End();
+}
+
+HookReturnCode SvenVRDisconnect(CBasePlayer@ player)
+{
+    if (player is null)
+        return HOOK_CONTINUE;
+    int slot = player.entindex();
+    if (slot <= 0 || uint(slot) >= g_svenVrViewers.length())
+        return HOOK_CONTINUE;
+
+    g_svenVrViewers[slot] = EHandle();
+    int generation = g_svenVrGeneration[slot];
+    if (generation > 0)
+    {
+        for (uint i = 1; i < g_svenVrViewers.length(); ++i)
+        {
+            if (g_svenVrMode[i] < 6)
+                continue;
+            CBasePlayer@ viewer = cast<CBasePlayer@>(g_svenVrViewers[i].GetEntity());
+            if (viewer !is null && viewer.IsConnected())
+                SvenVRText(viewer, "SVIR " + g_svenVrNonce[i] + " " + slot + " " + generation, true);
+        }
+    }
+    g_svenVrGeneration[slot] = 0;
+    g_svenVrSequence[slot] = 0;
+    g_svenVrNextPose[slot] = 0;
+    g_svenVrNextCapability[slot] = 0;
+    g_svenVrNextHeadCapability[slot] = 0;
+    g_svenVrReported[slot] = false;
+    g_svenVrAccepted[slot] = false;
+    return HOOK_CONTINUE;
 }
 
 void SvenVRModelPose(CBasePlayer@ viewer, int nonce, int slot, int generation,
@@ -211,6 +246,9 @@ void SvenVRPose(const CCommand@ args)
         g_svenVrAccepted[slot] = true;
     }
     int generation = g_EngineFuncs.GetPlayerUserId(sender.edict());
+    if (generation <= 0)
+        return;
+    g_svenVrGeneration[slot] = generation;
     g_svenVrSequence[slot] = (g_svenVrSequence[slot] + 1) & 32767;
     float angle = float(yaw) * 0.01745329252f;
     Vector right = Vector(sin(angle), -cos(angle), 0);
@@ -220,7 +258,7 @@ void SvenVRPose(const CCommand@ args)
     {
         CBasePlayer@ viewer = cast<CBasePlayer@>(g_svenVrViewers[i].GetEntity());
         if (viewer is null || viewer is sender || !viewer.IsConnected() ||
-            (mask == 0 && g_svenVrMode[i] != 5) ||
+            (mask == 0 && g_svenVrMode[i] < 5) ||
             (viewer.pev.origin - origin).Length() > 768.0f)
             continue;
         TraceResult trace;
@@ -232,7 +270,7 @@ void SvenVRPose(const CCommand@ args)
             int mode = g_svenVrMode[i];
             int version = 2;
             if (mode == 2) version = 1;
-            else if (mode == 5 && fullHead) version = 4;
+            else if (mode >= 5 && fullHead) version = 4;
             else if (mode >= 4 && extended) version = 3;
             Vector anchor = version == 1 ? origin : Vector(0, 0, 0);
             SvenVRModelPose(viewer, g_svenVrNonce[i], slot, generation, g_svenVrSequence[slot],

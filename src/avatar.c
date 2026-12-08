@@ -100,7 +100,7 @@ typedef struct {
     float previous_yaw, yaw;
     VrHeadTilt previous_tilt, tilt;
     uint32_t received;
-    bool relative, head_tracking;
+    bool relative, head_tracking, retired;
     RemoteHand hands[2];
 } RemotePose;
 
@@ -138,15 +138,11 @@ static void subscribe_avatar(void)
 {
     subscription = (int)(SDL_GetPerformanceCounter() % 90000) + 10000;
     char command[40];
-    snprintf(command, sizeof(command), ".svenvrwatch 2 %d", subscription);
-    game_engine.server_command(command);
-    /* Each older plugin retains the newest mode it understands. */
-    snprintf(command, sizeof(command), ".svenvrwatch 3 %d", subscription);
-    game_engine.server_command(command);
-    snprintf(command, sizeof(command), ".svenvrwatch 4 %d", subscription);
-    game_engine.server_command(command);
-    snprintf(command, sizeof(command), ".svenvrwatch 5 %d", subscription);
-    game_engine.server_command(command);
+    /* Older plugins retain the newest mode they understand. */
+    for (int mode = 2; mode <= 6; ++mode) {
+        snprintf(command, sizeof(command), ".svenvrwatch %d %d", mode, subscription);
+        game_engine.server_command(command);
+    }
 }
 
 void vr_avatar_poll(bool in_world)
@@ -228,6 +224,15 @@ static int text_message(const char *name, int length, void *message)
         vr_pose_net_accept_capability(SDL_GetTicks(), (unsigned)(text[5] - '0'));
         return 1;
     }
+    if (text && length >= 8 && length <= 128 && !memcmp(text, "\002SVIR ", 6) &&
+        memchr(text+1, '\0', (size_t)length-1) == text+length-1) {
+        int v[3];
+        if (subscription && vr_pose_net_peer() && parse(text+5, v, 3) &&
+            v[0] == subscription && v[1] >= 1 && v[1] <= PlayerSlots && v[2] >= 1 &&
+            poses[v[1]].generation <= v[2])
+            poses[v[1]] = (RemotePose){.generation = v[2], .retired = true};
+        return 1;
+    }
     if (text && length >= 8 && length <= 128 && text[0] == 2 &&
         memcmp(text + 1, "SVIK", 4) == 0 && text[5] >= '1' && text[5] <= '4' &&
         text[6] == ' ' && memchr(text+1, '\0', (size_t)length-1) == text+length-1) {
@@ -260,7 +265,8 @@ static int text_message(const char *name, int length, void *message)
         bool same_generation = pose->generation == v[2];
         uint32_t gap = now - pose->received;
         unsigned ahead = (unsigned)(v[3] - pose->sequence) & 32767u;
-        if (same_generation && gap < PoseHalfSequenceMs && (ahead == 0 || ahead >= 16384))
+        if (same_generation && (pose->retired ||
+            (gap < PoseHalfSequenceMs && (ahead == 0 || ahead >= 16384))))
             return 1;
         bool same = same_generation && gap < PoseTimeoutMs;
         if (!same_generation || pose->relative != relative) memset(pose->hands, 0, sizeof(pose->hands));
@@ -291,6 +297,7 @@ static int text_message(const char *name, int length, void *message)
                 .previous_twist = previous_twist, .twist = twist, .regained = regained, .recovery_from = recovery_from};
         }
         pose->generation = v[2];
+        pose->retired = false;
         pose->sequence = v[3];
         pose->previous_yaw = same ? pose_yaw(pose, now) : (float)v[5];
         pose->yaw = (float)v[5];
@@ -517,7 +524,7 @@ static void draw_points(void)
 
     const RemotePose *pose = &poses[active_slot];
     uint32_t now = SDL_GetTicks();
-    if (!pose->generation || now-pose->received >= PoseTimeoutMs) {
+    if (!pose->generation || pose->retired || now-pose->received >= PoseTimeoutMs) {
         render_studio_points();
         return;
     }
