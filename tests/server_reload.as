@@ -5,6 +5,7 @@ int g_retiredSlot = 0, g_retiredGeneration = 0;
 uint g_retireNotices = 0;
 uint g_glassPoses = 0;
 bool g_testingVisibility = false;
+uint g_nextMapNotices = 0, g_nextMapPoses = 0;
 
 CConCommand g_reloadPoseCommand("svenvrlabpose", "Exercise the pose command parser after reload", @SvenVRLabReloadPose);
 
@@ -143,9 +144,49 @@ void SvenVRLabCheckVisibility()
     SvenVRRelay();
     window.pev.rendermode = renderMode;
     if (g_glassPoses == 1)
+    {
         g_Game.AlertMessage(at_logged, "SvenVR visibility lab PASS: glass allowed wrist IK and an opaque blocker suppressed it\n");
+        g_EngineFuncs.ServerCommand("changelevel svencoop2\n");
+    }
     else
         g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: wrist pose relayed through opaque geometry\n");
+}
+
+void SvenVRLabCheckNextMap()
+{
+    CBasePlayer@ sender = g_PlayerFuncs.FindPlayerByName("SvenVR Lab Replacement");
+    CBasePlayer@ viewer = g_PlayerFuncs.FindPlayerByName("SvenVR Lab Viewer");
+    // The stock server can drop fake clients on changelevel.
+    if (sender is null || !sender.IsConnected()) @sender = g_PlayerFuncs.CreateBot("SvenVR Lab Replacement");
+    if (viewer is null || !viewer.IsConnected()) @viewer = g_PlayerFuncs.CreateBot("SvenVR Lab Viewer");
+    if (sender is null || viewer is null || !sender.IsConnected() || !viewer.IsConnected())
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: next-map bots unavailable\n");
+        return;
+    }
+    const int slot = sender.entindex();
+    if (g_svenVrSamples[slot].serial != 0 || g_svenVrSequence[slot] != 0 ||
+        g_svenVrLastSample >= 0 || g_svenVrNonce[viewer.entindex()] != 0)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: stale sender state crossed a map boundary\n");
+        return;
+    }
+    g_reloadSender = EHandle(sender);
+    g_reloadViewer = EHandle(viewer);
+    SvenVRSetModelViewer(viewer, 9, 11900);
+    SvenVRSetModelViewer(viewer, 8, 12000);
+    g_PlayerFuncs.RespawnPlayer(sender, true, true);
+    g_EntityFuncs.SetOrigin(viewer, sender.pev.origin + Vector(16, 0, 0));
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 20 0 30 30 0 -20 35 15 10");
+    g_Scheduler.SetTimeout("SvenVRLabCheckNextMapRelay", 0.25f);
+}
+
+void SvenVRLabCheckNextMapRelay()
+{
+    if (g_nextMapNotices == 1 && g_nextMapPoses == 1)
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab PASS: changelevel cleared the old stream and fresh poses reached the viewer\n");
+    else
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: expected old subscription rejection and one new pose\n");
 }
 
 void SvenVRLabCaptureReload(CBasePlayer@ recipient, const string& in payload, bool reliable)
@@ -155,6 +196,10 @@ void SvenVRLabCaptureReload(CBasePlayer@ recipient, const string& in payload, bo
         return;
     if (payload == "SVIS 11800")
         ++g_reloadNotices;
+    else if (payload == "SVIS 11900" && g_Engine.mapname == "svencoop2")
+        ++g_nextMapNotices;
+    else if (payload.Find("SVIK5 12000 ") == 0 && g_Engine.mapname == "svencoop2")
+        ++g_nextMapPoses;
     else if (reliable && payload == "SVIR 11900 " + g_retiredSlot + " " + g_retiredGeneration)
         ++g_retireNotices;
     else if (payload.Find("SVIK5 11900 ") == 0)

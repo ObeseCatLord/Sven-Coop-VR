@@ -112,18 +112,19 @@ if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" "$log" &&
    kill -0 "$server" 2>/dev/null; then
     cat "$SVENVR_TEST_ROOT/server/poses.as" "$SVENVR_TEST_ROOT/tests/server_reload.as" > "$plugin.next"
     sed -i '/RegisterHook(Hooks::Player::PlayerSpawn/a\    g_Scheduler.SetTimeout("SvenVRLabReloaded", 0.5f);' "$plugin.next"
+    sed -i '/g_svenVrSprite = g_Game.PrecacheModel/a\    if (g_Engine.mapname == "svencoop2") g_Scheduler.SetTimeout("SvenVRLabCheckNextMap", 1.0f);' "$plugin.next"
     sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRLabCaptureReload(recipient, payload, reliable);
 }' "$plugin.next"
     mv -- "$plugin.next" "$plugin"
-    for ((attempt = 1; attempt <= 80; ++attempt)); do
-        if rg -q 'SvenVR (live reload|slot reuse) lab FAIL|SvenVR visibility lab (PASS|FAIL)|Failed to compile|Failed to load plugin' "$log"; then
+    for ((attempt = 1; attempt <= 375; ++attempt)); do
+        if rg -q 'SvenVR (live reload|slot reuse|visibility) lab FAIL|SvenVR map transition lab (PASS|FAIL)|Failed to compile|Failed to load plugin' "$log"; then
             break
         fi
         kill -0 "$server" 2>/dev/null || break
         sleep .2
     done
     if rg 'SvenVR live reload lab PASS' "$log" && rg 'SvenVR slot reuse lab PASS' "$log" &&
-       rg 'SvenVR visibility lab PASS' "$log" &&
+       rg 'SvenVR visibility lab PASS' "$log" && rg 'SvenVR map transition lab PASS' "$log" &&
        kill -0 "$server" 2>/dev/null; then
         sed -n -e 's/\r$//' -e 's/^.* SvenVR test TextMsg: //p' "$log" > ../server-pose-messages.txt
         models=(

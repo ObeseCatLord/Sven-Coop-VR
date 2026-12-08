@@ -15,6 +15,9 @@
 
 static void (*toggle)(void);
 static bool configured_peer;
+static const char *level = "maps/svencoop1.bsp";
+
+static const char *level_name(void) { return level; }
 static Uint32 ticks;
 static Uint64 performance_counter_override;
 static unsigned commands;
@@ -1096,16 +1099,49 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     ticks += 85;
     simulate_render(studio);
-    ok = fabsf(drawn[2].row[2][3] - 26) < .01f && fabsf(drawn[2].row[2][2] - .42261826f) < .001f &&
+    if (fabsf(drawn[2].row[2][3] - 26) >= .01f || fabsf(drawn[2].row[2][2] - .42261826f) >= .001f)
+        goto done;
+
+    /* The game connection stays up. A delayed active pose must never cross into the next level. */
+    level = "";
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock))) goto done;
+    unsigned previous_commands = commands;
+    ticks += 300;
+    vr_avatar_poll(true);
+    if (commands != previous_commands ||
+        !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock))) goto done;
+    level = "maps/svencoop2.bsp";
+    ticks += 300;
+    performance_counter_override = 2000;
+    vr_avatar_poll(true);
+    performance_counter_override = 0;
+    if (strcmp(last_command, ".svenvrwatch 8 12000") ||
+        !read_stock_payload(file, reset) || strcmp(reset, "\002SVIS 11900") ||
+        !deliver_datagram(relay, &observer_address, observer, reset) ||
+        !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock)) ||
+        !read_stock_payload(file, replacement) ||
+        sscanf(replacement, "\002SVIK5 %d %d %d %d", &nonce, &slot, &generation, &sequence) != 4 ||
+        nonce != 12000 || slot < 1 || slot > 64 || generation <= 0 || sequence != 1 ||
+        !deliver_datagram(relay, &observer_address, observer, replacement)) goto done;
+    remote.index = slot;
+    ticks += 85;
+    simulate_render(studio);
+    ok = fabsf(drawn[2].row[2][3] - 20) < .01f && fabsf(drawn[2].row[2][2] + .25881905f) < .001f &&
         fabsf(length_between(0, 1) - 12) < .01f && fabsf(length_between(1, 2) - 10) < .01f &&
         fabsf(length_between(3, 4) - 12) < .01f && fabsf(length_between(4, 5) - 10) < .01f &&
         attachment_restored && fgetc(file) == EOF && !ferror(file);
 done:
     render_attachment = false;
-    if (!ok) fputs("Stock-server payload failed the client wave, reset, slot reuse or visibility check\n", stderr);
+    if (!ok) fputs("Stock-server payload failed the client wave, reset, slot reuse, visibility or map transition check\n", stderr);
     else {
         puts("Stock Sven relay payloads drove a fixed-length Studio wave over UDP. Death restored stock animation, the real plugin reload resumed full wrist IK, and the reused slot rejected the previous player's pose.");
         puts("The packet captured behind the stock window raised the replacement's wrist without stretching the arms.");
+        puts("A level change rejected the old stream and restored fixed-length IK on the same connection.");
         if (model_count)
             printf("Stock server wrist messages moved %u installed player and weapon pairs, preserved every joint length, and reset on death.\n",
                 model_count);
@@ -1154,12 +1190,14 @@ int main(int argc, char **argv)
         void (*hook_event)(const char *, EventCallback);
         void *before_find[2];
         struct ViewmodelCvar *(*find_var)(const char *);
-        void *before_net[13];
+        void *before_level_name;
+        const char *(*level_name)(void);
+        void *before_net[11];
         void *net;
         void *before_send[10];
         int (*send)(const char *);
         void *remaining[36];
-    } api = {.net = &net, .send = send_unreliable, .register_var = register_cvar, .find_var = find_cvar, .add_command = add_command, .hook_message = hook_message, .server_command = server_command,
+    } api = {.net = &net, .send = send_unreliable, .register_var = register_cvar, .find_var = find_cvar, .add_command = add_command, .hook_message = hook_message, .server_command = server_command, .level_name = level_name,
         .local_player = local_player, .hook_event = hook_event};
     if (setenv("SVENVR_POSE_SERVER", "localhost:27137", 1) != 0) return 1;
     connection_port = htons(27137);

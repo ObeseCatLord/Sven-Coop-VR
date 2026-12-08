@@ -1,6 +1,7 @@
 #include "diagnostics.h"
 #include "avatar.h"
 #include "avatar_ik.h"
+#include "game_files.h"
 #include "pose_net.h"
 #include "sven_world.h"
 #include <SDL_timer.h>
@@ -42,7 +43,9 @@ typedef struct {
     const void *(*local_player)(void);
     void *before_hook_event[17];
     void (*hook_event)(const char *, GameEvent);
-    void *remaining[64];
+    void *before_level_name[4];
+    const char *(*level_name)(void);
+    void *remaining[59];
 } EngineTable;
 
 typedef struct { int index, player; } EntityPrefix;
@@ -101,6 +104,7 @@ typedef struct {
 } StudioBone;
 
 _Static_assert(offsetof(EngineTable, hook_event) == 69 * sizeof(void *), "GoldSrc event hook slot");
+_Static_assert(offsetof(EngineTable, level_name) == 74 * sizeof(void *), "GoldSrc level name slot");
 _Static_assert(sizeof(EngineTable) == 134 * sizeof(void *), "Sven 5.26 client table");
 _Static_assert(offsetof(StudioTable, set_remap_colors) == 30 * sizeof(void *), "GoldSrc Studio remap slot");
 _Static_assert(sizeof(StudioTable) == 47 * sizeof(void *), "Sven 5.26 Studio API");
@@ -164,6 +168,7 @@ static const char *pending_model, *studio_model;
 static uint32_t studio_colors;
 #endif
 static RemotePose poses[PlayerSlots+1];
+static char avatar_level[VrLevelNameSize];
 
 void vr_avatar_reset(void)
 {
@@ -172,14 +177,32 @@ void vr_avatar_reset(void)
     traced_pose = traced_mesh = false;
 }
 
+static bool avatar_level_current(void)
+{
+    if (!game_engine.level_name) return true;
+    const char *level = game_engine.level_name();
+    size_t length = level ? strnlen(level, sizeof(avatar_level)) : 0;
+    if (!length || length == sizeof(avatar_level)) {
+        if (avatar_level[0]) vr_avatar_reset();
+        avatar_level[0] = '\0';
+        return false;
+    }
+    if (strcmp(avatar_level, level)) {
+        vr_avatar_reset();
+        memcpy(avatar_level, level, length + 1);
+    }
+    return true;
+}
+
 static bool avatar_peer(void)
 {
     uint32_t connection = vr_pose_net_connection();
     if (connection != avatar_connection) {
         vr_avatar_reset();
         avatar_connection = connection;
+        avatar_level[0] = '\0';
     }
-    return connection != 0;
+    return connection && avatar_level_current();
 }
 
 static void subscribe_avatar(void)
@@ -875,7 +898,7 @@ static void draw_points(void)
 
     const RemotePose *pose = &poses[player->slot];
     uint32_t now = SDL_GetTicks();
-    if (!pose->active || now-pose->received >= PoseTimeoutMs) {
+    if (!pose->active || now-pose->received >= PoseTimeoutMs || !avatar_level_current() || !subscription) {
         render_studio_points();
         return;
     }
