@@ -17,11 +17,13 @@ struct VrVulkanScene {
     void *studio_mapped;
     uint32_t studio_count;
     bool studio_allocation_failed;
+    unsigned studio_revision, studio_generation;
+    bool studio_textured, warned_studio_atlas, reported_studio_refresh;
     uint32_t model_count;
     VrWorldMesh *models;
     VrBspVisibility *visibility;
     bool foveated, warned_update, reported_brushes, reported_visibility, reported_studio;
-    VrVulkanAtlas atlas;
+    VrVulkanAtlas atlas, studio_atlas;
     VrVulkanDepth depth[2];
     VrVulkanEyeTargets targets[2];
     VrVulkanWorld renderer[2];
@@ -64,6 +66,31 @@ static bool make_vertex_buffer(const VrVulkanDevice *vulkan, size_t size,
     return vkMapMemory(device, *memory, 0, size, 0, mapped) == VK_SUCCESS;
 }
 
+static bool update_studio_atlas(VrSession *vr, struct VrVulkanScene *scene, const VrStudioFrame *studio)
+{
+    unsigned revision, rows;
+    const unsigned char *rgba = vr_studio_atlas(studio, &revision, &rows);
+    if (!rgba || !revision) return false;
+    if (scene->studio_revision == revision && scene->studio_generation == studio->atlas_generation)
+        return true;
+    VrVulkanAtlas *atlas = &scene->studio_atlas;
+    VkResult status = atlas->device ? vr_vulkan_atlas_refresh(atlas, rgba, rows) :
+        vr_vulkan_atlas_create(atlas, &vr->vulkan, VrStudioAtlasSize, VrStudioAtlasSize, rgba);
+    if (status != VK_SUCCESS) {
+        if (!scene->warned_studio_atlas)
+            vr_log("SvenVR: Studio texture upload failed (%d)\n", (int)status);
+        scene->warned_studio_atlas = true;
+        return false;
+    }
+    if (scene->studio_revision && !scene->reported_studio_refresh) {
+        vr_log("SvenVR: refreshed the Studio skin atlas between frames\n");
+        scene->reported_studio_refresh = true;
+    }
+    scene->studio_revision = revision;
+    scene->studio_generation = studio->atlas_generation;
+    return true;
+}
+
 static void update_studio(VrSession *vr, struct VrVulkanScene *scene, const VrStudioFrame *studio)
 {
     scene->studio_count = 0;
@@ -79,6 +106,11 @@ static void update_studio(VrSession *vr, struct VrVulkanScene *scene, const VrSt
     for (unsigned eye = 0; eye < 2; ++eye)
         if (vr_vulkan_upload_begin(&vr->eyes[eye].vk_upload) != VK_SUCCESS) return;
     memcpy(scene->studio_mapped, studio->vertices, studio->count * sizeof(*studio->vertices));
+    scene->studio_textured = update_studio_atlas(vr, scene, studio);
+    if (!scene->studio_textured) {
+        VrWorldVertex *vertices = scene->studio_mapped;
+        for (uint32_t i = 0; i < studio->count; ++i) vertices[i].tile[2] = 0;
+    }
     scene->studio_count = studio->count;
 }
 
@@ -110,6 +142,9 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
     if (scene->studio_count) {
         VkDeviceSize offset = 0;
         vr_vulkan_world_matrix(renderer, cmd, matrix);
+        if (scene->studio_textured)
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, renderer->layout,
+                0, 1, &scene->studio_atlas.descriptor, 0, NULL);
         vkCmdBindVertexBuffers(cmd, 0, 1, &scene->studio_vertices, &offset);
         vkCmdDraw(cmd, scene->studio_count, 1, 0, 0);
     }
@@ -159,6 +194,7 @@ static void free_resources(VkDevice device, struct VrVulkanScene *scene)
 {
     free_targets(scene);
     vr_vulkan_atlas_destroy(&scene->atlas);
+    vr_vulkan_atlas_destroy(&scene->studio_atlas);
     if (scene->studio_mapped) vkUnmapMemory(device, scene->studio_memory);
     if (scene->studio_vertices) vkDestroyBuffer(device, scene->studio_vertices, NULL);
     if (scene->studio_memory) vkFreeMemory(device, scene->studio_memory, NULL);
@@ -306,7 +342,8 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
         scene->reported_visibility = true;
     }
     if (scene->studio_count && !scene->reported_studio) {
-        vr_log("SvenVR: submitted %u animated Studio triangles per eye\n", scene->studio_count/3);
+        vr_log("SvenVR: submitted %u animated Studio triangles per eye%s\n", scene->studio_count/3,
+            scene->studio_textured ? " with a skin atlas" : "");
         scene->reported_studio = true;
     }
     if (drawn && !scene->reported_brushes) {

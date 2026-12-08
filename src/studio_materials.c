@@ -1,0 +1,190 @@
+#include "studio_mesh.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { HeaderSize = 244, TextureSize = 80, MaxTextures = 128,
+    MaxSkinEntries = 4096, MaxModels = 256, MaxFile = 32*1024*1024 };
+
+struct VrStudioSkin {
+    char name[64];
+    unsigned references, families;
+    uint16_t *indices;
+    float (*tiles)[4];
+    unsigned texture_count;
+    bool loaded;
+};
+
+struct VrStudioMaterials {
+    unsigned char *atlas;
+    unsigned count, revision, x, y, row_height;
+    VrStudioSkin models[MaxModels];
+};
+
+static unsigned le16(const unsigned char *p)
+{
+    return (unsigned)p[0] | (unsigned)p[1]<<8;
+}
+
+static uint32_t le32(const unsigned char *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1]<<8 | (uint32_t)p[2]<<16 | (uint32_t)p[3]<<24;
+}
+
+static VrStudioSkin *find_skin(VrStudioFrame *frame, const char *name)
+{
+    if (!frame->materials) frame->materials = calloc(1, sizeof(*frame->materials));
+    VrStudioMaterials *materials = frame->materials;
+    if (!materials) return NULL;
+    if (name)
+        for (unsigned i = 0; i < materials->count; ++i)
+            if (!strcmp(materials->models[i].name, name)) return &materials->models[i];
+    if (materials->count == MaxModels) return NULL;
+    VrStudioSkin *skin = &materials->models[materials->count++];
+    if (name) strcpy(skin->name, name);
+    return skin;
+}
+
+static void pack_texture(VrStudioMaterials *materials, float tile[4], const unsigned char *entry,
+    const unsigned char *data, size_t length, unsigned first_pixel)
+{
+    enum { Masked = 0x40 };
+    unsigned flags = le32(entry+64), w = le32(entry+68), h = le32(entry+72);
+    unsigned offset = le32(entry+76);
+    if (!w || !h || w > VrStudioAtlasSize || h > VrStudioAtlasSize || offset < first_pixel ||
+        offset > length || length-offset < (size_t)w*h + 768) return;
+    unsigned x = materials->x, y = materials->y;
+    if (x + w > VrStudioAtlasSize) {
+        x = 0;
+        y += materials->row_height;
+    }
+    if (y + h > VrStudioAtlasSize) return;
+    if (!materials->atlas) {
+        materials->atlas = calloc(VrStudioAtlasSize*VrStudioAtlasSize, 4);
+        if (!materials->atlas) return;
+    }
+    const unsigned char *indices = data+offset, *palette = indices+(size_t)w*h;
+    for (unsigned row = 0; row < h; ++row) {
+        unsigned char *rgba = materials->atlas + ((size_t)(y+row)*VrStudioAtlasSize+x)*4;
+        for (unsigned col = 0; col < w; ++col) {
+            unsigned index = indices[row*w+col];
+            memcpy(rgba, palette+index*3, 3);
+            rgba[3] = (flags & Masked) && index == 255 ? 0 : 255;
+            rgba += 4;
+        }
+    }
+    if (y != materials->y) materials->row_height = 0;
+    if (h > materials->row_height) materials->row_height = h;
+    materials->y = y;
+    materials->x = x+w;
+    ++materials->revision;
+    tile[0] = (float)x;
+    tile[1] = (float)y;
+    tile[2] = -(float)w;
+    tile[3] = -(float)h;
+}
+
+static void decode(VrStudioMaterials *materials, VrStudioSkin *skin, const unsigned char *data, size_t size)
+{
+    if (!data || size < HeaderSize || memcmp(data, "IDST", 4) || le32(data+4) != 10) return;
+    unsigned length = le32(data+72), textures = le32(data+180), table = le32(data+184);
+    unsigned pixels = le32(data+188), refs = le32(data+192), families = le32(data+196), indices = le32(data+200);
+    if (length < HeaderSize || length > size || !textures || textures > MaxTextures ||
+        table < HeaderSize || table > length || textures > (length-table)/TextureSize ||
+        indices < HeaderSize || indices > length || pixels < table + textures*TextureSize || pixels > length ||
+        !refs || !families || refs > MaxSkinEntries/families || refs*families > (length-indices)/2)
+        return;
+    skin->indices = malloc(refs*families*sizeof(*skin->indices));
+    skin->tiles = calloc(textures, sizeof(*skin->tiles));
+    if (!skin->indices || !skin->tiles) return;
+    skin->references = refs;
+    skin->families = families;
+    skin->texture_count = textures;
+    for (unsigned i = 0; i < refs*families; ++i) skin->indices[i] = le16(data+indices+2*i);
+    for (unsigned i = 0; i < textures; ++i)
+        pack_texture(materials, skin->tiles[i], data+table+TextureSize*i, data, length, pixels);
+}
+
+const VrStudioSkin *vr_studio_skin_decode(VrStudioFrame *frame, const void *data, size_t size)
+{
+    VrStudioSkin *skin = find_skin(frame, NULL);
+    if (skin) decode(frame->materials, skin, data, size);
+    return skin;
+}
+
+static unsigned char *load_model(const char *name, size_t *size)
+{
+    static const char *const roots[] = {"svencoop_addon", "svencoop", "svencoop_downloads"};
+    FILE *file = NULL;
+    char path[96];
+    for (unsigned i = 0; i < sizeof(roots)/sizeof(*roots) && !file; ++i) {
+        snprintf(path, sizeof(path), "%s/%s", roots[i], name);
+        file = fopen(path, "rb");
+    }
+    if (!file) return NULL;
+    long length = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
+    unsigned char *data = NULL;
+    if (length >= HeaderSize && length <= MaxFile && fseek(file, 0, SEEK_SET) == 0)
+        data = malloc((size_t)length);
+    if (data && fread(data, 1, (size_t)length, file) != (size_t)length) {
+        free(data);
+        data = NULL;
+    }
+    fclose(file);
+    if (data) *size = (size_t)length;
+    return data;
+}
+
+const VrStudioSkin *vr_studio_skin_load(VrStudioFrame *frame, const char *name)
+{
+    if (!name || strncmp(name, "models/", 7)) return NULL;
+    size_t length = 0;
+    while (length < 64 && name[length]) ++length;
+    if (length < 12 || length >= 63 || strstr(name, "..") || strpbrk(name, "\\:") ||
+        strcmp(name+length-4, ".mdl")) return NULL;
+    VrStudioSkin *skin = find_skin(frame, name);
+    if (!skin || skin->loaded) return skin;
+    skin->loaded = true;
+    size_t size;
+    unsigned char *data = load_model(name, &size);
+    if (data) decode(frame->materials, skin, data, size);
+    if (data && !skin->texture_count && !le32(data+180)) {
+        char companion[64];
+        snprintf(companion, sizeof(companion), "%.*sT.mdl", (int)length-4, name);
+        free(data);
+        data = load_model(companion, &size);
+        if (data) decode(frame->materials, skin, data, size);
+    }
+    free(data);
+    return skin;
+}
+
+const float *vr_studio_skin_tile(const VrStudioSkin *skin, unsigned family, unsigned reference)
+{
+    if (!skin || !skin->families || reference >= skin->references) return NULL;
+    if (family >= skin->families) family = 0;
+    unsigned texture = skin->indices[family*skin->references+reference];
+    if (texture >= skin->texture_count || !skin->tiles[texture][2]) return NULL;
+    return skin->tiles[texture];
+}
+
+const unsigned char *vr_studio_atlas(const VrStudioFrame *frame, unsigned *revision, unsigned *rows)
+{
+    *revision = frame->materials ? frame->materials->revision : 0;
+    *rows = frame->materials ? frame->materials->y + frame->materials->row_height : 0;
+    return frame->materials ? frame->materials->atlas : NULL;
+}
+
+void vr_studio_clear_materials(VrStudioFrame *frame)
+{
+    VrStudioMaterials *materials = frame->materials;
+    if (!materials) return;
+    for (unsigned i = 0; i < materials->count; ++i) {
+        free(materials->models[i].indices);
+        free(materials->models[i].tiles);
+    }
+    free(materials->atlas);
+    free(materials);
+    frame->materials = NULL;
+    ++frame->atlas_generation;
+}

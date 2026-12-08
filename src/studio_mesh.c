@@ -117,7 +117,7 @@ static void transform(float out[3], const unsigned char *source, const VrBoneMat
 }
 
 static bool vertex(VrWorldVertex *out, const unsigned char *entry, const ModelVertices *mesh,
-    const VrBoneMatrix *bones, unsigned bone_count)
+    const VrBoneMatrix *bones, unsigned bone_count, const float *tile)
 {
     unsigned position = le16(entry), normal = le16(entry+2);
     if (position >= mesh->vertex_count || normal >= mesh->normal_count) return false;
@@ -134,6 +134,13 @@ static bool vertex(VrWorldVertex *out, const unsigned char *entry, const ModelVe
         fmaxf(0, (.36f*n[0] - .48f*n[1] + .8f*n[2])/length) : 0;
     float lighting = .18f + .52f*diffuse;
     for (unsigned i = 0; i < 3; ++i) out->color[i] = lighting;
+    if (tile) {
+        memcpy(out->tile, tile, sizeof(out->tile));
+        for (unsigned i = 0; i < 2; ++i) {
+            unsigned texel = le16(entry+4+2*i);
+            out->uv[i] = texel < 32768 ? (float)texel : (float)((int)texel - 65536);
+        }
+    }
     return true;
 }
 
@@ -154,7 +161,7 @@ static bool reserve(VrStudioFrame *frame, unsigned more)
 }
 
 static bool draw_mesh(VrStudioFrame *frame, StudioData studio, size_t offset, const ModelVertices *mesh,
-    const VrBoneMatrix *bones, unsigned bone_count)
+    const VrBoneMatrix *bones, unsigned bone_count, const float *tile)
 {
     if (offset < HeaderSize || offset >= studio.size) return false;
     while (studio.size-offset >= 2) {
@@ -166,10 +173,10 @@ static bool draw_mesh(VrStudioFrame *frame, StudioData studio, size_t offset, co
         if (count < 3 || count > (studio.size-offset)/8 || !reserve(frame, 3*(count-2)))
             return false;
         VrWorldVertex a, b, c;
-        if (!vertex(&a, studio.data+offset, mesh, bones, bone_count) ||
-            !vertex(&b, studio.data+offset+8, mesh, bones, bone_count)) return false;
+        if (!vertex(&a, studio.data+offset, mesh, bones, bone_count, tile) ||
+            !vertex(&b, studio.data+offset+8, mesh, bones, bone_count, tile)) return false;
         for (unsigned i = 2; i < count; ++i) {
-            if (!vertex(&c, studio.data+offset+i*8, mesh, bones, bone_count)) return false;
+            if (!vertex(&c, studio.data+offset+i*8, mesh, bones, bone_count, tile)) return false;
             bool reverse = !fan && (i & 1);
             frame->vertices[frame->count++] = reverse ? b : a;
             frame->vertices[frame->count++] = reverse ? a : b;
@@ -183,7 +190,8 @@ static bool draw_mesh(VrStudioFrame *frame, StudioData studio, size_t offset, co
 }
 
 bool vr_studio_append(VrStudioFrame *frame, const void *data, size_t size,
-    const void *submodel, const VrBoneMatrix *bones, unsigned bone_count)
+    const void *submodel, const VrBoneMatrix *bones, unsigned bone_count,
+    const VrStudioSkin *skin, unsigned family)
 {
     StudioData studio;
     if (!frame || !submodel || !bones || !open_studio(&studio, data, size) ||
@@ -201,7 +209,9 @@ bool vr_studio_append(VrStudioFrame *frame, const void *data, size_t size,
     if (!meshes || !model_vertices(&source, studio, model)) return false;
     uint32_t first = frame->count;
     for (unsigned i = 0; i < mesh_count; ++i) {
-        if (draw_mesh(frame, studio, le32(meshes+i*MeshSize+4), &source, bones, bone_count)) continue;
+        const unsigned char *mesh = meshes+i*MeshSize;
+        const float *tile = vr_studio_skin_tile(skin, family, le32(mesh+8));
+        if (draw_mesh(frame, studio, le32(mesh+4), &source, bones, bone_count, tile)) continue;
         frame->count = first;
         return false;
     }
@@ -210,6 +220,7 @@ bool vr_studio_append(VrStudioFrame *frame, const void *data, size_t size,
 
 void vr_studio_frame_destroy(VrStudioFrame *frame)
 {
+    vr_studio_clear_materials(frame);
     free(frame->vertices);
     *frame = (VrStudioFrame){0};
 }

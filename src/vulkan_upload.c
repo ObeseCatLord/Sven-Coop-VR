@@ -76,9 +76,10 @@ VkResult vr_vulkan_upload_begin(VrVulkanUpload *upload)
     return result;
 }
 
-static VkResult upload_image(VrVulkanUpload *upload, VkImage image, bool sampled)
+static VkResult upload_image(VrVulkanUpload *upload, VkImage image, bool sampled, bool refresh, uint32_t rows)
 {
-    if (upload->pending || !image || !upload->pixels) return VK_ERROR_INITIALIZATION_FAILED;
+    if (upload->pending || !image || !upload->pixels || !rows || rows > upload->extent.height)
+        return VK_ERROR_INITIALIZATION_FAILED;
     if (!upload->coherent) {
         VkMappedMemoryRange range = {.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
             .memory = upload->memory, .size = VK_WHOLE_SIZE};
@@ -99,10 +100,17 @@ static VkResult upload_image(VrVulkanUpload *upload, VkImage image, bool sampled
         .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .image = image, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-    vkCmdPipelineBarrier(cmd, sampled ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+    VkPipelineStageFlags source_stage = sampled ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT :
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    if (refresh) {
+        barrier.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        source_stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    }
+    vkCmdPipelineBarrier(cmd, source_stage,
         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &barrier);
     VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-        .imageExtent = {upload->extent.width, upload->extent.height, 1}};
+        .imageExtent = {upload->extent.width, rows, 1}};
     vkCmdCopyBufferToImage(cmd, upload->buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
     barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     barrier.newLayout = sampled ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -125,12 +133,17 @@ static VkResult upload_image(VrVulkanUpload *upload, VkImage image, bool sampled
 
 VkResult vr_vulkan_upload_submit(VrVulkanUpload *upload, VkImage image)
 {
-    return upload_image(upload, image, false);
+    return upload_image(upload, image, false, false, upload->extent.height);
 }
 
 VkResult vr_vulkan_upload_texture(VrVulkanUpload *upload, VkImage image)
 {
-    return upload_image(upload, image, true);
+    return upload_image(upload, image, true, false, upload->extent.height);
+}
+
+VkResult vr_vulkan_refresh_texture(VrVulkanUpload *upload, VkImage image, uint32_t rows)
+{
+    return upload_image(upload, image, true, true, rows);
 }
 
 void vr_vulkan_upload_destroy(VrVulkanUpload *upload)

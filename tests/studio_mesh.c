@@ -51,6 +51,50 @@ static void fixture(unsigned char data[Length])
     }
 }
 
+static bool check_materials(VrStudioFrame *frame, unsigned char model_data[Length],
+    const void *model, const VrBoneMatrix bones[2])
+{
+    enum { TextureTable = 244, SkinTable = 404, Pixels = 408, TextureBytes = 770 };
+    unsigned char data[Pixels+2*TextureBytes] = {0};
+    memcpy(data, "IDST", 4);
+    write_le(data+4, 4, 10);
+    write_le(data+72, 4, sizeof(data));
+    write_le(data+180, 4, 2);
+    write_le(data+184, 4, TextureTable);
+    write_le(data+188, 4, Pixels);
+    write_le(data+192, 4, 1);
+    write_le(data+196, 4, 2);
+    write_le(data+200, 4, SkinTable);
+    data[SkinTable+2] = 1;
+    for (unsigned i = 0; i < 2; ++i) {
+        unsigned char *texture = data+TextureTable+i*80;
+        unsigned offset = Pixels+i*TextureBytes;
+        write_le(texture+64, 4, i ? 0x40 : 0);
+        write_le(texture+68, 4, 2);
+        write_le(texture+72, 4, 1);
+        write_le(texture+76, 4, offset);
+        data[offset] = 1;
+        data[offset+1] = 255;
+        data[offset+2+3] = i ? 125 : 246;
+    }
+    const VrStudioSkin *skin = vr_studio_skin_decode(frame, data, sizeof(data));
+    const float *tile_a = vr_studio_skin_tile(skin, 0, 0), *tile_b = vr_studio_skin_tile(skin, 1, 0);
+    unsigned revision, rows;
+    const unsigned char *atlas = vr_studio_atlas(frame, &revision, &rows);
+    if (!tile_a || !tile_b || tile_a[0] != 0 || tile_b[0] != 2 || tile_b[2] != -2 ||
+        vr_studio_skin_tile(skin, 2, 0) != tile_a || vr_studio_skin_tile(skin, 0, 1) ||
+        !atlas || revision != 2 || rows != 1 || atlas[0] != 246 || atlas[7] != 255 ||
+        atlas[8] != 125 || atlas[15] != 0) return false;
+    write_le(model_data+Commands+6, 2, 65534);
+    write_le(model_data+Commands+8, 2, 3);
+    unsigned start = frame->count;
+    if (!vr_studio_append(frame, model_data, Length, model, bones, 2, skin, 1) ||
+        frame->vertices[start].tile[0] != 2 || frame->vertices[start].uv[0] != -2 ||
+        frame->vertices[start].uv[1] != 3) return false;
+    vr_studio_clear_materials(frame);
+    return frame->atlas_generation == 1 && !vr_studio_atlas(frame, &revision, &rows) && !revision && !rows;
+}
+
 int main(void)
 {
     unsigned char data[Length] = {0};
@@ -76,9 +120,9 @@ int main(void)
 
     VrStudioFrame frame = {0};
     int status = 2;
-    if (!vr_studio_append(&frame, data, sizeof(data), empty, bones, 2) || frame.count)
+    if (!vr_studio_append(&frame, data, sizeof(data), empty, bones, 2, NULL, 0) || frame.count)
         goto end;
-    if (!vr_studio_append(&frame, data, sizeof(data), model, bones, 2) || frame.count != 12)
+    if (!vr_studio_append(&frame, data, sizeof(data), model, bones, 2, NULL, 0) || frame.count != 12)
         goto end;
     const float expected[] = {0,11,2,2,11,13,0,11,2,0,2,13};
     for (unsigned i = 0; i < 12; ++i)
@@ -87,8 +131,11 @@ int main(void)
     /* Malformed index in the final triangle must roll back the entire append. */
     data[Commands+60] = 8;
     status = 3;
-    if (vr_studio_append(&frame, data, sizeof(data), model, bones, 2) || frame.count != 12)
+    if (vr_studio_append(&frame, data, sizeof(data), model, bones, 2, NULL, 0) || frame.count != 12)
         goto end;
+    data[Commands+60] = 3;
+    status = 5;
+    if (!check_materials(&frame, data, model, bones)) goto end;
     status = 0;
 end:
     vr_studio_frame_destroy(&frame);

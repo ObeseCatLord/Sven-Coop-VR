@@ -95,6 +95,16 @@ void vr_vulkan_atlas_retire_upload(VrVulkanAtlas *atlas)
         vr_vulkan_upload_destroy(staging);
 }
 
+VkResult vr_vulkan_atlas_refresh(VrVulkanAtlas *atlas, const unsigned char *rgba, uint32_t rows)
+{
+    VrVulkanUpload *staging = &atlas->staging;
+    if (!rows || rows > staging->extent.height || !rgba) return VK_ERROR_INITIALIZATION_FAILED;
+    VkResult result = vr_vulkan_upload_begin(staging);
+    if (result != VK_SUCCESS) return result;
+    memcpy(staging->pixels, rgba, (size_t)staging->extent.width*rows*4);
+    return vr_vulkan_refresh_texture(staging, atlas->image, rows);
+}
+
 void vr_vulkan_atlas_destroy(VrVulkanAtlas *atlas)
 {
     VkDevice device = atlas->device;

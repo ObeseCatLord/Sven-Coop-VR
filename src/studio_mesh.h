@@ -5,17 +5,29 @@
 #include "bsp_world.h"
 
 enum { VrStudioMaxFrameVertices = 98304 };
+enum { VrStudioAtlasSize = 2048 };
+typedef struct VrStudioMaterials VrStudioMaterials;
+typedef struct VrStudioSkin VrStudioSkin;
 
 typedef struct {
     VrWorldVertex *vertices;
     uint32_t count, capacity;
+    VrStudioMaterials *materials;
+    unsigned atlas_generation;
 } VrStudioFrame;
+
+const VrStudioSkin *vr_studio_skin_load(VrStudioFrame *frame, const char *path);
+const VrStudioSkin *vr_studio_skin_decode(VrStudioFrame *frame, const void *data, size_t size);
+const float *vr_studio_skin_tile(const VrStudioSkin *skin, unsigned family, unsigned reference);
+const unsigned char *vr_studio_atlas(const VrStudioFrame *frame, unsigned *revision, unsigned *rows);
+void vr_studio_clear_materials(VrStudioFrame *frame);
 
 /* Resolve a GoldSrc body value to the requested body part's selected submodel. */
 const void *vr_studio_body_model(const void *data, size_t size, unsigned part, unsigned body);
 /* Append the given body model with its current client-evaluated world-space bones. */
 bool vr_studio_append(VrStudioFrame *frame, const void *data, size_t size,
-    const void *submodel, const VrBoneMatrix *bones, unsigned bone_count);
+    const void *submodel, const VrBoneMatrix *bones, unsigned bone_count,
+    const VrStudioSkin *skin, unsigned family);
 /* Mirror an unmirrored pose about the entity's local XZ plane. */
 bool vr_studio_mirror_pose(VrBoneMatrix *out, const VrBoneMatrix *bones, unsigned count,
     const VrBoneMatrix *entity);

@@ -64,9 +64,10 @@ static bool append_reference_pose(VrStudioFrame *frame, const unsigned char *dat
     }
     unsigned parts = studio_u32(data+204);
     if (!parts || parts > 32) return false;
+    const VrStudioSkin *skin = vr_studio_skin_decode(frame, data, length);
     for (unsigned i = 0; i < parts; ++i) {
         const void *model = vr_studio_body_model(data, length, i, 0);
-        if (!model || !vr_studio_append(frame, data, length, model, bones, count)) return false;
+        if (!model || !vr_studio_append(frame, data, length, model, bones, count, skin, 0)) return false;
     }
     return frame->count > 0;
 }
@@ -84,6 +85,14 @@ static bool load_studio_pose(VrStudioFrame *frame, const char *path, const float
     fclose(file);
     free(data);
     return loaded;
+}
+
+static unsigned textured_vertices(const VrStudioFrame *studio)
+{
+    unsigned textured = 0;
+    for (unsigned i = 0; i < studio->count; ++i)
+        if (studio->vertices[i].tile[2] < 0) ++textured;
+    return textured;
 }
 
 static void world_axis(float out[3], XrVector3f vector, float yaw)
@@ -138,11 +147,20 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
     }
     VrStudioFrame studio = {0};
     const char *model = getenv("SVENVR_PROBE_STUDIO");
-    bool ready = !model || load_studio_pose(&studio, model, position, yaw);
-    if (!ready) fputs("Could not build the Studio model's reference pose.\n", stderr);
+    const char *refresh = getenv("SVENVR_PROBE_STUDIO_REFRESH");
+    bool ready = !model || (load_studio_pose(&studio, model, position, yaw) && textured_vertices(&studio));
+    if (!ready) fputs("Could not build the textured Studio model's reference pose.\n", stderr);
     bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio);
-    vr_studio_frame_destroy(&studio);
     bool complete = vr_end_frame(vr, drawn, false);
+    if (drawn && complete && refresh) {
+        if (vr_begin_frame(vr)) {
+            studio.count = 0;
+            ready = load_studio_pose(&studio, refresh, position, yaw) && textured_vertices(&studio);
+            drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio);
+            complete = vr_end_frame(vr, drawn, false);
+        } else complete = false;
+    }
+    vr_studio_frame_destroy(&studio);
     if (drawn && complete) puts("Submitted a depth-tested native Vulkan BSP scene with both eye projections");
     return drawn && complete;
 }

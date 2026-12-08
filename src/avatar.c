@@ -40,7 +40,9 @@ typedef struct {
 } ViewEntity;
 _Static_assert(offsetof(ViewEntity, render.angles) == 0xb54, "Sven 5.26 render angles ABI");
 typedef struct {
-    void *before_entity[6];
+    void *before_extradata[4];
+    const void *(*model_extradata)(const void *);
+    void *get_model_by_index;
     const EntityPrefix *(*current_entity)(void);
     void *before_transforms[9];
     VrBoneMatrix *(*bone_transform)(void);
@@ -113,6 +115,8 @@ static const StudioHeader *active_header;
 static VrStudioFrame *studio_frame;
 static const void *studio_viewmodel;
 static const void *selected_submodel;
+static const void *pending_header;
+static const char *pending_model, *studio_model;
 #endif
 static RemotePose poses[PlayerSlots+1];
 
@@ -324,6 +328,7 @@ static void set_header(const void *header)
     active_header = header;
 #ifdef SVENVR_HAVE_WORLD
     selected_submodel = NULL;
+    studio_model = header == pending_header ? pending_model : NULL;
 #endif
     studio_engine.set_header(header);
 }
@@ -334,7 +339,9 @@ static int draw_player(int flags, PlayerState *state)
     const StudioHeader *saved_header = active_header;
 #ifdef SVENVR_HAVE_WORLD
     const void *saved_submodel = selected_submodel;
+    const char *saved_model = studio_model;
     selected_submodel = NULL;
+    studio_model = NULL;
 #endif
     active_slot = state && state->number >= 1 && state->number <= PlayerSlots ? state->number : 0;
     active_header = NULL;
@@ -343,6 +350,7 @@ static int draw_player(int flags, PlayerState *state)
     active_header = saved_header;
 #ifdef SVENVR_HAVE_WORLD
     selected_submodel = saved_submodel;
+    studio_model = saved_model;
 #endif
     return result;
 }
@@ -354,6 +362,18 @@ void vr_avatar_capture_studio(VrStudioFrame *frame, const void *viewmodel)
     studio_viewmodel = frame ? viewmodel : NULL;
     active_header = NULL;
     selected_submodel = NULL;
+    pending_header = NULL;
+    pending_model = studio_model = NULL;
+}
+
+static const void *model_extradata(const void *model)
+{
+    const void *header = studio_engine.model_extradata(model);
+    if (studio_frame) {
+        pending_header = header;
+        pending_model = model; /* model_t begins with its engine-relative name. */
+    }
+    return header;
 }
 
 static void setup_model(int part, void **bodypart, void **model)
@@ -382,8 +402,12 @@ static void capture_studio_points(void)
     if (viewmodel && left_handed && studio_engine.rotation_matrix &&
         vr_studio_mirror_pose(mirrored, bones, (unsigned)header->bones, studio_engine.rotation_matrix()))
         bones = mirrored;
+    /* Sven 5.26 curstate.skin is the short immediately before curstate.solid. */
+    uint16_t skin;
+    memcpy(&skin, (const unsigned char *)entity + 0x2e8, sizeof(skin));
+    const VrStudioSkin *material = vr_studio_skin_load(studio_frame, studio_model);
     vr_studio_append(studio_frame, header, (size_t)header->length, selected_submodel,
-        bones, (unsigned)header->bones);
+        bones, (unsigned)header->bones, material, skin);
 }
 #endif
 
@@ -572,7 +596,10 @@ int vr_avatar_studio_interface(VrStudioInit original, int version, void **interf
     static StudioTable wrapped;
     wrapped = studio_engine;
 #ifdef SVENVR_HAVE_WORLD
-    if (capture_mesh) wrapped.setup_model = setup_model;
+    if (capture_mesh) {
+        wrapped.setup_model = setup_model;
+        if (studio_engine.model_extradata) wrapped.model_extradata = model_extradata;
+    }
 #endif
     if (ik || capture_mesh) {
         wrapped.set_header = set_header;

@@ -424,6 +424,8 @@ static void reset_hud(void)
     menu_screen = relative_play = menu_released_mouse = false;
 #ifdef SVENVR_HAVE_WORLD
     brushes.count = 0;
+    studio_frame.count = 0;
+    vr_studio_clear_materials(&studio_frame);
 #endif
     real_hud_reset();
 }

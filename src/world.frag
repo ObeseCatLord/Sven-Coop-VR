@@ -13,6 +13,14 @@ void main()
         return;
     }
     vec2 texel = 1.0 / vec2(textureSize(atlas, 0));
+    if (material_tile.z < 0) {
+        vec2 uv = material_tile.xy + clamp(material_uv, vec2(0.5), -material_tile.zw - 0.5);
+        vec4 surface = texture(atlas, uv * texel);
+        if (surface.a < 0.5)
+            discard;
+        pixel = vec4(pow(surface.rgb, vec3(2.2)) * vertex_color, 1.0);
+        return;
+    }
     vec2 color_uv = material_tile.xy + fract(material_uv) * material_tile.zw;
     vec4 surface = texture(atlas, color_uv * texel);
     if (surface.a < 0.5)

@@ -24,6 +24,7 @@ VkResult vr_vulkan_upload_begin(VrVulkanUpload *upload);
 VkResult vr_vulkan_upload_submit(VrVulkanUpload *upload, VkImage image);
 /* Upload an uninitialized image for fragment sampling on the same queue. */
 VkResult vr_vulkan_upload_texture(VrVulkanUpload *upload, VkImage image);
+VkResult vr_vulkan_refresh_texture(VrVulkanUpload *upload, VkImage image, uint32_t rows);
 /* The caller must retire GPU work before destroying upload buffers or swapchains. */
 void vr_vulkan_upload_destroy(VrVulkanUpload *upload);
 
