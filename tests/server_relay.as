@@ -56,6 +56,7 @@ void SvenVRTestRelayBudget()
 bool g_svenVrTickSeen = false;
 EHandle g_labSender, g_labViewer, g_labLegacy;
 uint g_labLegacyPoses = 0;
+uint g_labInvalidSubscriptions = 0;
 void SvenVRTestRelayBots()
 {
     if (g_svenVrTickSeen)
@@ -152,10 +153,29 @@ void SvenVRLabCheckDeath()
     if (sender is null || sender.IsAlive())
         return;
     const uint slot = sender.entindex();
-    if (g_svenVrSamples[slot].serial == 0 && g_svenVrSequence[slot] == 25 && g_svenVrGeneration[slot] == 7)
-        g_Game.AlertMessage(at_logged, "SvenVR death reset lab PASS: queued pose cleared and sequence advanced\n");
+    if (g_svenVrSamples[slot].serial != 0 || g_svenVrSequence[slot] != 25 || g_svenVrGeneration[slot] != 7)
+        return;
+    g_Game.AlertMessage(at_logged, "SvenVR death reset lab PASS: queued pose cleared and sequence advanced\n");
+    CBasePlayer@ viewer = cast<CBasePlayer@>(g_labViewer.GetEntity());
+    if (viewer is null)
+        return;
+    uint audience = viewer.entindex();
+    SvenVRCheckViewer(viewer, audience, 11800);
+    if (g_labInvalidSubscriptions != 0)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR subscription check lab FAIL: active viewer was invalidated\n");
+        return;
+    }
+    SvenVRInitializeRelay();
+    SvenVRCheckViewer(viewer, audience, 11800);
+    if (g_labInvalidSubscriptions == 1)
+        g_Scheduler.SetTimeout("SvenVRLabCheckResetStable", 0.5f);
 }
 
+void SvenVRLabCheckResetStable()
+{
+    g_Game.AlertMessage(at_logged, "SvenVR subscription check lab PASS: reset viewer notified\n");
+}
 
 void SvenVRLabCaptureText(CBasePlayer@ recipient, const string& in payload)
 {
@@ -163,6 +183,8 @@ void SvenVRLabCaptureText(CBasePlayer@ recipient, const string& in payload)
     if (legacy !is null && recipient is legacy && payload.Find("SVIK4 11801 ") == 0)
         ++g_labLegacyPoses;
     CBasePlayer@ viewer = cast<CBasePlayer@>(g_labViewer.GetEntity());
+    if (viewer !is null && recipient is viewer && payload == "SVIS 11800")
+        ++g_labInvalidSubscriptions;
     if (viewer !is null && recipient is viewer && (payload.Find("SVIK5 ") == 0 || payload.Find("SVIZ ") == 0))
         g_Game.AlertMessage(at_logged, "SvenVR test TextMsg: %1\n", payload);
 }

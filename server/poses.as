@@ -49,6 +49,15 @@ void PluginInit()
 
 void MapInit()
 {
+    if (g_svenVrRelayTimer !is null && !g_svenVrRelayTimer.HasBeenRemoved())
+        g_Scheduler.RemoveTimer(g_svenVrRelayTimer);
+    @g_svenVrRelayTimer = null;
+    SvenVRInitializeRelay();
+    g_svenVrSprite = g_Game.PrecacheModel(g_svenVrBeam);
+}
+
+void SvenVRInitializeRelay()
+{
     g_svenVrViewers.resize(0);
     g_svenVrNonce.resize(0);
     g_svenVrMode.resize(0);
@@ -77,10 +86,8 @@ void MapInit()
     g_svenVrNextSender = array<uint>(slots, 1);
     g_svenVrSerial = 0;
     g_svenVrLastSample = -1;
-    g_svenVrSprite = g_Game.PrecacheModel(g_svenVrBeam);
-    if (g_svenVrRelayTimer !is null && !g_svenVrRelayTimer.HasBeenRemoved())
-        g_Scheduler.RemoveTimer(g_svenVrRelayTimer);
-    @g_svenVrRelayTimer = g_Scheduler.SetInterval("SvenVRRelay", g_svenVrRelayInterval);
+    if (g_svenVrRelayTimer is null || g_svenVrRelayTimer.HasBeenRemoved())
+        @g_svenVrRelayTimer = g_Scheduler.SetInterval("SvenVRRelay", g_svenVrRelayInterval);
 }
 
 void SvenVRResetViewer(uint viewer)
@@ -96,13 +103,20 @@ void SvenVRWatch(const CCommand@ args)
     CBasePlayer@ player = g_ConCommandSystem.GetCurrentPlayer();
     if (player is null || args.ArgC() < 2)
         return;
+    if (g_svenVrViewers.length() == 0)
+        SvenVRInitializeRelay();
     int slot = player.entindex();
     if (slot <= 0 || uint(slot) >= g_svenVrViewers.length())
         return;
     int mode, nonce;
-    if (args.ArgC() == 3 && SvenVRInt(args[1], 2, 8, mode) &&
+    if (args.ArgC() == 3 && SvenVRInt(args[1], 2, 9, mode) &&
         SvenVRInt(args[2], 10000, 99999, nonce))
     {
+        if (mode == 9)
+        {
+            SvenVRCheckViewer(player, slot, nonce);
+            return;
+        }
         bool alreadyViewing = g_svenVrViewers[slot].GetEntity() is player && g_svenVrNonce[slot] == nonce;
         if (!alreadyViewing || g_svenVrMode[slot] != mode)
             SvenVRResetViewer(slot);
@@ -122,6 +136,12 @@ void SvenVRWatch(const CCommand@ args)
     }
     else if (args[1] == "0")
         g_svenVrViewers[slot] = EHandle();
+}
+
+void SvenVRCheckViewer(CBasePlayer@ player, uint slot, int nonce)
+{
+    if (g_svenVrViewers[slot].GetEntity() !is player || g_svenVrNonce[slot] != nonce)
+        SvenVRText(player, "SVIS " + nonce);
 }
 
 bool SvenVRInt(const string& in value, int low, int high, int& out number)
@@ -344,7 +364,7 @@ void SvenVRRelay()
                 if (remaining < 0) break;
                 SvenVRText(viewer, payload);
             }
-            else
+            else if (g_svenVrSprite > 0)
             {
                 bool left = (sample.mask & 1) != 0, right = (sample.mask & 2) != 0;
                 remaining = SvenVRBudgetAfter(remaining,
@@ -357,6 +377,7 @@ void SvenVRRelay()
                 if (right)
                     SvenVRArm(viewer, neck + outward * 7.0f, origin + sample.right, outward, false);
             }
+            else continue;
             g_svenVrDelivered[delivered] = sample.serial;
             if (!g_svenVrReported[slot])
             {
@@ -374,8 +395,11 @@ void SvenVRPose(const CCommand@ args)
 {
     CBasePlayer@ sender = g_ConCommandSystem.GetCurrentPlayer();
     int argc = args.ArgC();
-    if (sender is null || !sender.IsAlive() || g_svenVrSprite <= 0)
+    if (sender is null || !sender.IsAlive())
         return;
+    // A live plugin reload does not call MapInit. Model poses need no precache.
+    if (g_svenVrViewers.length() == 0)
+        SvenVRInitializeRelay();
     int slot = sender.entindex();
     if (slot <= 0 || uint(slot) >= g_svenVrNextPose.length())
         return;

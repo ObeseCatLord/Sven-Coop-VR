@@ -1026,6 +1026,40 @@ int main(int argc, char **argv)
     if (commands != 22) return 42;
     poll_avatar(true);
     if (commands != 29 || strncmp(last_command, ".svenvrwatch 8 ", 15)) return 43;
+    int old_nonce, fresh_nonce;
+    if (sscanf(last_command, ".svenvrwatch 8 %d", &old_nonce) != 1) return 56;
+    ticks += 4100;
+    poll_avatar(false);
+    if (commands != 29) return 57;
+    poll_avatar(true);
+    if (commands != 30 || sscanf(last_command, ".svenvrwatch 9 %d", &fresh_nonce) != 1 ||
+        fresh_nonce != old_nonce) return 58;
+
+    char status[32], packet[80];
+    snprintf(status, sizeof(status), "\002SVIS %d", old_nonce == 99999 ? 10000 : old_nonce+1);
+    if (receive_pose("TextMsg", (int)strlen(status)+1, status) != 1) return 59;
+    poll_avatar(true);
+    if (commands != 30) return 59;
+    snprintf(packet, sizeof(packet), "%d 2 7 100 2 0 0 0 0 8 8 26", old_nonce);
+    deliver_pose('2', packet);
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 26) > .01f) return 60;
+
+    snprintf(status, sizeof(status), "\002SVIS %d", old_nonce);
+    if (receive_pose("TextMsg", (int)strlen(status)+1, status) != 1) return 61;
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock))) return 61;
+    poll_avatar(true);
+    if (commands != 37 || sscanf(last_command, ".svenvrwatch 8 %d", &fresh_nonce) != 1 ||
+        fresh_nonce == old_nonce) return 62;
+    deliver_pose('2', packet);
+    simulate_render(studio);
+    if (memcmp(drawn, stock, sizeof(stock))) return 63;
+    snprintf(packet, sizeof(packet), "%d 2 7 1 2 0 0 0 0 8 8 26", fresh_nonce);
+    deliver_pose('2', packet);
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 26) > .01f ||
+        fabsf(length_between(0, 1)-12) > .01f || fabsf(length_between(1, 2)-10) > .01f) return 64;
     unsetenv("SVENVR_AVATAR");
     unsetenv("SVENVR_POSE_SERVER");
     vr_avatar_prepare_engine(&api, 7, true);

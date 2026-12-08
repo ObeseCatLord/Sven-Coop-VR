@@ -134,7 +134,8 @@ static StudioInterface studio_client, studio_wrapped;
 static UserMessage stock_text_message, stock_weapon_message, stock_flashlight_message;
 static int active_weapon;
 static bool watch_gameplay, flashlight_on;
-static int subscription;
+static int subscription, last_subscription;
+static uint32_t subscription_checked_at;
 static PlayerDraw *active_player;
 static bool enabled, viewing_requested, traced_pose, traced_mesh;
 static unsigned char *tracked_weapon;
@@ -163,6 +164,10 @@ void vr_avatar_reset(void)
 static void subscribe_avatar(void)
 {
     subscription = (int)(SDL_GetPerformanceCounter() % 90000) + 10000;
+    if (subscription == last_subscription)
+        subscription = subscription == 99999 ? 10000 : subscription + 1;
+    last_subscription = subscription;
+    subscription_checked_at = SDL_GetTicks();
     char command[40];
     /* Older plugins retain the newest mode they understand. */
     for (int mode = 2; mode <= 8; ++mode) {
@@ -179,8 +184,15 @@ void vr_avatar_poll(bool in_world)
     last_check = now;
     if (!vr_pose_net_peer()) {
         if (subscription) vr_avatar_reset();
-    } else if (!subscription && in_world) {
-        subscribe_avatar();
+    } else if (in_world) {
+        if (!subscription) {
+            subscribe_avatar();
+        } else if (now-subscription_checked_at >= 4000) {
+            char command[40];
+            snprintf(command, sizeof(command), ".svenvrwatch 9 %d", subscription);
+            game_engine.server_command(command);
+            subscription_checked_at = now;
+        }
     }
 }
 
@@ -267,6 +279,12 @@ static int text_message(const char *name, int length, void *message)
     if (text && length == 7 && !memcmp(text, "\002SVCP", 5) && !text[6] &&
         (text[5] >= '2' && text[5] <= '4')) {
         vr_pose_net_accept_capability(SDL_GetTicks(), (unsigned)(text[5] - '0'));
+        return 1;
+    }
+    if (text && length == 12 && !memcmp(text, "\002SVIS ", 6) && text[11] == '\0') {
+        int nonce;
+        if (subscription && vr_pose_net_peer() && parse(text+5, &nonce, 1) && nonce == subscription)
+            vr_avatar_reset();
         return 1;
     }
     if (text && length >= 8 && length <= 128 && !memcmp(text, "\002SVIR ", 6) &&
