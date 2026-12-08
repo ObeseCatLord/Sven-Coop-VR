@@ -1,4 +1,5 @@
 #include "foveation.h"
+#include "xr_proc.h"
 #include <string.h>
 
 static const char vulkan_extension[] = "XR_FB_foveation_vulkan";
@@ -54,23 +55,26 @@ XrResult vr_foveation_create(VrFoveation *foveation, XrInstance instance,
     XrSystemId system, XrSession session, bool request_eye_tracking, XrFoveationLevelFB strength)
 {
     if (foveation->profile) return XR_ERROR_CALL_ORDER_INVALID;
-    if (XR_FAILED(xrGetInstanceProcAddr(instance, "xrCreateFoveationProfileFB",
-            (PFN_xrVoidFunction *)&foveation->create_profile)) ||
-        XR_FAILED(xrGetInstanceProcAddr(instance, "xrDestroyFoveationProfileFB",
-            (PFN_xrVoidFunction *)&foveation->destroy_profile)) ||
-        XR_FAILED(xrGetInstanceProcAddr(instance, "xrUpdateSwapchainFB",
-            (PFN_xrVoidFunction *)&foveation->update_swapchain)) ||
-        !foveation->create_profile || !foveation->destroy_profile || !foveation->update_swapchain)
-        return XR_ERROR_FUNCTION_UNSUPPORTED;
+    XrResult result = vr_xr_get_proc(instance, "xrCreateFoveationProfileFB",
+        (PFN_xrVoidFunction *)&foveation->create_profile);
+    if (result != XR_SUCCESS) return result;
+    result = vr_xr_get_proc(instance, "xrDestroyFoveationProfileFB",
+        (PFN_xrVoidFunction *)&foveation->destroy_profile);
+    if (result != XR_SUCCESS) return result;
+    result = vr_xr_get_proc(instance, "xrUpdateSwapchainFB",
+        (PFN_xrVoidFunction *)&foveation->update_swapchain);
+    if (result != XR_SUCCESS) return result;
 
     XrFoveationLevelProfileCreateInfoFB level = {.type = XR_TYPE_FOVEATION_LEVEL_PROFILE_CREATE_INFO_FB,
         .level = strength, .dynamic = XR_FOVEATION_DYNAMIC_DISABLED_FB};
     XrFoveationProfileCreateInfoFB create = {.type = XR_TYPE_FOVEATION_PROFILE_CREATE_INFO_FB,
         .next = &level};
-    XrResult result = foveation->create_profile(session, &create, &foveation->profile);
+    result = foveation->create_profile(session, &create, &foveation->profile);
     if (result != XR_SUCCESS || !request_eye_tracking) return result;
-    if (XR_SUCCEEDED(xrGetInstanceProcAddr(instance, "xrGetFoveationEyeTrackedStateMETA",
-            (PFN_xrVoidFunction *)&foveation->get_eye_state)) && foveation->get_eye_state) {
+    result = vr_xr_get_proc(instance, "xrGetFoveationEyeTrackedStateMETA",
+        (PFN_xrVoidFunction *)&foveation->get_eye_state);
+    if (session_lost(result)) return result;
+    if (result == XR_SUCCESS) {
         XrSystemFoveationEyeTrackedPropertiesMETA supports = {
             .type = XR_TYPE_SYSTEM_FOVEATION_EYE_TRACKED_PROPERTIES_META};
         XrSystemProperties properties = {.type = XR_TYPE_SYSTEM_PROPERTIES, .next = &supports};

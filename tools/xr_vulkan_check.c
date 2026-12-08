@@ -18,18 +18,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-static VkFormat check_formats(XrSession session)
+static XrResult check_formats(XrSession session, VkFormat *format)
 {
     uint32_t count = 0;
-    if (XR_FAILED(xrEnumerateSwapchainFormats(session, 0, &count, NULL)) || !count)
-        return VK_FORMAT_UNDEFINED;
+    XrResult result = xrEnumerateSwapchainFormats(session, 0, &count, NULL);
+    if (result != XR_SUCCESS) return result;
+    if (!count) return XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
     int64_t *formats = calloc(count, sizeof(*formats));
-    if (!formats) return VK_FORMAT_UNDEFINED;
-    VkFormat format = VK_FORMAT_UNDEFINED;
-    if (XR_SUCCEEDED(xrEnumerateSwapchainFormats(session, count, &count, formats)))
-        format = vr_vulkan_color_format(formats, count);
+    if (!formats) return XR_ERROR_OUT_OF_MEMORY;
+    result = xrEnumerateSwapchainFormats(session, count, &count, formats);
+    if (result == XR_SUCCESS) *format = vr_vulkan_color_format(formats, count);
     free(formats);
-    return format;
+    if (result == XR_SUCCESS && *format == VK_FORMAT_UNDEFINED) return XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
+    return result;
 }
 
 static XrResult check_swapchain(XrSession session, VkFormat format, VkExtent2D extent, XrSwapchain *swapchain)
@@ -40,10 +41,10 @@ static XrResult check_swapchain(XrSession session, VkFormat format, VkExtent2D e
         .format = format, .sampleCount = 1, .width = extent.width, .height = extent.height,
         .faceCount = 1, .arraySize = 1, .mipCount = 1};
     XrResult result = xrCreateSwapchain(session, &info, swapchain);
-    if (XR_FAILED(result)) return result;
+    if (result != XR_SUCCESS) return result;
     uint32_t count = 0;
     result = xrEnumerateSwapchainImages(*swapchain, 0, &count, NULL);
-    return XR_SUCCEEDED(result) && !count ? XR_ERROR_RUNTIME_FAILURE : result;
+    return result == XR_SUCCESS && !count ? XR_ERROR_RUNTIME_FAILURE : result;
 }
 
 #ifdef SVENVR_HAVE_WORLD
@@ -56,14 +57,14 @@ typedef struct {
 static bool read_color_images(VrVulkanEye *eye, XrSwapchain swapchain, VkFormat format, VkExtent2D extent)
 {
     uint32_t count = 0;
-    if (XR_FAILED(xrEnumerateSwapchainImages(swapchain, 0, &count, NULL)) || !count) return false;
+    if (xrEnumerateSwapchainImages(swapchain, 0, &count, NULL) != XR_SUCCESS || !count) return false;
     XrSwapchainImageVulkanKHR *images = calloc(count, sizeof(*images));
     if (!images) return false;
     for (uint32_t i = 0; i < count; ++i) images[i].type = XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR;
     uint32_t written = 0;
     XrResult status = xrEnumerateSwapchainImages(swapchain, count, &written,
         (XrSwapchainImageBaseHeader *)images);
-    if (XR_SUCCEEDED(status) && written == count)
+    if (status == XR_SUCCESS && written == count)
         eye->images = calloc(count, sizeof(*eye->images));
     if (eye->images) {
         for (uint32_t i = 0; i < count; ++i) eye->images[i].color = images[i].image;
@@ -455,7 +456,7 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
     const char *stage = "OpenXR Vulkan device creation";
     bool ready = false;
     XrResult result = vr_vulkan_device_create(&device, instance, system, require_frame, foveation.vulkan_create_info, &vk);
-    if (XR_FAILED(result)) goto done;
+    if (result != XR_SUCCESS) goto done;
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(device.binding.physicalDevice, &properties);
     printf("Vulkan device: %s\nFragment density maps enabled: %s\n", properties.deviceName,
@@ -469,18 +470,16 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
     const XrSessionCreateInfo create = {.type = XR_TYPE_SESSION_CREATE_INFO, .systemId = system, .next = &device.binding};
     stage = "xrCreateSession with Vulkan";
     result = xrCreateSession(instance, &create, &session);
-    if (XR_FAILED(result)) goto done;
+    if (result != XR_SUCCESS) goto done;
     if (controls) {
         stage = "OpenXR controller action attachment";
         result = vr_controls_attach(controls, session);
-        if (XR_FAILED(result)) goto done;
+        if (result != XR_SUCCESS) goto done;
     }
-    VkFormat format = check_formats(session);
-    if (format == VK_FORMAT_UNDEFINED) {
-        stage = "OpenXR RGBA8/BGRA8 swapchain selection";
-        result = XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
-        goto done;
-    }
+    stage = "OpenXR RGBA8/BGRA8 swapchain selection";
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    result = check_formats(session, &format);
+    if (result != XR_SUCCESS) goto done;
 
     XrViewConfigurationView views[2] = {{.type = XR_TYPE_VIEW_CONFIGURATION_VIEW},
                                         {.type = XR_TYPE_VIEW_CONFIGURATION_VIEW}};
@@ -488,7 +487,7 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
     stage = "OpenXR stereo view sizing";
     result = xrEnumerateViewConfigurationViews(instance, system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,
         2, &count, views);
-    if (XR_FAILED(result)) goto done;
+    if (result != XR_SUCCESS) goto done;
     if (count != 2) {
         result = XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED;
         goto done;
@@ -496,7 +495,7 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
 
     XrSystemProperties limits = {.type = XR_TYPE_SYSTEM_PROPERTIES};
     result = xrGetSystemProperties(instance, system, &limits);
-    if (XR_FAILED(result)) goto done;
+    if (result != XR_SUCCESS) goto done;
     XrExtent2Di eye_sizes[2];
     if (!vr_xr_eye_sizes(views, &limits.graphicsProperties, getenv(VR_EYE_SCALE_ENV), eye_sizes)) {
         result = XR_ERROR_RUNTIME_FAILURE;
@@ -510,14 +509,14 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
         if (require_frame) continue;
         stage = i ? "right Vulkan eye swapchain" : "left Vulkan eye swapchain";
         result = check_swapchain(session, format, extents[i], &swapchains[i]);
-        if (XR_FAILED(result)) goto done;
+        if (result != XR_SUCCESS) goto done;
     }
     stage = "Vulkan menu swapchain";
     result = check_swapchain(session, format, (VkExtent2D){1280, 720}, &swapchains[2]);
-    if (XR_FAILED(result)) goto done;
+    if (result != XR_SUCCESS) goto done;
     stage = "Vulkan scope swapchain";
     result = check_swapchain(session, format, (VkExtent2D){512, 512}, &swapchains[3]);
-    if (XR_FAILED(result)) goto done;
+    if (result != XR_SUCCESS) goto done;
     puts(require_frame ? "Vulkan menu and scope swapchains: ready" :
         "Vulkan eye, menu and scope swapchains: ready");
 
@@ -526,14 +525,14 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
     if (require_frame) {
         stage = "Vulkan HUD swapchain";
         result = check_swapchain(session, format, (VkExtent2D){960, 540}, &swapchains[4]);
-        ready = XR_SUCCEEDED(result);
+        ready = result == XR_SUCCESS;
     }
     if (ready && submit_frame)
         ready = check_frame_submission(instance, system, session, &device, format, extents,
             swapchains, require_frame, foveation.eye_tracked, strength, controls);
 #endif
 done:
-    if (XR_FAILED(result)) fprintf(stderr, "%s failed (OpenXR %d, Vulkan %d)\n", stage, (int)result, (int)vk);
+    if (result != XR_SUCCESS) fprintf(stderr, "%s failed (OpenXR %d, Vulkan %d)\n", stage, (int)result, (int)vk);
     for (unsigned i = 0; i < sizeof(swapchains)/sizeof(*swapchains); ++i)
         if (swapchains[i]) xrDestroySwapchain(swapchains[i]);
     if (controls) {

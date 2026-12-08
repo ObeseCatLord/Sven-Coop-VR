@@ -8,7 +8,9 @@ static const VkDevice logical = (VkDevice)(uintptr_t)4;
 static const VkQueue graphics = (VkQueue)(uintptr_t)5;
 static bool have_extension, have_non_subsampled, fail_device, expect_density;
 static bool have_density_format = true;
-static unsigned instance_destroyed, device_destroyed;
+static XrResult device_result = XR_SUCCESS;
+static bool lost_proc;
+static unsigned instance_destroyed, device_destroyed, created, queues;
 
 static XrResult XRAPI_CALL requirements(XrInstance instance, XrSystemId system,
     XrGraphicsRequirementsVulkan2KHR *out)
@@ -27,6 +29,7 @@ static XrResult XRAPI_CALL create_instance(XrInstance instance, const XrVulkanIn
         info->vulkanCreateInfo->pApplicationInfo->apiVersion != VK_API_VERSION_1_2)
         return XR_ERROR_VALIDATION_FAILURE;
     *out = vk;
+    ++created;
     *result = VK_SUCCESS;
     return XR_SUCCESS;
 }
@@ -59,13 +62,14 @@ static XrResult XRAPI_CALL create_device(XrInstance instance, const XrVulkanDevi
     }
     *result = fail_device ? VK_ERROR_INITIALIZATION_FAILED : VK_SUCCESS;
     *out = fail_device ? VK_NULL_HANDLE : logical;
-    return XR_SUCCESS;
+    return device_result;
 }
 
 XRAPI_ATTR XrResult XRAPI_CALL xrGetInstanceProcAddr(XrInstance instance, const char *name,
     PFN_xrVoidFunction *out)
 {
     if (instance != xr) return XR_ERROR_HANDLE_INVALID;
+    if (lost_proc && !strcmp(name, "xrGetVulkanGraphicsDevice2KHR")) return XR_ERROR_INSTANCE_LOST;
     if (!strcmp(name, "xrGetVulkanGraphicsRequirements2KHR")) *out = (PFN_xrVoidFunction)requirements;
     else if (!strcmp(name, "xrCreateVulkanInstanceKHR")) *out = (PFN_xrVoidFunction)create_instance;
     else if (!strcmp(name, "xrGetVulkanGraphicsDevice2KHR")) *out = (PFN_xrVoidFunction)get_physical;
@@ -130,6 +134,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instan
 VKAPI_ATTR void VKAPI_CALL vkGetDeviceQueue(VkDevice device, uint32_t family, uint32_t index,
     VkQueue *out)
 {
+    ++queues;
     *out = device == logical && family == 1 && index == 0 ? graphics : VK_NULL_HANDLE;
 }
 
@@ -184,5 +189,16 @@ int main(void)
         device.density.fragmentDensityMap || device.subsampled || device.max_density_texel.width)
         return 7;
     vr_vulkan_device_destroy(&device);
+    unsigned before = created, before_queues = queues;
+    lost_proc = true;
+    if (vr_vulkan_device_create(&device, xr, 1, true, true, &vk_result) != XR_ERROR_INSTANCE_LOST ||
+        created != before || device.binding.instance || device.binding.device) return 8;
+    lost_proc = false;
+    device_result = XR_SESSION_LOSS_PENDING;
+    unsigned prior_instances_destroyed = instance_destroyed, prior_devices_destroyed = device_destroyed;
+    if (vr_vulkan_device_create(&device, xr, 1, true, true, &vk_result) != XR_SESSION_LOSS_PENDING ||
+        queues != before_queues || instance_destroyed != prior_instances_destroyed + 1 ||
+        device_destroyed != prior_devices_destroyed + 1 || device.binding.instance || device.binding.device)
+        return 9;
     return 0;
 }

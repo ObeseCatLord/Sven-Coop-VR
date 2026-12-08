@@ -809,3 +809,9 @@
 - `svenvr_pose_status` reports whether the endpoint matched, the most recent relay capability, recent sender activity, and the viewer’s received and wrist-applied sample counts. Wrist counts advance once per sample even when both eyes draw the same model. The output omits server addresses, Steam account IDs, and subscription nonces.
 - A GPU-isolated command fixture verified registration and printing through Sven’s console callback. The UDP wave test verified separate counts for received and applied poses, repeat draws, and pose expiry.
 - All 25 GPU-isolated tests passed. Both stock dedicated-server relay fixtures passed. Linux, both Windows configurations and the Steam Linux payload built.
+
+## Stop graphics startup when OpenXR reports a lost runtime
+
+- Graphics procedure lookup now preserves `XR_ERROR_INSTANCE_LOST` and other runtime results. Session startup stops on runtime loss, including during optional eye-tracked foveation setup. The Vulkan device path skips queue setup after loss and cleans up any handles already returned. The Steam Frame preflight also stops when allocation returns a loss status. [Khronos OpenXR procedure lookup](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrGetInstanceProcAddr.html)
+- Mock tests cover instance loss during required and optional foveation lookup, instance loss during Vulkan lookup, and a pending-loss result after Vulkan returns a device handle.
+- An isolated Monado and Lavapipe run submitted ordinary stereo and scope frames. Injecting instance loss at Vulkan procedure lookup made the preflight exit with the original status before a Vulkan device or any swapchain was created. All 25 isolated tests passed. Linux, both Windows configurations and the Steam Linux payload built. Physical Steam Frame foveation remains unverified.

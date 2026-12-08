@@ -24,6 +24,7 @@
 #include "vulkan_scene.h"
 #endif
 #include "foveation.h"
+#include "xr_proc.h"
 #include "xr_swapchain.h"
 #include <math.h>
 #include <stdio.h>
@@ -254,8 +255,8 @@ static bool make_session(VrSession *vr, XrSystemId system, const char *graphics,
     if (strcmp(graphics, XR_KHR_D3D11_ENABLE_EXTENSION_NAME) == 0) {
         if (!glBindBuffer) return false;
         PFN_xrGetD3D11GraphicsRequirementsKHR get_requirements = NULL;
-        if (XR_FAILED(xrGetInstanceProcAddr(vr->instance, "xrGetD3D11GraphicsRequirementsKHR",
-            (PFN_xrVoidFunction *)&get_requirements)) || !get_requirements) return false;
+        if (!ok(vr, vr_xr_get_proc(vr->instance, "xrGetD3D11GraphicsRequirementsKHR",
+            (PFN_xrVoidFunction *)&get_requirements), "load D3D11 requirements")) return false;
         XrGraphicsRequirementsD3D11KHR requirements = {.type = XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR};
         if (!ok(vr, get_requirements(vr->instance, system, &requirements), "D3D11 requirements"))
             return false;
@@ -294,8 +295,8 @@ static bool make_session(VrSession *vr, XrSystemId system, const char *graphics,
     }
 #endif
     PFN_xrGetOpenGLGraphicsRequirementsKHR requirements_proc = NULL;
-    if (XR_FAILED(xrGetInstanceProcAddr(vr->instance, "xrGetOpenGLGraphicsRequirementsKHR",
-        (PFN_xrVoidFunction *)&requirements_proc)) || !requirements_proc) return false;
+    if (!ok(vr, vr_xr_get_proc(vr->instance, "xrGetOpenGLGraphicsRequirementsKHR",
+        (PFN_xrVoidFunction *)&requirements_proc), "load OpenGL requirements")) return false;
     XrGraphicsRequirementsOpenGLKHR requirements = {.type = XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_KHR};
     if (!ok(vr, requirements_proc(vr->instance, system, &requirements), "OpenGL requirements"))
         return false;

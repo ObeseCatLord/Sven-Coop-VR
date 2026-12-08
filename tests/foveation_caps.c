@@ -3,8 +3,9 @@
 
 static bool gaze_valid = true, tracked_symbols = true;
 static XrResult gaze_result = XR_SUCCESS, tracked_create_result = XR_SUCCESS;
+static const char *lost_proc;
 static XrFoveationLevelFB expected_level = XR_FOVEATION_LEVEL_HIGH_FB;
-static unsigned activated[5], calls, destroyed;
+static unsigned activated[5], calls, destroyed, profiles_created, system_queries;
 
 static XrResult XRAPI_CALL create_profile(XrSession session, const XrFoveationProfileCreateInfoFB *info,
     XrFoveationProfileFB *profile)
@@ -12,6 +13,7 @@ static XrResult XRAPI_CALL create_profile(XrSession session, const XrFoveationPr
     (void)session;
     const XrFoveationLevelProfileCreateInfoFB *level = info->next;
     if (!level || level->level != expected_level) return XR_ERROR_VALIDATION_FAILURE;
+    ++profiles_created;
     *profile = (XrFoveationProfileFB)(uintptr_t)(level->next ? 2 : 1);
     return level->next ? tracked_create_result : XR_SUCCESS;
 }
@@ -45,6 +47,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetInstanceProcAddr(XrInstance instance, const 
     PFN_xrVoidFunction *function)
 {
     (void)instance;
+    if (lost_proc && !strcmp(name, lost_proc)) return XR_ERROR_INSTANCE_LOST;
     if (!strcmp(name, "xrCreateFoveationProfileFB")) *function = (PFN_xrVoidFunction)create_profile;
     else if (!strcmp(name, "xrDestroyFoveationProfileFB")) *function = (PFN_xrVoidFunction)destroy_profile;
     else if (!strcmp(name, "xrUpdateSwapchainFB")) *function = (PFN_xrVoidFunction)update;
@@ -59,6 +62,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetSystemProperties(XrInstance instance, XrSyst
 {
     (void)instance;
     (void)system;
+    ++system_queries;
     XrSystemFoveationEyeTrackedPropertiesMETA *tracking = properties->next;
     if (!tracking || tracking->type != XR_TYPE_SYSTEM_FOVEATION_EYE_TRACKED_PROPERTIES_META)
         return XR_ERROR_VALIDATION_FAILURE;
@@ -138,5 +142,19 @@ int main(void)
         return 13;
     vr_foveation_destroy(&foveation);
     if (destroyed != 6 || foveation.profile) return 14;
+
+    unsigned prior_profiles = profiles_created, prior_queries = system_queries;
+    lost_proc = "xrUpdateSwapchainFB";
+    if (vr_foveation_create(&foveation, XR_NULL_HANDLE, 1, XR_NULL_HANDLE, true,
+            XR_FOVEATION_LEVEL_LOW_FB) != XR_ERROR_INSTANCE_LOST ||
+        profiles_created != prior_profiles || foveation.profile) return 15;
+    lost_proc = "xrGetFoveationEyeTrackedStateMETA";
+    destroyed = 0;
+    if (vr_foveation_create(&foveation, XR_NULL_HANDLE, 1, XR_NULL_HANDLE, true,
+            XR_FOVEATION_LEVEL_LOW_FB) != XR_ERROR_INSTANCE_LOST ||
+        profiles_created != prior_profiles + 1 || system_queries != prior_queries || foveation.eye_tracked)
+        return 16;
+    vr_foveation_destroy(&foveation);
+    if (destroyed != 2) return 17;
     return 0;
 }

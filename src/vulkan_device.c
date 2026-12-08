@@ -1,4 +1,5 @@
 #include "vulkan_device.h"
+#include "xr_proc.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -73,20 +74,19 @@ XrResult vr_vulkan_device_create(VrVulkanDevice *device, XrInstance instance, Xr
     PFN_xrCreateVulkanInstanceKHR create_instance = NULL;
     PFN_xrGetVulkanGraphicsDevice2KHR get_physical = NULL;
     PFN_xrCreateVulkanDeviceKHR create_device = NULL;
-    if (XR_FAILED(xrGetInstanceProcAddr(instance, "xrGetVulkanGraphicsRequirements2KHR",
-            (PFN_xrVoidFunction *)&requirements)) ||
-        XR_FAILED(xrGetInstanceProcAddr(instance, "xrCreateVulkanInstanceKHR",
-            (PFN_xrVoidFunction *)&create_instance)) ||
-        XR_FAILED(xrGetInstanceProcAddr(instance, "xrGetVulkanGraphicsDevice2KHR",
-            (PFN_xrVoidFunction *)&get_physical)) ||
-        XR_FAILED(xrGetInstanceProcAddr(instance, "xrCreateVulkanDeviceKHR",
-            (PFN_xrVoidFunction *)&create_device)) ||
-        !requirements || !create_instance || !get_physical || !create_device)
-        return XR_ERROR_FUNCTION_UNSUPPORTED;
+    XrResult result = vr_xr_get_proc(instance, "xrGetVulkanGraphicsRequirements2KHR",
+        (PFN_xrVoidFunction *)&requirements);
+    if (result != XR_SUCCESS) return result;
+    result = vr_xr_get_proc(instance, "xrCreateVulkanInstanceKHR", (PFN_xrVoidFunction *)&create_instance);
+    if (result != XR_SUCCESS) return result;
+    result = vr_xr_get_proc(instance, "xrGetVulkanGraphicsDevice2KHR", (PFN_xrVoidFunction *)&get_physical);
+    if (result != XR_SUCCESS) return result;
+    result = vr_xr_get_proc(instance, "xrCreateVulkanDeviceKHR", (PFN_xrVoidFunction *)&create_device);
+    if (result != XR_SUCCESS) return result;
 
     XrGraphicsRequirementsVulkan2KHR versions = {.type = XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN2_KHR};
-    XrResult result = requirements(instance, system, &versions);
-    if (XR_FAILED(result)) return result;
+    result = requirements(instance, system, &versions);
+    if (result != XR_SUCCESS) return result;
     XrVersion api = XR_MAKE_VERSION(1, 1, 0);
     if (api < versions.minApiVersionSupported) api = versions.minApiVersionSupported;
     if (api > versions.maxApiVersionSupported) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
@@ -106,13 +106,13 @@ XrResult vr_vulkan_device_create(VrVulkanDevice *device, XrInstance instance, Xr
     VkResult vk_result = VK_SUCCESS;
     VkInstance handle = VK_NULL_HANDLE;
     result = create_instance(instance, &create, &handle, &vk_result);
-    if (XR_FAILED(result) || vk_result != VK_SUCCESS) goto cleanup;
-    opened.binding.instance = handle;
+    if (XR_SUCCEEDED(result) && vk_result == VK_SUCCESS) opened.binding.instance = handle;
+    if (result != XR_SUCCESS || vk_result != VK_SUCCESS || !handle) goto cleanup;
 
     XrVulkanGraphicsDeviceGetInfoKHR lookup = {.type = XR_TYPE_VULKAN_GRAPHICS_DEVICE_GET_INFO_KHR,
         .systemId = system, .vulkanInstance = handle};
     result = get_physical(instance, &lookup, &opened.binding.physicalDevice);
-    if (XR_FAILED(result)) goto cleanup;
+    if (result != XR_SUCCESS || !opened.binding.physicalDevice) goto cleanup;
 
     VkPhysicalDevice physical = opened.binding.physicalDevice;
     vk_result = graphics_queue(physical, &opened.binding.queueFamilyIndex);
@@ -143,16 +143,17 @@ XrResult vr_vulkan_device_create(VrVulkanDevice *device, XrInstance instance, Xr
         .vulkanPhysicalDevice = physical, .vulkanCreateInfo = &vk_device};
     VkDevice logical = VK_NULL_HANDLE;
     result = create_device(instance, &create_info, &logical, &vk_result);
-    if (XR_FAILED(result) || vk_result != VK_SUCCESS) goto cleanup;
-    opened.binding.device = logical;
+    if (XR_SUCCEEDED(result) && vk_result == VK_SUCCESS) opened.binding.device = logical;
+    if (result != XR_SUCCESS || vk_result != VK_SUCCESS || !logical) goto cleanup;
     vkGetDeviceQueue(logical, opened.binding.queueFamilyIndex, 0, &opened.queue);
+    if (!opened.queue) goto cleanup;
     *device = opened;
     return XR_SUCCESS;
 
 cleanup:
     vr_vulkan_device_destroy(&opened);
     if (vulkan_result) *vulkan_result = vk_result;
-    return XR_FAILED(result) ? result : XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    return result != XR_SUCCESS ? result : XR_ERROR_GRAPHICS_DEVICE_INVALID;
 }
 
 VkFormat vr_vulkan_color_format(const int64_t *formats, uint32_t count)

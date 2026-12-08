@@ -35,7 +35,7 @@ int main(void)
     if (XR_FAILED(result)) goto done;
     stage = "Vulkan device creation";
     result = vr_vulkan_device_create(&device, instance, system, true, true, &vk_result);
-    if (XR_FAILED(result)) goto done;
+    if (result != XR_SUCCESS) goto done;
 
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(device.binding.physicalDevice, &properties);
@@ -61,9 +61,9 @@ int main(void)
         properties.deviceName, count, device.density.fragmentDensityMap ? "enabled" : "unavailable");
 
 done:
-    if (XR_FAILED(result)) fprintf(stderr, "%s failed (OpenXR %d, Vulkan %d)\n", stage, result, vk_result);
+    if (result != XR_SUCCESS) fprintf(stderr, "%s failed (OpenXR %d, Vulkan %d)\n", stage, result, vk_result);
     if (session) xrDestroySession(session);
     vr_vulkan_device_destroy(&device);
     if (instance) xrDestroyInstance(instance);
-    return XR_FAILED(result) ? 1 : 0;
+    return result != XR_SUCCESS ? 1 : 0;
 }
