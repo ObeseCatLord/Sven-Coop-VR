@@ -5,9 +5,10 @@
 typedef int (*VrStudioInit)(int version, void **interface, const void *engine);
 typedef struct { float origin[3], angles[3]; } VrViewmodelPose;
 
-const void *vr_avatar_prepare_engine(const void *engine, int version, bool monitor_weapon);
+const void *vr_avatar_prepare_engine(const void *engine, int version, bool monitor_gameplay);
 int vr_avatar_active_weapon(void);
-void vr_avatar_reset_weapon(void);
+bool vr_avatar_flashlight_on(void);
+void vr_avatar_reset_local_hud(void);
 void vr_avatar_init(void);
 void vr_avatar_reset(void);
 void vr_avatar_poll(bool in_world);

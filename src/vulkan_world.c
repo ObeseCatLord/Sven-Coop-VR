@@ -20,7 +20,7 @@ VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *
     if (result != VK_SUCCESS) goto done;
     const VkPushConstantRange push[] = {
         {.stageFlags = VK_SHADER_STAGE_VERTEX_BIT, .size = 20*sizeof(float)},
-        {.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT, .offset = 20*sizeof(float), .size = 8*sizeof(float)},
+        {.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT, .offset = 20*sizeof(float), .size = 12*sizeof(float)},
     };
     VkPipelineLayoutCreateInfo layout = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
         .setLayoutCount = 1, .pSetLayouts = &atlas,
@@ -134,4 +134,9 @@ void vr_vulkan_world_fog(const VrVulkanWorld *world, VkCommandBuffer commands, c
 {
     vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_FRAGMENT_BIT, 24*sizeof(float),
         4*sizeof(float), fog);
+}
+
+void vr_vulkan_world_light(const VrVulkanWorld *world, VkCommandBuffer commands, const float light[4])
+{
+    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_FRAGMENT_BIT, 28*sizeof(float), 4*sizeof(float), light);
 }

@@ -13,6 +13,7 @@ layout(location = 3) out vec2 lightmap_uv;
 layout(location = 4) out vec3 sky_direction;
 layout(location = 5) flat out float layer_stride;
 layout(location = 6) flat out uvec4 layer_styles;
+layout(location = 7) out vec3 surface_position;
 layout(push_constant) uniform Camera { mat4 view_projection; vec4 eye_origin; } camera;
 
 void main()
@@ -25,4 +26,5 @@ void main()
     layer_stride = light_stride;
     layer_styles = light_styles;
     sky_direction = position - camera.eye_origin.xyz;
+    surface_position = position;
 }

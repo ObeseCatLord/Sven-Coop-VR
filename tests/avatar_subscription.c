@@ -22,7 +22,7 @@ static char first_command[40];
 static char second_command[40];
 
 typedef int (*TextMessage)(const char *, int, void *);
-static TextMessage receive_pose, receive_weapon;
+static TextMessage receive_pose, receive_weapon, receive_flashlight;
 
 typedef struct {
     int index, player;
@@ -187,6 +187,7 @@ static int hook_message(const char *name, TextMessage callback)
 {
     if (!strcmp(name, "TextMsg")) receive_pose = callback;
     else if (!strcmp(name, "CurWeapon")) receive_weapon = callback;
+    else if (!strcmp(name, "Flashlight")) receive_flashlight = callback;
     else return 0;
     return 1;
 }
@@ -194,6 +195,23 @@ static int hook_message(const char *name, TextMessage callback)
 static int stock_weapon(const char *name, int size, void *data)
 {
     return !strcmp(name, "CurWeapon") && size >= 0 && data ? 17 : 0;
+}
+
+static int stock_flashlight(const char *name, int size, void *data)
+{
+    return !strcmp(name, "Flashlight") && size >= 0 && data ? 19 : 0;
+}
+
+static bool check_flashlight_messages(void)
+{
+    unsigned char message[] = {1, 80};
+    if (!receive_flashlight || receive_flashlight("Flashlight", sizeof(message), message) != 19 ||
+        !vr_avatar_flashlight_on()) return false;
+    message[0] = 0;
+    receive_flashlight("Flashlight", sizeof(message)-1, message);
+    if (!vr_avatar_flashlight_on()) return false;
+    receive_flashlight("Flashlight", sizeof(message), message);
+    return !vr_avatar_flashlight_on();
 }
 
 static bool check_weapon_messages(void)
@@ -482,6 +500,7 @@ int main(int argc, char **argv)
     memcpy(&hook_text, (const unsigned char *)wrapped_engine + 18 * sizeof(void *), sizeof(hook_text));
     hook_text("TextMsg", NULL);
     if (!hook_text("CurWeapon", stock_weapon) || !check_weapon_messages()) return 48;
+    if (!hook_text("Flashlight", stock_flashlight) || !check_flashlight_messages()) return 49;
     vr_avatar_init();
     if (!toggle) return 2;
     toggle();

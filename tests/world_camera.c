@@ -15,6 +15,33 @@ static bool projects_to(const float matrix[16], const float position[3], const f
     return true;
 }
 
+static float wall_trace(float start[3], float end[3])
+{
+    if (start[0] >= 10 || start[1] >= 1000) return 0;
+    if (end[0] > 10) return (10 - start[0]) / (end[0] - start[0]);
+    if (end[1] > 1000) return (1000 - start[1]) / (end[1] - start[1]);
+    return 1;
+}
+
+static float miss_trace(float start[3], float end[3])
+{
+    (void)start;
+    (void)end;
+    return 1;
+}
+
+static bool flashlight(void)
+{
+    float light[4];
+    const float eye[3] = {0, 0, 0}, hand[3] = {20, 0, 0}, forward[3] = {0, 2, 0};
+    if (!vr_world_flashlight(light, eye, hand, forward, wall_trace) ||
+        !(fabsf(light[0]-9.5f) < .001f) || !(fabsf(light[1]-1000) < .001f) || light[2] != 0 ||
+        !(light[3] > .249f && light[3] < .251f))
+        return false;
+    return !vr_world_flashlight(light, eye, hand, forward, miss_trace) && light[3] == 0 &&
+        !vr_world_flashlight(light, eye, hand, (float[3]){NAN, 0, 0}, wall_trace);
+}
+
 int main(void)
 {
     const float origin[3] = {10, -20, 30}, right[3] = {1, 0, 0};
@@ -48,5 +75,6 @@ int main(void)
         !projects_to(matrix, (float[3]){10,-20,32}, (float[3]){0,0,0}) ||
         vr_world_scope_projection(matrix, origin, 0, 0, 0))
         return 5;
+    if (!flashlight()) return 6;
     return 0;
 }

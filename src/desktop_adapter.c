@@ -75,7 +75,7 @@ static int (*real_add_entity)(int, void *, const char *);
 static int (*real_hud_redraw)(float, int);
 static VrBrushFrame brushes;
 static VrStudioFrame studio_frame;
-static bool enable_native_world, native_frame, native_scope;
+static bool enable_native_world, native_frame, native_scope, head_flashlight;
 static float native_matrices[2][16];
 static float native_scope_matrix[16];
 static const int32_t *engine_light_styles;
@@ -209,6 +209,23 @@ static void world_axis(float out[3], XrVector3f vector, float body)
 {
     vr_tracking_offset(out, vector.x, vector.y, vector.z, body);
     for (unsigned i = 0; i < 3; ++i) out[i] /= 40;
+}
+
+static void prepare_native_light(float light[4])
+{
+    if (!vr_avatar_flashlight_on() || !trace_line) return;
+    const VrHand *support = &vr.hands[1-dominant_hand];
+    float eye[3], hand[3], direction[3];
+    for (unsigned i = 0; i < 3; ++i) eye[i] = (eye_origins[0][i] + eye_origins[1][i]) * .5f;
+    memcpy(hand, eye, sizeof(hand));
+    const float body = base.angles[1] * pi / 180 + turn_yaw - center_yaw;
+    XrQuaternionf aim = vr.views[0].pose.orientation;
+    if (!head_flashlight && vr.position_tracked && support->aim_valid && support->grip_valid) {
+        aim = support->aim.orientation;
+        tracking_origin(hand, support->grip.position, body);
+    }
+    world_axis(direction, vr_tracking_rotate(aim, (XrVector3f){0, 0, -1}), body);
+    vr_world_flashlight(light, eye, hand, direction, trace_head);
 }
 
 static bool prepare_native_frame(void)
@@ -443,7 +460,7 @@ static void reset_hud(void)
 {
     vr_avatar_reset();
     vr_pose_net_reset();
-    vr_avatar_reset_weapon();
+    vr_avatar_reset_local_hud();
     weapon_bits = 0;
     backpack = (VrBackpack){0};
     hud_fov = 0;
@@ -818,8 +835,10 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         bool expected_second_view = eye == 0;
 #ifdef SVENVR_HAVE_WORLD
         if (native_frame) {
+            float light[4] = {0};
+            prepare_native_light(light);
             stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &studio_frame,
-                native_scope ? native_scope_matrix : NULL, base.time, engine_light_styles);
+                native_scope ? native_scope_matrix : NULL, base.time, engine_light_styles, light);
             expected_second_view = false;
         }
 #endif
@@ -882,6 +901,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
 #ifdef SVENVR_HAVE_WORLD
         const char *native = getenv("SVENVR_VULKAN_WORLD");
         enable_native_world = native && !strcmp(native, "1");
+        const char *headlamp = getenv("SVENVR_HEAD_FLASHLIGHT");
+        head_flashlight = headlamp && !strcmp(headlamp, "1");
 #endif
         const char *reach = getenv("SVENVR_GESTURE_USE");
         gesture_use = reach && !strcmp(reach, "1");

@@ -38,3 +38,36 @@ bool vr_world_scope_projection(float out[16], const float origin[3], float pitch
     return vr_world_view_projection(out, origin, right, up, forward,
         -tangent, tangent, -tangent, tangent, 2, 8192);
 }
+
+bool vr_world_flashlight(float light[4], const float eye[3], const float hand[3],
+    const float forward[3], VrViewTrace trace)
+{
+    const float range = 2000;
+    light[0] = light[1] = light[2] = light[3] = 0;
+    if (!trace) return false;
+    float length = hypotf(hypotf(forward[0], forward[1]), forward[2]);
+    if (!(length > .001f) || !isfinite(length)) return false;
+    float start[3], end[3], reach[3];
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        if (!isfinite(eye[axis]) || !isfinite(hand[axis]) || fabsf(hand[axis]-eye[axis]) > 100)
+            return false;
+        start[axis] = eye[axis];
+        end[axis] = hand[axis];
+        reach[axis] = hand[axis] - eye[axis];
+    }
+    float fraction = trace(start, end);
+    if (!(fraction >= 0 && fraction <= 1)) return false;
+    /* Back away from clipped geometry before tracing forward from the hand. */
+    if (fraction < 1) fraction *= .95f;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        start[axis] = eye[axis] + fraction*reach[axis];
+        end[axis] = start[axis] + range*forward[axis]/length;
+    }
+    fraction = trace(start, end);
+    if (!(fraction > 0 && fraction < 1)) return false;
+    for (unsigned axis = 0; axis < 3; ++axis)
+        light[axis] = start[axis] + fraction*(end[axis]-start[axis]);
+    float falloff = fminf(1, 500 / (fraction*range));
+    light[3] = falloff*falloff;
+    return true;
+}

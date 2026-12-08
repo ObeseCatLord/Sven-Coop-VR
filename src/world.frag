@@ -6,11 +6,13 @@ layout(location = 3) in vec2 lightmap_uv;
 layout(location = 4) in vec3 sky_direction;
 layout(location = 5) flat in float layer_stride;
 layout(location = 6) flat in uvec4 layer_styles;
+layout(location = 7) in vec3 surface_position;
 layout(set = 0, binding = 0) uniform sampler2D atlas;
 layout(std140, set = 0, binding = 1) uniform LightStyles { vec4 scales[64]; } lights;
 layout(push_constant) uniform Material {
     layout(offset = 80) vec4 parameters;
     vec4 fog;
+    vec4 flashlight;
 } material;
 layout(location = 0) out vec4 pixel;
 
@@ -67,10 +69,14 @@ vec3 surface_color()
             vec2 uv = lightmap_uv + vec2(layer * layer_stride, 0.0);
             baked += texture(atlas, uv * texel).rgb * lights.scales[style / 4u][style % 4u];
         }
-        baked = min(baked, vec3(1.0));
     }
-    vec3 albedo = pow(surface.rgb, vec3(2.2));
-    return albedo * vertex_color * (0.12 + 0.88 * baked);
+    vec3 illumination = vertex_color * (0.12 + 0.88 * min(baked, vec3(1.0)));
+    if (material.flashlight.w > 0.0) {
+        float radius = 80.0;
+        float attenuation = max(0.0, 1.0 - distance(surface_position, material.flashlight.xyz) / radius);
+        illumination = mix(illumination, vec3(1.0), attenuation * material.flashlight.w);
+    }
+    return pow(surface.rgb, vec3(2.2)) * illumination;
 }
 
 void main()

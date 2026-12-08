@@ -107,9 +107,9 @@ typedef struct {
 static EngineTable game_engine;
 static StudioTable studio_engine;
 static StudioInterface studio_client, studio_wrapped;
-static UserMessage stock_text_message, stock_weapon_message;
+static UserMessage stock_text_message, stock_weapon_message, stock_flashlight_message;
 static int active_weapon;
-static bool watch_weapon;
+static bool watch_gameplay, flashlight_on;
 static int subscription, active_slot;
 static bool enabled, viewing_requested, traced_pose, traced_mesh;
 static unsigned char *tracked_weapon;
@@ -315,9 +315,15 @@ int vr_avatar_active_weapon(void)
     return active_weapon;
 }
 
-void vr_avatar_reset_weapon(void)
+bool vr_avatar_flashlight_on(void)
+{
+    return flashlight_on;
+}
+
+void vr_avatar_reset_local_hud(void)
 {
     active_weapon = 0;
+    flashlight_on = false;
 }
 
 static int weapon_message(const char *name, int length, void *message)
@@ -332,26 +338,37 @@ static int weapon_message(const char *name, int length, void *message)
     return stock_weapon_message(name, length, message);
 }
 
+static int flashlight_message(const char *name, int length, void *message)
+{
+    const unsigned char *data = message;
+    if (data && length == 2 && data[0] <= 1) flashlight_on = data[0] != 0;
+    return stock_flashlight_message(name, length, message);
+}
+
 static int hook_message(const char *name, UserMessage original)
 {
     if (enabled && !strcmp(name, "TextMsg")) {
         stock_text_message = original;
         return game_engine.hook_message(name, text_message);
     }
-    if (watch_weapon && original && !strcmp(name, "CurWeapon")) {
+    if (watch_gameplay && original && !strcmp(name, "CurWeapon")) {
         stock_weapon_message = original;
         return game_engine.hook_message(name, weapon_message);
+    }
+    if (watch_gameplay && original && !strcmp(name, "Flashlight")) {
+        stock_flashlight_message = original;
+        return game_engine.hook_message(name, flashlight_message);
     }
     return game_engine.hook_message(name, original);
 }
 
-const void *vr_avatar_prepare_engine(const void *engine, int version, bool monitor_weapon)
+const void *vr_avatar_prepare_engine(const void *engine, int version, bool monitor_gameplay)
 {
     bool compatible = engine && version == ClientApiVersion;
     enabled = compatible && getenv("SVENVR_POSE_SERVER");
-    watch_weapon = compatible && monitor_weapon;
-    vr_avatar_reset_weapon();
-    if (!enabled && !watch_weapon) return engine;
+    watch_gameplay = compatible && monitor_gameplay;
+    vr_avatar_reset_local_hud();
+    if (!enabled && !watch_gameplay) return engine;
     memcpy(&game_engine, engine, sizeof(game_engine));
     static EngineTable wrapped;
     wrapped = game_engine;
