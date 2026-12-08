@@ -943,3 +943,9 @@
 - Two-handed aim requires valid aim and grip poses from both controllers and 15–50 cm of separation. Outside that range, the weapon returns to the dominant hand’s aim. Tracking recovery requires a fresh support-hand squeeze. [Lambda1VR-PC weapon pose](https://github.com/ObeseCatLord/SevenKewp/blob/2bd506a9ead4a969d3cac34cd7bae07eab39500b/cl_dll/vr_client.cpp#L286-L305)
 - Crossbow and sniper proximity zoom now pauses automatic toggles during either hand’s aim or grip outage. The previous adapter unzoomed during the aim-only dropout fixture. The updated adapter kept the zoom, restored tracking, and accepted the normal release gesture.
 - All 28 isolated tests passed. The simulated Monado Index smoke test passed, and both Windows variants and the Steam Linux payload built. Physical weapon behavior, standalone Steam Frame, and authenticated two-headset co-op remain open.
+
+## Retry a dropped pose stop once while the sender stays paused
+
+- The client retries an unreliable pose stop after 125 ms while the same connection remains paused. Resuming gameplay cancels the pending retry, even while the next pose is rate limited. Expired poses and older relays retain their ordinary timeout behavior.
+- The UDP fixture dropped the first stop and applied the retry's reset before the pose timed out. The stock Linux and Windows dedicated servers handled a delayed duplicate without a second reset, then accepted the next pose on the same connection.
+- All 28 isolated tests passed. The Linux replay preserved joint lengths on 101 player rigs and 35 held models. Both Windows builds and the Steam Linux payload built. Physical Steam Frame and authenticated two-headset co-op remain open.

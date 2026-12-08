@@ -190,6 +190,38 @@ int main(int argc, char **argv)
     if (suspends != 1) return 35;
     current.remote.port = htons(27015);
 
+    /* A lost stop gets one delayed retry. Continuing to pause does not flood the relay. */
+    vr_pose_net_accept_capability(4000, 4);
+    vr_pose_net_send(4000, 3, 35, hands, twist, head, wrist);
+    vr_pose_net_suspend(4001);
+    vr_pose_net_suspend(4125);
+    if (suspends != 2 || vr_pose_net_status(4125).recent_pose) return 57;
+    vr_pose_net_suspend(4126);
+    vr_pose_net_suspend(4251);
+    if (suspends != 3) return 58;
+
+    /* A quick resume cancels the retry before the next movement sample can queue. */
+    vr_pose_net_send(4300, 3, 35, hands, twist, head, wrist);
+    vr_pose_net_suspend(4301);
+    prior = sends;
+    vr_pose_net_send(4302, 3, 35, hands, twist, head, wrist);
+    vr_pose_net_suspend(4426);
+    if (suspends != 4 || sends != prior) return 59;
+
+    /* Never retry a stale stop or carry one into a new connection. */
+    vr_pose_net_send(4500, 3, 35, hands, twist, head, wrist);
+    vr_pose_net_suspend(5100);
+    vr_pose_net_suspend(5225);
+    if (suspends != 5) return 60;
+    vr_pose_net_send(5300, 3, 35, hands, twist, head, wrist);
+    vr_pose_net_suspend(5301);
+    current.connected = 0;
+    vr_pose_net_suspend(5426);
+    current.connected = 1;
+    vr_pose_net_accept_capability(5427, 4);
+    vr_pose_net_suspend(5427);
+    if (suspends != 6) return 61;
+
     const char *const invalid_endpoints[] = {"localhost", ":27015", "localhost:0",
         "localhost:65536", "localhost:+27015", "localhost:27015x", "[::1]:27015"};
     for (unsigned i = 0; i < sizeof(invalid_endpoints)/sizeof(*invalid_endpoints); ++i) {

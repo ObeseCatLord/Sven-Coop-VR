@@ -304,6 +304,13 @@ void SvenVRLabCheckTeleport()
 
 void SvenVRLabResumePose()
 {
+    // Match the client's delayed stop retry before submitting a new pose.
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose stop");
+    if (g_teleportResets != 2)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR map transition lab FAIL: delayed stop duplicated the reset\n");
+        return;
+    }
     g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 26 0 30 30 0 -20 35 -25 50");
     g_Scheduler.SetTimeout("SvenVRLabCheckResumePose", 0.25f);
 }

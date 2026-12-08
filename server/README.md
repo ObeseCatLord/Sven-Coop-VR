@@ -50,7 +50,7 @@ Updated stereo senders include physical leaning and crouching in their hand offs
 
 The observer normally interpolates new wrist and head poses over 85 ms. When two consecutive packets arrive at least 125 ms apart, the viewer can spread the motion over up to 200 ms to reduce pauses on busy relays. A return to the usual packet rate restores the 85 ms interval. Tracking timeout and recovery use their own timing.
 
-When a sender opens a menu or loses OpenXR focus, the updated client and plugin clear the sender’s visible pose. The next tracked sample resumes the same stream. Older plugins or a lost stop command use the normal expiry.
+When a sender opens a menu or loses OpenXR focus, the client asks the plugin to clear the visible pose. If the sender stays paused, it retries the stop once after 125 ms. Gameplay resuming cancels the retry, and the next tracked sample continues the same stream. Older plugins and poses that miss both stop commands use the normal expiry.
 
 Update the sender, server plugin, and observer to see full wrist rotation from both grip poses. Pitch, yaw and roll turn the hand and its attached bones around the solved wrist. The forearm and upper arm retain their lengths. Older versions continue to use their supported pose format, including the earlier wrist-twist format. While the current format is confirmed, the sender refreshes only that capability. An updated plugin replies reliably over the game connection. If replies expire, the client resumes probing the earlier formats so it can recover after the server changes plugin versions.
 

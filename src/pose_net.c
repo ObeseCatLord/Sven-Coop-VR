@@ -61,14 +61,15 @@ static bool connected, loopback_only;
 static bool confirmed[3];
 static uint32_t confirmed_at[3];
 static uint32_t last_probe;
-static bool probed, sent, pose_sent;
-enum { PoseCapabilityMs = 2500, PoseVisibleMs = 650 };
+static bool probed, sent;
+static enum { PoseIdle, PoseLive, PoseStopRetry } pose_state;
+enum { PoseCapabilityMs = 2500, PoseVisibleMs = 650, PoseSendIntervalMs = 85, PoseStopRetryMs = 125 };
 
 void vr_pose_net_reset(void)
 {
     connected = false;
     sent = false;
-    pose_sent = false;
+    pose_state = PoseIdle;
     memset(confirmed, 0, sizeof(confirmed));
     probed = false;
 }
@@ -270,19 +271,24 @@ VrPoseNetStatus vr_pose_net_status(uint32_t now)
     uint32_t peer = vr_pose_net_connection();
     return (VrPoseNetStatus){.connection = peer, .capability = capability(now),
         .configured = vr_pose_net_configured(),
-        .recent_pose = pose_sent && now - last_pose < PoseVisibleMs};
+        .recent_pose = pose_state == PoseLive && now - last_pose < PoseVisibleMs};
 }
 
 void vr_pose_net_suspend(uint32_t now_ms)
 {
-    if (!pose_sent || !vr_pose_net_connection()) return;
-    pose_sent = false;
-    /* Let older peers and lost stop commands fall back to normal pose expiry. */
-    /* Include the relay's 300 ms queue in addition to the viewer's 350 ms. */
+    if (pose_state == PoseIdle || !vr_pose_net_connection()) return;
+    /* Finding a different matching peer can reset the sender state. */
+    if (pose_state == PoseIdle) return;
+    /* The relay can queue for 300 ms before the viewer's 350 ms expiry. */
     if (!confirmed[2] || now_ms - confirmed_at[2] >= PoseCapabilityMs ||
-        now_ms - last_pose >= PoseVisibleMs) return;
+        now_ms - last_pose >= PoseVisibleMs) {
+        pose_state = PoseIdle;
+        return;
+    }
+    if (pose_state == PoseStopRetry && now_ms - last_send < PoseStopRetryMs) return;
     api.send_unreliable(".svenvrpose stop");
     last_send = now_ms;
+    pose_state = pose_state == PoseLive ? PoseStopRetry : PoseIdle;
 }
 
 bool vr_pose_hand_offset(const float point[3], int hand[3])
@@ -310,7 +316,10 @@ void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3],
     const int twist[2], const int head_tilt[2],
     const int wrist[2][2])
 {
-    if (!vr_pose_net_connection() || (sent && now_ms - last_send < 85u)) return;
+    if (!vr_pose_net_connection()) return;
+    /* Gameplay has resumed even if the next send is still rate limited. */
+    if (pose_state == PoseStopRetry) pose_state = PoseIdle;
+    if (sent && now_ms - last_send < PoseSendIntervalMs) return;
     last_send = now_ms;
     sent = true;
     unsigned version = capability(now_ms);
@@ -351,6 +360,6 @@ void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3],
         if (extra < 0 || (size_t)extra >= available) return;
     }
     api.send_unreliable(command);
-    pose_sent = true;
+    pose_state = PoseLive;
     last_pose = now_ms;
 }
