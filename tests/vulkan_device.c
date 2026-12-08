@@ -153,7 +153,7 @@ int main(void)
     VrVulkanDevice device = {0};
     VkResult vk_result;
     if (XR_FAILED(vr_vulkan_device_create(&device, xr, 1, true, true, &vk_result)) ||
-        device.density.fragmentDensityMap || device.subsampled || device.queue != graphics ||
+        device.density.fragmentDensityMap || device.allow_subsampled || device.queue != graphics ||
         device.binding.physicalDevice != physical ||
         device.binding.type != XR_TYPE_GRAPHICS_BINDING_VULKAN2_KHR)
         return 1;
@@ -163,18 +163,18 @@ int main(void)
 
     have_extension = true;
     if (XR_FAILED(vr_vulkan_device_create(&device, xr, 1, true, false, NULL)) ||
-        device.density.fragmentDensityMap || device.subsampled) return 3;
+        device.density.fragmentDensityMap || device.allow_subsampled) return 3;
     vr_vulkan_device_destroy(&device);
 
     expect_density = true;
     if (XR_FAILED(vr_vulkan_device_create(&device, xr, 1, true, true, NULL)) ||
-        !device.density.fragmentDensityMap || !device.subsampled ||
+        !device.density.fragmentDensityMap || !device.allow_subsampled ||
         device.max_density_texel.width != 16 || device.max_density_texel.height != 8) return 4;
     vr_vulkan_device_destroy(&device);
 
     have_non_subsampled = true;
     if (XR_FAILED(vr_vulkan_device_create(&device, xr, 1, true, false, NULL)) ||
-        !device.density.fragmentDensityMap || device.subsampled) return 5;
+        !device.density.fragmentDensityMap || device.allow_subsampled) return 5;
     vr_vulkan_device_destroy(&device);
 
     fail_device = true;
@@ -184,9 +184,15 @@ int main(void)
         device_destroyed != 4)
         return 6;
 
+    fail_device = false;
+    if (XR_FAILED(vr_vulkan_device_create(&device, xr, 1, true, true, NULL)) ||
+        !device.density.fragmentDensityMapNonSubsampledImages || !device.allow_subsampled)
+        return 12;
+    vr_vulkan_device_destroy(&device);
+
     expect_density = fail_device = have_density_format = false;
     if (XR_FAILED(vr_vulkan_device_create(&device, xr, 1, true, true, NULL)) ||
-        device.density.fragmentDensityMap || device.subsampled || device.max_density_texel.width)
+        device.density.fragmentDensityMap || device.allow_subsampled || device.max_density_texel.width)
         return 7;
     vr_vulkan_device_destroy(&device);
     unsigned before = created, before_queues = queues;

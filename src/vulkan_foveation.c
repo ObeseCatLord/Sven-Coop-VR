@@ -73,7 +73,7 @@ done:
     return result;
 }
 
-XrResult vr_vulkan_eye_pair_create(VrVulkanEye eyes[2], const VrFoveation *profile,
+static XrResult create_eye_pair(VrVulkanEye eyes[2], const VrFoveation *profile,
     XrSession session, int64_t format, const VkExtent2D extents[2], bool subsampled)
 {
     if (eyes[0].handle || eyes[0].images || eyes[1].handle || eyes[1].images)
@@ -87,13 +87,27 @@ XrResult vr_vulkan_eye_pair_create(VrVulkanEye eyes[2], const VrFoveation *profi
     return result;
 }
 
+XrResult vr_vulkan_eye_pair_create(VrVulkanEye eyes[2], const VrFoveation *profile,
+    XrSession session, int64_t format, const VkExtent2D extents[2], bool non_subsampled, bool subsampled)
+{
+    if (non_subsampled) {
+        XrResult status = create_eye_pair(eyes, profile, session, format, extents, false);
+        if (!subsampled || (status != XR_ERROR_FEATURE_UNSUPPORTED &&
+            status != XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED))
+            return status;
+    }
+    if (!subsampled) return XR_ERROR_FEATURE_UNSUPPORTED;
+    return create_eye_pair(eyes, profile, session, format, extents, true);
+}
+
 XrResult vr_vulkan_foveated_pair_open(VrVulkanEye eyes[2], VrFoveation *profile,
     XrInstance instance, XrSystemId system, XrSession session, int64_t format,
-    const VkExtent2D extents[2], bool subsampled, bool eye_tracked, XrFoveationLevelFB strength)
+    const VkExtent2D extents[2], const VrVulkanDevice *device, bool eye_tracked, XrFoveationLevelFB strength)
 {
     XrResult status = vr_foveation_create(profile, instance, system, session, eye_tracked, strength);
     if (status != XR_SUCCESS) return status;
-    return vr_vulkan_eye_pair_create(eyes, profile, session, format, extents, subsampled);
+    return vr_vulkan_eye_pair_create(eyes, profile, session, format, extents,
+        device->density.fragmentDensityMapNonSubsampledImages, device->allow_subsampled);
 }
 
 void vr_vulkan_eye_destroy(VrVulkanEye *eye)

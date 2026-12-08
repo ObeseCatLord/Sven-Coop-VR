@@ -125,7 +125,7 @@ XrResult vr_vulkan_device_create(VrVulkanDevice *device, XrInstance instance, Xr
         opened.max_density_texel = density_texel_limit(handle, physical);
     bool use_density = opened.max_density_texel.width && opened.max_density_texel.height &&
         (opened.density.fragmentDensityMapNonSubsampledImages || allow_subsampled);
-    opened.subsampled = use_density && !opened.density.fragmentDensityMapNonSubsampledImages;
+    opened.allow_subsampled = use_density && allow_subsampled;
     if (!use_density)
         opened.density = (VkPhysicalDeviceFragmentDensityMapFeaturesEXT){
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_DENSITY_MAP_FEATURES_EXT};

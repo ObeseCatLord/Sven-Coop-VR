@@ -356,7 +356,7 @@ static void make_foveated_views(VrSession *vr, XrSystemId system, int64_t format
     };
     XrFoveationLevelFB strength = vr_foveation_level(getenv("SVENVR_FOVEATION_LEVEL"));
     XrResult status = vr_vulkan_foveated_pair_open(vr->foveated_eyes, &vr->foveation,
-        vr->instance, system, vr->session, format, extents, vr->vulkan.subsampled, eye_tracked, strength);
+        vr->instance, system, vr->session, format, extents, &vr->vulkan, eye_tracked, strength);
     if (status != XR_SUCCESS) {
         ok(vr, status, "foveated swapchain setup");
         vr_log("SvenVR: foveated swapchains unavailable (%d)%s\n", (int)status,
@@ -375,7 +375,8 @@ static void make_foveated_views(VrSession *vr, XrSystemId system, int64_t format
             return;
         }
     }
-    vr_log("SvenVR: Vulkan foveation swapchains ready (fixed level %d%s)\n",
+    vr_log("SvenVR: Vulkan foveation swapchains ready (%s images, fixed level %d%s)\n",
+        vr->foveated_eyes[0].subsampled ? "subsampled" : "non-subsampled",
         (int)strength, vr->foveation.eye_tracked ? ", eye tracking available in-frame" : "");
 }
 #endif

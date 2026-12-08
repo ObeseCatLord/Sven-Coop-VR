@@ -3,6 +3,8 @@
 static unsigned created, destroyed, updated, invalid_eye;
 static unsigned loss_on_create, loss_on_update;
 static bool expect_subsampled, drop_map, gaze_ready;
+static bool reject_right_layout;
+static unsigned non_subsampled_requests, subsampled_requests;
 static unsigned tracked_updates, gaze_queries;
 static XrSwapchain blocked_tracking_eye;
 static XrFoveationProfileFB applied[32];
@@ -16,7 +18,11 @@ XRAPI_ATTR XrResult XRAPI_CALL xrCreateSwapchain(XrSession session,
         !(create->flags & XR_SWAPCHAIN_CREATE_FOVEATION_FRAGMENT_DENSITY_MAP_BIT_FB))
         return XR_ERROR_VALIDATION_FAILURE;
     const XrVulkanSwapchainCreateInfoMETA *meta = create->next;
-    if (expect_subsampled != (meta != NULL)) return XR_ERROR_VALIDATION_FAILURE;
+    if (meta) ++subsampled_requests;
+    else ++non_subsampled_requests;
+    if (!reject_right_layout && expect_subsampled != (meta != NULL)) return XR_ERROR_VALIDATION_FAILURE;
+    if (reject_right_layout && !meta && info->width == 1320)
+        return XR_ERROR_FEATURE_UNSUPPORTED;
     if (meta && !(meta->additionalCreateFlags & VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT))
         return XR_ERROR_VALIDATION_FAILURE;
     *out = (XrSwapchain)(uintptr_t)++created;
@@ -78,7 +84,7 @@ static bool check_deferred_tracking(const VkExtent2D extents[2])
         .eye_tracked = true, .update_swapchain = apply, .get_eye_state = gaze};
     VrVulkanEye stereo[2] = {0};
     if (vr_vulkan_eye_pair_create(stereo, &profile, XR_NULL_HANDLE, VK_FORMAT_R8G8B8A8_SRGB,
-        extents, false) != XR_SUCCESS)
+        extents, true, false) != XR_SUCCESS)
         return false;
 
     XrSwapchain eyes[2] = {stereo[0].handle, stereo[1].handle};
@@ -129,12 +135,12 @@ int main(void)
     invalid_eye = created + 2;
     destroyed = updated = 0;
     if (vr_vulkan_eye_pair_create(stereo, &profile, XR_NULL_HANDLE, VK_FORMAT_R8G8B8A8_SRGB,
-        extents, false) != XR_ERROR_RUNTIME_FAILURE || stereo[0].handle || stereo[1].handle ||
+        extents, true, true) != XR_ERROR_RUNTIME_FAILURE || stereo[0].handle || stereo[1].handle ||
         stereo[0].images || stereo[1].images || destroyed != 24 || updated != 8)
         return 6;
 
     if (XR_FAILED(vr_vulkan_eye_pair_create(stereo, &profile, XR_NULL_HANDLE, VK_FORMAT_R8G8B8A8_SRGB,
-        extents, false)) || !stereo[0].handle || !stereo[1].handle ||
+        extents, true, true)) || !stereo[0].handle || !stereo[1].handle ||
         stereo[0].handle == stereo[1].handle || stereo[1].extent.width != 1320 || updated != 104)
         return 7;
     vr_vulkan_eye_destroy(&stereo[0]);
@@ -143,16 +149,34 @@ int main(void)
     loss_on_create = created + 1;
     destroyed = updated = 0;
     if (vr_vulkan_eye_pair_create(stereo, &profile, XR_NULL_HANDLE, VK_FORMAT_R8G8B8A8_SRGB,
-        extents, false) != XR_SESSION_LOSS_PENDING || created != loss_on_create ||
+        extents, true, true) != XR_SESSION_LOSS_PENDING || created != loss_on_create ||
         destroyed != (1u << loss_on_create) || updated || stereo[0].handle || stereo[1].handle)
         return 8;
 
     loss_on_update = created + 2;
     destroyed = updated = 0;
     if (vr_vulkan_eye_pair_create(stereo, &profile, XR_NULL_HANDLE, VK_FORMAT_R8G8B8A8_SRGB,
-        extents, false) != XR_SESSION_LOSS_PENDING || created != loss_on_update ||
+        extents, true, true) != XR_SESSION_LOSS_PENDING || created != loss_on_update ||
         destroyed != (3u << (loss_on_update - 1)) || destroyed != updated ||
         stereo[0].handle || stereo[1].handle)
         return 9;
-    return check_deferred_tracking(extents) ? 0 : 10;
+    if (!check_deferred_tracking(extents)) return 10;
+
+    reject_right_layout = true;
+    non_subsampled_requests = subsampled_requests = destroyed = 0;
+    unsigned first = created + 1;
+    if (vr_vulkan_eye_pair_create(stereo, &profile, XR_NULL_HANDLE, VK_FORMAT_R8G8B8A8_SRGB,
+        extents, true, true) != XR_SUCCESS || !stereo[0].subsampled || !stereo[1].subsampled ||
+        destroyed != (1u << first) || non_subsampled_requests != 2 || subsampled_requests != 2)
+        return 11;
+    vr_vulkan_eye_destroy(&stereo[0]);
+    vr_vulkan_eye_destroy(&stereo[1]);
+
+    non_subsampled_requests = subsampled_requests = destroyed = 0;
+    first = created + 1;
+    if (vr_vulkan_eye_pair_create(stereo, &profile, XR_NULL_HANDLE, VK_FORMAT_R8G8B8A8_SRGB,
+        extents, true, false) != XR_ERROR_FEATURE_UNSUPPORTED || stereo[0].handle || stereo[1].handle ||
+        destroyed != (1u << first) || non_subsampled_requests != 2 || subsampled_requests)
+        return 12;
+    return 0;
 }

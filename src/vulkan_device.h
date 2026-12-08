@@ -14,7 +14,7 @@ typedef struct {
     VkQueue queue;
     VkPhysicalDeviceFragmentDensityMapFeaturesEXT density;
     VkExtent2D max_density_texel;
-    bool subsampled;
+    bool allow_subsampled;
 } VrVulkanDevice;
 
 /* The XR instance must enable XR_KHR_vulkan_enable2. Allow subsampled images

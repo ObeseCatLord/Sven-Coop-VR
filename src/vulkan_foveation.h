@@ -5,6 +5,7 @@
 #include <vulkan/vulkan.h>
 #include "foveation.h"
 #include <openxr/openxr_platform.h>
+#include "vulkan_device.h"
 
 typedef struct {
     VkImage color, density;
@@ -57,13 +58,13 @@ typedef struct {
  * is enabled, and the renderer can use subsampled attachments. */
 XrResult vr_vulkan_eye_create(VrVulkanEye *eye, const VrFoveation *profile,
     XrSession session, int64_t format, uint32_t width, uint32_t height, bool subsampled);
-/* Provision or roll back both swapchains as a unit. */
+/* Provision or roll back both eyes as a unit, trying supported image layouts. */
 XrResult vr_vulkan_eye_pair_create(VrVulkanEye eyes[2], const VrFoveation *profile,
-    XrSession session, int64_t format, const VkExtent2D extents[2], bool subsampled);
-/* Open a profile and both eyes, retrying with a fixed profile if needed. */
+    XrSession session, int64_t format, const VkExtent2D extents[2], bool non_subsampled, bool subsampled);
+/* Open a profile and both eyes using the layouts enabled for this device. */
 XrResult vr_vulkan_foveated_pair_open(VrVulkanEye eyes[2], VrFoveation *profile,
     XrInstance instance, XrSystemId system, XrSession session, int64_t format,
-    const VkExtent2D extents[2], bool subsampled, bool eye_tracked, XrFoveationLevelFB strength);
+    const VkExtent2D extents[2], const VrVulkanDevice *device, bool eye_tracked, XrFoveationLevelFB strength);
 void vr_vulkan_eye_destroy(VrVulkanEye *eye);
 
 /* Destroy the targets after completing GPU work and before the XR swapchain. */

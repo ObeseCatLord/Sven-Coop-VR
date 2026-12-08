@@ -424,7 +424,7 @@ static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSes
     bool ok = false;
     if (density) {
         XrResult status = vr_vulkan_foveated_pair_open(eyes, &profile, instance, system, session,
-            format, extents, device->subsampled, eye_tracking, strength);
+            format, extents, device, eye_tracking, strength);
         if (status != XR_SUCCESS) {
             fprintf(stderr, "Foveated eye swapchain setup failed (OpenXR %d)\n", (int)status);
             goto done;
@@ -457,7 +457,8 @@ static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSes
     printf("Framebuffer samples: left %ux, right %ux, scope %ux\n",
         targets[0].targets.samples, targets[1].targets.samples, targets[2].targets.samples);
     if (density)
-        printf("Foveated eye framebuffers: fixed profile, density maps and depth ready%s\n",
+        printf("Foveated eye framebuffers: %s images, fixed profile, density maps and depth ready%s\n",
+            eyes[0].subsampled ? "subsampled" : "non-subsampled",
             profile.eye_tracked ? "; eye tracking will be tested in-frame" : "");
     XrReferenceSpaceCreateInfo create = {.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO,
         .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL, .poseInReferenceSpace.orientation.w = 1};
