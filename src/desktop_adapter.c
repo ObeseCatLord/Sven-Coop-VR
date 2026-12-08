@@ -61,6 +61,7 @@ static CalcRefdef real_refdef;
 static CreateMove real_move;
 static int (*real_update_client_data)(void *, float);
 static float (*get_cvar_float)(const char *);
+static int (*client_command)(const char *);
 static double scope_tangent;
 static float hud_fov, nominal_fov = 90;
 static bool capture_right;
@@ -103,6 +104,7 @@ static bool quick_crouch_jump = true;
 static VrQuickJump jump;
 static VrAimBrace aim_brace;
 static VrWeaponInput weapon_input;
+static bool inventory_ready;
 static VrButtonState flashlight_button;
 static bool flashlight_pending;
 static unsigned dominant_hand = 1;
@@ -140,6 +142,7 @@ static void reset_controller_gestures(void)
 {
     vr_quick_jump(&jump, false, false, 0);
     vr_controls_weapon(&weapon_input, NULL, false, 0);
+    inventory_ready = false;
     flashlight_button = VR_BUTTON_WAIT_RELEASE;
     flashlight_pending = false;
 }
@@ -397,6 +400,7 @@ static int initialize(const void *engine, int version)
         const char *track_model = getenv("SVENVR_TRACKED_VIEWMODEL");
         enable_tracked_viewmodel = !track_model || strcmp(track_model, "0");
         get_cvar_float = NULL;
+        client_command = NULL;
         trace_line = NULL;
 #ifdef SVENVR_HAVE_WORLD
         get_level_name = NULL;
@@ -405,6 +409,8 @@ static int initialize(const void *engine, int version)
             int (*add_command)(const char *, void (*)(void));
             memcpy(&add_command, (const unsigned char *)engine + 17*sizeof(void *), sizeof(add_command));
             if (add_command) add_command("svenvr_recenter", recenter);
+            /* pfnClientCmd queues stock inventory commands on the local client. */
+            memcpy(&client_command, (const unsigned char *)engine + 20*sizeof(void *), sizeof(client_command));
             memcpy(&get_cvar_float, (const unsigned char *)engine + 15*sizeof(void *), sizeof(get_cvar_float));
             memcpy(&trace_line, (const unsigned char *)engine + 59*sizeof(void *), sizeof(trace_line));
 #ifdef SVENVR_HAVE_WORLD
@@ -499,6 +505,8 @@ static void move(float frametime, UserCmd *cmd, int active)
     VrJumpAction jump_action = quick_crouch_jump ?
         vr_quick_jump(&jump, dominant->aim_valid, dominant->primary, now) : VR_JUMP_NONE;
     VrWeaponActions weapon = vr_controls_weapon(&weapon_input, dominant, trigger_consumed, now);
+    const char *inventory = vr_controls_inventory_step(&inventory_ready, dominant);
+    if (inventory && client_command) client_command(inventory);
     XrVector3f braced_aim;
     bool braced = vr_controls_brace_aim(&aim_brace, dominant, support, &braced_aim);
     float stock_yaw = cmd->angles[1] * pi/180;

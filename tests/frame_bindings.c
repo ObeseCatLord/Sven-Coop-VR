@@ -185,6 +185,39 @@ static bool weapon_gestures(void)
     return vr_controls_weapon(&input, &hand, false, 590).fire == VR_FIRE_PRIMARY;
 }
 
+static bool inventory_gestures(void)
+{
+    bool ready = false;
+    VrHand hand = {.aim_valid = true, .stick_active = true, .stick = {0, .8f}};
+    if (vr_controls_inventory_step(&ready, &hand)) return false;
+    hand.stick.y = 0;
+    if (vr_controls_inventory_step(&ready, &hand) || !ready) return false;
+    hand.stick = (XrVector2f){.72f, .72f};
+    if (vr_controls_inventory_step(&ready, &hand)) return false;
+    hand.stick.x = .1f;
+    const char *command = vr_controls_inventory_step(&ready, &hand);
+    if (!command || strcmp(command, "invprev") || vr_controls_inventory_step(&ready, &hand)) return false;
+    hand.stick.y = .42f;
+    if (vr_controls_inventory_step(&ready, &hand) || ready) return false;
+    hand.stick.y = -.82f;
+    if (vr_controls_inventory_step(&ready, &hand)) return false;
+    hand.stick.y = 0;
+    vr_controls_inventory_step(&ready, &hand);
+    hand.stick.y = -.82f;
+    command = vr_controls_inventory_step(&ready, &hand);
+    if (!command || strcmp(command, "invnext")) return false;
+    hand.stick.y = 0;
+    vr_controls_inventory_step(&ready, &hand);
+    hand.stick_active = false;
+    if (vr_controls_inventory_step(&ready, &hand) || ready) return false;
+    hand.stick_active = true;
+    hand.stick.y = -.82f;
+    if (vr_controls_inventory_step(&ready, &hand)) return false;
+    hand.stick.y = 0;
+    vr_controls_inventory_step(&ready, &hand);
+    return !vr_controls_inventory_step(&ready, NULL) && !ready;
+}
+
 static bool flashlight_release(void)
 {
     VrButtonState state = VR_BUTTON_WAIT_RELEASE;
@@ -276,5 +309,6 @@ int main(void)
     if (!weapon_gestures()) return 13;
     if (!flashlight_release()) return 14;
     if (!viewmodel_orientation()) return 15;
+    if (!inventory_gestures()) return 16;
     return 0;
 }

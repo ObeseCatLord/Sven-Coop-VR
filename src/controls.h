@@ -22,7 +22,7 @@ typedef struct {
 
 typedef struct {
     XrPosef grip, aim;
-    bool grip_valid, aim_valid;
+    bool grip_valid, aim_valid, stick_active;
     XrVector2f stick;
     float trigger, squeeze;
     bool stick_click, primary, secondary, menu, bumper;
@@ -44,6 +44,8 @@ typedef struct {
 typedef struct { bool reload; VrFireMode fire; } VrWeaponActions;
 VrWeaponActions vr_controls_weapon(VrWeaponInput *input, const VrHand *hand,
     bool trigger_consumed, uint32_t now);
+
+const char *vr_controls_inventory_step(bool *ready, const VrHand *hand);
 
 typedef enum { VR_BUTTON_WAIT_RELEASE, VR_BUTTON_UP, VR_BUTTON_DOWN } VrButtonState;
 bool vr_controls_button_released(VrButtonState *state, bool available, bool pressed);

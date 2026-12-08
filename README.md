@@ -43,6 +43,8 @@ In experimental stereo mode, the first-person weapon model follows the dominant 
 
 In stereo mode, use a weapon’s normal zoom control to open a **picture-in-picture scope**. The surrounding view stays at normal magnification. The centered inset has a crosshair and shows a separate render aimed with the dominant controller or two-handed aim. The scope camera accounts for the inset’s size so Sven’s weapon zoom magnifies the target inside it. The experimental native Vulkan renderer draws the inset directly and retains foveation on runtimes that support it. The OpenGL capture path can supply the scope when native rendering is unavailable. Both paths require an OpenXR runtime that supports two simultaneous composition layers. Live weapon gameplay still needs verification.
 
+Push the dominant stick up for the previous weapon or down for the next weapon. Return the stick to center before cycling again. Sven’s normal weapon selection settings apply. With fast switch disabled, use the trigger to confirm the highlighted weapon.
+
 Tap the dominant grip and release within 200 ms to reload. Hold it for 200 ms before pulling the trigger to use secondary fire. Each trigger pull keeps its fire mode until released. The dominant bumper and second face button also give direct reload and secondary fire where available.
 
 Press and release the off-hand second face button to toggle Sven’s flashlight. The default right-handed bindings use left Y on Touch, left B on Index, and left D-pad Right on Steam Frame. The game and server apply their usual flashlight rules. [Sven flashlight command](https://wiki.svencoop.com/Console/Commands/Impulse)

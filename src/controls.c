@@ -202,9 +202,11 @@ bool vr_controls_read(const VrControls *controls, XrSession session, XrSpace spa
             .action = controls->actions[VR_STICK], .subactionPath = controls->hands[hand]};
         XrActionStateVector2f stick = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
         XrActionStateBoolean touch_state = button_state(controls, session, hand, VR_TRACKPAD_TOUCH);
-        if ((!touch_state.isActive || touch_state.currentState) &&
-            XR_SUCCEEDED(xrGetActionStateVector2f(session, &info, &stick)) && stick.isActive)
-            out->stick = stick.currentState;
+        if (XR_SUCCEEDED(xrGetActionStateVector2f(session, &info, &stick)) && stick.isActive) {
+            out->stick_active = true;
+            if (!touch_state.isActive || touch_state.currentState)
+                out->stick = stick.currentState;
+        }
         out->trigger = button(controls, session, hand, VR_TRIGGER_CLICK) ?
             1.0f : analog(controls, session, hand, VR_TRIGGER);
         out->squeeze = button(controls, session, hand, VR_SQUEEZE_CLICK) ?
@@ -323,6 +325,20 @@ VrWeaponActions vr_controls_weapon(VrWeaponInput *input, const VrHand *hand,
     }
     actions.fire = input->fire;
     return actions;
+}
+
+const char *vr_controls_inventory_step(bool *ready, const VrHand *hand)
+{
+    if (!hand || !hand->aim_valid || !hand->stick_active ||
+        !isfinite(hand->stick.x) || !isfinite(hand->stick.y)) {
+        *ready = false;
+        return NULL;
+    }
+    float x = fabsf(hand->stick.x), y = fabsf(hand->stick.y);
+    if (x < .30f && y < .30f) *ready = true;
+    if (!*ready || x >= .55f || y <= .60f) return NULL;
+    *ready = false;
+    return hand->stick.y > 0 ? "invprev" : "invnext";
 }
 
 bool vr_controls_button_released(VrButtonState *state, bool available, bool pressed)
