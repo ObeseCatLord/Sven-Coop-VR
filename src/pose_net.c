@@ -16,7 +16,9 @@
 
 typedef struct {
     int type;
-    uint8_t ip[4], reserved[26];
+    uint8_t ip[4], reserved[16];
+    uint32_t steam_id_low, steam_id_high;
+    uint8_t padding[2];
     uint16_t port;
 } NetAddress;
 
@@ -42,13 +44,15 @@ typedef struct {
 
 _Static_assert(sizeof(NetAddress) == 36, "Sven 5.26 network address ABI");
 _Static_assert(offsetof(NetStatus, remote) == 40, "Sven 5.26 network status ABI");
-
+_Static_assert(offsetof(NetAddress, steam_id_low) == 24 &&
+    offsetof(NetAddress, steam_id_high) == 28, "Sven 5.26 network Steam ID ABI");
 _Static_assert(offsetof(NetAddress, port) == 34, "Sven 5.26 network port ABI");
 
 static EnginePoseApi api;
-static struct in_addr *hosts, active_host;
+static struct in_addr *hosts;
 static size_t host_count;
 static uint16_t port;
+static uint64_t steam_peer, active_peer;
 static uint32_t last_send, last_pose;
 static uint32_t connection;
 static bool connected, loopback_only;
@@ -95,12 +99,27 @@ static bool resolve_hosts(const char *name)
     return host_count != 0;
 }
 
+/* Sven's Steam2 syntax names a public-universe individual desktop account.
+ * The Steam2 universe numbers 0 and 1 both map to the public universe. */
+static uint64_t parse_steam_peer(const char *id)
+{
+    if ((id[0] != '0' && id[0] != '1') || id[1] != ':' ||
+        (id[2] != '0' && id[2] != '1') || id[3] != ':') return 0;
+    const char *account = id + 4;
+    if (!*account || account[strspn(account, "0123456789")]) return 0;
+    unsigned long half = strtoul(account, NULL, 10);
+    if (half > UINT32_MAX / 2) return 0;
+    uint32_t number = (uint32_t)half * 2u + (unsigned)(id[2] - '0');
+    return number ? (UINT64_C(0x01100001) << 32) | number : 0;
+}
+
 void vr_pose_net_bind(const void *engine_table)
 {
     free(hosts);
     hosts = NULL;
     host_count = 0;
     loopback_only = false;
+    steam_peer = 0;
     vr_pose_net_reset();
     const char *endpoint = getenv("SVENVR_POSE_SERVER");
     if (!engine_table || !endpoint || !*endpoint) return;
@@ -116,6 +135,11 @@ void vr_pose_net_bind(const void *engine_table)
     if (!strcmp(endpoint, "loopback")) {
         loopback_only = true;
         return;
+    }
+    if (!strncmp(endpoint, "STEAM_", 6)) {
+        steam_peer = parse_steam_peer(endpoint + 6);
+        if (steam_peer) return;
+        goto invalid;
     }
     char name[254];
     const char *separator = strchr(endpoint, ':');
@@ -136,14 +160,14 @@ void vr_pose_net_bind(const void *engine_table)
     return;
 
 invalid:
-    vr_log("SvenVR: use hostname:port, IPv4:port or loopback for SVENVR_POSE_SERVER\n");
+    vr_log("SvenVR: use hostname:port, IPv4:port, loopback or STEAM_1:X:Y for SVENVR_POSE_SERVER\n");
 }
 
-static uint32_t accept_peer(struct in_addr host)
+static uint32_t accept_peer(uint64_t peer)
 {
-    if (!connected || active_host.s_addr != host.s_addr) {
+    if (!connected || active_peer != peer) {
         vr_pose_net_reset();
-        active_host = host;
+        active_peer = peer;
         connected = true;
         if (++connection == 0) ++connection;
     }
@@ -152,16 +176,20 @@ static uint32_t accept_peer(struct in_addr host)
 
 uint32_t vr_pose_net_connection(void)
 {
-    if (!loopback_only && !host_count) return 0;
+    if (!loopback_only && !host_count && !steam_peer) return 0;
     NetStatus status = {0};
     api.net->status(&status);
-    enum { LoopbackAddress = 1, IPv4Address = 3 };
+    enum { LoopbackAddress = 1, IPv4Address = 3, SteamAddress = 7 };
     if (status.connected && loopback_only && status.remote.type == LoopbackAddress)
-        return accept_peer((struct in_addr){0});
+        return accept_peer(0);
+    if (status.connected && steam_peer && status.remote.type == SteamAddress) {
+        uint64_t id = ((uint64_t)status.remote.steam_id_high << 32) | status.remote.steam_id_low;
+        if (id == steam_peer) return accept_peer(id);
+    }
     if (status.connected && status.remote.type == IPv4Address && status.remote.port == port) {
         for (size_t i = 0; i < host_count; ++i) {
             if (!memcmp(status.remote.ip, &hosts[i], sizeof(hosts[i])))
-                return accept_peer(hosts[i]);
+                return accept_peer(hosts[i].s_addr);
         }
     }
     if (connected) vr_pose_net_reset();

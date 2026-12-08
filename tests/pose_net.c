@@ -7,7 +7,9 @@
 
 typedef struct {
     int type;
-    unsigned char ip[4], unused[26];
+    unsigned char ip[4], unused[16];
+    uint32_t steam_id_low, steam_id_high;
+    unsigned char padding[2];
     unsigned short port;
 } TestAddress;
 
@@ -235,5 +237,43 @@ int main(int argc, char **argv)
     vr_pose_net_send(9601, 3, 35, hands, twist, head, wrist);
     if (!rejoined || rejoined == first || sends != prior + 2 ||
         strcmp(last_command, ".svenvrpose 1 3 35 15 6 14 19 -8 35")) return 40;
+
+    const TestAddress steam = {.type = 7, .steam_id_low = 24691357, .steam_id_high = 0x01100001};
+    current.remote = steam;
+    if (vr_pose_net_connection()) return 41;
+    const char *const invalid_steam[] = {"STEAM_", "STEAM_1", "STEAM_1:1:", "STEAM_1:1:+12345678",
+        "STEAM_1:1:12345678x", "STEAM_1:1:2159829326", "STEAM_1:1:18446744073709551616",
+        "STEAM_2:1:12345678", "STEAM_1:3:12345677"};
+    for (size_t i = 0; i < sizeof(invalid_steam) / sizeof(*invalid_steam); ++i) {
+        setenv("SVENVR_POSE_SERVER", invalid_steam[i], 1);
+        vr_pose_net_bind(&engine);
+        if (vr_pose_net_connection()) return 42;
+    }
+    setenv("SVENVR_POSE_SERVER", "STEAM_0:1:12345678", 1);
+    vr_pose_net_bind(&engine);
+    if (!vr_pose_net_connection()) return 43;
+    setenv("SVENVR_POSE_SERVER", "STEAM_1:1:12345678", 1);
+    vr_pose_net_bind(&engine);
+    first = vr_pose_net_connection();
+    if (!first) return 44;
+    vr_pose_net_accept_capability(9700, 4);
+    prior = sends;
+    vr_pose_net_send(9701, 3, 35, hands, twist, head, wrist);
+    if (sends != prior + 1 || strncmp(last_command, ".svenvrpose 4 ", 14)) return 45;
+    unsigned prior_wrist_probes = wrist_probes;
+    current.remote.steam_id_low ^= 1u;
+    vr_pose_net_send(10702, 3, 35, hands, twist, head, wrist);
+    if (vr_pose_net_connection() || sends != prior + 1 || wrist_probes != prior_wrist_probes) return 46;
+    current.remote = steam;
+    current.remote.steam_id_high ^= UINT32_C(0x01000000);
+    if (vr_pose_net_connection()) return 47;
+    current.remote = steam;
+    current.remote.type = 3;
+    if (vr_pose_net_connection()) return 48;
+    current.remote = steam;
+    rejoined = vr_pose_net_connection();
+    vr_pose_net_send(10703, 3, 35, hands, twist, head, wrist);
+    if (!rejoined || rejoined == first || sends != prior + 2 || wrist_probes != prior_wrist_probes + 1 ||
+        strcmp(last_command, ".svenvrpose 1 3 35 15 6 14 19 -8 35")) return 49;
     return 0;
 }

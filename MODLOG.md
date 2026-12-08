@@ -770,3 +770,8 @@
 
 - Adapted Lambda1VR-PC’s weapon selection and shoulder reach. The crowbar remains the default, and `SVENVR_BACKPACK_WEAPON` accepts Sven’s pipe wrench or disables the gesture. The draw and return reuse the existing inventory ownership check, selection acknowledgement and stock commands. The dominant-hand zone uses Lambda1VR-PC’s wider threshold except in Alt2, where the dominant hand controls the flashlight. [Lambda1VR-PC backpack logic](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/engine/client/vr/vr_client.c#L305)
 - All 24 isolated tests passed. Controller coverage includes the wider shoulder boundary, ownership, grip release and returning to the previous weapon. Linux, both Windows configurations, and the Steam Linux payload built.
+
+## Pose sharing through Sven’s Steam relay
+
+- Friends joining a listen server through Steam can set `SVENVR_POSE_SERVER` to the host’s `STEAM_1:X:Y` address. Both stock 5.26 engines use address type 7 and store the Steam ID words at offsets 24 and 28. The adapter compares the complete account ID before sending probes or poses. The host continues to use `loopback`. [Sven’s Steam relay syntax](https://wiki.svencoop.com/Change_log/5.19)
+- A GPU-isolated probe invoked the stock Linux parser and checked both public-universe prefixes against the adapter. The endpoint test also covers neighboring accounts, different universes, malformed addresses, and capability reset on reconnect. The simulated Steam-peer wave reached fixed-length Studio IK over the fixture’s UDP bridge. Live authenticated Steam relay play remains unverified.

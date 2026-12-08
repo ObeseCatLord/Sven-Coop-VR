@@ -14,9 +14,15 @@ SVENVR_STEREO=1 SVENVR_POSE_SERVER=127.0.0.1:27037 \
 If you host and play in the same Sven process through **Create Game**, set
 `SVENVR_POSE_SERVER=loopback` on the hosting client. Install the plugin for the
 host’s local server as usual. Friends joining over the network set
-`SVENVR_POSE_SERVER` to the address and game port they connect to. Use
-`127.0.0.1:port` when you and a separate dedicated server share a machine.
+`SVENVR_POSE_SERVER` to the endpoint they connect to. Use `127.0.0.1:port`
+when you and a separate dedicated server share a machine.
 [Sven’s listen-server guide](https://wiki.svencoop.com/Running_a_server)
+
+For a friend joining through Sven’s Steam relay with `connect STEAM_1:1:12345678`,
+set `SVENVR_POSE_SERVER=STEAM_1:1:12345678`, using the host’s actual Steam ID.
+`STEAM_0` is also accepted as the legacy public-universe prefix. Pose sharing
+requires Sven’s current Steam peer to match that account exactly. The hosting
+player still uses `loopback`. [Sven’s Steam P2P connection syntax](https://wiki.svencoop.com/Change_log/5.19)
 
 In the observer’s game console, enter `cmd .svenvrwatch 1` and close the menu. Any Sven 5.26 client can opt in. Use `cmd .svenvrwatch 0` to stop viewing. The observer opts in again after a map change. The sender transmits poses only while connected to the configured endpoint.
 
@@ -28,7 +34,7 @@ Samples waiting more than 300 ms are dropped. [Sven scheduler](https://wiki.sven
 
 ## Player-model IK
 
-Launch the observing client with `SVENVR_POSE_SERVER` set to the same server address and port. Stereo VR clients start model viewing automatically after joining the configured server. Set `SVENVR_AVATAR=0` to start with viewing off. For a monitor-only observer, launch with `SVENVR_OPENXR=0 SVENVR_AVATAR=1` to start viewing automatically. You can also enter `svenvr_avatar` after joining and return to the game. Use the same command to toggle viewing off or back on. The renderer applies incoming hand positions to compatible Studio v10 arm chains and blends back to the game animation when the pose stream stops. The client restores model viewing after reconnecting to the configured server or entering the next map. Switching model viewing off clears that preference.
+Launch the observing client with `SVENVR_POSE_SERVER` set to its endpoint for the server. Stereo VR clients start model viewing automatically after joining the configured server. Set `SVENVR_AVATAR=0` to start with viewing off. For a monitor-only observer, launch with `SVENVR_OPENXR=0 SVENVR_AVATAR=1` to start viewing automatically. You can also enter `svenvr_avatar` after joining and return to the game. Use the same command to toggle viewing off or back on. The renderer applies incoming hand positions to compatible Studio v10 arm chains and blends back to the game animation when the pose stream stops. The client restores model viewing after reconnecting to the configured server or entering the next map. Switching model viewing off clears that preference.
 
 Update both the plugin and client to recover model viewing after a live plugin reload. While in gameplay on the configured server, the client checks its subscription every four seconds. If the server has lost it, the client clears the old poses and subscribes with a new nonce. Delayed messages for the old subscription are rejected. Beam overlays still require the map to precache the beam sprite. [Sven plugin reload commands](https://wiki.svencoop.com/Running_Scripts#Console_commands)
 
@@ -60,7 +66,7 @@ The `avatar_loopback` test runs the current client sender and observer over real
 ./scripts/run-isolated-test.sh -- "$PWD/build-linux/avatar_subscription_test" --loopback
 ```
 
-The same test applies a 50 ms delay on each network leg with jitter, delays one pose so it arrives out of order, and drops the first sample of the second wave. Under that fixture clock, the wrist visibly rose after 125 ms and 200 ms, respectively. Both arms kept their stock lengths throughout and returned to stock animation after the stream stopped. These timings characterize the client path under controlled input.
+The same test applies a 50 ms delay on each network leg with jitter, delays one pose so it arrives out of order, and drops the first sample of the second wave. Under that fixture clock, the wrist visibly rose after 125 ms and 200 ms, respectively. Both arms kept their stock lengths throughout and returned to stock animation after the stream stopped. These timings characterize the client path under controlled input. The `avatar_steam_peer` variant simulates Sven reporting a Steam peer and runs the same wave over the fixture’s private UDP bridge. Authenticated Steam relay traffic still needs live verification.
 
 The stock Sven 5.26 dedicated server ran a budget fixture with 31 synthetic senders and one viewer. With maximum-length user IDs, the busiest tick used 824 bytes and the longest wait between a sender’s turns was 200 ms. The scheduled relay forwarded 24 poses to current and legacy viewers. The fixture uses Sven’s command tokenizer, the production pose parser, and the real connection user ID of a stock server bot. It also checks that the server rejects an overreach sample and blocks an immediate retry. The test replays the current viewer’s production payloads through UDP loopback and the client’s Studio hook. It checks three ordered poses, then tests a 20-sample wave with 50 ms on each leg, jitter, one dropped sample and one reordered sample. It verifies both wrist peaks, unchanged arm and held-model segment lengths, and recovery when the stream stops. The server kills the sender while its final raised pose is queued. Replaying the death reset restores the observer’s stock animation and rejects a delayed pose from the previous life. The fixture then issues `as_reloadplugin SvenVR` with the bots still connected and replays the replacement subscription and its first full-wrist pose. Build the Linux tests and run the [isolated dedicated-server test](../tests/run-stock-relay.sh).
 

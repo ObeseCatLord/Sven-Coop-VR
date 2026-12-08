@@ -14,7 +14,9 @@
 #include <string.h>
 
 static void (*toggle)(void);
-static bool configured_peer, listen_peer;
+typedef enum { WaveIPv4, WaveListen, WaveSteam } WavePeer;
+static bool configured_peer;
+static WavePeer wave_peer;
 static const char *level = "maps/svencoop1.bsp";
 
 static const char *level_name(void) { return level; }
@@ -161,7 +163,9 @@ Uint32 SDLCALL SDL_GetTicks(void) { return ticks; }
 Uint64 SDLCALL SDL_GetPerformanceCounter(void) { return performance_counter_override ? performance_counter_override : ticks; }
 typedef struct {
     int type;
-    unsigned char ip[4], unused[26];
+    unsigned char ip[4], unused[16];
+    uint32_t steam_id_low, steam_id_high;
+    unsigned char padding[2];
     uint16_t port;
 } NetAddress;
 
@@ -178,7 +182,9 @@ static void connection_status(NetStatus *out)
 {
     *out = (NetStatus){.connected = configured_peer,
         .remote = {.type = 3, .ip = {127, 0, 0, 1}, .port = connection_port}};
-    if (listen_peer) out->remote = (NetAddress){.type = 1};
+    if (wave_peer == WaveListen) out->remote = (NetAddress){.type = 1};
+    if (wave_peer == WaveSteam)
+        out->remote = (NetAddress){.type = 7, .steam_id_low = 24691357, .steam_id_high = 0x01100001};
 }
 
 static int send_unreliable(const char *command)
@@ -670,7 +676,7 @@ static bool impaired_wave(const StudioInterface *studio, int relay, int observer
 
 /* The fixture bridges the game callbacks over UDP. Production client code handles
  * the endpoints, capability, serialization, observer parsing and Studio IK. */
-static bool loopback_wave(const StudioInterface *studio, const void *api, bool listen)
+static bool loopback_wave(const StudioInterface *studio, const void *api, WavePeer peer)
 {
     struct sockaddr_in relay_address, observer_address;
     int relay = bind_loopback(&relay_address), observer = bind_loopback(&observer_address);
@@ -681,8 +687,10 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, bool l
     connection_port = relay_address.sin_port;
     char endpoint[24];
     snprintf(endpoint, sizeof(endpoint), "localhost:%u", (unsigned)ntohs(connection_port));
-    listen_peer = listen;
-    if (setenv("SVENVR_POSE_SERVER", listen ? "loopback" : endpoint, 1)) goto done;
+    wave_peer = peer;
+    const char *selected_endpoint = peer == WaveListen ? "loopback" :
+        peer == WaveSteam ? "STEAM_1:1:12345678" : endpoint;
+    if (setenv("SVENVR_POSE_SERVER", selected_endpoint, 1)) goto done;
     vr_pose_net_bind(api);
     if (!vr_pose_net_connection()) goto done;
     vr_avatar_reset();
@@ -928,7 +936,7 @@ done:
     if (observer >= 0) close(observer);
     if (relay >= 0) close(relay);
     if (ok) printf("%s wave reached Studio IK and native mesh capture with fixed arm lengths\n",
-        listen ? "Simulated listen host" : "UDP loopback");
+        peer == WaveListen ? "Simulated listen host" : peer == WaveSteam ? "Simulated Steam peer" : "UDP loopback");
     return ok;
 }
 
@@ -1342,8 +1350,9 @@ int main(int argc, char **argv)
         unsetenv("SVENVR_VIEWMODEL_GRIP")) return 1;
     bool loopback = argc == 2 && !strcmp(argv[1], "--loopback");
     bool listen = argc == 2 && !strcmp(argv[1], "--listen-host");
+    bool steam = argc == 2 && !strcmp(argv[1], "--steam-peer");
     bool stock_relay = argc >= 3 && (argc - 3) % 2 == 0 && !strcmp(argv[1], "--stock-relay");
-    if (argc != 1 && !loopback && !listen && !stock_relay) return 1;
+    if (argc != 1 && !loopback && !listen && !steam && !stock_relay) return 1;
     struct {
         void (*init)(void);
         void (*status)(NetStatus *);
@@ -1425,7 +1434,8 @@ int main(int argc, char **argv)
     vr_avatar_capture_studio(NULL, NULL);
     if (stock_top != 85 || stock_bottom != 170) return 55;
     const StudioInterface *studio = interface;
-    if (loopback || listen) return loopback_wave(studio, &api, listen) ? 0 : 40;
+    if (loopback || listen || steam)
+        return loopback_wave(studio, &api, listen ? WaveListen : steam ? WaveSteam : WaveIPv4) ? 0 : 40;
     if (stock_relay) return stock_relay_wave(studio, argv[2], (unsigned)(argc - 3) / 2, argv + 3) ? 0 : 54;
     vr_avatar_capture_studio(&captured, NULL);
     remote.render_mode = 2;
