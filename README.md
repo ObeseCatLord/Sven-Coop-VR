@@ -34,7 +34,7 @@ Set `SVENVR_KEYBOARD=wayvr` to use a running WayVR installation on Linux. The ad
 
 Set `SVENVR_KEYBOARD=steamvr` to request SteamVR’s OpenVR keyboard. Build with the OpenVR SDK headers and supply a compatible 32-bit OpenVR library via `SVENVR_OPENVR_LIBRARY` if it is outside the normal library search path. Menu text uses SteamVR’s masked-input mode. Selecting Done passes the text to the game. Closing the SteamVR keyboard without Done cancels entry. The built-in keyboard opens if SteamVR refuses the request or shuts down while the keyboard is open. [OpenVR keyboard API](https://github.com/ValveSoftware/openvr/blob/master/headers/openvr_capi.h)
 
-During co-op play, hold the off-hand stick click while unzoomed to view Sven’s scoreboard on the floating panel. Releasing it returns to stereo. The two-stick menu shortcut still takes priority.
+During co-op play, hold the off-hand stick click while unzoomed to view Sven’s scoreboard on the floating panel. Releasing it returns to stereo. The two-stick menu shortcut still takes priority. On Steam Frame’s native profile, hold D-pad Left or X for the scoreboard, including while zoomed. Press D-pad Up or Y to toggle the keyboard. These shortcuts work in either handedness mode.
 
 The menu follows the headset. To adjust it on Linux or Windows, set `SVENVR_PANEL_WIDTH` (default 2 m), `SVENVR_PANEL_DISTANCE` (default 2 m), or `SVENVR_PANEL_OFFSET` (default 0 m). Positive offset moves the panel up.
 
@@ -103,7 +103,7 @@ positional tracking. Haptics are sent to the active hand.
 
 | Controller | Input layout |
 | --- | --- |
-| Steam Frame | Left D-pad Down and Right, right A and B, View or Menu, analog grips and shoulder bumpers |
+| Steam Frame | Left D-pad Down and Right or right A and B for the two face actions. Left D-pad Up or right Y for the keyboard, and left D-pad Left or right X for the scoreboard. View or Menu opens the menu. Both hands have analog grips and shoulder bumpers. |
 | Valve Index | A and B on both hands, analog grips and both stick clicks for the menu |
 | Quest and Rift family | Left X and Y, right A and B, analog grips and left Menu. Includes Touch, Touch Plus and Touch Pro profiles where the runtime supports them. |
 | Original Windows Mixed Reality | Thumbsticks for movement and turning. Use the separate trackpad’s center or top for the first button, bottom for the second, and sides for a bumper. |
@@ -253,7 +253,7 @@ GAMEEXE=svenvr/steam-entry-linux.sh %command%
 
 To preflight in that same compatibility environment, prefix the launch options with `SVENVR_FRAME_MODE=preflight`. Use `SVENVR_FRAME_MODE=controllers` to also check both controller poses and profiles, or `SVENVR_FRAME_MODE=vulkan` to diagnose ordinary Vulkan submission. The result and probe exit status go to `svenvr/frame-check.log`. Remove `SVENVR_FRAME_MODE` for gameplay. You can also use `scripts/launch-linux.sh --check-frame` with the path to an isolated Linux game copy when you already have a shell in the target runtime.
 
-The preflight checks the game build, the i386 loader, Valve’s native controller profile, the foveation extensions, and the compositor’s layer limit. It checks the Vulkan density-map format and verifies that every runtime density image covers its eye framebuffer before creating the foveated targets. It then submits stereo and a scope quad while the headset is awake. The controller check requires both native Frame controllers to have simultaneous tracked aim and grip poses, with active triggers, grips, thumbstick axes and clicks, face controls, and bumpers on both hands. Gameplay and physical controller behavior still need an on-device test.
+The preflight checks the game build, the i386 loader, Valve’s native controller profile, the foveation extensions, and the compositor’s layer limit. It checks the Vulkan density-map format and verifies that every runtime density image covers its eye framebuffer before creating the foveated targets. It then submits stereo and a scope quad while the headset is awake. The controller check requires both native Frame controllers to have simultaneous tracked aim and grip poses, with active triggers, grips, thumbstick axes and clicks, face controls, bumpers, and dedicated keyboard and scoreboard buttons on both hands. Gameplay and physical controller behavior still need an on-device test.
 
 For the Windows x86 version under Proton, install the Vulkan-enabled adapter and the i386 probe beside the game using the Windows installer. To check the same Proton prefix Steam uses for Sven, set one of the following as the Steam title’s launch options. The game stays in desktop mode during the check, starts the probe in its own Windows environment, and writes the result to `frame-check.log` beside `svencoop.exe`.
 

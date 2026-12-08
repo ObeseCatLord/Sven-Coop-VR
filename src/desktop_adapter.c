@@ -278,6 +278,7 @@ static bool scope_zoomed(void)
 
 static bool scoreboard_pressed(void)
 {
+    if (vr.hands[0].scoreboard || vr.hands[1].scoreboard) return true;
     const VrHand *hand = &vr.hands[one_hand ? dominant_hand : 1-dominant_hand];
     if (control_layout == VR_LAYOUT_ALT2 && vr.hands[dominant_hand].secondary) return true;
     if (!one_hand) return hand->stick_click && (!scope_zoomed() || !vr.hands[dominant_hand].aim_valid);
@@ -810,8 +811,9 @@ static bool controller_menu_pressed(void)
         (one_hand && hand->grip_valid && hand->squeeze > .75f && hand->primary && hand->secondary);
 }
 
-static bool keyboard_chord_pressed(void)
+static bool keyboard_pressed(void)
 {
+    if (vr.hands[0].keyboard || vr.hands[1].keyboard) return true;
     const VrHand *hand = &vr.hands[one_hand ? dominant_hand : 1-dominant_hand];
     return wand_action == VR_WAND_KEYBOARD || one_hand_menu_keyboard() ||
         (hand->grip_valid && hand->squeeze > .75f && hand->stick_click &&
@@ -825,7 +827,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     bool wand_panel = one_hand && input_hand->pad_right && input_hand->pad_gripped;
     bool gameplay = active && vr.focused && world_input && vr.running && vr.render && !wand_panel &&
         !menu_down && !controller_menu_pressed() && !scoreboard.visible &&
-        !vr.keyboard.visible && !keyboard_chord_pressed() && !(one_hand && scoreboard_pressed());
+        !vr.keyboard.visible && !keyboard_pressed() && !(one_hand && scoreboard_pressed());
     uint32_t now = SDL_GetTicks();
     update_weapon_confirm(now, gameplay);
     real_move(frametime, cmd, active);
@@ -1510,14 +1512,14 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             one_hand && frame && vr.render && vr.focused ? &vr.hands[dominant_hand] : NULL, SDL_GetTicks());
         bool active = frame && enable_stereo && vr.render && vr.focused && world_input &&
             !menu_screen && !menu_down && !controller_menu_pressed();
-        bool keyboard_chord = keyboard_chord_pressed();
+        bool keyboard_held = keyboard_pressed();
         vr_scope_select(&scope_aim, scope_zoomed(),
-            active && vr.hands[dominant_hand].aim_valid && !keyboard_chord && !vr.keyboard.visible && !scoreboard.visible,
+            active && vr.hands[dominant_hand].aim_valid && !keyboard_held && !vr.keyboard.visible && !scoreboard.visible,
             !one_hand && vr.hands[1-dominant_hand].stick_click, scope_default_stable);
-        update_scoreboard(active && !keyboard_chord && !vr.keyboard.visible);
+        update_scoreboard(active && !keyboard_held && !vr.keyboard.visible);
         bool keyboard_available = frame && vr.render && vr.focused && !scoreboard.visible &&
             !menu_down && !controller_menu_pressed();
-        if (vr_keyboard_toggle(&vr.keyboard, keyboard_available, keyboard_chord)) {
+        if (vr_keyboard_toggle(&vr.keyboard, keyboard_available, keyboard_held)) {
             if (!vr.keyboard.visible) close_keyboard(win, true);
             else {
                 if (world_input && !menu_screen && client_command)
@@ -1525,7 +1527,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
                 vr.keyboard.external = vr_external_keyboard_open(getenv("SVENVR_KEYBOARD"), !vr.keyboard.chat);
             }
         }
-        if (!active || scoreboard.visible || vr.keyboard.visible || keyboard_chord ||
+        if (!active || scoreboard.visible || vr.keyboard.visible || keyboard_held ||
             !vr.hands[roles.light].grip_valid) update_support_button(NULL);
     }
 }

@@ -8,7 +8,7 @@
 static const char *const action_names[] = {
     "grip_pose", "aim_pose", "trigger", "squeeze", "stick", "stick_click",
     "primary", "secondary", "menu", "bumper", "haptic", "squeeze_click",
-    "trigger_click", "trackpad_touch", "pad_position", "pad_click"
+    "trigger_click", "trackpad_touch", "pad_position", "pad_click", "keyboard", "scoreboard"
 };
 static const XrActionType action_types[] = {
     XR_ACTION_TYPE_POSE_INPUT, XR_ACTION_TYPE_POSE_INPUT,
@@ -17,7 +17,8 @@ static const XrActionType action_types[] = {
     XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT,
     XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_VIBRATION_OUTPUT,
     XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT,
-    XR_ACTION_TYPE_VECTOR2F_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT
+    XR_ACTION_TYPE_VECTOR2F_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT,
+    XR_ACTION_TYPE_BOOLEAN_INPUT, XR_ACTION_TYPE_BOOLEAN_INPUT
 };
 
 typedef struct {
@@ -42,9 +43,11 @@ typedef struct {
 static const char *const frame_left[VR_ACTION_COUNT] = {
     TOUCH_BASE, [VR_PRIMARY] = "/input/dpad_down/click", [VR_SECONDARY] = "/input/dpad_right/click",
     [VR_MENU] = "/input/view/click", [VR_BUMPER] = "/input/bumper/click",
+    [VR_KEYBOARD] = "/input/dpad_up/click", [VR_SCOREBOARD] = "/input/dpad_left/click",
 };
 static const char *const frame_right[VR_ACTION_COUNT] = {
     TOUCH_BASE, RIGHT_FACES, MENU, [VR_BUMPER] = "/input/bumper/click",
+    [VR_KEYBOARD] = "/input/y/click", [VR_SCOREBOARD] = "/input/x/click",
 };
 static const char *const touch_left[VR_ACTION_COUNT] = {TOUCH_BASE, LEFT_FACES, MENU};
 static const char *const touch_right[VR_ACTION_COUNT] = {TOUCH_BASE, RIGHT_FACES};
@@ -278,6 +281,8 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
         out->secondary = button(controls, session, hand, VR_SECONDARY);
         out->menu = button(controls, session, hand, VR_MENU);
         out->bumper = button(controls, session, hand, VR_BUMPER);
+        out->keyboard = button(controls, session, hand, VR_KEYBOARD);
+        out->scoreboard = button(controls, session, hand, VR_SCOREBOARD);
         bool pad_down = button(controls, session, hand, VR_PAD_CLICK);
         if (pad_down) {
             info.action = controls->actions[VR_PAD_POSITION];

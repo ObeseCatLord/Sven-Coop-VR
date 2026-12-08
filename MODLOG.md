@@ -591,3 +591,8 @@
 
 - The adapter gives the matching Done event a short window after Closed so a queue split across frames can finish delivering the submitted text. Close without Done cancels. An OpenVR quit event releases the keyboard provider and opens the built-in keyboard. [Valve’s keyboard events](https://github.com/ValveSoftware/openvr/releases/tag/v2.0.10)
 - An isolated OpenVR library fixture covers masked input, UTF-8 text, a stale event from another keyboard, completion after a queue split, cancellation, and startup or runtime failure. All 23 isolated tests passed. Linux and both Windows configurations built. The Steam Sniper payload also built with OpenVR enabled. Live text entry through the SteamVR compositor remains unverified.
+
+## Steam Frame keyboard and scoreboard buttons
+
+- Exposed separate OpenXR keyboard and scoreboard actions. On Steam Frame, D-pad Up and right Y toggle the keyboard. D-pad Left and right X hold the scoreboard, including while zoomed. Either hand can use the shortcuts, and existing gestures remain available on all profiles. The Steam Frame controller preflight checks both new bindings. [Valve’s Steam Frame input paths](https://partner.steamgames.com/doc/steamhardware/steamframe/input)
+- All 23 isolated tests passed. Tests cover the native paths on both hands and independent action reads. The software OpenXR probe also verified simulated Index grip, trigger, and stick behavior and submitted stereo and scope frames. Both Windows configurations and the Steam Sniper payload built. Native Steam Frame button behavior remains unverified on hardware.

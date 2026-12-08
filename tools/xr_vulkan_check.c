@@ -187,6 +187,8 @@ static const ProbeBinding probe_bindings[VR_ACTION_COUNT] = {
     [VR_TRACKPAD_TOUCH] = {"Trackpad touch", XR_ACTION_TYPE_BOOLEAN_INPUT},
     [VR_PAD_POSITION] = {"Separate trackpad", XR_ACTION_TYPE_VECTOR2F_INPUT},
     [VR_PAD_CLICK] = {"Trackpad click", XR_ACTION_TYPE_BOOLEAN_INPUT},
+    [VR_KEYBOARD] = {"Keyboard", XR_ACTION_TYPE_BOOLEAN_INPUT, true},
+    [VR_SCOREBOARD] = {"Scoreboard", XR_ACTION_TYPE_BOOLEAN_INPUT, true},
 };
 
 static bool frame_input_active(XrSession session, const XrActionStateGetInfo *action, XrActionType type)

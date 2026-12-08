@@ -11,7 +11,8 @@
 typedef enum {
     VR_GRIP, VR_AIM, VR_TRIGGER, VR_SQUEEZE, VR_STICK, VR_STICK_CLICK,
     VR_PRIMARY, VR_SECONDARY, VR_MENU, VR_BUMPER, VR_HAPTIC, VR_SQUEEZE_CLICK,
-    VR_TRIGGER_CLICK, VR_TRACKPAD_TOUCH, VR_PAD_POSITION, VR_PAD_CLICK, VR_ACTION_COUNT
+    VR_TRIGGER_CLICK, VR_TRACKPAD_TOUCH, VR_PAD_POSITION, VR_PAD_CLICK,
+    VR_KEYBOARD, VR_SCOREBOARD, VR_ACTION_COUNT
 } VrAction;
 
 enum {
@@ -46,6 +47,7 @@ typedef struct {
     XrVector2f stick;
     float trigger, squeeze;
     bool stick_click, primary, secondary, menu, bumper, pad_left, pad_right, pad_gripped;
+    bool keyboard, scoreboard;
 } VrHand;
 
 typedef enum { VR_LAYOUT_DEFAULT, VR_LAYOUT_ALT, VR_LAYOUT_ALT2, VR_LAYOUT_ONE_HAND } VrControlLayout;

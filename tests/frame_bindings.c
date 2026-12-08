@@ -11,7 +11,7 @@ static unsigned frame_bindings;
 static unsigned frame_profiles;
 static unsigned fallback_bindings;
 static bool touch_active, touched, selected, pad_active, pad_pressed, sample_pose, tracked_position, invalid_pose;
-static bool squeeze_pressed;
+static bool squeeze_pressed, keyboard_pressed, scoreboard_pressed;
 static XrVector2f stick_position = {.5f, -.5f}, pad_position;
 static unsigned profiles_seen;
 static bool profile_valid = true;
@@ -79,7 +79,8 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSuggestInteractionProfileBindings(XrInstance in
     }
     profiles_seen |= 1u << index;
     enum { Grip = 1, Aim = 2, Trigger = 4, Squeeze = 8, Stick = 16, Click = 32,
-        Primary = 64, Secondary = 128, Menu = 256, Haptic = 512, Pad = 1024, Bumper = 2048 };
+        Primary = 64, Secondary = 128, Menu = 256, Haptic = 512, Pad = 1024, Bumper = 2048,
+        Keyboard = 4096, Scoreboard = 8192 };
     unsigned bound[2] = {0};
     for (uint32_t i = 0; i < info->countSuggestedBindings; ++i) {
         const XrActionSuggestedBinding *binding = &info->suggestedBindings[i];
@@ -107,6 +108,10 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSuggestInteractionProfileBindings(XrInstance in
         if (!strcmp(action, "pad_click") && !strcmp(component, "/input/trackpad/click")) mask = Pad;
         if (!strcmp(action, "bumper") && (!strcmp(component, "/input/bumper/click") ||
             !strcmp(component, "/input/shoulder/click"))) mask = Bumper;
+        if (!strcmp(action, "keyboard") &&
+            !strcmp(component, right ? "/input/y/click" : "/input/dpad_up/click")) mask = Keyboard;
+        if (!strcmp(action, "scoreboard") &&
+            !strcmp(component, right ? "/input/x/click" : "/input/dpad_left/click")) mask = Scoreboard;
         if (bound[right] & mask) profile_valid = false;
         bound[right] |= mask;
     }
@@ -116,6 +121,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSuggestInteractionProfileBindings(XrInstance in
     if (index != 3 && index != 4) both |= Click;
     if (index != 2 && index != 3 && index != 4) both |= Primary | Secondary;
     if (index == 5 || index == 7) both |= Bumper;
+    if (index == 5) both |= Keyboard | Scoreboard;
     if ((bound[0] & both) != both || (bound[1] & both) != both ||
         (index != 1 && !(bound[0] & Menu)) ||
         ((index == 2 || index == 3 || index == 4 || index == 5 || index == 6 || index == 15) &&
@@ -147,11 +153,15 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSuggestInteractionProfileBindings(XrInstance in
         {"/user/hand/left/input/view/click", "menu"},
         {"/user/hand/left/input/dpad_down/click", "primary"},
         {"/user/hand/left/output/haptic", "haptic"},
+        {"/user/hand/left/input/dpad_up/click", "keyboard"},
+        {"/user/hand/left/input/dpad_left/click", "scoreboard"},
         {"/user/hand/right/input/grip/pose", "grip_pose"},
         {"/user/hand/right/input/aim/pose", "aim_pose"},
         {"/user/hand/right/input/menu/click", "menu"},
         {"/user/hand/right/input/a/click", "primary"},
         {"/user/hand/right/output/haptic", "haptic"},
+        {"/user/hand/right/input/y/click", "keyboard"},
+        {"/user/hand/right/input/x/click", "scoreboard"},
     };
     for (uint32_t i = 0; i < info->countSuggestedBindings; ++i) {
         const XrActionSuggestedBinding *binding = &info->suggestedBindings[i];
@@ -228,6 +238,14 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateBoolean(XrSession session,
     if (!strcmp(name, "squeeze_click")) {
         state->isActive = XR_TRUE;
         state->currentState = squeeze_pressed;
+    }
+    if (!strcmp(name, "keyboard") && info->subactionPath == 1) {
+        state->isActive = XR_TRUE;
+        state->currentState = keyboard_pressed;
+    }
+    if (!strcmp(name, "scoreboard") && info->subactionPath == 2) {
+        state->isActive = XR_TRUE;
+        state->currentState = scoreboard_pressed;
     }
     return XR_SUCCESS;
 }
@@ -770,7 +788,7 @@ int main(void)
     if (XR_FAILED(vr_controls_create(&controls, XR_NULL_HANDLE, (1u << VR_PROFILE_EXTENSION_COUNT) - 1, true)) ||
         frame_profiles != 1 || !profile_valid || profiles_seen != (1u << ProfileCount) - 1)
         return 2;
-    if (frame_bindings != 0x3ff) return 3;
+    if (frame_bindings != 0x3fff) return 3;
     if (!gameplay_haptics(&controls)) return 37;
     XrExtensionProperties offered[] = {
         {.extensionName = "XR_BD_controller_interaction"},
@@ -807,6 +825,14 @@ int main(void)
     if (vr_controls_brace_aim(&brace, &dominant, &support, &aim)) return 8;
     if (fallback_bindings != 0x3f) return 9;
     VrHand hands[2];
+    keyboard_pressed = scoreboard_pressed = true;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !hands[0].keyboard || hands[1].keyboard || hands[0].scoreboard || !hands[1].scoreboard)
+        return 38;
+    keyboard_pressed = scoreboard_pressed = false;
+    if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].keyboard || hands[1].keyboard || hands[0].scoreboard || hands[1].scoreboard)
+        return 39;
     touch_active = true;
     if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].stick.x || hands[1].stick.y || hands[0].trigger || hands[1].trigger)
