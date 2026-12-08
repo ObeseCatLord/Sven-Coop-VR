@@ -110,6 +110,30 @@ static bool classify_branches(int branches[], const int parents[], int count,
     return true;
 }
 
+static VrVec3 elbow_pole(VrVec3 direction, VrVec3 upper, VrVec3 outward, float blend)
+{
+    VrVec3 stock = subtract(upper, scale(direction, dot(upper, direction)));
+    VrVec3 tracked = subtract(outward, scale(direction, dot(outward, direction)));
+    float stock_length = length(stock), tracked_length = length(tracked);
+    if (!(tracked_length > .001f && isfinite(tracked_length))) {
+        if (stock_length > .01f) return scale(stock, 1/stock_length);
+        VrVec3 fallback = orthogonal(direction);
+        return scale(fallback, 1/length(fallback));
+    }
+    tracked = scale(tracked, 1/tracked_length);
+    if (stock_length <= .01f || blend == 1) return tracked;
+
+    /* Opposite elbow poles cancel under a linear blend and snap across the wrist line.
+     * Rotate about that line instead. At exactly half a turn, prefer lowering the elbow. */
+    stock = scale(stock, 1/stock_length);
+    VrVec3 tangent = cross(direction, stock);
+    float sine = dot(tangent, tracked), cosine = dot(stock, tracked);
+    float angle = cosine < 0 && fabsf(sine) <= .000001f ?
+        copysignf(3.14159265359f, -tangent.z) : atan2f(sine, cosine);
+    angle *= blend;
+    return add(scale(stock, cosf(angle)), scale(tangent, sinf(angle)));
+}
+
 bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents[], int count,
     VrArmChain arm, VrVec3 target, VrVec3 outward, float blend, float wrist_twist)
 {
@@ -136,19 +160,11 @@ bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents
     VrVec3 direction = reach > .00001f ? scale(aim, 1/reach) :
         (old_reach > .00001f ? scale(old_aim, 1/old_reach) : scale(upper, 1/a));
     reach = fmaxf(minimum, fminf(maximum, reach));
-    VrVec3 pole = subtract(outward, scale(direction, dot(outward, direction)));
-    VrVec3 old_pole = subtract(upper, scale(direction, dot(upper, direction)));
-    if (length(old_pole) > .01f)
-        pole = add(scale(pole, blend), scale(old_pole, (1-blend)/length(old_pole)));
-    float side = length(pole);
-    if (!(side > .001f && isfinite(side))) {
-        pole = orthogonal(direction);
-        side = length(pole);
-    }
+    VrVec3 pole = elbow_pole(direction, upper, outward, blend);
 
     const float along = (a*a - b*b + reach*reach) / (2*reach);
     VrVec3 upper_goal = add(scale(direction, along),
-        scale(pole, sqrtf(fmaxf(0, a*a - along*along)) / side));
+        scale(pole, sqrtf(fmaxf(0, a*a - along*along))));
     VrVec3 lower_goal = subtract(scale(direction, reach), upper_goal);
     VrVec3 elbow = add(shoulder, scale(upper_goal, a/length(upper_goal)));
     Shift changes[2] = {

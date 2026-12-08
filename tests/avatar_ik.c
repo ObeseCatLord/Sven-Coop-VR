@@ -13,6 +13,26 @@ static float distance(const VrBoneMatrix *a, const VrBoneMatrix *b)
         a->row[2][3]-b->row[2][3]);
 }
 
+static bool opposing_elbows_blend(void)
+{
+    const int parents[] = {-1, 0, 1, 2};
+    const VrBoneMatrix stock[] = {at(0,0,0), at(4,3,0), at(8,0,0), at(9,0,0)};
+    const VrVec3 target = {8,0,0}, outward = {0,-1,0};
+    VrBoneMatrix previous = stock[1];
+    for (unsigned step = 1; step <= 50; ++step) {
+        VrBoneMatrix bones[4];
+        memcpy(bones, stock, sizeof(bones));
+        if (!vr_arm_apply(bones, NULL, parents, 4, (VrArmChain){0,1,2}, target, outward, step / 50.f, 0) ||
+            !(distance(&previous, &bones[1]) < .25f) || distance(&stock[2], &bones[2]) > .0001f ||
+            fabsf(distance(&bones[0], &bones[1]) - 5) > .0001f ||
+            fabsf(distance(&bones[1], &bones[2]) - 5) > .0001f ||
+            fabsf(distance(&bones[2], &bones[3]) - 1) > .0001f)
+            return false;
+        previous = bones[1];
+    }
+    return fabsf(previous.row[1][3] + 3) < .0001f;
+}
+
 static int preserves_skeleton(void)
 {
     const int parents[] = {-1, 0, 1, 4, 2, 0, 7, 5, 6, 0};
@@ -161,6 +181,7 @@ static int wrist_orientation(void)
 
 int main(void)
 {
+    if (!opposing_elbows_blend()) return 22;
     const int parents[] = {-1, 0, 1, 2, 3, 0};
     VrBoneMatrix bones[] = {at(0,0,0), at(0,0,15), at(12,0,15),
         at(22,0,15), at(24,0,15), at(0,0,-15)};
