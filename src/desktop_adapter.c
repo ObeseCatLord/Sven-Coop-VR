@@ -511,15 +511,21 @@ static void track_viewmodel(void)
 static double prepare_scope(void)
 {
     const VrHand *hand = &vr.hands[dominant_hand];
-    if (!vr.focused || !vr.scope.swapchain || !hand->aim_valid) return 0;
+    vr.scope_placement = (VrScopePlacement){0};
+    if (!vr.focused || !vr.scope.swapchain) return 0;
     double tangent = vr_scope_tangent(hud_fov, nominal_fov);
-    if (tangent <= 0) return 0;
+    if (tangent <= 0 || !vr_scope_origin(scope_origin, base.sim_origin, base.view_height)) return 0;
     float body = body_yaw();
-    if (!sample_weapon_aim(body, scope_angles) ||
-        !vr_scope_origin(scope_origin, base.sim_origin, base.view_height))
-        return 0;
+    bool tracked_aim = hand->aim_valid && sample_weapon_aim(body, scope_angles);
+    if (!tracked_aim) {
+        /* CL_CreateMove is using Sven's ordinary aim while the controller is unavailable. */
+        scope_aim.valid = false;
+        if (!isfinite(base.client_angles[0]) || !isfinite(base.client_angles[1])) return 0;
+        scope_angles[0] = base.client_angles[0];
+        scope_angles[1] = base.client_angles[1];
+    }
     scope_angles[2] = 0;
-    if (scope_follow_aim && vr.position_tracked && hand->grip_valid) {
+    if (tracked_aim && scope_follow_aim && vr.position_tracked && hand->grip_valid) {
         XrVector3f grip = hand->grip.position;
         grip.y -= vr.eye_height_adjust;
         vr.scope_placement = vr_scope_follow(head_position(), grip, scope_angles, body);
@@ -1161,8 +1167,7 @@ static int update_client_data(void *data, float time)
         unsigned char *fov = (unsigned char *)data + 0x1c;
         memcpy(&hud_fov, fov, sizeof(hud_fov));
         if (enable_stereo && vr.focused && world_input && !scoreboard.visible &&
-            !vr.keyboard.visible && vr.scope.swapchain &&
-            vr.hands[dominant_hand].aim_valid) {
+            !vr.keyboard.visible && vr.scope.swapchain) {
             nominal_fov = vr_scope_default_fov(get_cvar_float ? get_cvar_float("default_fov") : 90);
             /* Keep the engine culling frustum wide, including the peripheral passes. */
             if (vr_scope_tangent(hud_fov, nominal_fov) > 0) memcpy(fov, &nominal_fov, sizeof(nominal_fov));
