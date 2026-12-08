@@ -1157,7 +1157,15 @@ static void move(float frametime, UserCmd *cmd, int active)
         }
         VrMoveAxes stick = vr_move_stick(walk_axes.forward, walk_axes.side);
         VrMoveAxes analog = one_hand ? solo_walk : vr_move_fine_control(stick);
-        VrMoveAxes walk = vr_move_to_command(analog, reference_yaw, command_yaw);
+        VrMoveAxes walk;
+        float swim_up = 0;
+        if (swim_look && base.water_level >= 2) {
+            bool manual_depth = cmd->up != 0 || (cmd->buttons & (SVENVR_IN_JUMP | SVENVR_IN_DUCK));
+            walk = vr_swim_move(analog, reference_yaw, command_yaw, manual_depth ? 0 : forward.y,
+                cmd->angles[0], cmd->angles[2], &swim_up);
+        } else {
+            walk = vr_move_to_command(analog, reference_yaw, command_yaw);
+        }
         float speed = one_hand ? solo.speed : 240;
         if ((control_layout == VR_LAYOUT_ALT || control_layout == VR_LAYOUT_ALT2) && support->trigger > .55f) {
             float scale = get_cvar_float ? get_cvar_float("cl_movespeedkey") : 0;
@@ -1167,11 +1175,7 @@ static void move(float frametime, UserCmd *cmd, int active)
         vr_motion |= speed > 0 && (analog.forward != 0 || analog.side != 0);
         cmd->forward += walk.forward * speed;
         cmd->side += walk.side * speed;
-        if (swim_look && base.water_level >= 2) {
-            bool manual_depth = cmd->up != 0 || (cmd->buttons & (SVENVR_IN_JUMP | SVENVR_IN_DUCK));
-            float head_up = manual_depth ? 0 : forward.y;
-            cmd->up += speed * vr_swim_steering(analog, walk, head_up, cmd->angles[0], cmd->angles[2]);
-        }
+        cmd->up += swim_up * speed;
     }
     if (!one_hand) {
         if (support->grip_valid &&

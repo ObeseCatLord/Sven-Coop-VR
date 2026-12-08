@@ -186,13 +186,31 @@ static bool swim_steering(void)
     const VrMoveAxes forward = {1, 0};
     const VrMoveAxes back = {-1, 0};
     const VrMoveAxes side = {0, 1};
-    return close_to(vr_swim_steering(forward, forward, .5f, 30, 0), 1) &&
-        close_to(vr_swim_steering(back, back, .5f, 30, 0), -1) &&
-        close_to(vr_swim_steering(forward, side, -.5f, 0, 0), -.5f) &&
-        close_to(vr_swim_steering(side, side, .5f, 0, 30), .5f) &&
-        close_to(vr_swim_steering(forward, forward, 0, -30, 0), -.5f) &&
-        close_to(vr_swim_steering((VrMoveAxes){0}, (VrMoveAxes){0}, 1, 30, 0), 0) &&
-        close_to(vr_swim_steering(forward, forward, NAN, 30, 0), 0);
+    const float cosine = .86602540378f;
+    const float quarter = 1.57079632679f;
+    float up;
+    VrMoveAxes move = vr_swim_move(forward, 0, 0, .5f, -30, 0, &up);
+    if (!close_to(move.forward, 1) || !close_to(up, 0)) return false;
+    move = vr_swim_move(back, 0, 0, .5f, 30, 0, &up);
+    if (!close_to(move.forward, -1) || !close_to(up, -1)) return false;
+    move = vr_swim_move(forward, 0, quarter, -.5f, 0, 0, &up);
+    if (!close_to(move.forward, 0) || !close_to(move.side, cosine) || !close_to(up, -.5f))
+        return false;
+    move = vr_swim_move(side, 0, 0, .5f, 30, 30, &up);
+    if (!close_to(move.side * cosine, 1) || !close_to(move.forward * cosine - .25f * move.side, 0) ||
+        !close_to(up - .5f * move.forward - .5f * cosine * move.side, 0))
+        return false;
+    move = vr_swim_move(forward, 0, 0, 0, -30, 0, &up);
+    if (!close_to(move.forward * cosine, 1) || !close_to(up + .5f * move.forward, 0))
+        return false;
+    move = vr_swim_move(forward, 0, 0, 2, 89, 0, &up);
+    if (move.forward != 0 || move.side != 0 || up != 1) return false;
+    move = vr_swim_move(forward, 0, 0, 0, 89, 0, &up);
+    if (!close_to(move.forward, 4) || !close_to(up, 3.9993908f)) return false;
+    move = vr_swim_move((VrMoveAxes){0}, 0, 0, 1, 30, 0, &up);
+    if (move.forward != 0 || move.side != 0 || up != 0) return false;
+    move = vr_swim_move(forward, 0, 0, NAN, 30, 0, &up);
+    return move.forward == 1 && move.side == 0 && up == 0;
 }
 
 int main(void)

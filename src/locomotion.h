@@ -42,10 +42,9 @@ VrMoveAxes vr_move_fine_control(VrMoveAxes stick);
 VrMoveAxes vr_move_one_hand(VrOneHandStick *state, VrMoveAxes stick);
 uint16_t vr_move_buttons(uint16_t stock, VrMoveAxes stick);
 float vr_swim_upmove(float stock, int water_level, bool vr_duck, uint16_t buttons);
-/* Correct the vertical contribution of the VR stick in Sven's water movement.
- * Angles use GoldSrc degrees and head_up is the vertical component of look. */
-float vr_swim_steering(VrMoveAxes stick, VrMoveAxes command, float head_up,
-    float command_pitch, float command_roll);
+/* Yaws use radians. Command pitch and roll use GoldSrc degrees. */
+VrMoveAxes vr_swim_move(VrMoveAxes stick, float reference_yaw, float command_yaw,
+    float head_up, float command_pitch, float command_roll, float *up);
 /* Pass a non-finite axis while the turn stick is unavailable. Snap turning then
  * needs a fresh neutral reading before it can activate. */
 float vr_turn_delta(float axis, float dt, float degrees, bool smooth, bool *snap_held);

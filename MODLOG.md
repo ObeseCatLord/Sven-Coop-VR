@@ -949,3 +949,8 @@
 - The client retries an unreliable pose stop after 125 ms while the same connection remains paused. Resuming gameplay cancels the pending retry, even while the next pose is rate limited. Expired poses and older relays retain their ordinary timeout behavior.
 - The UDP fixture dropped the first stop and applied the retry's reset before the pose timed out. The stock Linux and Windows dedicated servers handled a delayed duplicate without a second reset, then accepted the next pose on the same connection.
 - All 28 isolated tests passed. The Linux replay preserved joint lengths on 101 player rigs and 35 held models. Both Windows builds and the Steam Linux payload built. Physical Steam Frame and authenticated two-headset co-op remain open.
+
+## Match Lambda1VR-PC’s swimming direction
+
+- Applied Lambda1VR-PC’s head-pitch swimming to the complete movement direction. Sven’s water movement projects the ordinary command axes through the weapon angles. The adapter compensates for that projection while keeping the weapon aim and stock movement command format. The correction is bounded near vertical weapon angles, which can reduce horizontal swim speed. [Lambda1VR-PC’s head pitch](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/engine/client/vr/vr_client.c#L1733)
+- The isolated locomotion test covers forward, reverse, strafe, mismatched weapon and headset angles, straight-up swimming, and manual depth. The desktop command fixture verified upward steering with the headset pitched 60° up and the weapon aimed 30° down, preserved the stock impulse and land movement, and exercised the crouch override and setting. Live underwater play remains unverified.
