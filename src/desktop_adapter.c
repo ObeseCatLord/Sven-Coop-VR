@@ -462,7 +462,7 @@ static bool prepare_native_frame(float far_plane)
         native_map_checked_at = now;
         if (!vr_game_map_path(map, native_map_path)) native_map_path[0] = 0;
     }
-    if (!native_map_path[0] || !vr_vulkan_scene_prepare(&vr, native_map_path)) return false;
+    if (!native_map_path[0] || !vr_vulkan_scene_prepare(&vr, native_map_path, now)) return false;
 
     for (unsigned i = 0; i < 2; ++i) {
         const XrView *view = &vr.views[i];

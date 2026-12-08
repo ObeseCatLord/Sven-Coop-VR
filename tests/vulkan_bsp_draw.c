@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static bool load_studio_pose(VrStudioFrame *frame, const char *path, const float position[3], float yaw,
     uint32_t colors, unsigned mode, int amount)
@@ -103,6 +105,43 @@ static bool check_native_scope_draw_fallback(VrSession *vr, const float matrices
     return fallback;
 }
 
+static bool check_map_retry(VrSession *vr, const char *path, const float matrices[2][16],
+    const float origins[2][3], int width, int height)
+{
+    const char *output = getenv("SVENVR_TEST_OUTPUT");
+    char maps[VrGamePathSize], staged[VrGamePathSize];
+    int size = snprintf(maps, sizeof(maps), "%s/maps", output);
+    if (size <= 0 || (size_t)size >= sizeof(maps) || path[0] != '/' || mkdir(maps, 0700))
+        return false;
+    size = snprintf(staged, sizeof(staged), "%s/map-retry.bsp", maps);
+    if (size <= 0 || (size_t)size >= sizeof(staged)) return false;
+    FILE *incomplete = fopen(staged, "wb");
+    if (!incomplete) return false;
+    bool written = fputs("partial download", incomplete) >= 0;
+    if (fclose(incomplete) || !written) return false;
+
+    const uint32_t start = UINT32_MAX - 500;
+    if (vr_vulkan_scene_prepare(vr, staged, start) || vr->stopping ||
+        vr_vulkan_scene_prepare(vr, staged, start + 1000) || vr->stopping ||
+        !vr_begin_frame(vr))
+        return false;
+    glClearColor(.4f, .2f, .1f, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    bool fallback = vr_capture(vr, &vr->eyes[0], 0, width, height) &&
+        vr_capture(vr, &vr->eyes[1], 0, width, height);
+    if (!vr_end_frame(vr, fallback, false) || !fallback || unlink(staged) || symlink(path, staged))
+        return false;
+
+    if (vr_vulkan_scene_prepare(vr, staged, start + 1999) || vr->stopping ||
+        !vr_vulkan_scene_prepare(vr, staged, start + 2000) || !vr_begin_frame(vr))
+        return false;
+    bool native = vr_vulkan_scene_draw(vr, matrices, origins, NULL, NULL, NULL,
+        NULL, origins[0], 2.0f, 0, NULL, NULL, NULL);
+    bool submitted = vr_end_frame(vr, native, false);
+    if (native && submitted) puts("Captured both eyes while the BSP was incomplete and resumed native stereo at the same map path");
+    return native && submitted;
+}
+
 static bool defer_sky_for_scope(VrSession *vr, const char *sky)
 {
     VkDevice device = vr->vulkan.binding.device;
@@ -136,7 +175,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
         if (!vr_game_map_path(path, resolved)) return false;
         path = resolved;
     }
-    if (!vr_vulkan_scene_prepare(vr, path)) return false;
+    if (!vr_vulkan_scene_prepare(vr, path, 0)) return false;
     float matrices[2][16], origins[2][3];
     float yaw = yaw_degrees * .01745329252f, pitch = pitch_degrees * .01745329252f;
     float zoom_matrix[16], scope_origin[3];
@@ -507,6 +546,8 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
     if (drawn && complete && getenv("SVENVR_PROBE_SCOPE_DRAW_FALLBACK"))
         complete = scoped && check_native_scope_draw_fallback(vr, matrices, origins,
             zoom_matrix, scope_origin, width, drawable_height);
+    if (drawn && complete && getenv("SVENVR_PROBE_MAP_RETRY"))
+        complete = check_map_retry(vr, path, matrices, origins, width, drawable_height);
     vr_studio_frame_destroy(&studio);
     if (drawn && complete && next_sky) puts("Submitted frames across a native sky change");
     if (drawn && complete && test_dlight) puts("Submitted frames before and after dynamic light expiry");

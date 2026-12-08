@@ -456,10 +456,10 @@ int main(int argc, char **argv)
 #ifdef SVENVR_HAVE_WORLD
         if (argc == 2) {
             if (vr.max_layers >= 3 && !capture_hud_sample(&vr, width, height)) goto done;
-            bool scope_capture_test = getenv("SVENVR_PROBE_CAPTURED_SCOPE") ||
-                getenv("SVENVR_PROBE_SCOPE_DRAW_FALLBACK");
+            bool captures_fallback = getenv("SVENVR_PROBE_CAPTURED_SCOPE") ||
+                getenv("SVENVR_PROBE_SCOPE_DRAW_FALLBACK") || getenv("SVENVR_PROBE_MAP_RETRY");
             status = probe_bsp_draw(&vr, argv[1], width, height) &&
-                (scope_capture_test || check_native_capture_fallback(&vr, width, height)) ? 0 : 7;
+                (captures_fallback || check_native_capture_fallback(&vr, width, height)) ? 0 : 7;
             goto done;
         }
 #endif

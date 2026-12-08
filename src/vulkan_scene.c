@@ -10,12 +10,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 enum { ScopeView = 2, SceneViewCount = 3, ReticleVertices = 24, AimDotVertices = 12, AimBeamVertices = 6, SpriteQuadVertices = 6 };
 enum { MaxTranslucentDraws = VrWorldMaxBrushInstances + VrStudioMaxFrameVertices/3 + VrSpriteMaxInstances };
 
 struct VrVulkanScene {
     char path[VrGamePathSize];
+    struct stat failed_map;
+    uint32_t failed_map_checked_at;
+    bool map_read_failed;
     VkBuffer vertices;
     VkDeviceMemory memory;
     VkBuffer lighting;
@@ -743,20 +747,40 @@ static VkResult prepare_targets(VrSession *vr, struct VrVulkanScene *scene, bool
     return result;
 }
 
-bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
+bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now)
 {
     VkDevice device = vr->vulkan.binding.device;
-    if (!device || !path || !*path || strlen(path) >= sizeof(vr->native_scene->path)) return false;
-    if (vr->native_scene && !strcmp(vr->native_scene->path, path))
-        return vr->native_scene->models && vr->native_scene->renderer[0].pipelines[VrBrushOpaque] &&
-            vr->native_scene->renderer[1].pipelines[VrBrushOpaque];
+    if (vr->stopping || !device || !path || !*path || strlen(path) >= sizeof(vr->native_scene->path))
+        return false;
+    struct VrVulkanScene *scene = vr->native_scene;
+    struct stat file = {0};
+    if (scene && !strcmp(scene->path, path)) {
+        if (scene->models)
+            return scene->renderer[0].pipelines[VrBrushOpaque] && scene->renderer[1].pipelines[VrBrushOpaque];
+        if (!scene->map_read_failed || now - scene->failed_map_checked_at < 1000) return false;
+        scene->failed_map_checked_at = now;
+        /* A failed load can be a partial or replaced download. Avoid decoding it again
+         * until the file changes, and avoid filesystem checks once the scene is ready. */
+        if (stat(path, &file) != 0 ||
+            (file.st_size == scene->failed_map.st_size && file.st_ino == scene->failed_map.st_ino &&
+             file.st_mtime == scene->failed_map.st_mtime && file.st_ctime == scene->failed_map.st_ctime))
+            return false;
+    } else {
+        stat(path, &file);
+    }
     vr_vulkan_scene_destroy(vr);
-    struct VrVulkanScene *scene = calloc(1, sizeof(*scene));
+    scene = calloc(1, sizeof(*scene));
     if (!scene) return false;
     strcpy(scene->path, path);
     vr->native_scene = scene;
     VrBspWorld mesh = {0};
-    if (!load_map(&mesh, path)) goto fail;
+    if (!load_map(&mesh, path)) {
+        scene->map_read_failed = true;
+        scene->failed_map = file;
+        scene->failed_map_checked_at = now;
+        vr_log("SvenVR: could not read native map %s, using OpenGL capture\n", path);
+        goto fail;
+    }
     size_t vertex_size = mesh.count * sizeof(*mesh.vertices);
     void *mapped;
     VkResult geometry = make_mapped_buffer(&vr->vulkan,

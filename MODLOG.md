@@ -907,3 +907,9 @@
 - Native rendering prepares the Vulkan command buffer before acquiring the OpenXR image. If recoverable scope command setup fails, both eyes still submit and Sven captures the lens through OpenGL on the next frame. Native lens rendering can be attempted again when the scene changes. Device loss and swapchain ownership failures still stop the session.
 - On the installed `svencoop1` map, the isolated probe injected a scope-only command setup failure. The previous build stopped stereo. The updated build submitted both native eyes through the failure and restored the lens on the next frame without using pixel readback for the eyes. The ordinary native scope run also passed.
 - All 28 isolated CTests passed. The Windows Vulkan adapter and Steam Linux payload built. Physical Steam Frame and authenticated two-headset tests remain open.
+
+## Resume native Vulkan after a failed BSP file changes
+
+- A failed BSP read keeps Sven’s stock OpenGL eye capture available. The native renderer checks the failed file at most once per second and tries again after its file metadata changes. Successful maps stay cached without filesystem polling.
+- The isolated probe submitted both OpenGL eyes with an incomplete BSP, then replaced that file at the same path. The new renderer resumed native Vulkan with the installed map’s textures, lightmaps, and sky. The old renderer kept rejecting the path. The probe also checked the retry interval across clock wraparound.
+- All 28 isolated CTests passed. Both Windows adapters and the Steam Linux payload built. Physical Steam Frame and authenticated two-headset co-op remain open.
