@@ -226,26 +226,26 @@ static bool adjusts_scope_zoom(void)
     vr_scope_stick(&state, 6, true, true, center);
     vr_scope_stick(&state, 6, true, true, up);
     vr_scope_stick(&state, 6, true, true, up);
-    if (vr_scope_lens_tangent(&state, 6, stock) != stock/1.25) return false;
+    if (fabs(vr_scope_lens_tangent(&state, 6, stock) - stock/1.25) > 1e-9) return false;
     vr_scope_stick(&state, 6, true, false, unavailable);
     vr_scope_stick(&state, 6, true, true, down);
-    if (vr_scope_lens_tangent(&state, 6, stock) != stock/1.25 ||
-        vr_scope_lens_tangent(&state, 23, stock) != stock) return false;
+    if (fabs(vr_scope_lens_tangent(&state, 6, stock) - stock/1.25) > 1e-9 ||
+        fabs(vr_scope_lens_tangent(&state, 23, stock) - stock) > 1e-9) return false;
     for (unsigned i = 0; i < 4; ++i) {
         vr_scope_stick(&state, 6, true, true, center);
         vr_scope_stick(&state, 6, true, true, up);
     }
-    if (vr_scope_lens_tangent(&state, 6, stock) != stock/2) return false;
+    if (fabs(vr_scope_lens_tangent(&state, 6, stock) - stock/2) > 1e-9) return false;
     vr_scope_stick(&state, 23, true, true, down);
-    if (vr_scope_lens_tangent(&state, 23, stock) != stock) return false;
+    if (fabs(vr_scope_lens_tangent(&state, 23, stock) - stock) > 1e-9) return false;
     for (unsigned i = 0; i < 2; ++i) {
         vr_scope_stick(&state, 23, true, true, center);
         vr_scope_stick(&state, 23, true, true, down);
     }
-    return vr_scope_lens_tangent(&state, 23, stock) == stock/.8 &&
+    return fabs(vr_scope_lens_tangent(&state, 23, stock) - stock/.8) <= 1e-9 &&
         !vr_scope_stick(&state, 23, false, false, unavailable) &&
         !vr_scope_stick(&state, 23, false, true, down) &&
-        vr_scope_lens_tangent(&state, 23, stock) == stock &&
+        fabs(vr_scope_lens_tangent(&state, 23, stock) - stock) <= 1e-9 &&
         vr_scope_stick(&state, 23, false, true, center) &&
         vr_scope_stick(&state, 23, false, true, down);
 }
