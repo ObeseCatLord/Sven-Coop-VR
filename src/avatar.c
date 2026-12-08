@@ -13,6 +13,8 @@
 enum { PlayerSlots = 64, StudioVersion = 1, ClientApiVersion = 7 };
 enum {
     PoseIntervalMs = 85, PoseFadeMs = 110, PoseTimeoutMs = 350,
+    /* The relay allows offsets out to 85 units. Leave margin for render interpolation. */
+    LegacyPoseRadius = 128,
     /* A relay can advance its 15-bit sequence once every 75 ms. */
     PoseHalfSequenceMs = 16384 * 75,
 };
@@ -99,8 +101,9 @@ typedef struct {
     int generation, sequence;
     float previous_yaw, yaw;
     VrHeadTilt previous_tilt, tilt;
+    float previous_tilt_weight, tilt_weight;
     uint32_t received;
-    bool relative, head_tracking, retired;
+    bool relative, retired;
     RemoteHand hands[2];
 } RemotePose;
 
@@ -207,9 +210,8 @@ static float pose_yaw(const RemotePose *pose, uint32_t now)
     return pose->previous_yaw + fraction * remainderf(pose->yaw - pose->previous_yaw, 360);
 }
 
-static VrHeadTilt pose_tilt(const RemotePose *pose, uint32_t now)
+static VrHeadTilt pose_tilt(const RemotePose *pose, float fraction)
 {
-    float fraction = fminf(1, (now - pose->received) / (float)PoseIntervalMs);
     return (VrHeadTilt){
         pose->previous_tilt.pitch + fraction * (pose->tilt.pitch - pose->previous_tilt.pitch),
         pose->previous_tilt.roll + fraction * (pose->tilt.roll - pose->previous_tilt.roll),
@@ -304,9 +306,14 @@ static int text_message(const char *name, int length, void *message)
         pose->relative = relative;
         VrHeadTilt tilt = {fmaxf(-60, fminf(60, (float)v[14])),
                            fmaxf(-45, fminf(45, (float)v[15]))};
-        pose->previous_tilt = same && pose->head_tracking ? pose_tilt(pose, now) : tilt;
-        pose->tilt = tilt;
-        pose->head_tracking = head_tracking;
+        float fraction = fminf(1, gap / (float)PoseIntervalMs);
+        float previous_weight = pose->previous_tilt_weight +
+            fraction * (pose->tilt_weight - pose->previous_tilt_weight);
+        VrHeadTilt previous_tilt = same && previous_weight > 0 ? pose_tilt(pose, fraction) : tilt;
+        pose->previous_tilt = previous_tilt;
+        pose->tilt = head_tracking ? tilt : previous_tilt;
+        pose->tilt_weight = head_tracking ? 1 : 0;
+        pose->previous_tilt_weight = same ? previous_weight : pose->tilt_weight;
         pose->received = now;
         if (!traced_pose) {
             vr_log("SvenVR: received network model pose for player %d\n", v[1]);
@@ -553,9 +560,8 @@ static void draw_points(void)
     const float radians = .01745329252f;
     float angle = pose_yaw(pose, now) * radians;
     VrVec3 render_origin = {0};
-    if (pose->relative)
-        memcpy(&render_origin, (const unsigned char *)entity + offsetof(ViewEntity, render.origin),
-               sizeof(render_origin));
+    memcpy(&render_origin, (const unsigned char *)entity + offsetof(ViewEntity, render.origin),
+           sizeof(render_origin));
     bool solved = false;
     for (unsigned i = 0; i < 2; ++i) {
         const RemoteHand *hand = &pose->hands[i];
@@ -563,9 +569,16 @@ static void draw_points(void)
         if (blend <= 0) continue;
         float side = i ? 1 : -1;
         VrVec3 target = hand_target(hand, now);
-        target.x += render_origin.x;
-        target.y += render_origin.y;
-        target.z += render_origin.z;
+        if (pose->relative) {
+            target.x += render_origin.x;
+            target.y += render_origin.y;
+            target.z += render_origin.z;
+        } else {
+            /* A legacy world-space wrist can still refer to the pre-teleport body. */
+            float dx = target.x - render_origin.x, dy = target.y - render_origin.y;
+            float dz = target.z - render_origin.z;
+            if (!(dx*dx + dy*dy + dz*dz <= LegacyPoseRadius * LegacyPoseRadius)) continue;
+        }
         VrVec3 pole = {side*sinf(angle), -side*cosf(angle), -.8f};
         float twist = hand_twist(hand, now) * .01745329252f;
         solved |= vr_arm_apply(world, light, parents, header->bones, arms[i], target, pole, blend, twist);
@@ -575,11 +588,14 @@ static void draw_points(void)
         memcpy(&body_yaw, (const unsigned char *)entity + offsetof(ViewEntity, render.angles[1]),
                sizeof(body_yaw));
         float head_blend = fminf(1, (PoseTimeoutMs - (now-pose->received)) / (float)PoseFadeMs);
-        VrHeadTilt tilt = pose_tilt(pose, now);
+        float fraction = fminf(1, (now-pose->received) / (float)PoseIntervalMs);
+        float tilt_weight = pose->previous_tilt_weight +
+            fraction * (pose->tilt_weight - pose->previous_tilt_weight);
+        VrHeadTilt tilt = pose_tilt(pose, fraction);
         tilt.pitch *= radians;
         tilt.roll *= radians;
         solved |= vr_head_apply(world, light, parents, header->bones, head, body_yaw * radians,
-                                angle, pose->head_tracking ? &tilt : NULL, head_blend);
+                                angle, &tilt, head_blend, tilt_weight);
     }
     if (solved && !traced_mesh) {
         vr_log("SvenVR: applied network pose to Studio mesh for player %d\n", active_slot);

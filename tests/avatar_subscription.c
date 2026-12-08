@@ -672,6 +672,9 @@ int main(int argc, char **argv)
     /* Upgrade an active sender's world-space stream without interpolating
        from its world coordinates to its new local offsets. */
     remote.origin[0] = 1000.25f;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[0][3] - (stock[2].row[0][3] + remote.origin[0])) > .01f ||
+        fabsf(drawn[2].row[2][3] - stock[2].row[2][3]) > .01f) return 48;
     deliver_pose('2', "11800 2 7 2 2 0 0 0 0 8 8 26");
     simulate_render(studio);
     if (fabsf(drawn[2].row[0][3] - 1008.25f) > .01f ||
@@ -750,6 +753,26 @@ int main(int argc, char **argv)
     simulate_render(studio);
     if (fabsf(drawn[6].row[2][2] - .5f) > .001f ||
         memcmp(&drawn[0], &stock[0], 6 * sizeof(*stock))) return 34;
+    /* Resume a 15-degree stock head animation when an active stream drops to v3. */
+    VrBoneMatrix level_head = stock[6];
+    stock[6] = (VrBoneMatrix){{{.258819f,0,.965926f,0}, {0,1,0,0}, {-.965926f,0,.258819f,35}}};
+    deliver_pose('3', "11800 2 7 12 2 0 0 0 0 8 8 26 0 0");
+    simulate_render(studio);
+    if (fabsf(drawn[6].row[2][2] - .5f) > .001f) return 49;
+    ticks += 42;
+    simulate_render(studio);
+    if (fabsf(drawn[6].row[2][2] - .38316f) > .004f) return 53;
+    ticks += 43;
+    simulate_render(studio);
+    if (memcmp(&drawn[6], &stock[6], sizeof(*stock))) return 50;
+    deliver_pose('4', "11800 2 7 13 2 0 0 0 0 8 8 26 0 0 30 -30");
+    simulate_render(studio);
+    if (memcmp(&drawn[6], &stock[6], sizeof(*stock))) return 51;
+    ticks += 85;
+    simulate_render(studio);
+    if (fabsf(drawn[6].row[2][2] - .5f) > .001f) return 52;
+    stock[6] = level_head;
+
     ticks += 351;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) return 14;
