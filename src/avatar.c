@@ -121,12 +121,12 @@ typedef struct {
 } RemoteHand;
 
 typedef struct {
-    int generation, sequence;
+    int generation, sequence, reset_sequence;
     float previous_yaw, yaw;
     VrHeadTilt previous_tilt, tilt;
     float previous_tilt_weight, tilt_weight, previous_head_weight;
-    uint32_t received;
-    bool relative, retired, active;
+    uint32_t received, reset_received;
+    bool relative, retired, active, reset_seen;
     RemoteHand hands[2];
 } RemotePose;
 
@@ -318,12 +318,54 @@ static VrHeadTilt pose_tilt(const RemotePose *pose, float fraction)
     };
 }
 
+static bool sequence_after(int sequence, int previous)
+{
+    unsigned ahead = (unsigned)(sequence - previous) & 32767u;
+    return ahead > 0 && ahead < 16384;
+}
+
 static bool pose_newer(const RemotePose *pose, uint32_t now, int generation, int sequence)
 {
     if (generation != pose->generation) return generation > pose->generation;
     if (pose->retired) return false;
-    unsigned ahead = (unsigned)(sequence - pose->sequence) & 32767u;
-    return now - pose->received >= PoseHalfSequenceMs || (ahead > 0 && ahead < 16384);
+    return now - pose->received >= PoseHalfSequenceMs || sequence_after(sequence, pose->sequence);
+}
+
+static void pose_reset(RemotePose *pose, uint32_t now, int generation, int sequence)
+{
+    bool recent_reset = pose->generation == generation && pose->reset_seen &&
+        now - pose->reset_received < PoseHalfSequenceMs;
+    if (recent_reset && pose->reset_sequence == sequence) return;
+    if (pose_newer(pose, now, generation, sequence)) {
+        *pose = (RemotePose){.generation = generation, .sequence = sequence, .received = now};
+    } else {
+        if (pose->generation != generation || !pose->active ||
+            now - pose->received >= PoseTimeoutMs || !sequence_after(pose->sequence, sequence) ||
+            (recent_reset && !sequence_after(sequence, pose->reset_sequence)))
+            return;
+
+        /* The fresh pose arrived first. Drop any interpolation anchored to
+           the old body and any wrist missing from the fresh sample. */
+        for (unsigned i = 0; i < 2; ++i) {
+            RemoteHand *hand = &pose->hands[i];
+            if (hand->fading) {
+                *hand = (RemoteHand){0};
+            } else if (hand->valid) {
+                hand->previous = hand->target;
+                hand->previous_twist = hand->twist;
+                hand->previous_rotation = hand->rotation;
+                hand->previous_orientation = hand->orientation;
+                hand->recovery_from = 1;
+            }
+        }
+        pose->previous_yaw = pose->yaw;
+        pose->previous_tilt = pose->tilt;
+        pose->previous_tilt_weight = pose->tilt_weight;
+        pose->previous_head_weight = 1;
+    }
+    pose->reset_seen = true;
+    pose->reset_sequence = sequence;
+    pose->reset_received = now;
 }
 
 static int text_message(const char *name, int length, void *message)
@@ -355,8 +397,8 @@ static int text_message(const char *name, int length, void *message)
         uint32_t now = SDL_GetTicks();
         if (avatar_peer() && subscription && parse(text+5, v, 4) &&
             v[0] == subscription && v[1] >= 1 && v[1] <= PlayerSlots && v[2] >= 1 &&
-            v[3] >= 0 && v[3] <= 32767 && pose_newer(&poses[v[1]], now, v[2], v[3]))
-            poses[v[1]] = (RemotePose){.generation = v[2], .sequence = v[3], .received = now};
+            v[3] >= 0 && v[3] <= 32767)
+            pose_reset(&poses[v[1]], now, v[2], v[3]);
         return 1;
     }
     if (text && length >= 8 && length <= 128 && text[0] == 2 &&
@@ -397,7 +439,8 @@ static int text_message(const char *name, int length, void *message)
         bool same_generation = pose->generation == v[2];
         uint32_t gap = now - pose->received;
         bool same = same_generation && pose->active && gap < PoseTimeoutMs;
-        if (!same_generation || pose->relative != relative) memset(pose->hands, 0, sizeof(pose->hands));
+        if (!same_generation) *pose = (RemotePose){0};
+        else if (pose->relative != relative) memset(pose->hands, 0, sizeof(pose->hands));
         for (unsigned i = 0; i < 2; ++i) {
             RemoteHand *hand = &pose->hands[i];
             if (!(v[4] & (1 << i))) {
