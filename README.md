@@ -228,6 +228,8 @@ For the Linux i386 game, run these commands inside the same Steam compatibility 
 
 The preflight checks the game build, then queries the OpenXR runtime from the i386 process. It checks Valve’s native controller profile, the Vulkan foveation extensions, and the layer count for stereo plus the scope. It then opens a Vulkan session, allocates the menu, HUD and scope swapchains, and creates foveated eye framebuffers with depth and density maps. With the headset awake, it submits a clear-color stereo frame plus a scope quad and reports whether that frame used eye-tracked or fixed foveation. A successful run verifies compositor submission in the 32-bit environment. Gameplay and controller input still need an on-device test. The launch preset defaults to stereo and native Vulkan while honoring explicit environment overrides.
 
+Use `--check-frame-controllers` in place of `--check-frame` to also verify input. Wake the headset and hold both controllers where they can be tracked. The probe reports the profile each hand actually uses and requires simultaneous tracked aim and grip poses on the native Steam Frame profile.
+
 For the Windows x86 version, build `svenvr_xr_info` alongside the Vulkan-enabled adapter. Copy `svenvr_xr_info.exe` beside `openxr_loader.dll` in the game copy. Run the probe in the same Windows compatibility environment you will use to launch Sven.
 
 ```powershell
@@ -237,6 +239,8 @@ $env:SVENVR_GRAPHICS = "vulkan"
 $env:SVENVR_VULKAN_WORLD = "1"
 .\svencoop.exe -windowed
 ```
+
+Add `--check-controllers` to the Windows probe command to verify both hands on the native profile. Run `--check-controllers` by itself on either platform to test a runtime without requiring Steam Frame’s profile or foveation. The input check uses the same action set and grip and aim spaces as gameplay. [Khronos interaction profiles](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/input.adoc)
 
 The Windows probe needs the x86 Vulkan loader and the runtime’s Vulkan OpenXR binding. `--check-vulkan` checks ordinary swapchain allocation if the runtime lacks the Steam Frame extension set. [Valve’s standalone compatibility guide](https://partner.steamgames.com/doc/steamhardware/steamframe/compatibility)
 

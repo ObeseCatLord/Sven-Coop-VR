@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "controls.h"
 #include "vulkan_device.h"
 #include "vulkan_foveation.h"
 #ifdef SVENVR_HAVE_WORLD
@@ -13,6 +14,7 @@
 #endif
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static VkFormat check_formats(XrSession session)
 {
@@ -131,22 +133,66 @@ static XrSwapchainSubImage sub_image(const VrVulkanEye *eye)
         .imageRect.extent = {(int32_t)eye->extent.width, (int32_t)eye->extent.height}};
 }
 
-static bool submit_stereo_frame(XrInstance instance, XrSession session, XrSpace local, XrSpace head,
-    const VrVulkanEye eyes[3], CheckTarget targets[3], const VrFoveation *profile)
+typedef struct {
+    VrHand hands[2];
+    char profiles[2][XR_MAX_PATH_LENGTH];
+} ControllerSample;
+
+static bool sample_controllers(ControllerSample *sample, VrControls *controls, XrInstance instance,
+    XrSession session, XrSpace local, XrTime time, bool native_frame)
 {
-    bool running = false;
+    memset(sample, 0, sizeof(*sample));
+    if (!vr_controls_read(controls, session, local, time, sample->hands)) return false;
+    bool ready = true;
+    for (unsigned i = 0; i < 2; ++i) {
+        XrInteractionProfileState current = {.type = XR_TYPE_INTERACTION_PROFILE_STATE};
+        uint32_t written = 0;
+        if (xrGetCurrentInteractionProfile(session, controls->hands[i], &current) == XR_SUCCESS &&
+            current.interactionProfile != XR_NULL_PATH &&
+            xrPathToString(instance, current.interactionProfile, sizeof(sample->profiles[i]),
+                &written, sample->profiles[i]) != XR_SUCCESS)
+            sample->profiles[i][0] = 0;
+        ready = ready && sample->profiles[i][0] && sample->hands[i].aim_valid && sample->hands[i].grip_valid &&
+            (!native_frame || !strcmp(sample->profiles[i], SVENVR_FRAME_PROFILE));
+    }
+    return ready;
+}
+
+static void print_controllers(FILE *out, const ControllerSample *sample)
+{
+    const char *const names[2] = {"Left", "Right"};
+    for (unsigned i = 0; i < 2; ++i) {
+        const VrHand *hand = &sample->hands[i];
+        const char *profile = sample->profiles[i][0] ? sample->profiles[i] : "unavailable";
+        fprintf(out, "%s controller %s, aim %s, grip %s\n", names[i], profile,
+            hand->aim_valid ? "tracked" : "unavailable", hand->grip_valid ? "tracked" : "unavailable");
+    }
+}
+
+static bool submit_stereo_frame(XrInstance instance, XrSession session, XrSpace local, XrSpace head,
+    const VrVulkanEye eyes[3], CheckTarget targets[3], const VrFoveation *profile, VrControls *controls)
+{
+    bool running = false, focused = false, submitted = false;
+    ControllerSample sample = {0};
+    if (controls) puts("Wake the headset and hold both controllers where they can be tracked.");
     /* The headset can need time to wake up before the runtime asks us to render. */
-    for (unsigned attempt = 0; attempt < 400; ++attempt) {
+    const unsigned attempts = controls ? 1200 : 400;
+    for (unsigned attempt = 0; attempt < attempts; ++attempt) {
         XrEventDataBuffer event = {.type = XR_TYPE_EVENT_DATA_BUFFER};
         XrResult status;
         while ((status = xrPollEvent(instance, &event)) == XR_SUCCESS) {
             if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) return false;
             if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
                 const XrEventDataSessionStateChanged *change = (const void *)&event;
-                if (change->session == session && (change->state == XR_SESSION_STATE_STOPPING ||
-                    change->state == XR_SESSION_STATE_EXITING || change->state == XR_SESSION_STATE_LOSS_PENDING))
+                if (change->session != session) {
+                    event = (XrEventDataBuffer){.type = XR_TYPE_EVENT_DATA_BUFFER};
+                    continue;
+                }
+                focused = change->state == XR_SESSION_STATE_FOCUSED;
+                if (change->state == XR_SESSION_STATE_STOPPING || change->state == XR_SESSION_STATE_EXITING ||
+                    change->state == XR_SESSION_STATE_LOSS_PENDING)
                     return false;
-                if (change->session == session && change->state == XR_SESSION_STATE_READY && !running) {
+                if (change->state == XR_SESSION_STATE_READY && !running) {
                     const XrSessionBeginInfo begin = {.type = XR_TYPE_SESSION_BEGIN_INFO,
                         .primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO};
                     if (xrBeginSession(session, &begin) != XR_SUCCESS) return false;
@@ -188,14 +234,18 @@ static bool submit_stereo_frame(XrInstance instance, XrSession session, XrSpace 
             continue;
         }
 
-        bool tracked = false;
-        const XrSwapchain foveated[2] = {eyes[0].handle, eyes[1].handle};
-        XrResult update = profile ? vr_foveation_prepare_frame(profile, session, foveated, &tracked) : XR_SUCCESS;
-        if (update != XR_SUCCESS) fprintf(stderr, "Probe foveation update failed (OpenXR %d)\n", (int)update);
-        bool drawn = update == XR_SUCCESS &&
-            draw_color(&targets[0], eyes[0].handle, (VkClearColorValue){.float32 = {.04f,.10f,.16f,1}}) &&
-            draw_color(&targets[1], eyes[1].handle, (VkClearColorValue){.float32 = {.04f,.10f,.16f,1}}) &&
-            draw_color(&targets[2], eyes[2].handle, (VkClearColorValue){.float32 = {.10f,.20f,.32f,1}});
+        bool controls_ready = !controls || (focused &&
+            sample_controllers(&sample, controls, instance, session, local, frame.predictedDisplayTime, profile != NULL));
+        bool tracked = false, drawn = submitted;
+        if (!submitted) {
+            const XrSwapchain foveated[2] = {eyes[0].handle, eyes[1].handle};
+            XrResult update = profile ? vr_foveation_prepare_frame(profile, session, foveated, &tracked) : XR_SUCCESS;
+            if (update != XR_SUCCESS) fprintf(stderr, "Probe foveation update failed (OpenXR %d)\n", (int)update);
+            drawn = update == XR_SUCCESS &&
+                draw_color(&targets[0], eyes[0].handle, (VkClearColorValue){.float32 = {.04f,.10f,.16f,1}}) &&
+                draw_color(&targets[1], eyes[1].handle, (VkClearColorValue){.float32 = {.04f,.10f,.16f,1}}) &&
+                draw_color(&targets[2], eyes[2].handle, (VkClearColorValue){.float32 = {.10f,.20f,.32f,1}});
+        }
 
         XrCompositionLayerProjectionView projection_views[2];
         for (unsigned i = 0; i < 2; ++i)
@@ -214,17 +264,29 @@ static bool submit_stereo_frame(XrInstance instance, XrSession session, XrSpace 
         status = xrEndFrame(session, &end);
         if (status != XR_SUCCESS) fprintf(stderr, "Probe xrEndFrame failed (OpenXR %d)\n", (int)status);
         if (!drawn || status != XR_SUCCESS) return false;
-        printf("Submitted stereo and scope frame (%s)\n",
-            profile ? (tracked ? "eye-tracked foveation" : "fixed foveation") : "ordinary Vulkan");
-        return true;
+        if (!submitted) {
+            printf("Submitted stereo and scope frame (%s)\n",
+                profile ? (tracked ? "eye-tracked foveation" : "fixed foveation") : "ordinary Vulkan");
+            submitted = true;
+        }
+        if (controls_ready) {
+            if (controls) print_controllers(stdout, &sample);
+            return true;
+        }
     }
-    fputs("No renderable OpenXR frame arrived. Wake the headset and run the check again.\n", stderr);
+    if (controls && submitted) {
+        fputs(profile ? "Both hands must track on the native Steam Frame controller profile.\n" :
+            "Both controllers must report aim and grip tracking in the same frame.\n", stderr);
+        print_controllers(stderr, &sample);
+    } else {
+        fputs("No renderable OpenXR frame arrived. Wake the headset and run the check again.\n", stderr);
+    }
     return false;
 }
 
 static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSession session,
     VrVulkanDevice *device, VkFormat format, const VkExtent2D extents[2], const XrSwapchain swapchains[5],
-    bool density, bool eye_tracking)
+    bool density, bool eye_tracking, VrControls *controls)
 {
     VrFoveation profile = {0};
     VrVulkanEye eyes[3] = {0};
@@ -261,7 +323,8 @@ static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSes
         status = xrCreateReferenceSpace(session, &create, &head);
     }
     if (status != XR_SUCCESS) fprintf(stderr, "Probe reference space setup failed (OpenXR %d)\n", (int)status);
-    else ok = submit_stereo_frame(instance, session, local, head, eyes, targets, density ? &profile : NULL);
+    else ok = submit_stereo_frame(instance, session, local, head, eyes, targets,
+        density ? &profile : NULL, controls);
 done:
     vkDeviceWaitIdle(device->binding.device);
     if (head) xrDestroySpace(head);
@@ -279,7 +342,7 @@ done:
 #endif
 
 bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bool submit_frame,
-    VrFoveationExtensions foveation)
+    VrFoveationExtensions foveation, VrControls *controls)
 {
 #ifndef SVENVR_HAVE_WORLD
     if (submit_frame) {
@@ -309,6 +372,11 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
     stage = "xrCreateSession with Vulkan";
     result = xrCreateSession(instance, &create, &session);
     if (XR_FAILED(result)) goto done;
+    if (controls) {
+        stage = "OpenXR controller action attachment";
+        result = vr_controls_attach(controls, session);
+        if (XR_FAILED(result)) goto done;
+    }
     VkFormat format = check_formats(session);
     if (format == VK_FORMAT_UNDEFINED) {
         stage = "OpenXR RGBA8/BGRA8 swapchain selection";
@@ -354,12 +422,18 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
     }
     if (ready && submit_frame)
         ready = check_frame_submission(instance, system, session, &device, format, extents,
-            swapchains, require_frame, foveation.eye_tracked);
+            swapchains, require_frame, foveation.eye_tracked, controls);
 #endif
 done:
     if (XR_FAILED(result)) fprintf(stderr, "%s failed (OpenXR %d, Vulkan %d)\n", stage, (int)result, (int)vk);
     for (unsigned i = 0; i < sizeof(swapchains)/sizeof(*swapchains); ++i)
         if (swapchains[i]) xrDestroySwapchain(swapchains[i]);
+    if (controls) {
+        for (unsigned i = 0; i < 2; ++i) {
+            if (controls->aim[i]) xrDestroySpace(controls->aim[i]);
+            if (controls->grip[i]) xrDestroySpace(controls->grip[i]);
+        }
+    }
     if (session) xrDestroySession(session);
     vr_vulkan_device_destroy(&device);
     return ready;

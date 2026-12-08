@@ -7,7 +7,7 @@
 enum { FrameNeedsLayers = 2 };
 #ifdef SVENVR_HAVE_VULKAN
 bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bool submit_frame,
-    VrFoveationExtensions foveation);
+    VrFoveationExtensions foveation, VrControls *controls);
 #endif
 
 static bool has_extension(const XrExtensionProperties *extensions, uint32_t count, const char *name)
@@ -38,13 +38,19 @@ static XrResult inspect_system(XrInstance instance, bool check_tracking, XrSyste
 
 int main(int argc, char **argv)
 {
-    bool require_frame = argc == 2 && !strcmp(argv[1], "--require-frame");
-    bool submit_frame = require_frame || (argc == 2 && !strcmp(argv[1], "--submit-vulkan-frame"));
-    bool require_vulkan = submit_frame || (argc == 2 && !strcmp(argv[1], "--check-vulkan"));
-    if (argc != 1 && !require_frame && !require_vulkan) {
-        fprintf(stderr, "Usage: %s [--require-frame | --check-vulkan | --submit-vulkan-frame]\n", argv[0]);
-        return 2;
+    enum { Info, CheckVulkan, SubmitFrame, RequireFrame } mode = Info;
+    bool check_controllers = false;
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--check-controllers") && !check_controllers) check_controllers = true;
+        else if (mode == Info && !strcmp(argv[i], "--check-vulkan")) mode = CheckVulkan;
+        else if (mode == Info && !strcmp(argv[i], "--submit-vulkan-frame")) mode = SubmitFrame;
+        else if (mode == Info && !strcmp(argv[i], "--require-frame")) mode = RequireFrame;
+        else goto usage;
     }
+    if (check_controllers && mode == CheckVulkan) goto usage;
+    bool require_frame = mode == RequireFrame;
+    bool submit_frame = mode >= SubmitFrame || check_controllers;
+    bool require_vulkan = mode != Info || check_controllers;
     const char *vulkan = "XR_KHR_vulkan_enable2";
     printf("SvenVR OpenXR capability check (%u-bit process)\n", (unsigned)(8*sizeof(void *)));
     uint32_t count = 0;
@@ -60,13 +66,16 @@ int main(int argc, char **argv)
     result = xrEnumerateInstanceExtensionProperties(NULL, count, &count, extensions);
     if (XR_FAILED(result)) { free(extensions); goto failure; }
     bool vulkan_available = has_extension(extensions, count, vulkan);
-    bool frame = has_extension(extensions, count, SVENVR_FRAME_EXTENSION);
+    unsigned controller_profiles = vr_controller_extensions(extensions, count);
+    bool frame = (controller_profiles & VR_PROFILE_FRAME) != 0;
     VrFoveationExtensions foveation = vr_foveation_extensions(extensions, count);
     free(extensions);
-    const char *requested[8] = {0};
+    const char *requested[1 + VR_PROFILE_EXTENSION_COUNT + 6] = {0};
     unsigned count_requested = 0;
     if (vulkan_available) requested[count_requested++] = vulkan;
-    if (require_frame && frame) requested[count_requested++] = SVENVR_FRAME_EXTENSION;
+    unsigned requested_profiles = check_controllers ? controller_profiles :
+        require_frame ? controller_profiles & VR_PROFILE_FRAME : 0;
+    count_requested += vr_controller_request(requested_profiles, requested + count_requested);
     unsigned foveation_count = vr_foveation_request(foveation, vulkan_available, requested+count_requested);
     count_requested += foveation_count;
     printf("Vulkan OpenXR: %s\nNative Steam Frame controller profile: %s\n"
@@ -120,9 +129,18 @@ int main(int argc, char **argv)
         fputs("This runtime does not advertise XR_KHR_vulkan_enable2.\n", stderr);
         ready = false;
     }
-    if (ready && (require_frame || require_vulkan)) {
+    if (ready && require_vulkan) {
 #ifdef SVENVR_HAVE_VULKAN
-        ready = check_vulkan(instance, system, require_frame, submit_frame, foveation);
+        VrControls controls = {0};
+        if (check_controllers) {
+            result = vr_controls_create(&controls, instance, requested_profiles,
+                create.applicationInfo.apiVersion >= XR_MAKE_VERSION(1, 1, 0));
+            ready = XR_SUCCEEDED(result);
+            if (!ready) fprintf(stderr, "Controller action creation failed (OpenXR %d)\n", (int)result);
+        }
+        if (ready) ready = check_vulkan(instance, system, require_frame, submit_frame, foveation,
+            check_controllers ? &controls : NULL);
+        if (controls.set) xrDestroyActionSet(controls.set);
 #else
         fputs("Rebuild svenvr_xr_info with Vulkan development libraries for the graphics check.\n", stderr);
         ready = false;
@@ -130,6 +148,10 @@ int main(int argc, char **argv)
     }
     xrDestroyInstance(instance);
     return ready ? 0 : 1;
+
+usage:
+    fprintf(stderr, "Usage: %s [--require-frame | --check-vulkan | --submit-vulkan-frame] [--check-controllers]\n", argv[0]);
+    return 2;
 
 failure:
     fprintf(stderr, "%s failed (OpenXR %d)\n", stage, (int)result);

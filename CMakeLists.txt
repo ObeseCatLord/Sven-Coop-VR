@@ -24,9 +24,12 @@ else()
   target_link_libraries(svenvr_openxr INTERFACE OpenXR::openxr_loader)
 endif()
 
-add_executable(svenvr_xr_info tools/xr_info.c src/foveation.c)
+add_executable(svenvr_xr_info tools/xr_info.c src/foveation.c src/controls.c)
 target_include_directories(svenvr_xr_info PRIVATE src)
 target_link_libraries(svenvr_xr_info PRIVATE svenvr_openxr)
+if(NOT WIN32)
+  target_link_libraries(svenvr_xr_info PRIVATE m)
+endif()
 
 if(SVENVR_BUILD_DESKTOP)
   if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)

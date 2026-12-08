@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 usage() {
-    printf 'Usage: %s [--steam-frame | --check-frame] /path/to/isolated/sven-copy [game arguments]\n' "$0" >&2
+    printf 'Usage: %s [--steam-frame | --check-frame | --check-frame-controllers] /path/to/isolated/sven-copy [game arguments]\n' "$0" >&2
 }
 
 mode=${1:-}
 case "$mode" in
-    --steam-frame|--check-frame) shift ;;
+    --steam-frame|--check-frame|--check-frame-controllers) shift ;;
     -h|--help) usage; exit 0 ;;
     --) mode=; shift ;;
     -*) usage; exit 2 ;;
     *) mode= ;;
 esac
-if (( $# < 1 )) || [[ $mode == --check-frame && $# != 1 ]]; then
+if (( $# < 1 )) || [[ $mode == --check-frame* && $# != 1 ]]; then
     usage
     exit 2
 fi
@@ -34,11 +34,14 @@ fi
 cd "$game"
 export SteamAppId=225840
 export LD_LIBRARY_PATH="$game${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-if [[ $mode == --check-frame ]]; then
+if [[ $mode == --check-frame* ]]; then
     probe="$project/build-linux/svenvr_xr_info"
     if [[ ! -x $probe ]]; then
         printf 'Build the i386 svenvr_xr_info target in build-linux first.\n' >&2
         exit 1
+    fi
+    if [[ $mode == --check-frame-controllers ]]; then
+        exec "$probe" --require-frame --check-controllers
     fi
     exec "$probe" --require-frame
 fi
