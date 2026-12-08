@@ -730,6 +730,13 @@ static bool impaired_wave(const StudioInterface *studio, int relay, int observer
 
 /* The fixture bridges the game callbacks over UDP. Production client code handles
  * the endpoints, capability, serialization, observer parsing and Studio IK. */
+static char player_report[384];
+
+static void collect_player_report(const char *line)
+{
+    strncat(player_report, line, sizeof(player_report) - strlen(player_report) - 1);
+}
+
 static bool loopback_wave(const StudioInterface *studio, const void *api, WavePeer peer)
 {
     struct sockaddr_in relay_address, observer_address;
@@ -805,6 +812,10 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
         sscanf(length_status, "max arm length delta %f units", &max_delta) != 1 ||
         !(max_delta >= 0 && max_delta < .001f))
         goto done;
+    player_report[0] = '\0';
+    vr_avatar_report_pose_players(collect_player_report);
+    if (!strstr(player_report, "Player slot 2 (userid 7), fresh pose: received 3, "
+        "left wrist applied 3, right wrist applied 3")) goto done;
     /* A delayed earlier sample must not put the hand back at its peak. */
     int n = snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 7 2 3 0 8 -8 24 8 8 26 0 30 30 0", nonce);
     if (n < 0 || (size_t)n >= sizeof(payload) ||
@@ -923,9 +934,19 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     ticks += 85;
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - 22) > .01f) goto done;
+    snprintf(payload, sizeof(payload), "\002SVIK4 %d 3 11 1 3 0 8 -8 24 8 8 22 0 30 30 0", nonce);
+    if (!deliver_datagram(relay, &observer_address, observer, payload)) goto done;
+    player_report[0] = '\0';
+    vr_avatar_report_pose_players(collect_player_report);
+    if (!strstr(player_report, "Player slot 2 (userid 8), fresh pose: received 1, "
+        "left wrist applied 1, right wrist applied 1") ||
+        !strstr(player_report, "Player slot 3 (userid 11), fresh pose: received 1, "
+        "left wrist applied 0, right wrist applied 0") ||
+        strstr(player_report, "userid 7")) goto done;
 
     /* A reset can itself wrap the sequence without reopening an old pose. */
     snprintf(reset, sizeof(reset), "\002SVIZ %d 2 8 0", nonce);
+    snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 8 32767 3 0 8 -8 24 8 8 22 0 30 30 0", nonce);
     if (!deliver_datagram(relay, &observer_address, observer, reset) ||
         !deliver_datagram(relay, &observer_address, observer, payload)) goto done;
     simulate_render(studio);

@@ -132,6 +132,11 @@ typedef struct {
 } RemoteHand;
 
 typedef struct {
+    unsigned received, applied[2];
+    float max_length_delta;
+} PoseDrawStats;
+
+typedef struct {
     int generation, sequence, reset_sequence;
     float previous_yaw, yaw;
     VrHeadTilt previous_tilt, tilt;
@@ -139,6 +144,7 @@ typedef struct {
     uint32_t received, reset_received, interval, last_gap;
     bool relative, retired, active, reset_seen;
     unsigned applied_hands;
+    PoseDrawStats draw_stats;
     RemoteHand hands[2];
 } RemotePose;
 
@@ -268,6 +274,24 @@ void vr_avatar_format_pose_status(char *out, size_t size)
         net.capability, net.recent_pose ? "recent pose attempt" : "idle", viewer, fresh_players,
         received_samples, applied_wrist_samples,
         applied_hand_samples[0], applied_hand_samples[1], max_arm_length_delta, throws);
+}
+
+void vr_avatar_report_pose_players(void (*print)(const char *))
+{
+    if (!avatar_peer()) return;
+    uint32_t now = SDL_GetTicks();
+    for (unsigned slot = 1; slot <= PlayerSlots; ++slot) {
+        const RemotePose *pose = &poses[slot];
+        const PoseDrawStats *stats = &pose->draw_stats;
+        if (!stats->received || pose->retired) continue;
+        bool fresh = pose->active && now - pose->received < PoseTimeoutMs;
+        char line[192];
+        snprintf(line, sizeof(line), "Player slot %u (userid %d), %s: received %u, "
+            "left wrist applied %u, right wrist applied %u, max arm length delta %.5f units\n",
+            slot, pose->generation, fresh ? "fresh pose" : "idle", stats->received,
+            stats->applied[0], stats->applied[1], stats->max_length_delta);
+        print(line);
+    }
 }
 
 static void subscribe_avatar(void)
@@ -407,7 +431,9 @@ static void pose_reset(RemotePose *pose, uint32_t now, int generation, int seque
         now - pose->reset_received < PoseHalfSequenceMs;
     if (recent_reset && pose->reset_sequence == sequence) return;
     if (pose_newer(pose, now, generation, sequence)) {
+        PoseDrawStats stats = pose->generation == generation ? pose->draw_stats : (PoseDrawStats){0};
         *pose = (RemotePose){.generation = generation, .sequence = sequence, .received = now};
+        pose->draw_stats = stats;
     } else {
         if (pose->generation != generation || !pose->active ||
             now - pose->received >= PoseTimeoutMs || !sequence_after(pose->sequence, sequence) ||
@@ -604,6 +630,7 @@ static int text_message(const char *name, int length, void *message)
         pose->last_gap = steady ? gap : 0;
         pose->applied_hands = 0;
         ++received_samples;
+        ++pose->draw_stats.received;
         if (!traced_pose) {
             vr_log("SvenVR: received network model pose for player %d\n", v[1]);
             traced_pose = true;
@@ -1102,14 +1129,16 @@ static void record_wrist_draw(RemotePose *pose, unsigned hand, VrArmChain arm,
 {
     float upper = fabsf(arm_span(original, arm.upper, arm.lower) - arm_span(solved, arm.upper, arm.lower));
     float lower = fabsf(arm_span(original, arm.lower, arm.hand) - arm_span(solved, arm.lower, arm.hand));
-    max_arm_length_delta = isfinite(upper) && isfinite(lower) ?
-        fmaxf(max_arm_length_delta, fmaxf(upper, lower)) : INFINITY;
+    float delta = isfinite(upper) && isfinite(lower) ? fmaxf(upper, lower) : INFINITY;
+    max_arm_length_delta = fmaxf(max_arm_length_delta, delta);
+    pose->draw_stats.max_length_delta = fmaxf(pose->draw_stats.max_length_delta, delta);
 
     unsigned bit = 1u << hand;
     if (pose->hands[hand].fading || (pose->applied_hands & bit)) return;
     if (pose->applied_hands == 0) ++applied_wrist_samples;
     pose->applied_hands |= bit;
     ++applied_hand_samples[hand];
+    ++pose->draw_stats.applied[hand];
 }
 
 static void draw_points(void)

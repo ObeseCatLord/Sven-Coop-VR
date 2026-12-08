@@ -806,12 +806,18 @@ static void cycle_aim_sight(void)
     vr_log("SvenVR: aim sight %s\n", names[aim_sight]);
 }
 
+static void print_pose_status(const char *line)
+{
+    if (console_print) console_print(line);
+    vr_log("%s", line);
+}
+
 static void show_pose_status(void)
 {
     char status[384];
     vr_avatar_format_pose_status(status, sizeof(status));
-    if (console_print) console_print(status);
-    vr_log("%s", status);
+    print_pose_status(status);
+    vr_avatar_report_pose_players(print_pose_status);
 }
 
 static void toggle_pose_share(void)

@@ -19,6 +19,7 @@ void vr_avatar_begin_stereo_frame(void);
 void vr_avatar_end_stereo_frame(void);
 void vr_avatar_request_viewing(bool viewing);
 void vr_avatar_format_pose_status(char *out, size_t size);
+void vr_avatar_report_pose_players(void (*print)(const char *));
 int vr_avatar_studio_interface(VrStudioInit original, int version, void **interface,
     const void *engine, bool viewmodel);
 #ifdef SVENVR_HAVE_WORLD

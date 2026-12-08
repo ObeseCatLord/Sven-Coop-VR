@@ -1047,3 +1047,8 @@
 
 - The optional flashlight gesture uses Lambda1VR-PC’s 25 cm limit and head-relative side check with OpenXR coordinates. The existing Sven button and one-controller layouts share the check and the stock flashlight impulse. The push-to-talk path remains independent. Controller tests cover both ears, head rotation, missing samples, and the distance cutoff. [Lambda1VR-PC head gesture](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/engine/client/vr/vr_client.c#L323-L351)
 - The grip release timeout is configurable, like Lambda1VR-PC’s. Sven uses the same threshold for reload and shifting the trigger to secondary fire. The default remains 200 ms. The tests exercise a longer timeout and a hold that crosses the tick counter’s wrap. [Lambda1VR-PC grip release](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/engine/client/vr/vr_client.c#L1104-L1116)
+
+## Check co-op IK per player
+
+- `svenvr_pose_status` now reports each sender's server user ID, received samples, left and right wrist applications, and largest arm-length change. A recycled slot starts with fresh counters. The UDP regression distinguishes a rendered player from a second player whose poses arrive but whose model never draws.
+- All 28 isolated tests passed. The stock dedicated-server replay reached the Studio mesh in 125 ms under simulated loss and reordering. It kept the arm lengths fixed on 101 player rigs and 35 arm-attached models. The rebuilt Linux preview submitted stereo, scope and menu frames through Monado and Lavapipe. The rebuilt Windows installer preserved the original SDL DLL through two installations.
