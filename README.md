@@ -150,7 +150,19 @@ During eye-tracked rendering, the adapter waits for both previous eye draws befo
 
 Build with Vulkan headers and a loader library matching the game’s 32-bit architecture to enable Vulkan presentation. Set `SVENVR_GRAPHICS=vulkan` to select it explicitly. It is also available as a fallback after the platform’s existing OpenXR graphics paths. Windows builds with this option require a 32-bit `vulkan-1.dll` at runtime. This transport copies Sven’s OpenGL eyes and menu through CPU memory into OpenXR Vulkan swapchains, which carries a per-frame cost. Foveation requires moving the world draws to Vulkan.
 
-The software-only `vulkan_gl_probe` submits stereo frames, a scope inset and menu panels through the adapter’s capture path and checks the staging image orientation. Run it with the isolated runner’s private X11 display, a Lavapipe ICD, and a private Monado null compositor with a simulated headset.
+The software-only `vulkan_gl_probe` submits stereo frames, a scope inset and menu panels through the adapter’s capture path and checks the staging image orientation. Run it with private X11, a Lavapipe ICD, and a Monado null compositor with a simulated headset.
+
+For Sven’s i386 path, use a 32-bit Lavapipe ICD and an in-process 32-bit Monado runtime. Build the runtime with its 32-bit dependencies, the simulated driver and null compositor enabled, and `XRT_FEATURE_SERVICE=OFF`. A 64-bit Lavapipe compositor and a 32-bit Lavapipe client could create their Vulkan devices but failed to exchange the swapchain images in this setup. Arch supplies the i386 software driver as `lib32-vulkan-swrast`. [Arch multilib package](https://archlinux.org/packages/multilib/x86_64/lib32-vulkan-swrast/) · [Monado source revision](https://gitlab.freedesktop.org/monado/monado/-/commit/107cd6c77)
+
+```sh
+SVENVR_LAVAPIPE_ICD=/path/to/lvp_icd.json ./scripts/run-isolated-test.sh --x11 -- env \
+  XR_RUNTIME_JSON=/path/to/monado32/openxr_monado-dev.json \
+  LD_LIBRARY_PATH=/path/to/32-bit-libraries \
+  XRT_COMPOSITOR_NULL=1 P_OVERRIDE_ACTIVE_CONFIG=simulated SIMULATED_ENABLE=1 \
+  "$PWD/build-linux/vulkan_gl_probe"
+```
+
+The 32-bit probe verified stereo, the scope and floating panels with the CPU renderer. A separate run used the installed `svencoop1` BSP and submitted both native eye views and a native scope layer. These probes use the adapter’s renderer with a simulated headset. Authenticated game-client and Steam Frame tests remain separate.
 
 With `glslangValidator` installed at build time, the same probe can take the path to a locally installed BSP v30 map. Set `SVENVR_PROBE_CAMERA` to the eye-center X, Y, Z and yaw in game coordinates, followed by pitch if needed. The probe draws a depth-tested map with each eye’s OpenXR field of view, using the map’s textures and baked lighting. It also checks that the native eyes and scope allocate no pixel staging until an OpenGL fallback frame needs it. Optionally set `SVENVR_PROBE_BRUSH` to an inline model index followed by X, Y, Z, pitch, yaw and roll to draw a simulated brush entity. Set `SVENVR_PROBE_BRUSH_CONTENTS=-3` to treat it as water. [Valve’s BSP layout](https://github.com/ValveSoftware/halflife/blob/master/utils/common/bspfile.h)
 
