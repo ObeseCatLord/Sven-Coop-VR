@@ -25,4 +25,24 @@ void vr_scope_select(VrScopeAim *state, bool scoped, bool available, bool presse
 /* Filter tracking-relative aim once per OpenXR sample. Apply body turning afterward. */
 void vr_scope_filter(VrScopeAim *state, bool scoped, float angles[3], int64_t sample_time);
 
+typedef enum {
+    VrProximityIdle, VrProximityEntering, VrProximityScoped, VrProximityExiting
+} VrProximityStage;
+
+typedef struct {
+    int weapon;
+    VrProximityStage stage;
+    uint32_t toggled_at;
+    bool close_to_head;
+} VrScopeProximity;
+
+typedef struct {
+    int weapon;
+    float distance, fov, default_fov;
+    bool can_toggle, manual;
+} VrScopeProximityInput;
+
+/* Request one stock zoom button press. Distance is in meters, or NAN when unbraced. */
+bool vr_scope_proximity(VrScopeProximity *state, VrScopeProximityInput input, uint32_t now);
+
 #endif

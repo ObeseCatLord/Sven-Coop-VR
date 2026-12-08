@@ -236,6 +236,11 @@
 - The native renderer keeps the BSP sky in the world atlas and binds a separate replacement only after all six installed TGA faces load and upload successfully. Missing or invalid sky names preserve the prior selection. The renderer can switch back to the BSP sky without reopening the map.
 - The isolated Vulkan probe submitted stereo and scope frames across `grassy` to `neb2b` and `grassy` back to `svencoop1`’s `morning` sky. It supplied the sky names directly. A live server-triggered switch and headset inspection still need verification.
 
+## Proximity zoom for the stock scoped weapons
+
+- The Sven 5.26 dedicated-server fixture equipped the stock crossbow and sniper rifle on an isolated bot. Calling their built-in secondary attacks toggled FOV from 0 to 20 and back to 0. The weapon IDs were 6 and 23, and both set the secondary cooldown to 0.55 seconds.
+- The client uses Lambda1VR’s 28 cm braced entry threshold, a 33 cm release threshold, and a 600 ms minimum interval before requesting automatic zoom-out. It sets the ordinary secondary-attack bit and waits for Sven’s HUD FOV to change. Manual secondary input releases the gesture’s control. Tests cover hysteresis, cooldown, missing acknowledgements, tracking loss and weapon changes. Authenticated stock-client prediction and headset input still need live verification.
+
 ## Controller weapon cycling
 
 - The dominant stick queues Sven’s local inventory commands, with up selecting the previous weapon and down selecting the next. A neutral latch prevents repeats and requires the player to center the stick after focus or input loss. Horizontal turning and the floating menu keep their existing bindings. [Lambda1VR weapon chooser](https://github.com/Team-Beef-Studios/Lambda1VR/blob/613de3e624ac57548167a26845d7a117c11d9a38/Projects/Android/jni/src/Lambda1VR/VrInputDefault.c#L492)

@@ -71,7 +71,8 @@ static float (*get_cvar_float)(const char *);
 static int (*client_command)(const char *);
 static double scope_tangent;
 static VrScopeAim scope_aim;
-static bool scope_default_stable = true;
+static bool scope_default_stable = true, scope_proximity_enabled = true;
+static VrScopeProximity scope_proximity;
 static float scope_origin[3], scope_angles[3];
 static float hud_fov, nominal_fov = 90;
 static bool capture_right;
@@ -587,6 +588,7 @@ static void reset_hud(void)
     weapon_bits = 0;
     backpack = (VrBackpack){0};
     hud_fov = 0;
+    scope_proximity = (VrScopeProximity){0};
     world_input = false;
     vr.comfort_level = 0;
     comfort_moving = false;
@@ -760,6 +762,21 @@ static void move(float frametime, UserCmd *cmd, int active)
     } else {
         scope_aim.valid = false;
         snap_held = false;
+    }
+    if (scope_proximity_enabled && !one_hand && vr.scope.swapchain) {
+        float distance = NAN;
+        if (centered && vr.position_tracked && braced && dominant->grip_valid) {
+            XrVector3f grip = dominant->grip.position;
+            distance = hypotf(hypotf(grip.x-head.x, grip.y-head.y), grip.z-head.z);
+        }
+        const uint16_t attack2 = 1u << 11;
+        VrScopeProximityInput proximity = {
+            .weapon = weapon_id, .distance = distance, .fov = hud_fov, .default_fov = nominal_fov,
+            .can_toggle = !selection_active && !inventory && !grab.command && !grab.consume_grip &&
+                !(cmd->buttons & (1u | (1u << 13))),
+            .manual = (cmd->buttons & attack2) != 0,
+        };
+        if (vr_scope_proximity(&scope_proximity, proximity, now)) cmd->buttons |= attack2;
     }
     VrMoveAxes desktop = vr_move_to_command((VrMoveAxes){cmd->forward, cmd->side}, stock_yaw, command_yaw);
     cmd->forward = desktop.forward;
@@ -1159,6 +1176,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         gesture_boundary = panel_setting("SVENVR_GESTURE_USE_DISTANCE", .35f, .20f, .70f);
         const char *scope_stable = getenv("SVENVR_SCOPE_STABILIZE");
         scope_default_stable = !scope_stable || strcmp(scope_stable, "0");
+        const char *proximity_zoom = getenv("SVENVR_SCOPE_PROXIMITY");
+        scope_proximity_enabled = !proximity_zoom || strcmp(proximity_zoom, "0");
         const char *quick_jump = getenv("SVENVR_QUICK_CROUCH_JUMP");
         quick_crouch_jump = !quick_jump || strcmp(quick_jump, "0");
         standing_view_height = NAN;

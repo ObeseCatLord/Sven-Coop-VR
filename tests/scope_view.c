@@ -43,6 +43,51 @@ static bool stabilizes_scope(void)
     return aim[1] == 40;
 }
 
+static bool proximity_scope(void)
+{
+    VrScopeProximity state = {0};
+    VrScopeProximityInput input = {.weapon = 6, .distance = .45f, .fov = 90, .default_fov = 90,
+        .can_toggle = true};
+    if (vr_scope_proximity(&state, input, 10)) return false;
+    input.distance = .27f;
+    if (!vr_scope_proximity(&state, input, 20) || state.stage != VrProximityEntering) return false;
+    input.distance = .30f;
+    if (vr_scope_proximity(&state, input, 50) || !state.close_to_head) return false;
+    input.fov = 20;
+    if (vr_scope_proximity(&state, input, 60) || state.stage != VrProximityScoped) return false;
+    input.distance = NAN;
+    if (vr_scope_proximity(&state, input, 100) || state.close_to_head) return false;
+    if (vr_scope_proximity(&state, input, 619)) return false;
+    input.can_toggle = false;
+    if (vr_scope_proximity(&state, input, 620)) return false;
+    input.can_toggle = true;
+    if (!vr_scope_proximity(&state, input, 621) || state.stage != VrProximityExiting ||
+        vr_scope_proximity(&state, input, 622)) return false;
+    input.fov = 0;
+    if (vr_scope_proximity(&state, input, 680) || state.stage != VrProximityIdle) return false;
+
+    input.weapon = 23;
+    input.distance = .26f;
+    input.fov = 20;
+    if (vr_scope_proximity(&state, input, 1200)) return false;
+    input.distance = .40f;
+    if (vr_scope_proximity(&state, input, 1201)) return false;
+    input.distance = .25f;
+    input.fov = 90;
+    input.manual = true;
+    if (vr_scope_proximity(&state, input, 1202)) return false;
+    input.manual = false;
+    if (vr_scope_proximity(&state, input, 1203)) return false;
+    input.distance = .40f;
+    if (vr_scope_proximity(&state, input, 1204)) return false;
+    input.distance = .25f;
+    if (!vr_scope_proximity(&state, input, 1205) || vr_scope_proximity(&state, input, 3000) ||
+        state.stage != VrProximityIdle) return false;
+    input.weapon = 8;
+    input.fov = 20;
+    return !vr_scope_proximity(&state, input, 3001) && state.stage == VrProximityIdle;
+}
+
 int main(void)
 {
     double inset = VR_SCOPE_WIDTH_M / (2.0 * VR_SCOPE_DISTANCE_M);
@@ -68,5 +113,6 @@ int main(void)
         vr_scope_origin(origin, player, bad_height))
         return 4;
     if (!stabilizes_scope()) return 5;
+    if (!proximity_scope()) return 6;
     return 0;
 }

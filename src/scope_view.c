@@ -57,3 +57,41 @@ void vr_scope_filter(VrScopeAim *state, bool scoped, float angles[3], int64_t sa
     angles[0] = state->pitch;
     angles[1] = state->yaw;
 }
+
+bool vr_scope_proximity(VrScopeProximity *state, VrScopeProximityInput input, uint32_t now)
+{
+    /* Both stock Sven 5.26 weapons set a 550 ms secondary-attack cooldown. */
+    enum { Crossbow = 6, SniperRifle = 23, ToggleIntervalMs = 600, AcknowledgeMs = 1500 };
+    if (state->weapon != input.weapon)
+        *state = (VrScopeProximity){.weapon = input.weapon};
+    if (input.weapon != Crossbow && input.weapon != SniperRifle) return false;
+
+    /* Lambda1VR enters at 28 cm. A slightly wider release distance avoids tracking jitter. */
+    bool close_to_head = input.distance >= 0 && input.distance < (state->close_to_head ? .33f : .28f);
+    bool entered = close_to_head && !state->close_to_head;
+    state->close_to_head = close_to_head;
+    if (input.manual) {
+        state->stage = VrProximityIdle;
+        return false;
+    }
+    if (!isfinite(input.fov) || input.fov < 0) return false;
+    bool zoomed = input.fov > 0 && input.fov < vr_scope_default_fov(input.default_fov) - .5f;
+    uint32_t elapsed = now-state->toggled_at;
+    if (state->stage == VrProximityEntering) {
+        if (zoomed) state->stage = VrProximityScoped;
+        else if (elapsed >= AcknowledgeMs) state->stage = VrProximityIdle;
+    } else if (state->stage == VrProximityExiting) {
+        if (!zoomed || elapsed >= AcknowledgeMs) state->stage = VrProximityIdle;
+    } else if (state->stage == VrProximityScoped && !zoomed) {
+        state->stage = VrProximityIdle;
+    }
+
+    if (!input.can_toggle) return false;
+    if (state->stage == VrProximityIdle && entered && !zoomed) {
+        state->stage = VrProximityEntering;
+    } else if (state->stage == VrProximityScoped && !close_to_head && elapsed >= ToggleIntervalMs) {
+        state->stage = VrProximityExiting;
+    } else return false;
+    state->toggled_at = now;
+    return true;
+}
