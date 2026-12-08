@@ -15,7 +15,8 @@
 
 enum { PlayerSlots = 64, StudioVersion = 1, ClientApiVersion = 7 };
 enum {
-    PoseIntervalMs = 85, PoseFadeMs = 110, PoseTimeoutMs = 350,
+    PoseIntervalMs = 85, SlowPoseIntervalMs = 125, MaxPoseIntervalMs = 200,
+    PoseFadeMs = 110, PoseTimeoutMs = 350,
     /* The relay allows offsets out to 85 units. Leave margin for render interpolation. */
     LegacyPoseRadius = 128,
     /* A relay can advance its 15-bit sequence once every 75 ms. */
@@ -115,7 +116,7 @@ typedef struct {
     float previous_twist, twist;
     VrWristRotation previous_rotation, rotation;
     float previous_orientation, orientation;
-    uint32_t received, lost, regained;
+    uint32_t received, lost, regained, interval;
     float loss_from, recovery_from;
     bool valid, fading;
 } RemoteHand;
@@ -125,7 +126,7 @@ typedef struct {
     float previous_yaw, yaw;
     VrHeadTilt previous_tilt, tilt;
     float previous_tilt_weight, tilt_weight, previous_head_weight;
-    uint32_t received, reset_received;
+    uint32_t received, reset_received, interval, last_gap;
     bool relative, retired, active, reset_seen;
     RemoteHand hands[2];
 } RemotePose;
@@ -254,28 +255,33 @@ static bool parse(const char *text, int *output, unsigned fields)
     return *text == '\0';
 }
 
+static float pose_fraction(uint32_t elapsed, uint32_t interval)
+{
+    return fminf(1, elapsed / (float)interval);
+}
+
 static VrVec3 hand_target(const RemoteHand *hand, uint32_t now)
 {
-    float blend = fminf(1, (now - hand->received) / (float)PoseIntervalMs);
+    float blend = pose_fraction(now - hand->received, hand->interval);
     VrVec3 a = hand->previous, b = hand->target;
     return (VrVec3){a.x+(b.x-a.x)*blend, a.y+(b.y-a.y)*blend, a.z+(b.z-a.z)*blend};
 }
 
 static float hand_twist(const RemoteHand *hand, uint32_t now)
 {
-    float blend = fminf(1, (now - hand->received) / (float)PoseIntervalMs);
+    float blend = pose_fraction(now - hand->received, hand->interval);
     return hand->previous_twist + blend * remainderf(hand->twist - hand->previous_twist, 360);
 }
 
 static float wrist_orientation_weight(const RemoteHand *hand, uint32_t now)
 {
-    float blend = fminf(1, (now - hand->received) / (float)PoseIntervalMs);
+    float blend = pose_fraction(now - hand->received, hand->interval);
     return hand->previous_orientation + blend*(hand->orientation - hand->previous_orientation);
 }
 
 static VrWristRotation wrist_rotation(const RemoteHand *hand, uint32_t now)
 {
-    float blend = fminf(1, (now - hand->received) / (float)PoseIntervalMs);
+    float blend = pose_fraction(now - hand->received, hand->interval);
     return vr_wrist_interpolate(hand->previous_rotation, hand->rotation, blend);
 }
 
@@ -306,7 +312,7 @@ static float head_weight(const RemotePose *pose, uint32_t now)
 
 static float pose_yaw(const RemotePose *pose, uint32_t now)
 {
-    float fraction = fminf(1, (now - pose->received) / (float)PoseIntervalMs);
+    float fraction = pose_fraction(now - pose->received, pose->interval);
     return pose->previous_yaw + fraction * remainderf(pose->yaw - pose->previous_yaw, 360);
 }
 
@@ -362,6 +368,7 @@ static void pose_reset(RemotePose *pose, uint32_t now, int generation, int seque
         pose->previous_tilt = pose->tilt;
         pose->previous_tilt_weight = pose->tilt_weight;
         pose->previous_head_weight = 1;
+        pose->last_gap = 0;
     }
     pose->reset_seen = true;
     pose->reset_sequence = sequence;
@@ -439,6 +446,14 @@ static int text_message(const char *name, int length, void *message)
         bool same_generation = pose->generation == v[2];
         uint32_t gap = now - pose->received;
         bool same = same_generation && pose->active && gap < PoseTimeoutMs;
+        bool same_space = same && pose->relative == relative;
+        bool steady = same_space && gap < PoseTimeoutMs - PoseFadeMs;
+        uint32_t interval = PoseIntervalMs;
+        /* Use two slow gaps to distinguish a busy relay from one delayed packet. */
+        if (steady && gap >= SlowPoseIntervalMs && pose->last_gap >= SlowPoseIntervalMs) {
+            uint32_t shorter = gap < pose->last_gap ? gap : pose->last_gap;
+            interval = shorter < MaxPoseIntervalMs ? shorter : MaxPoseIntervalMs;
+        }
         if (!same_generation) *pose = (RemotePose){0};
         else if (pose->relative != relative) memset(pose->hands, 0, sizeof(pose->hands));
         for (unsigned i = 0; i < 2; ++i) {
@@ -471,7 +486,7 @@ static int text_message(const char *name, int length, void *message)
             uint32_t regained = hand->regained;
             if (!hand->valid) {
                 /* A newly tracked hand blends in once this stream is already visible. */
-                recovery_from = same && pose->relative == relative ? 0 : 1;
+                recovery_from = same_space ? 0 : 1;
                 regained = now;
             } else if (hand->fading || now-hand->received >= PoseTimeoutMs-PoseFadeMs) {
                 /* Preserve the current weight even if reception resumes mid-fade. */
@@ -487,6 +502,7 @@ static int text_message(const char *name, int length, void *message)
                 rotation = wrist_rotation(hand, now);
             VrWristRotation old_rotation = continuous && old_weight > 0 ? wrist_rotation(hand, now) : rotation;
             *hand = (RemoteHand){.previous = previous, .target = target, .received = now, .valid = true,
+                .interval = continuous ? interval : PoseIntervalMs,
                 .previous_twist = previous_twist, .twist = twist, .regained = regained, .recovery_from = recovery_from,
                 .previous_rotation = old_rotation, .rotation = rotation,
                 .previous_orientation = old_weight, .orientation = (float)wrists};
@@ -501,7 +517,7 @@ static int text_message(const char *name, int length, void *message)
         pose->relative = relative;
         VrHeadTilt tilt = {fmaxf(-60, fminf(60, (float)v[14])),
                            fmaxf(-45, fminf(45, (float)v[15]))};
-        float fraction = fminf(1, gap / (float)PoseIntervalMs);
+        float fraction = same ? pose_fraction(gap, pose->interval) : 1;
         float previous_weight = pose->previous_tilt_weight +
             fraction * (pose->tilt_weight - pose->previous_tilt_weight);
         VrHeadTilt previous_tilt = same && previous_weight > 0 ? pose_tilt(pose, fraction) : tilt;
@@ -510,6 +526,8 @@ static int text_message(const char *name, int length, void *message)
         pose->tilt_weight = head_tracking ? 1 : 0;
         pose->previous_tilt_weight = same ? previous_weight : pose->tilt_weight;
         pose->received = now;
+        pose->interval = interval;
+        pose->last_gap = steady ? gap : 0;
         if (!traced_pose) {
             vr_log("SvenVR: received network model pose for player %d\n", v[1]);
             traced_pose = true;
@@ -1025,7 +1043,7 @@ static void draw_points(void)
         memcpy(&body_yaw, (const unsigned char *)entity + offsetof(ViewEntity, render.angles[1]),
                sizeof(body_yaw));
         float head_blend = head_weight(pose, now);
-        float fraction = fminf(1, (now-pose->received) / (float)PoseIntervalMs);
+        float fraction = pose_fraction(now - pose->received, pose->interval);
         float tilt_weight = pose->previous_tilt_weight +
             fraction * (pose->tilt_weight - pose->previous_tilt_weight);
         VrHeadTilt tilt = pose_tilt(pose, fraction);

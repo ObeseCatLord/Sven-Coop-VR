@@ -709,8 +709,8 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     if (!deliver_datagram(relay, &observer_address, observer, "\002SVCP3")) goto done;
 
     const int wrist_z[] = {20, 26, 20};
+    ticks += 85;
     for (unsigned i = 0; i < sizeof(wrist_z)/sizeof(wrist_z[0]); ++i) {
-        ticks += 85;
         hands[1][2] = wrist_z[i];
         vr_pose_net_send(ticks, 3, 0, hands, twist, head, NULL);
         if (receive_datagram(relay, command, sizeof(command)) < 0 ||
@@ -1097,7 +1097,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         remote.index = slot;
         sender_generation = generation;
         if (!deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
-        ticks += 85;
+        ticks += 200;
         captured.count = 0;
         vr_avatar_capture_studio(&captured, NULL);
         simulate_render(studio);
@@ -1131,7 +1131,6 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
             fprintf(stderr, "%s with %s failed wave sample %u\n", paths[2*m], paths[2*m+1], i);
             goto done;
         }
-        ticks += 115;
     }
 
     if (!impaired_wave(studio, relay, observer, &observer_address, 11800, sender_generation, file)) goto done;
@@ -1679,6 +1678,31 @@ int main(int argc, char **argv)
     deliver_pose('2', packet);
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - 26) > .01f) return 69;
+
+    /* A single gap stays responsive. Repeated slow arrivals use their cadence. */
+    snprintf(packet, sizeof(packet), "%d 2 8 1 2 0 0 0 0 8 8 20", rejoin_nonce);
+    deliver_pose('2', packet);
+    ticks += 160;
+    snprintf(packet, sizeof(packet), "%d 2 8 2 2 0 0 0 0 8 8 26", rejoin_nonce);
+    deliver_pose('2', packet);
+    ticks += 85;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 26) > .01f) return 85;
+    ticks += 75;
+    snprintf(packet, sizeof(packet), "%d 2 8 3 2 60 0 0 0 8 8 20", rejoin_nonce);
+    deliver_pose('2', packet);
+    ticks += 60;
+    snprintf(packet, sizeof(packet), "%d 2 8 2 2 0 0 0 0 8 8 26", rejoin_nonce);
+    deliver_pose('2', packet);
+    ticks += 25;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - (26 - 6.f * 85/160)) > .01f ||
+        fabsf(drawn[6].row[1][2] - sinf(1.04719755f * 85/160)) > .01f ||
+        fabsf(length_between(0, 1) - 12) > .01f || fabsf(length_between(1, 2) - 10) > .01f)
+        return 86;
+    ticks += 75;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 20) > .01f) return 87;
 
     /* The server uses its connection user ID, including on long-running servers. */
     snprintf(packet, sizeof(packet), "%d 2 2147483647 1 2 0 0 0 0 8 8 24", rejoin_nonce);

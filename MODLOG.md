@@ -791,3 +791,9 @@
 - The stock and tracked elbow directions can oppose each other during tracking loss or recovery. The viewer now rotates between those directions around the shoulder-to-wrist line. When the directions oppose each other exactly, it takes the arc that lowers the elbow when possible. The wrist still follows the existing blended target, and every arm segment keeps its original length.
 - A regression fixture checks intermediate elbow positions, exact wrist placement, and fixed arm and wrist-child lengths. The previous solver failed this fixture at the midpoint.
 - All 25 GPU-isolated tests passed, including the regression under address and undefined-behavior sanitizers. The stock Linux and Windows dedicated servers relayed simulated waves. The Linux replay preserved joint lengths on 101 player rigs and 35 arm-attached models. Linux, both Windows variants and the Steam Linux payload built.
+
+## Smooth poses on busy co-op relays
+
+- The observer bases pose interpolation on two consecutive slow arrival gaps, with a 200 ms cap. Wrist position and rotation and head yaw and tilt use that interval. Ordinary or isolated late arrivals use the default 85 ms. Gaps that already trigger tracking fade and changes of player generation or coordinate space reset the cadence estimate.
+- The observer regression delivers a wave at 160 ms intervals. It checks that the first slow gap remains responsive, the wrist and head keep moving after the ordinary 85 ms window on the next slow gap, and an out-of-order sample leaves the transition intact. Arm lengths stay fixed.
+- The previous viewer failed the slow-cadence regression. All 25 GPU-isolated tests now pass. Both stock dedicated-server relay fixtures passed, including their existing impaired-network latency checks. The Linux replay preserved joint lengths on 101 player rigs and 35 held models. Linux, both Windows configurations and the Steam Linux payload built.
