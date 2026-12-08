@@ -19,6 +19,8 @@ enum {
     PoseHalfSequenceMs = 16384 * 75,
 };
 typedef int (*UserMessage)(const char *, int, void *);
+typedef struct { int flags, entity_index; } GameEventArgs;
+typedef void (*GameEvent)(GameEventArgs *);
 typedef struct ViewmodelCvar {
     const char *name, *string;
     int flags;
@@ -34,7 +36,11 @@ typedef struct {
     int (*add_command)(const char *, void (*)(void));
     int (*hook_message)(const char *, UserMessage);
     int (*server_command)(const char *);
-    void *remaining[114];
+    void *before_local_player[31];
+    const void *(*local_player)(void);
+    void *before_hook_event[17];
+    void (*hook_event)(const char *, GameEvent);
+    void *remaining[64];
 } EngineTable;
 
 typedef struct { int index, player; } EntityPrefix;
@@ -92,6 +98,7 @@ typedef struct {
     unsigned char remaining[76];
 } StudioBone;
 
+_Static_assert(offsetof(EngineTable, hook_event) == 69 * sizeof(void *), "GoldSrc event hook slot");
 _Static_assert(sizeof(EngineTable) == 134 * sizeof(void *), "Sven 5.26 client table");
 _Static_assert(offsetof(StudioTable, set_remap_colors) == 30 * sizeof(void *), "GoldSrc Studio remap slot");
 _Static_assert(sizeof(StudioTable) == 47 * sizeof(void *), "Sven 5.26 Studio API");
@@ -131,7 +138,9 @@ typedef struct {
 static EngineTable game_engine;
 static StudioTable studio_engine;
 static StudioInterface studio_client, studio_wrapped;
-static UserMessage stock_text_message, stock_weapon_message, stock_flashlight_message;
+static UserMessage stock_text_message, stock_weapon_message, stock_flashlight_message, stock_damage_message;
+static VrGameplayFeedback feedback;
+static uint32_t shot_at, damage_at;
 static int active_weapon;
 static bool watch_gameplay, flashlight_on;
 static int subscription, last_subscription;
@@ -434,6 +443,17 @@ void vr_avatar_reset_local_hud(void)
 {
     active_weapon = 0;
     flashlight_on = false;
+    feedback = (VrGameplayFeedback){0};
+}
+
+VrGameplayFeedback vr_avatar_take_feedback(void)
+{
+    VrGameplayFeedback result = feedback;
+    uint32_t now = SDL_GetTicks();
+    if (now - shot_at > 250) result.shot = VrShotNone;
+    if (now - damage_at > 250) result.damage = 0;
+    feedback = (VrGameplayFeedback){0};
+    return result;
 }
 
 static int weapon_message(const char *name, int length, void *message)
@@ -455,6 +475,79 @@ static int flashlight_message(const char *name, int length, void *message)
     return stock_flashlight_message(name, length, message);
 }
 
+static int damage_message(const char *name, int length, void *message)
+{
+    const unsigned char *data = message;
+    /* Sven 5.26 uses two bytes for armor/health, a 32-bit damage mask, and
+     * three signed 32-bit READ_COORD values divided by eight. */
+    if (data && length == 18 && data[1] > 0 && data[1] >= feedback.damage) {
+        feedback.damage = data[1];
+        damage_at = SDL_GetTicks();
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            const unsigned char *coord = data + 6 + 4*axis;
+            uint32_t bits = (uint32_t)coord[0] | (uint32_t)coord[1] << 8 |
+                (uint32_t)coord[2] << 16 | (uint32_t)coord[3] << 24;
+            int32_t value;
+            memcpy(&value, &bits, sizeof(value));
+            feedback.damage_origin[axis] = value * .125f;
+        }
+    }
+    return stock_damage_message(name, length, message);
+}
+
+static void queue_shot(const GameEventArgs *args, VrShotCue cue)
+{
+    if (!args || args->entity_index <= 0 || cue < feedback.shot) return;
+    const EntityPrefix *player = game_engine.local_player();
+    if (!player || args->entity_index != player->index) return;
+    feedback.shot = cue;
+    shot_at = SDL_GetTicks();
+}
+
+#define WEAPON_EVENTS(X) \
+    X(glock, "glock2", VrShotLight) \
+    X(python, "python", VrShotHeavy) \
+    X(deagle, "deagle", VrShotHeavy) \
+    X(shotgun, "shotgun1", VrShotShotgun) \
+    X(double_shotgun, "shotgun2", VrShotShotgun) \
+    X(mp5, "mp5", VrShotAutomatic) \
+    X(m16, "m16a2", VrShotAutomatic) \
+    X(saw, "m249", VrShotAutomatic) \
+    X(saw_legacy, "m249_LEGACY", VrShotAutomatic) \
+    X(uzi, "uzi", VrShotAutomatic) \
+    X(akimbo, "uziakimbo", VrShotAutomatic) \
+    X(sniper, "sniperrifle", VrShotHeavy)
+
+#define WRAP_EVENT(id, path, cue) \
+    static GameEvent stock_##id; \
+    static void event_##id(GameEventArgs *args) { \
+        queue_shot(args, cue); \
+        stock_##id(args); \
+    }
+WEAPON_EVENTS(WRAP_EVENT)
+#undef WRAP_EVENT
+
+static void hook_event(const char *name, GameEvent original)
+{
+    static const struct {
+        const char *name;
+        GameEvent *stock, wrapper;
+    } events[] = {
+#define ENTRY(id, path, cue) {"events/" path ".sc", &stock_##id, event_##id},
+        WEAPON_EVENTS(ENTRY)
+#undef ENTRY
+    };
+    if (original && name)
+        for (unsigned i = 0; i < sizeof(events)/sizeof(*events); ++i)
+            if (!strcmp(name, events[i].name)) {
+                *events[i].stock = original;
+                game_engine.hook_event(name, events[i].wrapper);
+                return;
+            }
+    game_engine.hook_event(name, original);
+}
+#undef WEAPON_EVENTS
+
 static int hook_message(const char *name, UserMessage original)
 {
     if (enabled && !strcmp(name, "TextMsg")) {
@@ -468,6 +561,10 @@ static int hook_message(const char *name, UserMessage original)
     if (watch_gameplay && original && !strcmp(name, "Flashlight")) {
         stock_flashlight_message = original;
         return game_engine.hook_message(name, flashlight_message);
+    }
+    if (watch_gameplay && original && !strcmp(name, "Damage")) {
+        stock_damage_message = original;
+        return game_engine.hook_message(name, damage_message);
     }
     return game_engine.hook_message(name, original);
 }
@@ -483,6 +580,8 @@ const void *vr_avatar_prepare_engine(const void *engine, int version, bool monit
     static EngineTable wrapped;
     wrapped = game_engine;
     wrapped.hook_message = hook_message;
+    if (watch_gameplay && game_engine.hook_event && game_engine.local_player)
+        wrapped.hook_event = hook_event;
     return &wrapped;
 }
 

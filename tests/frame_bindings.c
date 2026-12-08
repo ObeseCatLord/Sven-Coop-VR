@@ -681,6 +681,53 @@ static bool melee_swing(void)
     return !vr_controls_melee(&state, wrench, walked, (XrVector3f){NAN,0,0}, time) && state.time == 0;
 }
 
+static XrPath haptic_hand[2];
+static XrHapticVibration vibration[2];
+static unsigned pulse_count;
+
+XRAPI_ATTR XrResult XRAPI_CALL xrApplyHapticFeedback(XrSession session,
+    const XrHapticActionInfo *action, const XrHapticBaseHeader *feedback)
+{
+    (void)session;
+    if (!action->action || feedback->type != XR_TYPE_HAPTIC_VIBRATION)
+        return XR_ERROR_VALIDATION_FAILURE;
+    for (unsigned hand = 0; hand < 2; ++hand)
+        if (action->subactionPath == haptic_hand[hand]) {
+            vibration[hand] = *(const XrHapticVibration *)feedback;
+            ++pulse_count;
+            return XR_SUCCESS;
+        }
+    return XR_ERROR_PATH_UNSUPPORTED;
+}
+
+static bool gameplay_haptics(const VrControls *controls)
+{
+    VrHand hands[2] = {{.grip_valid = true}, {.aim_valid = true}};
+    float origin[3] = {0};
+    memcpy(haptic_hand, controls->hands, sizeof(haptic_hand));
+    VrGameplayFeedback cue = {.shot = VrShotAutomatic};
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 0, true, &cue, origin, 0);
+    if (pulse_count != 2 || vibration[0].amplitude != .75f || vibration[1].amplitude != .5f ||
+        vibration[0].duration != 60000000 || vibration[1].duration != 60000000) return false;
+
+    cue = (VrGameplayFeedback){.damage = 10, .damage_origin = {0, -100, 0}};
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 0, false, &cue, origin, 0);
+    if (pulse_count != 3 || vibration[1].amplitude != 1 || vibration[1].duration != 80000000)
+        return false;
+    cue.damage_origin[1] = -10;
+    cue.damage = 100;
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 1, false, &cue, origin, 0);
+    if (pulse_count != 5 || vibration[0].amplitude != 1 || vibration[1].amplitude != 1 ||
+        vibration[0].duration != 500000000 || vibration[1].duration != 500000000) return false;
+
+    cue = (VrGameplayFeedback){.shot = VrShotShotgun};
+    hands[1].aim_valid = false;
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 1, false, &cue, origin, 0);
+    if (pulse_count != 5) return false;
+    vr_controls_gameplay_haptics(controls, XR_NULL_HANDLE, hands, 0, false, &cue, origin, 0);
+    return pulse_count == 6 && vibration[0].amplitude == .9f && vibration[0].duration == 120000000;
+}
+
 int main(void)
 {
     if (!camera_recoil()) return 34;
@@ -696,6 +743,7 @@ int main(void)
         frame_profiles != 1 || !profile_valid || profiles_seen != (1u << ProfileCount) - 1)
         return 2;
     if (frame_bindings != 0x3ff) return 3;
+    if (!gameplay_haptics(&controls)) return 37;
     XrExtensionProperties offered[] = {
         {.extensionName = "XR_BD_controller_interaction"},
         {.extensionName = SVENVR_FRAME_EXTENSION},

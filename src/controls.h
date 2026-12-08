@@ -1,5 +1,6 @@
 #ifndef SVEN_VR_CONTROLS_H
 #define SVEN_VR_CONTROLS_H
+#include "gameplay_haptics.h"
 #include <openxr/openxr.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -138,5 +139,7 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
                       XrTime time, VrHand hands[2]);
 
 void vr_controls_pulse(const VrControls *controls, XrSession session, unsigned hand);
+void vr_controls_gameplay_haptics(const VrControls *controls, XrSession session, const VrHand hands[2],
+    unsigned dominant, bool braced, const VrGameplayFeedback *feedback, const float listener[3], float yaw);
 
 #endif

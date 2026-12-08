@@ -26,7 +26,11 @@ static char first_command[40];
 static char second_command[40];
 
 typedef int (*TextMessage)(const char *, int, void *);
-static TextMessage receive_pose, receive_weapon, receive_flashlight;
+static TextMessage receive_pose, receive_weapon, receive_flashlight, receive_damage;
+typedef struct { int flags, entity_index; } EventArgs;
+typedef void (*EventCallback)(EventArgs *);
+static EventCallback receive_shot, receive_unwrapped_event;
+static EventArgs *last_shot;
 
 typedef struct {
     int index, player;
@@ -215,6 +219,7 @@ static int hook_message(const char *name, TextMessage callback)
     if (!strcmp(name, "TextMsg")) receive_pose = callback;
     else if (!strcmp(name, "CurWeapon")) receive_weapon = callback;
     else if (!strcmp(name, "Flashlight")) receive_flashlight = callback;
+    else if (!strcmp(name, "Damage")) receive_damage = callback;
     else return 0;
     return 1;
 }
@@ -227,6 +232,65 @@ static int stock_weapon(const char *name, int size, void *data)
 static int stock_flashlight(const char *name, int size, void *data)
 {
     return !strcmp(name, "Flashlight") && size >= 0 && data ? 19 : 0;
+}
+
+static const void *local_player(void)
+{
+    static const Entity player = {.index = 1};
+    return &player;
+}
+
+static void hook_event(const char *name, EventCallback callback)
+{
+    if (!strcmp(name, "events/shotgun1.sc")) receive_shot = callback;
+    else receive_unwrapped_event = callback;
+}
+
+static void stock_shot(EventArgs *args)
+{
+    last_shot = args;
+}
+
+static int stock_damage(const char *name, int size, void *data)
+{
+    return !strcmp(name, "Damage") && size == 18 && data ? 21 : 0;
+}
+
+static bool check_gameplay_feedback(void (*hook)(const char *, EventCallback))
+{
+    EventArgs remote = {.entity_index = 2}, local = {.entity_index = 1};
+    hook("events/shotgun1.sc", stock_shot);
+    hook("events/minigun.sc", stock_shot);
+    if (!receive_shot || receive_shot == stock_shot || receive_unwrapped_event != stock_shot)
+        return false;
+    receive_shot(&remote);
+    if (last_shot != &remote || vr_avatar_take_feedback().shot) return false;
+    receive_shot(&local);
+    if (last_shot != &local || vr_avatar_take_feedback().shot != VrShotShotgun ||
+        vr_avatar_take_feedback().shot) return false;
+
+    unsigned char packet[18] = {99, 10, 1, 0, 0, 0, 0x80, 0xff, 0xff, 0xff, 8, 1};
+    if (!receive_damage || receive_damage("Damage", sizeof(packet), packet) != 21) return false;
+    packet[1] = 5;
+    receive_damage("Damage", sizeof(packet), packet);
+    VrGameplayFeedback damage = vr_avatar_take_feedback();
+    if (damage.damage != 10 || damage.damage_origin[0] != -16 || damage.damage_origin[1] != 33 ||
+        damage.damage_origin[2] != 0) return false;
+
+    receive_damage("Damage", sizeof(packet)-1, packet);
+    packet[1] = 0;
+    receive_damage("Damage", sizeof(packet), packet);
+    if (vr_avatar_take_feedback().damage) return false;
+
+    receive_shot(&local);
+    Uint32 saved_ticks = ticks;
+    ticks += 251;
+    VrGameplayFeedback expired = vr_avatar_take_feedback();
+    ticks = saved_ticks;
+    if (expired.shot) return false;
+    receive_shot(&local);
+    vr_avatar_reset_local_hud();
+    return !vr_avatar_take_feedback().shot;
 }
 
 static bool check_flashlight_messages(void)
@@ -1054,14 +1118,19 @@ int main(int argc, char **argv)
         int (*add_command)(const char *, void (*)(void));
         int (*hook_message)(const char *, TextMessage);
         int (*server_command)(const char *);
-        void *before_find[52];
+        void *before_local_player[31];
+        const void *(*local_player)(void);
+        void *before_hook_event[17];
+        void (*hook_event)(const char *, EventCallback);
+        void *before_find[2];
         struct ViewmodelCvar *(*find_var)(const char *);
         void *before_net[13];
         void *net;
         void *before_send[10];
         int (*send)(const char *);
         void *remaining[36];
-    } api = {.net = &net, .send = send_unreliable, .register_var = register_cvar, .find_var = find_cvar, .add_command = add_command, .hook_message = hook_message, .server_command = server_command};
+    } api = {.net = &net, .send = send_unreliable, .register_var = register_cvar, .find_var = find_cvar, .add_command = add_command, .hook_message = hook_message, .server_command = server_command,
+        .local_player = local_player, .hook_event = hook_event};
     if (setenv("SVENVR_POSE_SERVER", "localhost:27137", 1) != 0) return 1;
     connection_port = htons(27137);
     vr_pose_net_bind(&api);
@@ -1071,6 +1140,9 @@ int main(int argc, char **argv)
     hook_text("TextMsg", NULL);
     if (!hook_text("CurWeapon", stock_weapon) || !check_weapon_messages()) return 48;
     if (!hook_text("Flashlight", stock_flashlight) || !check_flashlight_messages()) return 49;
+    void (*hook_shot)(const char *, EventCallback);
+    memcpy(&hook_shot, (const unsigned char *)wrapped_engine + 69 * sizeof(void *), sizeof(hook_shot));
+    if (!hook_text("Damage", stock_damage) || !check_gameplay_feedback(hook_shot)) return 57;
     vr_avatar_init();
     if (!toggle) return 2;
     toggle();

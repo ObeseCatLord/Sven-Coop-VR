@@ -304,13 +304,71 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
 }
 
 
-void vr_controls_pulse(const VrControls *controls, XrSession session, unsigned hand)
+typedef struct { unsigned ms; float amplitude; } HapticPulse;
+
+static void apply_haptic(const VrControls *controls, XrSession session, unsigned hand, HapticPulse cue)
 {
+    if (!controls->actions[VR_HAPTIC] || !controls->hands[hand] || !cue.ms || cue.amplitude <= 0)
+        return;
     XrHapticActionInfo action = {.type = XR_TYPE_HAPTIC_ACTION_INFO,
         .action = controls->actions[VR_HAPTIC], .subactionPath = controls->hands[hand]};
     XrHapticVibration pulse = {.type = XR_TYPE_HAPTIC_VIBRATION,
-        .duration = 18000000, .frequency = XR_FREQUENCY_UNSPECIFIED, .amplitude = .25f};
+        .duration = (XrDuration)cue.ms * 1000000, .frequency = XR_FREQUENCY_UNSPECIFIED,
+        .amplitude = cue.amplitude};
     xrApplyHapticFeedback(session, &action, (const XrHapticBaseHeader *)&pulse);
+}
+
+void vr_controls_pulse(const VrControls *controls, XrSession session, unsigned hand)
+{
+    apply_haptic(controls, session, hand, (HapticPulse){18, .25f});
+}
+
+static void damage_haptics(float intensity[2], const float origin[3], const float listener[3], float yaw)
+{
+    if ((!origin[0] && !origin[1] && !origin[2]) || !isfinite(yaw)) return;
+    float x = origin[0] - listener[0], y = origin[1] - listener[1], z = origin[2] - listener[2];
+    float distance = sqrtf(x*x + y*y + z*z);
+    if (!isfinite(distance)) return;
+
+    /* Match Lambda1VR's near-field pulse and directional dead zone. */
+    if (distance <= 50) {
+        intensity[0] = intensity[1] = 1;
+        return;
+    }
+    float forward = fabsf((x*cosf(yaw) + y*sinf(yaw))/distance);
+    float right = (x*sinf(yaw) - y*cosf(yaw))/distance;
+    float both = forward > .3f ? forward : 0;
+    intensity[0] = fminf(1, hypotf(both, right < -.3f ? right : 0));
+    intensity[1] = fminf(1, hypotf(both, right > .3f ? right : 0));
+}
+
+void vr_controls_gameplay_haptics(const VrControls *controls, XrSession session, const VrHand hands[2],
+    unsigned dominant, bool braced, const VrGameplayFeedback *feedback, const float listener[3], float yaw)
+{
+    /* The weapon pulse profiles come from Lambda1VR. */
+    static const struct { HapticPulse primary, support; } shots[] = {
+        [VrShotNone] = {{0, 0}, {0, 0}},
+        [VrShotLight] = {{120, .4f}, {0, 0}},
+        [VrShotAutomatic] = {{60, .75f}, {60, .5f}},
+        [VrShotHeavy] = {{120, .8f}, {0, 0}},
+        [VrShotShotgun] = {{120, .9f}, {120, .75f}},
+    };
+    if (!feedback->shot && !feedback->damage) return;
+    HapticPulse pulse[2] = {0};
+    pulse[dominant] = shots[feedback->shot].primary;
+    if (braced) pulse[1 - dominant] = shots[feedback->shot].support;
+    if (feedback->damage) {
+        float intensity[2] = {0};
+        damage_haptics(intensity, feedback->damage_origin, listener, yaw);
+        unsigned ms = feedback->damage > 62 ? 500 : feedback->damage * 8;
+        for (unsigned hand = 0; hand < 2; ++hand)
+            if (intensity[hand] > pulse[hand].amplitude ||
+                (intensity[hand] == pulse[hand].amplitude && ms > pulse[hand].ms))
+                pulse[hand] = (HapticPulse){ms, intensity[hand]};
+    }
+    for (unsigned hand = 0; hand < 2; ++hand)
+        if (hands[hand].aim_valid || hands[hand].grip_valid)
+            apply_haptic(controls, session, hand, pulse[hand]);
 }
 
 VrControlLayout vr_controls_layout(const char *name)

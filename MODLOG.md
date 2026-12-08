@@ -546,3 +546,8 @@
 
 - Added optional `SVENVR_VIEWMODEL_GRIP=1` alignment from the installed models’ animated Studio wrist. Supported names include the Bip01 hand, the revolver and rifle hand, and the Desert Eagle and Uzi wrist. It uses the same tracked mount and model offsets as the existing viewmodel path.
 - The alignment translates the mesh without scaling it. Tests check both handedness modes, restoration of the render and lighting matrices, and rejection of a wrist position outside the supported range. Linux, both Windows configurations and all 21 isolated tests passed. Alignment during authenticated gameplay remains unverified.
+
+## Gameplay haptics
+
+- Reused the Lambda1VR PC firing pulse timings and strengths along with its directional damage response. The Sven adapter wraps the stock weapon event and damage callbacks and forwards the original arguments. Local player filtering keeps other players’ shots from vibrating the controllers.
+- The Linux and Windows builds passed, including the Windows Vulkan configuration. All 21 isolated tests passed. They verify the 18-byte Sven damage message, callback forwarding, per-hand output, and the damage pulse duration cap. The stock Linux dedicated server still relayed full wrist poses over UDP to three installed player and weapon pairs with fixed joint lengths. Physical controller feedback still needs a headset test.

@@ -164,6 +164,7 @@ static float comfort_strength;
 static bool physical_crouch, head_crouched, head_drives_duck_view;
 static bool clip_head = true;
 static bool quick_crouch_jump = true;
+static bool gameplay_haptics = true;
 static VrQuickJump jump;
 static VrAimBrace aim_brace;
 static VrWeaponInput weapon_input;
@@ -1276,6 +1277,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     window = win;
     poll_keyboard(win);
     vr_avatar_poll(world_input);
+    VrGameplayFeedback feedback = vr_avatar_take_feedback();
     if (vr.begun) {
         int width, height;
         drawable(&width, &height);
@@ -1355,6 +1357,18 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         menu_events(win, panel);
         if (!stereo || !vr.focused || menu_down)
             reset_controller_gestures();
+        if (gameplay_haptics && stereo && vr.focused && world_input && !vr.stopping &&
+            !menu_down && !scoreboard.visible && !vr.keyboard.visible && (feedback.shot || feedback.damage)) {
+            float listener[3];
+            for (unsigned axis = 0; axis < 3; ++axis)
+                listener[axis] = (eye_origins[0][axis] + eye_origins[1][axis]) * .5f;
+            VrAimBrace brace = aim_brace;
+            XrVector3f direction;
+            bool braced = vr_controls_brace_aim(&brace, &vr.hands[dominant_hand],
+                &vr.hands[1 - dominant_hand], &direction);
+            vr_controls_gameplay_haptics(&vr.controls, vr.session, vr.hands, dominant_hand, braced,
+                &feedback, listener, body_yaw() + pose_yaw(vr.views[0].pose.orientation));
+        }
         bool scope_captured = vr.scope_ready;
         bool submitted = vr_end_frame(&vr, stereo, panel);
         static bool logged_scope;
@@ -1424,6 +1438,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         viewmodel_offset[2] = float_setting("SVENVR_VIEWMODEL_UP_CM", 0, -30, 30);
         const char *recoil = getenv("SVENVR_WEAPON_RECOIL");
         weapon_recoil = recoil && !strcmp(recoil, "1");
+        const char *haptics = getenv("SVENVR_GAMEPLAY_HAPTICS");
+        gameplay_haptics = !haptics || strcmp(haptics, "0");
         const char *melee = getenv("SVENVR_PHYSICAL_MELEE");
         physical_melee = !melee || strcmp(melee, "0");
         const char *scope_stable = getenv("SVENVR_SCOPE_STABILIZE");
