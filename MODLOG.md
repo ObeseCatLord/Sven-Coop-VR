@@ -1144,3 +1144,8 @@
 
 - An unsuccessful frame wait or begin discards the previous controller poses and rearms held input. A focus loss rearms input even if focus returns in the same batch of OpenXR events. A held trigger must be released before it can fire or click again.
 - The mocked OpenXR test checks both interruptions and the next genuine press. The isolated Monado fixture also passed with simulated Index hands and software Vulkan, including headset-relative pointers and input recovery after tracking loss.
+
+## Keep head pose recovery on its original deadline
+
+- At the relay’s 75 ms cadence, a second sample during the observer’s 85 ms head recovery restarted the blend and left the restored tilt and yaw short of their targets at the original deadline. The receiver now retains the recovery start across fresh samples and still picks up from the current visible weight after a new interruption.
+- The changed Studio regression failed on the previous receiver. It checks the instant a new packet arrives and verifies the original deadline when the remote player’s pose expires and returns.

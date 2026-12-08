@@ -1946,7 +1946,14 @@ int main(int argc, char **argv)
     simulate_render(studio);
     if (fabsf(drawn[6].row[2][2] - .25584f) > .002f ||
         fabsf(drawn[6].row[2][3] - stock[6].row[2][3]) > .001f) return 63;
-    ticks += 43;
+    /* A fresh sample at the relay's 75 ms cadence must not restart recovery. */
+    ticks += 33;
+    simulate_render(studio);
+    VrBoneMatrix recovering_head = drawn[6];
+    deliver_pose('4', "11800 2 7 16 2 60 0 0 0 8 8 26 0 0 30 -30");
+    simulate_render(studio);
+    if (memcmp(&drawn[6], &recovering_head, sizeof(recovering_head))) return 117;
+    ticks += 10;
     simulate_render(studio);
     if (fabsf(drawn[6].row[2][2] - .5f) > .001f ||
         fabsf(drawn[6].row[2][3] - stock[6].row[2][3]) > .001f) return 64;

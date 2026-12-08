@@ -140,8 +140,8 @@ typedef struct {
     int generation, sequence, reset_sequence;
     float previous_yaw, yaw;
     VrHeadTilt previous_tilt, tilt;
-    float previous_tilt_weight, tilt_weight, previous_head_weight;
-    uint32_t received, reset_received, interval, last_gap;
+    float previous_tilt_weight, tilt_weight, head_recovery_from;
+    uint32_t received, reset_received, interval, last_gap, head_regained;
     bool relative, retired, active, reset_seen;
     unsigned applied_hands;
     PoseDrawStats draw_stats;
@@ -399,9 +399,9 @@ static float head_weight(const RemotePose *pose, uint32_t now)
 {
     uint32_t age = now - pose->received;
     if (age >= PoseTimeoutMs) return 0;
-    float recovery = fminf(1, age / (float)PoseIntervalMs);
+    float recovery = pose_fraction(now - pose->head_regained, PoseIntervalMs);
     float timeout = (PoseTimeoutMs - age) / (float)PoseFadeMs;
-    return fminf(timeout, pose->previous_head_weight + (1 - pose->previous_head_weight) * recovery);
+    return fminf(timeout, pose->head_recovery_from + (1 - pose->head_recovery_from) * recovery);
 }
 
 static float pose_yaw(const RemotePose *pose, uint32_t now)
@@ -463,7 +463,7 @@ static void pose_reset(RemotePose *pose, uint32_t now, int generation, int seque
         pose->previous_yaw = pose->yaw;
         pose->previous_tilt = pose->tilt;
         pose->previous_tilt_weight = pose->tilt_weight;
-        pose->previous_head_weight = 1;
+        pose->head_recovery_from = 1;
         pose->last_gap = 0;
     }
     pose->reset_seen = true;
@@ -620,7 +620,10 @@ static int text_message(const char *name, int length, void *message)
                 .previous_rotation = old_rotation, .rotation = rotation,
                 .previous_orientation = old_weight, .orientation = (float)wrists};
         }
-        pose->previous_head_weight = same_generation && pose->active ? head_weight(pose, now) : 1;
+        if (!pose->active || gap >= PoseTimeoutMs - PoseFadeMs) {
+            pose->head_recovery_from = pose->active ? head_weight(pose, now) : 1;
+            pose->head_regained = now;
+        }
         pose->generation = v[2];
         pose->retired = false;
         pose->active = true;
