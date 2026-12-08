@@ -114,7 +114,7 @@ When VR input adds movement, the client caps the combined keyboard, thumbstick, 
 
 Press jump twice within 300 ms and hold the second press to crouch mid-jump, as in Lambda1VR. Set `SVENVR_QUICK_CROUCH_JUMP=0` to make every press a normal jump. Set `SVENVR_SWAP_JUMP_DUCK=1` to exchange the jump and crouch inputs in Default, Alt, and Alt2, with either dominant hand.
 
-The movement stick also sets Sven’s directional buttons for ladders and scripted controls such as vehicles. While swimming, push forward and look up or down to swim along that slope, as in Lambda1VR. Your weapon still follows the controller. Jump and button crouch override look steering to ascend or descend. Extreme weapon angles can reduce horizontal swim speed. Set `SVENVR_SWIM_LOOK=0` to restore water steering from the weapon’s pitch.
+The movement stick also sets Sven’s directional buttons for ladders and scripted controls such as vehicles. While swimming, push forward and look up or down to swim along that slope, as in Lambda1VR. Your weapon still follows the controller. Jump and button crouch override look steering to ascend or descend. Keyboard swimming keeps the direction and depth that Sven calculated before the weapon angle is applied. Extreme weapon angles can reduce horizontal swim speed. Set `SVENVR_SWIM_LOOK=0` to restore water steering from the weapon’s pitch.
 
 ### Controller profiles
 

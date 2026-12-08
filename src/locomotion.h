@@ -45,6 +45,8 @@ float vr_swim_upmove(float stock, int water_level, bool vr_duck, uint16_t button
 /* Yaws use radians. Command pitch and roll use GoldSrc degrees. */
 VrMoveAxes vr_swim_move(VrMoveAxes stick, float reference_yaw, float command_yaw,
     float head_up, float command_pitch, float command_roll, float *up);
+/* Re-express stock underwater movement after changing weapon aim. Angles use GoldSrc degrees. */
+VrMoveAxes vr_reorient_move(VrMoveAxes move, const float body[3], const float aim[3], float *up);
 /* Pass a non-finite axis while the turn stick is unavailable. Snap turning then
  * needs a fresh neutral reading before it can activate. */
 float vr_turn_delta(float axis, float dt, float degrees, bool smooth, bool *snap_held);

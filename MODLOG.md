@@ -1259,3 +1259,8 @@
 
 - Keep the camera compensation through Sven’s stock unduck transition, up to 250 ms, following Lambda1VR-PC. If the player stays ducked past that window, the camera follows the stock crouched height. The lift also clears when positional tracking or gameplay input is lost. [Lambda1VR-PC crouch view](https://github.com/ObeseCatLord/xash3d-fwgs/blob/5ffb9ccd9228d5f10c44dae0f808c3793abc67f5/engine/client/vr/vr_client.c#L1971-L1999)
 - The isolated movement test verifies a normal unduck, early standing, a held ducked view through the deadline, tracking loss, and the tick counter wrapping during the transition. All 29 tests passed.
+
+## Preserve keyboard depth while swimming with tracked weapon aim
+
+- Re-express stock underwater movement in the weapon’s command axes before adding the VR stick. GoldSrc projects forward and strafe through the full command angle and adds upmove in world space. The compensation preserves the stock world direction and manual depth, while the gun can still aim independently. [Valve’s water movement code](https://github.com/ValveSoftware/halflife/blob/master/pm_shared/pm_shared.c#L1247-L1268)
+- The isolated desktop movement callback passed land and water checks with aim separate from body angles. In a pool on the stock `svencoop2` dedicated server, the original and compensated 50 ms commands both moved a fully submerged bot by (2.200745, 0.847168, −2.117645) game units. The previous VR command moved it down 4.658829 units. All 29 isolated tests passed. Simulated Monado and stock relay replay also preserved the observer’s arm and attachment lengths.

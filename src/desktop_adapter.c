@@ -1110,7 +1110,8 @@ static void move(float frametime, UserCmd *cmd, int active)
         turn_yaw = remainderf(turn_yaw + turn, 2*pi);
     }
     transmit_pose();
-    float stock_yaw = cmd->angles[1] * pi/180;
+    const float stock_angles[3] = {cmd->angles[0], cmd->angles[1], cmd->angles[2]};
+    float stock_yaw = stock_angles[1] * pi/180;
     float command_yaw = stock_yaw;
     bool aim_valid = false, primary = false;
     bool desktop_attack = (cmd->buttons & 1u) != 0;
@@ -1192,7 +1193,14 @@ static void move(float frametime, UserCmd *cmd, int active)
         };
         if (vr_scope_proximity(&scope_proximity, proximity, now)) cmd->buttons |= attack2;
     }
-    VrMoveAxes desktop = vr_move_to_command((VrMoveAxes){cmd->forward, cmd->side}, stock_yaw, command_yaw);
+    bool swimming = base.water_level >= 2;
+    VrMoveAxes desktop = {cmd->forward, cmd->side};
+    if (!swimming || !swim_look) {
+        desktop = vr_move_to_command(desktop, stock_yaw, command_yaw);
+    } else if ((desktop.forward || desktop.side) &&
+        (stock_angles[0] != cmd->angles[0] || stock_angles[1] != cmd->angles[1])) {
+        desktop = vr_reorient_move(desktop, stock_angles, cmd->angles, &cmd->up);
+    }
     cmd->forward = desktop.forward;
     cmd->side = desktop.side;
     VrHand extra_button = vr.hands[roles.light];
@@ -1237,8 +1245,9 @@ static void move(float frametime, UserCmd *cmd, int active)
         VrMoveAxes analog = one_hand ? solo_walk : vr_move_fine_control(stick);
         VrMoveAxes walk;
         float swim_up = 0;
-        if (swim_look && base.water_level >= 2) {
-            bool manual_depth = cmd->up != 0 || (cmd->buttons & (SVENVR_IN_JUMP | SVENVR_IN_DUCK));
+        if (swim_look && swimming) {
+            /* The stock movement reorientation can also write upmove, without a depth input. */
+            bool manual_depth = stock_up != 0 || (cmd->buttons & (SVENVR_IN_JUMP | SVENVR_IN_DUCK));
             walk = vr_swim_move(analog, reference_yaw, command_yaw, manual_depth ? 0 : forward.y,
                 cmd->angles[0], cmd->angles[2], &swim_up);
         } else {

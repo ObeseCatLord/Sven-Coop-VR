@@ -121,18 +121,8 @@ float vr_swim_upmove(float stock, int water_level, bool vr_duck, uint16_t button
     return stock;
 }
 
-VrMoveAxes vr_swim_move(VrMoveAxes stick, float reference_yaw, float command_yaw,
-    float head_up, float command_pitch, float command_roll, float *up)
+static VrMoveAxes swim_command(VrMoveAxes move, float pitch, float roll, float *up)
 {
-    *up = 0;
-    if (!isfinite(head_up) || !isfinite(command_pitch) || !isfinite(command_roll))
-        return vr_move_to_command(stick, reference_yaw, command_yaw);
-    head_up = fmaxf(-1, fminf(1, head_up));
-    float vertical = stick.forward * head_up;
-    stick.forward *= sqrtf(1 - head_up * head_up);
-    VrMoveAxes move = vr_move_to_command(stick, reference_yaw, command_yaw);
-    const float radians = .0174532925199433f;
-    float pitch = command_pitch * radians, roll = command_roll * radians;
     float pitch_sine = sinf(pitch), roll_sine = sinf(roll);
     float pitch_cosine = cosf(pitch), roll_cosine = cosf(roll);
     /* Undo the weapon's horizontal projection. Bound the correction near
@@ -140,8 +130,38 @@ VrMoveAxes vr_swim_move(VrMoveAxes stick, float reference_yaw, float command_yaw
     move.side /= copysignf(fmaxf(fabsf(roll_cosine), .25f), roll_cosine);
     move.forward = (move.forward + roll_sine * pitch_sine * move.side) /
         copysignf(fmaxf(fabsf(pitch_cosine), .25f), pitch_cosine);
-    *up = vertical + pitch_sine * move.forward + roll_sine * pitch_cosine * move.side;
+    *up += pitch_sine * move.forward + roll_sine * pitch_cosine * move.side;
     return move;
+}
+
+VrMoveAxes vr_swim_move(VrMoveAxes stick, float reference_yaw, float command_yaw,
+    float head_up, float command_pitch, float command_roll, float *up)
+{
+    *up = 0;
+    if (!isfinite(head_up) || !isfinite(command_pitch) || !isfinite(command_roll))
+        return vr_move_to_command(stick, reference_yaw, command_yaw);
+    head_up = fmaxf(-1, fminf(1, head_up));
+    *up = stick.forward * head_up;
+    stick.forward *= sqrtf(1 - head_up * head_up);
+    const float radians = .0174532925199433f;
+    return swim_command(vr_move_to_command(stick, reference_yaw, command_yaw),
+        command_pitch * radians, command_roll * radians, up);
+}
+
+VrMoveAxes vr_reorient_move(VrMoveAxes move, const float body[3], const float aim[3], float *up)
+{
+    const float radians = .0174532925199433f;
+    if (!isfinite(body[1]) || !isfinite(aim[1])) return move;
+    if (!isfinite(body[0]) || !isfinite(body[2]) || !isfinite(aim[0]) || !isfinite(aim[2]))
+        return move;
+    float pitch = body[0] * radians, roll = body[2] * radians;
+    float pitch_sine = sinf(pitch), pitch_cosine = cosf(pitch), roll_sine = sinf(roll);
+    /* GoldSrc water movement uses the full forward/right vectors and adds upmove on world Z. */
+    *up -= move.forward * pitch_sine + move.side * roll_sine * pitch_cosine;
+    VrMoveAxes horizontal = {move.forward * pitch_cosine - move.side * roll_sine * pitch_sine,
+        move.side * cosf(roll)};
+    return swim_command(vr_move_to_command(horizontal, body[1] * radians, aim[1] * radians),
+        aim[0] * radians, aim[2] * radians, up);
 }
 
 float vr_turn_delta(float axis, float dt, float degrees, bool smooth, bool *snap_held)

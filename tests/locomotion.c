@@ -181,6 +181,29 @@ static bool lean_limit(void)
     return close_to(x, .6f) && close_to(z, -.8f);
 }
 
+static bool preserve_stock_move(void)
+{
+    float up = -160;
+    const float aim[3] = {-30, 90, 0};
+
+    /* Test against the stock world basis at yaw zero. Old forward points
+       up at 30 degrees, and old right is level. The new weapon points down. */
+    const float looking_up[3] = {-30, 0, 0};
+    const float looking_down[3] = {30, 0, 0};
+    VrMoveAxes swim = vr_reorient_move((VrMoveAxes){120, -40}, looking_up, looking_down, &up);
+    if (!close_to(swim.forward, 120) || !close_to(swim.side, -40) || !close_to(up, -40)) return false;
+    /* Positive yaw turns old forward movement into positive strafe at 90 degrees. */
+    up = 0;
+    swim = vr_reorient_move((VrMoveAxes){120, 0}, looking_up, aim, &up);
+    if (!close_to(swim.forward, 0) || !close_to(swim.side, 120 * .86602540378f) || !close_to(up, 60))
+        return false;
+
+    const float rolled[3] = {0, 0, 30}, level[3] = {0};
+    up = 0;
+    swim = vr_reorient_move((VrMoveAxes){0, 100}, rolled, level, &up);
+    return close_to(swim.forward, 0) && close_to(swim.side, 100 * .86602540378f) && close_to(up, -50);
+}
+
 static bool swim_steering(void)
 {
     const VrMoveAxes forward = {1, 0};
@@ -218,6 +241,7 @@ int main(void)
     if (!one_hand_movement()) return 21;
     if (!lean_limit()) return 22;
     if (!swim_steering()) return 23;
+    if (!preserve_stock_move()) return 25;
     if (!room_scale()) return 19;
     const float quarter = 1.57079632679f;
     VrMoveAxes forward = vr_move_to_command((VrMoveAxes){1, 0}, 0, quarter);
