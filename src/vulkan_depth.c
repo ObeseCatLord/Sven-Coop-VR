@@ -40,33 +40,42 @@ static VkResult make_attachment(VrVulkanAttachment *target, const VrVulkanDevice
     vkGetImageMemoryRequirements(logical, pending.image, &requirements);
     VkPhysicalDeviceMemoryProperties properties;
     vkGetPhysicalDeviceMemoryProperties(device->binding.physicalDevice, &properties);
-    uint32_t memory = properties.memoryTypeCount;
+    const uint32_t unavailable = properties.memoryTypeCount;
+    uint32_t lazy = unavailable, regular = unavailable;
     for (uint32_t i = 0; i < properties.memoryTypeCount; ++i) {
         if (!(requirements.memoryTypeBits & (1u << i))) continue;
         VkMemoryPropertyFlags flags = properties.memoryTypes[i].propertyFlags;
-        if (!(flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) continue;
+        if (!(flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) || (flags & VK_MEMORY_PROPERTY_PROTECTED_BIT))
+            continue;
         if (flags & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT) {
-            if (!(image->usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)) continue;
-            memory = i;
-            break;
-        }
-        if (memory == properties.memoryTypeCount) memory = i;
+            if (lazy == unavailable && (image->usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT))
+                lazy = i;
+        } else if (regular == unavailable) regular = i;
     }
-    if (memory == properties.memoryTypeCount) {
+    if (lazy == unavailable && regular == unavailable) {
         result = VK_ERROR_FEATURE_NOT_PRESENT;
         goto fail;
     }
     VkMemoryAllocateInfo allocate = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-        .allocationSize = requirements.size, .memoryTypeIndex = memory};
-    result = vkAllocateMemory(logical, &allocate, NULL, &pending.memory);
+        .allocationSize = requirements.size, .memoryTypeIndex = lazy != unavailable ? lazy : regular};
+    VkDeviceMemory memory;
+    result = vkAllocateMemory(logical, &allocate, NULL, &memory);
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && lazy != unavailable && regular != unavailable) {
+        /* A compatible device-local heap can still back a transient attachment. */
+        allocate.memoryTypeIndex = regular;
+        result = vkAllocateMemory(logical, &allocate, NULL, &memory);
+    }
     if (result != VK_SUCCESS) goto fail;
+    pending.memory = memory;
     result = vkBindImageMemory(logical, pending.image, pending.memory, 0);
     if (result != VK_SUCCESS) goto fail;
     VkImageViewCreateInfo view = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = pending.image, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = image->format,
         .subresourceRange = {aspect, 0, 1, 0, 1}};
-    result = vkCreateImageView(logical, &view, NULL, &pending.view);
+    VkImageView handle;
+    result = vkCreateImageView(logical, &view, NULL, &handle);
     if (result != VK_SUCCESS) goto fail;
+    pending.view = handle;
     *target = pending;
     return VK_SUCCESS;
 

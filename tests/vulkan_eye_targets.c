@@ -1,4 +1,4 @@
-#include "vulkan_foveation.h"
+#include "vulkan_depth.h"
 
 #include <stdlib.h>
 
@@ -7,9 +7,96 @@ static unsigned passes, views, framebuffers, begun, masked;
 static VkImageView attached_depth;
 static VkRenderPass active_pass;
 static VkFramebuffer active_framebuffer[2];
+static bool attachment_image, attachment_memory, attachment_view, fail_attachment_view;
+static unsigned alloc_attempts, memory_type;
+static VkResult lazy_failure;
 
 #define CHECK(condition) do { if (!(condition)) abort(); } while (0)
 #define HANDLE(type, index) ((type)(uintptr_t)(index))
+
+VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceImageFormatProperties(VkPhysicalDevice physical,
+    VkFormat format, VkImageType type, VkImageTiling tiling, VkImageUsageFlags usage,
+    VkImageCreateFlags flags, VkImageFormatProperties *limits)
+{
+    (void)physical;
+    CHECK(format == VK_FORMAT_D32_SFLOAT && type == VK_IMAGE_TYPE_2D && tiling == VK_IMAGE_TILING_OPTIMAL);
+    CHECK(usage == (VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT));
+    CHECK(flags == VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT);
+    *limits = (VkImageFormatProperties){.maxExtent = {1280, 720, 1}, .sampleCounts = VK_SAMPLE_COUNT_1_BIT};
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateImage(VkDevice device, const VkImageCreateInfo *info,
+    const VkAllocationCallbacks *allocator, VkImage *image)
+{
+    (void)device;
+    (void)allocator;
+    CHECK(!attachment_image && info->format == VK_FORMAT_D32_SFLOAT);
+    CHECK(info->flags == VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT && (info->usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT));
+    attachment_image = true;
+    *image = HANDLE(VkImage, 50);
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkGetImageMemoryRequirements(VkDevice device, VkImage image,
+    VkMemoryRequirements *requirements)
+{
+    (void)device;
+    CHECK(attachment_image && image == HANDLE(VkImage, 50));
+    *requirements = (VkMemoryRequirements){.size = 4096, .memoryTypeBits = 3};
+}
+
+VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice physical,
+    VkPhysicalDeviceMemoryProperties *properties)
+{
+    (void)physical;
+    *properties = (VkPhysicalDeviceMemoryProperties){.memoryTypeCount = 2,
+        .memoryTypes = {{VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0},
+            {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT, 1}}};
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, const VkMemoryAllocateInfo *info,
+    const VkAllocationCallbacks *allocator, VkDeviceMemory *memory)
+{
+    (void)device;
+    (void)allocator;
+    CHECK(attachment_image && !attachment_memory && info->allocationSize == 4096);
+    CHECK(alloc_attempts < 2 && info->memoryTypeIndex == (alloc_attempts == 0 ? 1u : 0u));
+    ++alloc_attempts;
+    memory_type = info->memoryTypeIndex;
+    if (memory_type == 1 && lazy_failure != VK_SUCCESS) {
+        *memory = HANDLE(VkDeviceMemory, 90);
+        return lazy_failure;
+    }
+    attachment_memory = true;
+    *memory = HANDLE(VkDeviceMemory, 60);
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkBindImageMemory(VkDevice device, VkImage image, VkDeviceMemory memory,
+    VkDeviceSize offset)
+{
+    (void)device;
+    CHECK(attachment_image && attachment_memory && image == HANDLE(VkImage, 50) &&
+        memory == HANDLE(VkDeviceMemory, 60) && !offset);
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyImage(VkDevice device, VkImage image, const VkAllocationCallbacks *allocator)
+{
+    (void)device;
+    (void)allocator;
+    CHECK(attachment_image && !attachment_view && image == HANDLE(VkImage, 50));
+    attachment_image = false;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkFreeMemory(VkDevice device, VkDeviceMemory memory, const VkAllocationCallbacks *allocator)
+{
+    (void)device;
+    (void)allocator;
+    CHECK(!attachment_image && attachment_memory && memory == HANDLE(VkDeviceMemory, 60));
+    attachment_memory = false;
+}
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice device, const VkRenderPassCreateInfo *info,
     const VkAllocationCallbacks *allocator, VkRenderPass *pass)
@@ -56,6 +143,17 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateImageView(VkDevice device, const VkImageV
     (void)device;
     (void)allocator;
     uintptr_t image = (uintptr_t)info->image;
+    if (image == 50) {
+        CHECK(attachment_image && attachment_memory && !attachment_view && info->format == VK_FORMAT_D32_SFLOAT);
+        CHECK(info->subresourceRange.aspectMask == VK_IMAGE_ASPECT_DEPTH_BIT);
+        if (fail_attachment_view) {
+            *view = HANDLE(VkImageView, 91);
+            return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        }
+        attachment_view = true;
+        *view = attached_depth;
+        return VK_SUCCESS;
+    }
     bool density = (image & 1u) == 0;
     CHECK(info->format == (density ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_R8G8B8A8_SRGB));
     CHECK(info->flags == (density && dynamic_density ? VK_IMAGE_VIEW_CREATE_FRAGMENT_DENSITY_MAP_DYNAMIC_BIT_EXT : 0));
@@ -134,6 +232,11 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyImageView(VkDevice device, VkImageView view,
 {
     (void)device;
     (void)allocator;
+    if (view == attached_depth) {
+        CHECK(attachment_view && !framebuffers);
+        attachment_view = false;
+        return;
+    }
     CHECK((uintptr_t)view >= 11 && (uintptr_t)view <= 14);
     --views;
 }
@@ -224,5 +327,32 @@ int main(void)
     CHECK(masked == begun);
     vr_vulkan_eye_targets_destroy(&targets);
     CHECK(!targets.device && begun == 3 && !passes && !views && !framebuffers);
+
+    VrVulkanDevice renderer = {.binding.device = device,
+        .max_density_texel = {16, 16}, .density.fragmentDensityMap = VK_TRUE};
+    VrVulkanAttachments owned = {0};
+    msaa = dynamic_density = false;
+    const VkResult allocation_results[] = {VK_SUCCESS, VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_ERROR_DEVICE_LOST};
+    for (unsigned i = 0; i < sizeof(allocation_results)/sizeof(*allocation_results); ++i) {
+        alloc_attempts = 0;
+        lazy_failure = allocation_results[i];
+        VkResult result = vr_vulkan_render_targets_create(&targets, &owned, &renderer, &eye, true, VK_SAMPLE_COUNT_1_BIT);
+        if (lazy_failure == VK_ERROR_DEVICE_LOST) {
+            CHECK(result == VK_ERROR_DEVICE_LOST && alloc_attempts == 1 && !owned.device && !targets.device);
+        } else {
+            bool used_fallback = lazy_failure != VK_SUCCESS;
+            CHECK(result == VK_SUCCESS && alloc_attempts == (used_fallback ? 2u : 1u));
+            CHECK(memory_type == (used_fallback ? 0u : 1u) && targets.depth && attachment_view);
+            vr_vulkan_render_targets_destroy(&targets, &owned);
+        }
+        CHECK(!attachment_image && !attachment_memory && !attachment_view && !passes && !views && !framebuffers);
+    }
+    alloc_attempts = 0;
+    lazy_failure = VK_SUCCESS;
+    fail_attachment_view = true;
+    CHECK(vr_vulkan_render_targets_create(&targets, &owned, &renderer, &eye, true, VK_SAMPLE_COUNT_1_BIT) ==
+        VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    CHECK(alloc_attempts == 1 && !owned.device && !targets.device);
+    CHECK(!attachment_image && !attachment_memory && !attachment_view && !passes && !views && !framebuffers);
     return 0;
 }
