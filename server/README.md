@@ -60,6 +60,10 @@ The player-model relay treats solid glass as transparent for its line-of-sight c
 
 ## Verification
 
+On either client, run `svenvr_pose_status` in Sven’s console to check the endpoint, sender and viewer. `endpoint matched` means the current connection matches the configured server. `relay capability 4` means a recent reply confirmed full wrist support. A zero means the client has no current capability reply. `Viewer requested` means the client sent a subscription request. `wrist samples applied` counts distinct pose samples for which the viewer solved at least one tracked wrist.
+
+For a live two-player check, face each other on a server with the pose plugin. Have the first player wave while the second watches, then run `svenvr_pose_status` on the second client and check that both the received and applied counts rose. Swap roles and repeat. Counters reset on map changes and reconnects. If received poses increase while applied wrists do not, check the sender’s hand tracking and whether the observer can see a compatible player model.
+
 A smoke test on a stock Sven 5.26 LAN dedicated server forwarded a synthetic wave to a second game client. The observer logged application of the pose to the remote player’s Studio mesh.
 
 The `avatar_loopback` test runs the current client sender and observer over real UDP loopback with a test relay and synthetic Studio skeleton. It verifies wrist motion, head pitch, fixed arm lengths, restoration of stock animation after a timeout, and rejection of late packets even after the pose has expired. It also checks gradual recovery, a second tracking loss during recovery, a death and respawn, sequence wraparound, and reuse of a disconnected player’s slot. Run it through the repository’s GPU-isolated test runner.

@@ -206,6 +206,21 @@ void vr_pose_net_accept_capability(uint32_t now_ms, unsigned version)
     }
 }
 
+static unsigned capability(uint32_t now)
+{
+    for (unsigned i = 3; i > 0; --i)
+        if (confirmed[i-1] && now - confirmed_at[i-1] < PoseCapabilityMs) return i + 1;
+    return 0;
+}
+
+VrPoseNetStatus vr_pose_net_status(uint32_t now)
+{
+    uint32_t peer = vr_pose_net_connection();
+    return (VrPoseNetStatus){.connection = peer, .capability = capability(now),
+        .configured = loopback_only || host_count || steam_peer,
+        .recent_pose = pose_sent && now - last_pose < PoseVisibleMs};
+}
+
 void vr_pose_net_suspend(uint32_t now_ms)
 {
     if (!pose_sent || !vr_pose_net_connection()) return;
@@ -246,10 +261,9 @@ void vr_pose_net_send(uint32_t now_ms, int mask, int yaw, const int hands[2][3],
     if (!vr_pose_net_connection() || (sent && now_ms - last_send < 85u)) return;
     last_send = now_ms;
     sent = true;
-    unsigned version = 1;
-    if (confirmed[0] && now_ms - confirmed_at[0] < PoseCapabilityMs) version = 2;
-    if (confirmed[1] && now_ms - confirmed_at[1] < PoseCapabilityMs) version = 3;
-    if (wrist && confirmed[2] && now_ms - confirmed_at[2] < PoseCapabilityMs) version = 4;
+    unsigned version = capability(now_ms);
+    if (!version) version = 1;
+    if (version == 4 && !wrist) version = 3;
 
     if (!probed || now_ms - last_probe >= 1000u) {
         /* A current relay needs one probe. Keep the older probes for discovery and downgrade. */

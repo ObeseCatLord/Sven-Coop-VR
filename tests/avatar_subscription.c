@@ -735,6 +735,12 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
                 fabsf(length_between(arm+1, arm+2) - 10) > .01f) goto done;
         if (memcmp(world, stock, sizeof(stock)) || memcmp(light, stock, sizeof(stock))) goto done;
     }
+    char status[256];
+    simulate_render(studio);
+    vr_avatar_format_pose_status(status, sizeof(status));
+    if (!strstr(status, "endpoint matched, relay capability 3, sender recent pose attempt") ||
+        !strstr(status, "Viewer requested, fresh players 1, samples received 3, wrist samples applied 3"))
+        goto done;
     /* A delayed earlier sample must not put the hand back at its peak. */
     int n = snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 7 2 3 0 8 -8 24 8 8 26 0 30 30 0", nonce);
     if (n < 0 || (size_t)n >= sizeof(payload) ||
@@ -750,6 +756,8 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     if (!deliver_datagram(relay, &observer_address, observer, payload)) goto done;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock))) goto done;
+    vr_avatar_format_pose_status(status, sizeof(status));
+    if (!strstr(status, "fresh players 0, samples received 3, wrist samples applied 3")) goto done;
     n = snprintf(payload, sizeof(payload), "\002SVIK4 %d 2 7 4 3 0 8 -8 24 8 8 26 0 30 30 0", nonce);
     if (n < 0 || (size_t)n >= sizeof(payload) ||
         !deliver_datagram(relay, &observer_address, observer, payload)) goto done;
@@ -1385,6 +1393,9 @@ int main(int argc, char **argv)
     int (*hook_text)(const char *, TextMessage);
     memcpy(&hook_text, (const unsigned char *)wrapped_engine + 18 * sizeof(void *), sizeof(hook_text));
     hook_text("TextMsg", NULL);
+    char pose_status[256];
+    vr_avatar_format_pose_status(pose_status, sizeof(pose_status));
+    if (!strstr(pose_status, "endpoint waiting for match, relay capability 0, sender idle")) return 88;
     if (!hook_text("CurWeapon", stock_weapon) || !check_weapon_messages()) return 48;
     if (!hook_text("Flashlight", stock_flashlight) || !check_flashlight_messages()) return 49;
     void (*hook_shot)(const char *, EventCallback);

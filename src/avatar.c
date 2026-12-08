@@ -127,7 +127,7 @@ typedef struct {
     VrHeadTilt previous_tilt, tilt;
     float previous_tilt_weight, tilt_weight, previous_head_weight;
     uint32_t received, reset_received, interval, last_gap;
-    bool relative, retired, active, reset_seen;
+    bool relative, retired, active, reset_seen, applied_wrist;
     RemoteHand hands[2];
 } RemotePose;
 
@@ -171,12 +171,14 @@ static const char *pending_model, *studio_model;
 static uint32_t studio_colors;
 #endif
 static RemotePose poses[PlayerSlots+1];
+static unsigned received_samples, applied_wrist_samples;
 static char avatar_level[VrLevelNameSize];
 
 void vr_avatar_reset(void)
 {
     subscription = 0;
     memset(poses, 0, sizeof(poses));
+    received_samples = applied_wrist_samples = 0;
     traced_pose = traced_mesh = false;
 }
 
@@ -197,15 +199,36 @@ static bool avatar_level_current(void)
     return true;
 }
 
-static bool avatar_peer(void)
+static bool avatar_check_peer(uint32_t connection)
 {
-    uint32_t connection = vr_pose_net_connection();
     if (connection != avatar_connection) {
         vr_avatar_reset();
         avatar_connection = connection;
         avatar_level[0] = '\0';
     }
     return connection && avatar_level_current();
+}
+
+static bool avatar_peer(void)
+{
+    return avatar_check_peer(vr_pose_net_connection());
+}
+
+void vr_avatar_format_pose_status(char *out, size_t size)
+{
+    uint32_t now = SDL_GetTicks();
+    VrPoseNetStatus net = vr_pose_net_status(now);
+    bool in_level = avatar_check_peer(net.connection);
+    unsigned fresh_players = 0;
+    if (in_level)
+        for (unsigned i = 1; i <= PlayerSlots; ++i)
+            if (poses[i].active && now - poses[i].received < PoseTimeoutMs) ++fresh_players;
+    const char *peer = net.connection ? "matched" : net.configured ? "waiting for match" : "unconfigured";
+    const char *viewer = !viewing_requested ? "off" : subscription ? "requested" : "waiting";
+    snprintf(out, size, "SvenVR pose status: endpoint %s, relay capability %u, sender %s\n"
+        "Viewer %s, fresh players %u, samples received %u, wrist samples applied %u\n", peer,
+        net.capability, net.recent_pose ? "recent pose attempt" : "idle", viewer, fresh_players,
+        received_samples, applied_wrist_samples);
 }
 
 static void subscribe_avatar(void)
@@ -528,6 +551,8 @@ static int text_message(const char *name, int length, void *message)
         pose->received = now;
         pose->interval = interval;
         pose->last_gap = steady ? gap : 0;
+        pose->applied_wrist = false;
+        ++received_samples;
         if (!traced_pose) {
             vr_log("SvenVR: received network model pose for player %d\n", v[1]);
             traced_pose = true;
@@ -981,7 +1006,7 @@ static void draw_points(void)
         return;
     }
 
-    const RemotePose *pose = &poses[player->slot];
+    RemotePose *pose = &poses[player->slot];
     uint32_t now = SDL_GetTicks();
     if (!pose->active || now-pose->received >= PoseTimeoutMs || !avatar_level_current() || !subscription) {
         render_studio_points();
@@ -1034,6 +1059,10 @@ static void draw_points(void)
                 vr_wrist_apply(world, light, parents, header->bones, arm.hand, wrist_rotation(hand, now), orientation);
             for (unsigned j = start; j < start + ArmJoints; ++j)
                 remember_joint(player, j, indices[j], original, world);
+            if (!pose->applied_wrist) {
+                pose->applied_wrist = true;
+                ++applied_wrist_samples;
+            }
             solved = true;
         }
     }

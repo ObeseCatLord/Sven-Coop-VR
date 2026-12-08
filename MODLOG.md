@@ -803,3 +803,9 @@
 - Wait for a real neutral thumbstick sample or a lifted trackpad thumb after a profile change, focus loss, or inactive movement axis. A held axis cannot trigger turning or walking on reconnect. The gate is per hand. Trackpad clicks, grip and aim tracking, and separate actions keep their own state. [Khronos OpenXR action state](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrActionStateVector2f.html)
 - The isolated controller tests cover a one-hand profile swap and an inactive axis returning deflected, while the other hand continues reporting its inputs. The software Monado Index test also verified reconnection with a tilted stick, followed by centering and successful reuse.
 - All 25 GPU-isolated tests passed. Linux, both Windows configurations and the Steam Linux payload built.
+
+## Verify co-op pose activity from the game console
+
+- `svenvr_pose_status` reports whether the endpoint matched, the most recent relay capability, recent sender activity, and the viewer’s received and wrist-applied sample counts. Wrist counts advance once per sample even when both eyes draw the same model. The output omits server addresses, Steam account IDs, and subscription nonces.
+- A GPU-isolated command fixture verified registration and printing through Sven’s console callback. The UDP wave test verified separate counts for received and applied poses, repeat draws, and pose expiry.
+- All 25 GPU-isolated tests passed. Both stock dedicated-server relay fixtures passed. Linux, both Windows configurations and the Steam Linux payload built.

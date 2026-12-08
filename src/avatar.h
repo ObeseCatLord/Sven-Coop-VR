@@ -1,6 +1,7 @@
 #ifndef SVENVR_AVATAR_H
 #define SVENVR_AVATAR_H
 #include <stdbool.h>
+#include <stddef.h>
 #include "gameplay_haptics.h"
 
 typedef int (*VrStudioInit)(int version, void **interface, const void *engine);
@@ -14,6 +15,7 @@ void vr_avatar_reset_local_hud(void);
 void vr_avatar_init(void);
 void vr_avatar_reset(void);
 void vr_avatar_poll(bool in_world);
+void vr_avatar_format_pose_status(char *out, size_t size);
 int vr_avatar_studio_interface(VrStudioInit original, int version, void **interface,
     const void *engine, bool viewmodel);
 #ifdef SVENVR_HAVE_WORLD

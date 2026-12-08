@@ -86,6 +86,7 @@ static int (*real_update_client_data)(void *, float);
 static float (*get_cvar_float)(const char *);
 static float (*get_client_maxspeed)(void);
 static int (*client_command)(const char *);
+static void (*console_print)(const char *);
 static double scope_tangent;
 static VrScopeAim scope_aim;
 static VrScopeStick scope_stick;
@@ -724,6 +725,14 @@ static void cycle_aim_sight(void)
     vr_log("SvenVR: aim sight %s\n", names[aim_sight]);
 }
 
+static void show_pose_status(void)
+{
+    char status[256];
+    vr_avatar_format_pose_status(status, sizeof(status));
+    if (console_print) console_print(status);
+    vr_log("%s", status);
+}
+
 static void draw_transparent_triangles(void)
 {
     bool capture = eye >= 0 && eye < 2 && !projection_pending;
@@ -752,6 +761,7 @@ static int initialize(const void *engine, int version)
         get_cvar_float = NULL;
         get_client_maxspeed = NULL;
         client_command = NULL;
+        console_print = NULL;
         trace_line = NULL;
 #ifdef SVENVR_HAVE_WORLD
         get_level_name = NULL;
@@ -766,9 +776,11 @@ static int initialize(const void *engine, int version)
                 add_command("svenvr_recenter", recenter);
                 add_command("svenvr_restart_openxr", restart_openxr);
                 add_command("svenvr_cycle_aim_sight", cycle_aim_sight);
+                add_command("svenvr_pose_status", show_pose_status);
             }
             /* pfnClientCmd queues stock inventory commands on the local client. */
             memcpy(&client_command, (const unsigned char *)engine + 20*sizeof(void *), sizeof(client_command));
+            memcpy(&console_print, (const unsigned char *)engine + 30*sizeof(void *), sizeof(console_print));
             memcpy(&get_cvar_float, (const unsigned char *)engine + 15*sizeof(void *), sizeof(get_cvar_float));
             /* GetClientMaxspeed returns the current player-specific limit from Sven. */
             memcpy(&get_client_maxspeed, (const unsigned char *)engine + 46*sizeof(void *),
