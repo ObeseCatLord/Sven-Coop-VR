@@ -51,6 +51,14 @@ VrMoveAxes vr_move_stick(float forward, float side)
     return (VrMoveAxes){forward*magnitude/distance, side*magnitude/distance};
 }
 
+VrMoveAxes vr_move_fine_control(VrMoveAxes stick)
+{
+    /* Apply Lambda1VR's squared movement response to the radial magnitude
+       so fine steering keeps the heading and full diagonal speed. */
+    float magnitude = hypotf(stick.forward, stick.side);
+    return (VrMoveAxes){stick.forward * magnitude, stick.side * magnitude};
+}
+
 uint16_t vr_move_buttons(uint16_t stock, VrMoveAxes stick)
 {
     const float threshold = .30f;

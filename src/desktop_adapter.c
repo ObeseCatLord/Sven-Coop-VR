@@ -995,7 +995,8 @@ static void move(float frametime, UserCmd *cmd, int active)
                 reference_yaw = body + pose_yaw(walk_hand->aim.orientation);
         }
         VrMoveAxes stick = vr_move_stick(walk_hand->stick.y, walk_hand->stick.x);
-        VrMoveAxes walk = vr_move_to_command(stick, reference_yaw, command_yaw);
+        VrMoveAxes analog = one_hand ? stick : vr_move_fine_control(stick);
+        VrMoveAxes walk = vr_move_to_command(analog, reference_yaw, command_yaw);
         float speed = one_hand ? solo.speed : 240;
         if ((control_layout == VR_LAYOUT_ALT || control_layout == VR_LAYOUT_ALT2) && support->trigger > .55f) {
             float scale = get_cvar_float ? get_cvar_float("cl_movespeedkey") : 0;

@@ -656,3 +656,8 @@
 
 - The observer tracks Sven’s reported level name alongside its connection. It clears the previous pose stream on loading or map changes, including before drawing an active old pose, and negotiates a fresh subscription when play resumes. The stock fixture changes from `svencoop1` to `svencoop2` and verifies that the relay discards its old subscriptions and restarts pose sequencing. [Sven server command API](https://wiki.svencoop.com/CEngineFuncs)
 - The observer fixture keeps its UDP endpoints open as the level changes, replays a delayed old pose and the stock server’s first packet from the next map, and checks that only the new pose moves the fixed-length rig. The server recreates fake clients if the stock engine drops them during the transition. All 23 isolated tests passed. Linux, both Windows configurations, and the Steam Sniper payload built.
+
+## Lambda1VR stick movement
+
+- Adapted Lambda1VR-PC’s squared analog response for the two-handed layouts. Sven applies it to the existing radial stick magnitude so the player can steer at low speed and reach full speed diagonally. Stock movement buttons keep their previous activation thresholds for ladders and scripts. [Lambda1VR-PC movement input](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/engine/client/vr/vr_client.c#L1491)
+- The isolated locomotion test covers the dead zone, partial diagonal input, and full deflection. All 23 isolated tests passed, and the Linux and both Windows desktop configurations built.

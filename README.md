@@ -38,7 +38,7 @@ During co-op play, hold the off-hand stick click while unzoomed to view Sven’s
 
 The menu follows the headset. To adjust it on Linux or Windows, set `SVENVR_PANEL_WIDTH` (default 2 m), `SVENVR_PANEL_DISTANCE` (default 2 m), or `SVENVR_PANEL_OFFSET` (default 0 m). Positive offset moves the panel up.
 
-The default controls are right-handed with 30° snap turning and body-relative movement. Set `SVENVR_HANDEDNESS=left` to swap the dominant hand, `SVENVR_TURN=smooth` for smooth turning, or `SVENVR_MOVE_DIRECTION=head` or `hand` to choose the movement reference. Enter `svenvr_recenter` in the game console to reset the calibrated position and heading.
+The default controls are right-handed with 30° snap turning and body-relative movement. In two-handed layouts, small stick movements give finer speed control using Lambda1VR’s squared response curve. Full stick deflection reaches full speed in any direction. Set `SVENVR_HANDEDNESS=left` to swap the dominant hand, `SVENVR_TURN=smooth` for smooth turning, or `SVENVR_MOVE_DIRECTION=head` or `hand` to choose the movement reference. Enter `svenvr_recenter` in the game console to reset the calibrated position and heading.
 
 If the OpenXR runtime closes or the adapter returns to desktop mode, start the runtime and enter `svenvr_restart_openxr` in Sven’s console. This opens a fresh session and recenters tracking while Sven stays connected to the server.
 

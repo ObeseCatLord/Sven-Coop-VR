@@ -161,6 +161,13 @@ int main(void)
     if (centered.forward || centered.side || !close_to(hypotf(diagonal.forward, diagonal.side), 1))
         return 3;
 
+    VrMoveAxes fine = vr_move_fine_control(vr_move_stick(-.36f, .48f));
+    VrMoveAxes fast = vr_move_fine_control(diagonal);
+    if (!close_to(fine.forward, -.15f) || !close_to(fine.side, .20f) ||
+        !close_to(fast.forward, diagonal.forward) || !close_to(fast.side, diagonal.side) ||
+        vr_move_fine_control(centered).forward || vr_move_fine_control(centered).side)
+        return 3;
+
     bool held = false;
     float turn = vr_turn_delta(.71f, .016f, 45, false, &held);
     if (!close_to(turn, -quarter/2) || !held || vr_turn_delta(-1, .016f, 45, false, &held))

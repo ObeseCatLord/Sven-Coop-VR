@@ -35,6 +35,7 @@ VrMoveAxes vr_room_scale_velocity(VrMoveAxes metres, float frame_seconds, float 
 
 VrMoveAxes vr_move_to_command(VrMoveAxes axes, float reference_yaw, float command_yaw);
 VrMoveAxes vr_move_stick(float forward, float side);
+VrMoveAxes vr_move_fine_control(VrMoveAxes stick);
 uint16_t vr_move_buttons(uint16_t stock, VrMoveAxes stick);
 float vr_swim_upmove(float stock, int water_level, bool vr_duck, uint16_t buttons);
 /* Pass a non-finite axis while the turn stick is unavailable. Snap turning then
