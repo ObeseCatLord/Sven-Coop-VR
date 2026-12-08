@@ -47,7 +47,7 @@ struct VrVulkanScene {
     uint32_t sky_width, sky_height;
     bool has_sky_portals, has_map_sky;
     bool tried_scope;
-    VrVulkanDepth depth[SceneViewCount];
+    VrVulkanAttachments attachments[SceneViewCount];
     VrVulkanEyeTargets targets[SceneViewCount];
     VrVulkanWorld renderer[SceneViewCount];
 };
@@ -497,8 +497,7 @@ static bool draw_eye(VrVulkanUpload *upload, XrSwapchain swapchain, struct VrVul
 static void free_target(struct VrVulkanScene *scene, unsigned i)
 {
     vr_vulkan_world_destroy(&scene->renderer[i]);
-    vr_vulkan_eye_targets_destroy(&scene->targets[i]);
-    vr_vulkan_depth_destroy(&scene->depth[i]);
+    vr_vulkan_render_targets_destroy(&scene->targets[i], &scene->attachments[i]);
 }
 
 static void free_targets(struct VrVulkanScene *scene)
@@ -552,7 +551,8 @@ void vr_vulkan_scene_destroy(VrSession *vr)
     vr->native_scene = NULL;
 }
 
-static VkResult prepare_eye(VrSession *vr, struct VrVulkanScene *scene, unsigned i, bool foveated)
+static VkResult prepare_eye(VrSession *vr, struct VrVulkanScene *scene, unsigned i, bool foveated,
+    VkSampleCountFlagBits samples)
 {
     VrVulkanEye eye;
     if (foveated) eye = vr->foveated_eyes[i];
@@ -564,17 +564,8 @@ static VkResult prepare_eye(VrSession *vr, struct VrVulkanScene *scene, unsigned
         if (!eye.images) return VK_ERROR_OUT_OF_HOST_MEMORY;
         for (uint32_t j = 0; j < eye.count; ++j) eye.images[j].color = regular->vk_images[j].image;
     }
-    VrVulkanDepth *depth = &scene->depth[i];
-    VkResult result = vr_vulkan_depth_create(depth, &vr->vulkan, eye.extent, eye.count, eye.subsampled);
-    if (result == VK_SUCCESS) {
-        const VrVulkanEyeTargetInfo info = {
-            .density_features = vr->vulkan.density,
-            .density_format = foveated ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_UNDEFINED,
-            .density_layout = VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT,
-            .depth_format = depth->format, .depth_views = depth->views,
-        };
-        result = vr_vulkan_eye_targets_create(&scene->targets[i], vr->vulkan.binding.device, &eye, &info);
-    }
+    VkResult result = vr_vulkan_render_targets_create(&scene->targets[i], &scene->attachments[i],
+        &vr->vulkan, &eye, foveated, samples);
     if (!foveated) free(eye.images);
     if (result != VK_SUCCESS) return result;
     return vr_vulkan_world_create(&scene->renderer[i], &scene->targets[i], scene->atlas.layout);
@@ -586,9 +577,15 @@ bool vr_vulkan_scope_prepare(VrSession *vr)
     if (!scene || !scene->models || !vr->scope.swapchain) return false;
     if (!scene->tried_scope) {
         scene->tried_scope = true;
-        VkResult result = prepare_eye(vr, scene, ScopeView, false);
+        VkResult result = VK_ERROR_FORMAT_NOT_SUPPORTED;
+        for (unsigned samples = scene->targets[0].samples; samples; samples >>= 1) {
+            result = prepare_eye(vr, scene, ScopeView, false, samples);
+            if (result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST) break;
+            free_target(scene, ScopeView);
+        }
         if (result != VK_SUCCESS) {
             free_target(scene, ScopeView);
+            if (result == VK_ERROR_DEVICE_LOST) vr->stopping = true;
             vr_log("SvenVR: native scope target unavailable (%d), using stereo capture while scoped\n",
                 (int)result);
         }
@@ -599,16 +596,22 @@ bool vr_vulkan_scope_prepare(VrSession *vr)
 static VkResult prepare_targets(VrSession *vr, struct VrVulkanScene *scene, bool foveated)
 {
     if (!foveated && !vr_session_prepare_ordinary_eyes(vr)) return VK_ERROR_INITIALIZATION_FAILED;
-    for (unsigned i = 0; i < 2; ++i) {
-        VkResult result = prepare_eye(vr, scene, i, foveated);
-        if (result != VK_SUCCESS) {
-            free_target(scene, 0);
-            free_target(scene, 1);
-            return result;
+    unsigned requested = vr_vulkan_msaa_setting();
+    VkResult result = VK_ERROR_FORMAT_NOT_SUPPORTED;
+    for (unsigned samples = requested; samples; samples >>= 1) {
+        result = prepare_eye(vr, scene, 0, foveated, samples);
+        if (result == VK_SUCCESS) result = prepare_eye(vr, scene, 1, foveated, samples);
+        if (result == VK_SUCCESS) {
+            scene->foveated = foveated;
+            if (requested > 1)
+                vr_log("SvenVR: native Vulkan stereo uses %ux MSAA (requested %ux)\n", samples, requested);
+            return VK_SUCCESS;
         }
+        free_target(scene, 0);
+        free_target(scene, 1);
+        if (result == VK_ERROR_DEVICE_LOST) break;
     }
-    scene->foveated = foveated;
-    return VK_SUCCESS;
+    return result;
 }
 
 bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
@@ -653,13 +656,20 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
     VkResult targets = VK_ERROR_FEATURE_NOT_PRESENT;
     if (vr->foveated_eyes[0].handle && vr->foveated_eyes[1].handle) {
         targets = prepare_targets(vr, scene, true);
+        if (targets == VK_ERROR_DEVICE_LOST) {
+            vr->stopping = true;
+            goto fail;
+        }
         if (targets != VK_SUCCESS) {
             vr_log("SvenVR: foveated world targets failed (%d), trying ordinary Vulkan\n", (int)targets);
             vr_session_release_foveation(vr);
         }
     }
-    if (targets != VK_SUCCESS && prepare_targets(vr, scene, false) != VK_SUCCESS)
-        goto fail;
+    if (targets != VK_SUCCESS) {
+        targets = prepare_targets(vr, scene, false);
+        if (targets == VK_ERROR_DEVICE_LOST) vr->stopping = true;
+        if (targets != VK_SUCCESS) goto fail;
+    }
     scene->models = mesh.models;
     scene->model_centers = mesh.model_centers;
     scene->liquid_volumes = mesh.liquid_volumes;

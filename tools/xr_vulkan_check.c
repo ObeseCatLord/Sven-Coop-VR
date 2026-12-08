@@ -47,7 +47,7 @@ static XrResult check_swapchain(XrSession session, VkFormat format, VkExtent2D e
 
 #ifdef SVENVR_HAVE_WORLD
 typedef struct {
-    VrVulkanDepth depth;
+    VrVulkanAttachments attachments;
     VrVulkanEyeTargets targets;
     VrVulkanUpload upload;
 } CheckTarget;
@@ -78,14 +78,11 @@ static bool read_color_images(VrVulkanEye *eye, XrSwapchain swapchain, VkFormat 
 static VkResult prepare_target(CheckTarget *target, const VrVulkanDevice *device,
     const VrVulkanEye *eye, bool density)
 {
-    VkResult status = vr_vulkan_depth_create(&target->depth, device, eye->extent, eye->count, eye->subsampled);
-    if (status != VK_SUCCESS) return status;
-    const VrVulkanEyeTargetInfo info = {
-        .density_features = device->density, .density_format = density ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_UNDEFINED,
-        .density_layout = VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT,
-        .depth_format = target->depth.format, .depth_views = target->depth.views,
-    };
-    status = vr_vulkan_eye_targets_create(&target->targets, device->binding.device, eye, &info);
+    VkResult status = VK_ERROR_FORMAT_NOT_SUPPORTED;
+    for (unsigned samples = vr_vulkan_msaa_setting(); samples; samples >>= 1) {
+        status = vr_vulkan_render_targets_create(&target->targets, &target->attachments, device, eye, density, samples);
+        if (status == VK_SUCCESS || status == VK_ERROR_DEVICE_LOST) break;
+    }
     if (status == VK_SUCCESS)
         status = vr_vulkan_upload_create(&target->upload, device, eye->extent.width, eye->extent.height);
     return status;
@@ -313,6 +310,8 @@ static bool check_frame_submission(XrInstance instance, XrSystemId system, XrSes
             goto done;
         }
     }
+    printf("Framebuffer samples: left %ux, right %ux, scope %ux\n",
+        targets[0].targets.samples, targets[1].targets.samples, targets[2].targets.samples);
     if (density)
         printf("Foveated eye framebuffers: %s profile, density maps and depth ready\n",
             profile.eye_tracked ? "eye-tracked" : "fixed");
@@ -332,8 +331,7 @@ done:
     if (local) xrDestroySpace(local);
     for (unsigned i = 0; i < 3; ++i) {
         vr_vulkan_upload_destroy(&targets[i].upload);
-        vr_vulkan_eye_targets_destroy(&targets[i].targets);
-        vr_vulkan_depth_destroy(&targets[i].depth);
+        vr_vulkan_render_targets_destroy(&targets[i].targets, &targets[i].attachments);
         if (density && i < 2) vr_vulkan_eye_destroy(&eyes[i]);
         else free(eyes[i].images);
     }

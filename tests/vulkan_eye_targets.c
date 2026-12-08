@@ -2,7 +2,7 @@
 
 #include <stdlib.h>
 
-static bool use_depth, dynamic_density, fail_second_framebuffer;
+static bool use_depth, dynamic_density, fail_second_framebuffer, msaa;
 static unsigned passes, views, framebuffers, begun, masked;
 static VkImageView attached_depth[2];
 static VkRenderPass active_pass;
@@ -17,12 +17,25 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice device, const VkRende
     (void)device;
     (void)allocator;
     const VkRenderPassFragmentDensityMapCreateInfoEXT *density = info->pNext;
-    uint32_t index = use_depth ? 2u : 1u;
+    uint32_t resolve = 1u + use_depth;
+    uint32_t index = resolve + msaa;
     CHECK(density && density->sType == VK_STRUCTURE_TYPE_RENDER_PASS_FRAGMENT_DENSITY_MAP_CREATE_INFO_EXT);
     CHECK(density->fragmentDensityMapAttachment.attachment == index);
     CHECK(density->fragmentDensityMapAttachment.layout == VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT);
     CHECK(info->attachmentCount == index + 1 && info->subpassCount == 1);
     CHECK(info->pAttachments[0].finalLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    VkSampleCountFlagBits samples = msaa ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
+    CHECK(info->pAttachments[0].samples == samples);
+    if (use_depth) CHECK(info->pAttachments[1].samples == samples);
+    CHECK((info->pSubpasses[0].pResolveAttachments != NULL) == msaa);
+    if (msaa) {
+        CHECK(info->pSubpasses[0].pResolveAttachments->attachment == resolve);
+        CHECK(info->pAttachments[0].initialLayout == VK_IMAGE_LAYOUT_UNDEFINED);
+        CHECK(info->pAttachments[0].storeOp == VK_ATTACHMENT_STORE_OP_DONT_CARE);
+        CHECK(info->pAttachments[resolve].samples == VK_SAMPLE_COUNT_1_BIT);
+        CHECK(info->pAttachments[resolve].storeOp == VK_ATTACHMENT_STORE_OP_STORE);
+        CHECK(info->pAttachments[resolve].format == info->pAttachments[0].format);
+    }
     CHECK(info->pAttachments[index].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD);
     CHECK(info->pAttachments[index].storeOp == VK_ATTACHMENT_STORE_OP_DONT_CARE);
     CHECK(info->pAttachments[index].format == VK_FORMAT_R8G8_UNORM);
@@ -55,10 +68,12 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateFramebuffer(VkDevice device, const VkFram
     unsigned slot = framebuffers;
     CHECK(slot < 2 && info->renderPass == active_pass);
     CHECK(info->width == 1280 && info->height == 720 && info->layers == 1);
-    CHECK(info->attachmentCount == (use_depth ? 3u : 2u));
-    CHECK(info->pAttachments[0] == HANDLE(VkImageView, 11u + 2u * slot));
+    CHECK(info->attachmentCount == 2u + use_depth + msaa);
+    unsigned color = msaa ? 1u + use_depth : 0;
+    CHECK(info->pAttachments[color] == HANDLE(VkImageView, 11u + 2u * slot));
+    if (msaa) CHECK(info->pAttachments[0] == HANDLE(VkImageView, 30));
     CHECK(info->pAttachments[info->attachmentCount - 1] == HANDLE(VkImageView, 12u + 2u * slot));
-    if (use_depth) CHECK(info->pAttachments[1] == attached_depth[slot]);
+    if (use_depth) CHECK(info->pAttachments[1] == attached_depth[msaa ? 0 : slot]);
     if (fail_second_framebuffer && slot == 1) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     active_framebuffer[slot] = *framebuffer = HANDLE(VkFramebuffer, slot + 1u);
     ++framebuffers;
@@ -178,5 +193,21 @@ int main(void)
     CHECK(masked == begun);
     vr_vulkan_eye_targets_destroy(&targets);
     CHECK(!targets.device && begun == 2 && !passes && !views && !framebuffers);
+
+    msaa = true;
+    info.samples = VK_SAMPLE_COUNT_4_BIT;
+    CHECK(vr_vulkan_eye_targets_create(&targets, device, &eye, &info) == VK_ERROR_INITIALIZATION_FAILED);
+    info.multisampled_color = HANDLE(VkImageView, 30);
+    fail_second_framebuffer = true;
+    CHECK(vr_vulkan_eye_targets_create(&targets, device, &eye, &info) == VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    CHECK(!targets.device && !passes && !views && !framebuffers);
+    fail_second_framebuffer = false;
+    CHECK(vr_vulkan_eye_targets_create(&targets, device, &eye, &info) == VK_SUCCESS);
+    CHECK(targets.samples == VK_SAMPLE_COUNT_4_BIT);
+    CHECK(vr_vulkan_eye_begin(&targets, 1, HANDLE(VkCommandBuffer, 1), (VkClearColorValue){0}));
+    vr_vulkan_eye_mask(HANDLE(VkCommandBuffer, 1), targets.extent, .5f);
+    CHECK(masked == begun);
+    vr_vulkan_eye_targets_destroy(&targets);
+    CHECK(!targets.device && begun == 3 && !passes && !views && !framebuffers);
     return 0;
 }

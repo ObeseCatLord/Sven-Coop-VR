@@ -1,22 +1,30 @@
 #ifndef SVENVR_VULKAN_DEPTH_H
 #define SVENVR_VULKAN_DEPTH_H
 #include "vulkan_device.h"
+#include "vulkan_foveation.h"
 
 typedef struct {
     VkImage image;
     VkDeviceMemory memory;
-} VrVulkanDepthImage;
+    VkImageView view;
+} VrVulkanAttachment;
 
 typedef struct {
     VkDevice device;
     VkFormat format;
-    VrVulkanDepthImage *images;
+    VrVulkanAttachment *images;
     VkImageView *views;
     uint32_t count;
 } VrVulkanDepth;
 
-VkResult vr_vulkan_depth_create(VrVulkanDepth *depth, const VrVulkanDevice *device,
-    VkExtent2D extent, uint32_t count, bool subsampled);
-void vr_vulkan_depth_destroy(VrVulkanDepth *depth);
+typedef struct {
+    VrVulkanDepth depth;
+    VrVulkanAttachment color;
+} VrVulkanAttachments;
+
+VkSampleCountFlagBits vr_vulkan_msaa_setting(void);
+VkResult vr_vulkan_render_targets_create(VrVulkanEyeTargets *targets, VrVulkanAttachments *owned,
+    const VrVulkanDevice *device, const VrVulkanEye *eye, bool density, VkSampleCountFlagBits samples);
+void vr_vulkan_render_targets_destroy(VrVulkanEyeTargets *targets, VrVulkanAttachments *owned);
 
 #endif

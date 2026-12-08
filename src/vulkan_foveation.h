@@ -32,6 +32,7 @@ typedef struct {
     VkExtent2D extent;
     uint32_t count;
     bool depth;
+    VkSampleCountFlagBits samples;
 } VrVulkanEyeTargets;
 
 typedef struct {
@@ -40,8 +41,11 @@ typedef struct {
     VkFormat density_format; /* VK_FORMAT_UNDEFINED for an ordinary color pass. */
     /* The runtime's acquired density image layout. The pass preserves it. */
     VkImageLayout density_layout;
-    /* Optional renderer-owned depth views, one per swapchain image. They must
-     * match the eye extent, sample count, and subsampled layout requirements. */
+    /* A multisampled color view resolves to the acquired swapchain image. A
+     * single writer must retire each view's draws before reusing attachments. */
+    VkSampleCountFlagBits samples;
+    VkImageView multisampled_color;
+    /* Depth has one view per swapchain image at 1x, or one shared MSAA view. */
     VkFormat depth_format;
     const VkImageView *depth_views;
 } VrVulkanEyeTargetInfo;

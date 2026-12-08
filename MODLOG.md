@@ -449,3 +449,9 @@
 
 - Fixed the OpenGL capture path for scaled targets when Sven’s source framebuffer uses MSAA. OpenGL rejects a scaled multisample resolve. The adapter resolves at the source dimensions into a reusable texture that matches the source’s color encoding, then scales into the swapchain. This covers the eye, menu and scope capture paths. The native Vulkan world renderer still uses single-sample attachments.
 - The scaled Vulkan transport probe reproduced the defect with a four-sample OpenGL framebuffer. The corrected probe passed with linear and sRGB four-sample attachments, and with a single-sample source. It verified both eyes, the scope lens and reticle, menu and keyboard pixels, HUD capture, and framebuffer and scissor restoration. Linux and both Windows builds compiled, and all 20 isolated tests passed.
+
+## Native Vulkan MSAA
+
+- Added opt-in 2×, 4× and 8× rasterization for both eyes and the native scope. The render pass resolves transient multisampled color directly into the single-sample OpenXR image. Each view shares one multisampled color and depth pair across swapchain slots. Its submission fence protects reuse.
+- Checked the physical device's sample counts and image format capabilities before allocating attachments. Both eyes try the same sample count, with lower counts tried before dropping foveation. The resolve path preserves the runtime density map and creates subsampled attachments when required. The preflight exercises the same target creation and reports the sample counts used.
+- Linux and Windows builds and all 20 isolated tests passed. The framebuffer test covered four-sample depth and color, single-sample resolve, retained density maps, and cleanup after failure. Under simulated Monado and Lavapipe, the preflight submitted eyes and scope at 4×. The native map submitted stereo and the aim-following scope at 8× and at the single-sample default. Foveated MSAA on Steam Frame hardware remains unverified.

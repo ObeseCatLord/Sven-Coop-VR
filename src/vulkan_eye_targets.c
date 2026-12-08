@@ -8,25 +8,36 @@
 static VkResult eye_render_pass(VrVulkanEyeTargets *targets, VkFormat color_format,
     const VrVulkanEyeTargetInfo *info)
 {
-    uint32_t density_index = targets->depth ? 2u : 1u;
+    bool msaa = info->multisampled_color != VK_NULL_HANDLE;
+    uint32_t resolve_index = 1u + targets->depth;
+    uint32_t density_index = resolve_index + msaa;
     bool foveated = info->density_format != VK_FORMAT_UNDEFINED;
-    VkAttachmentDescription attachments[3] = {
-        {.format = color_format, .samples = VK_SAMPLE_COUNT_1_BIT,
-         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+    VkAttachmentDescription attachments[4] = {
+        {.format = color_format, .samples = targets->samples,
+         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+         .storeOp = msaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE,
          .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
          .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-         .initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+         .initialLayout = msaa ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
          .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
     };
     if (targets->depth)
         attachments[1] = (VkAttachmentDescription){
-            .format = info->depth_format, .samples = VK_SAMPLE_COUNT_1_BIT,
+            .format = info->depth_format, .samples = targets->samples,
             .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
             .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
             .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
             .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
             .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
         };
+    if (msaa) attachments[resolve_index] = (VkAttachmentDescription){
+        .format = color_format, .samples = VK_SAMPLE_COUNT_1_BIT,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+        .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+        .initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+    };
     if (foveated) attachments[density_index] = (VkAttachmentDescription){
         .format = info->density_format, .samples = VK_SAMPLE_COUNT_1_BIT,
         .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
@@ -36,10 +47,12 @@ static VkResult eye_render_pass(VrVulkanEyeTargets *targets, VkFormat color_form
     };
     VkAttachmentReference color = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     VkAttachmentReference depth = {1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    VkAttachmentReference resolve = {resolve_index, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     VkSubpassDescription subpass = {
         .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
         .colorAttachmentCount = 1, .pColorAttachments = &color,
         .pDepthStencilAttachment = targets->depth ? &depth : NULL,
+        .pResolveAttachments = msaa ? &resolve : NULL,
     };
     VkRenderPassFragmentDensityMapCreateInfoEXT foveation = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_FRAGMENT_DENSITY_MAP_CREATE_INFO_EXT,
@@ -80,6 +93,9 @@ VkResult vr_vulkan_eye_targets_create(VrVulkanEyeTargets *targets, VkDevice devi
         (info->depth_format != VK_FORMAT_UNDEFINED) != (info->depth_views != NULL))
         return VK_ERROR_INITIALIZATION_FAILED;
     bool foveated = info->density_format != VK_FORMAT_UNDEFINED;
+    VkSampleCountFlagBits samples = info->samples ? info->samples : VK_SAMPLE_COUNT_1_BIT;
+    bool msaa = info->multisampled_color != VK_NULL_HANDLE;
+    if (msaa != (samples > VK_SAMPLE_COUNT_1_BIT)) return VK_ERROR_INITIALIZATION_FAILED;
     if (foveated && info->density_layout != VK_IMAGE_LAYOUT_FRAGMENT_DENSITY_MAP_OPTIMAL_EXT &&
         info->density_layout != VK_IMAGE_LAYOUT_GENERAL)
         return VK_ERROR_INITIALIZATION_FAILED;
@@ -89,14 +105,14 @@ VkResult vr_vulkan_eye_targets_create(VrVulkanEyeTargets *targets, VkDevice devi
     for (uint32_t i = 0; i < eye->count; ++i)
         if (!eye->images[i].color || (foveated && (!eye->images[i].density ||
             !eye->images[i].density_extent.width || !eye->images[i].density_extent.height)) ||
-            (info->depth_views && !info->depth_views[i]))
+            (info->depth_views && !info->depth_views[msaa ? 0 : i]))
             return VK_ERROR_INITIALIZATION_FAILED;
 
     VrVulkanEyeFramebuffer *images = calloc(eye->count, sizeof(*images));
     if (!images) return VK_ERROR_OUT_OF_HOST_MEMORY;
     *targets = (VrVulkanEyeTargets){
         .device = device, .images = images, .extent = eye->extent, .count = eye->count,
-        .depth = info->depth_views != NULL,
+        .depth = info->depth_views != NULL, .samples = samples,
     };
     VkResult result = eye_render_pass(targets, eye->color_format, info);
     if (result != VK_SUCCESS) goto fail;
@@ -110,12 +126,14 @@ VkResult vr_vulkan_eye_targets_create(VrVulkanEyeTargets *targets, VkDevice devi
                 density_flags, &images[i].density);
             if (result != VK_SUCCESS) goto fail;
         }
-        VkImageView views[3] = {images[i].color};
-        if (targets->depth) views[1] = info->depth_views[i];
-        views[targets->depth ? 2 : 1] = images[i].density;
+        VkImageView views[4] = {msaa ? info->multisampled_color : images[i].color};
+        uint32_t view_count = 1;
+        if (targets->depth) views[view_count++] = info->depth_views[msaa ? 0 : i];
+        if (msaa) views[view_count++] = images[i].color;
+        if (foveated) views[view_count++] = images[i].density;
         VkFramebufferCreateInfo framebuffer = {
             .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = targets->pass,
-            .attachmentCount = 1u + targets->depth + foveated, .pAttachments = views,
+            .attachmentCount = view_count, .pAttachments = views,
             .width = eye->extent.width, .height = eye->extent.height, .layers = 1,
         };
         VkFramebuffer handle;

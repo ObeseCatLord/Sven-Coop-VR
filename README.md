@@ -46,6 +46,8 @@ In experimental stereo mode, physical headset movement is clipped against Sven�
 
 Set `SVENVR_EYE_SCALE` between `0.5` and `2.0` to scale the OpenXR eye targets on Linux or Windows. The default `1.0` uses the runtime’s recommendation. The same scale applies to both eyes, within the runtime’s limits, and carries over if foveated rendering falls back to ordinary stereo. The menu, HUD and scope keep their separate target sizes. OpenGL capture still depends on the source window resolution for scene detail. Steam Frame’s preflight reports the chosen eye dimensions.
 
+Set `SVENVR_MSAA` to `2`, `4`, or `8` for native Vulkan gameplay on Linux or Windows. The setting applies to the stereo scene and picture-in-picture scope. The default is single-sample rendering. When a sample count is unavailable, the renderer tries a lower one and reports the result. The foveated path keeps its runtime density map and resolves directly into the eye swapchain. Steam Frame’s preflight reports the sample counts it can submit.
+
 Set `SVENVR_COMFORT_MASK` to a value from 0 to 1 to narrow the view while moving or using smooth turning. The default is 0. A value of 0.7 produces a strong mask. Both eyes fade together in OpenGL capture and native Vulkan. The floating menu, HUD, and scope stay clear.
 
 Squeeze the off-hand grip with the controllers within 50 cm to steady your aim with both hands. Bring the controllers within 15 cm for one-handed aim, or release the grip to stop bracing.
