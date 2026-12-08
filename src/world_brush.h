@@ -16,6 +16,8 @@ typedef struct {
     float opacity;
     VrBrushBlend blend;
     int16_t contents;
+    uint8_t color[3];
+    bool solid_color;
 } VrBrushInstance;
 
 typedef struct {

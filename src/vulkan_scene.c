@@ -30,7 +30,7 @@ struct VrVulkanScene {
     VrWorldMesh *models;
     float (*model_centers)[3];
     VrBspLiquidVolume *liquid_volumes;
-    bool reported_translucent, reported_additive;
+    bool reported_translucent, reported_additive, reported_solid_color;
     bool reported_fog, reported_flashlight;
     VrBspVisibility *visibility;
     bool foveated, reported_eye_tracking, reported_fixed_fallback;
@@ -173,7 +173,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
     vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices, scene->atlas.descriptor, VrBrushOpaque);
     vr_vulkan_world_matrix(renderer, cmd, matrix);
     vr_vulkan_world_eye_origin(renderer, cmd, origin);
-    vr_vulkan_world_material(renderer, cmd, phase, 1, false);
+    vr_vulkan_world_material(renderer, cmd, phase, NULL);
     vr_vulkan_world_fog(renderer, cmd, fog);
     vr_vulkan_world_light(renderer, cmd, light);
     if (!spans) vkCmdDraw(cmd, scene->models[0].count, 1, 0, 0);
@@ -219,12 +219,14 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
                     scene->atlas.descriptor, bound);
             }
             bool additive = bound == VrBrushAdditive;
-            vr_vulkan_world_material(renderer, cmd, phase, instance->opacity, additive);
+            vr_vulkan_world_material(renderer, cmd, phase, instance);
             if (!draw_brush(scene, renderer, cmd, matrix, instance, light)) continue;
             ++drawn;
-            bool *reported = additive ? &scene->reported_additive : &scene->reported_translucent;
+            bool *reported = additive ? &scene->reported_additive : instance->solid_color ?
+                &scene->reported_solid_color : &scene->reported_translucent;
             if (!*reported) {
-                vr_log("SvenVR: drew depth-sorted %s brushes\n", additive ? "additive" : "translucent");
+                const char *mode = additive ? "additive" : instance->solid_color ? "solid-color translucent" : "translucent";
+                vr_log("SvenVR: drew depth-sorted %s brushes\n", mode);
                 *reported = true;
             }
         }
@@ -233,7 +235,7 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
         const float identity[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
         vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices, scene->atlas.descriptor, VrBrushOpaque);
         vr_vulkan_world_matrix(renderer, cmd, identity);
-        vr_vulkan_world_material(renderer, cmd, phase, 1, false);
+        vr_vulkan_world_material(renderer, cmd, phase, NULL);
         vr_vulkan_world_fog(renderer, cmd, (const float[4]){0});
         vr_vulkan_world_light(renderer, cmd, (const float[4]){0});
         vkCmdDraw(cmd, ReticleVertices, 1, scene->reticle_first, 0);

@@ -124,10 +124,22 @@ void vr_vulkan_world_eye_origin(const VrVulkanWorld *world, VkCommandBuffer comm
     vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_VERTEX_BIT, 16*sizeof(float), sizeof(value), value);
 }
 
-void vr_vulkan_world_material(const VrVulkanWorld *world, VkCommandBuffer commands, float phase, float opacity, bool additive)
+void vr_vulkan_world_material(const VrVulkanWorld *world, VkCommandBuffer commands, float phase,
+    const VrBrushInstance *brush)
 {
-    const float value[4] = {phase, opacity, additive ? 1.0f : 0.0f, 0};
-    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_FRAGMENT_BIT, 20*sizeof(float), sizeof(value), value);
+    /* Matches Material in world.frag. Keep the RGB bytes exact in the push block. */
+    enum { Textured, Additive, SolidColor };
+    struct { float phase, opacity; uint32_t mode, color; } value = {phase, 1, Textured, 0};
+    if (brush) {
+        value.opacity = brush->opacity;
+        if (brush->blend == VrBrushAdditive) value.mode = Additive;
+        if (brush->solid_color) {
+            value.mode = SolidColor;
+            value.color = (uint32_t)brush->color[0] | (uint32_t)brush->color[1] << 8 |
+                (uint32_t)brush->color[2] << 16;
+        }
+    }
+    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_FRAGMENT_BIT, 20*sizeof(float), sizeof(value), &value);
 }
 
 void vr_vulkan_world_fog(const VrVulkanWorld *world, VkCommandBuffer commands, const float fog[4])

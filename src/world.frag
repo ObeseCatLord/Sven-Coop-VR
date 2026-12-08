@@ -10,11 +10,14 @@ layout(location = 7) in vec3 surface_position;
 layout(set = 0, binding = 0) uniform sampler2D atlas;
 layout(std140, set = 0, binding = 1) uniform LightStyles { vec4 scales[64]; } lights;
 layout(push_constant) uniform Material {
-    layout(offset = 80) vec4 parameters;
+    layout(offset = 80) vec2 parameters;
+    uvec2 mode_color;
     vec4 fog;
     vec4 flashlight;
 } material;
 layout(location = 0) out vec4 pixel;
+const uint Additive = 1u;
+const uint SolidColor = 2u;
 
 vec3 sky_color(vec2 texel)
 {
@@ -41,6 +44,8 @@ vec3 sky_color(vec2 texel)
 
 vec3 surface_color()
 {
+    if (material.mode_color.x == SolidColor)
+        return pow(unpackUnorm4x8(material.mode_color.y).rgb, vec3(2.2));
     if (material_tile.z == 0) return vertex_color;
     vec2 texel = 1.0 / vec2(textureSize(atlas, 0));
     if (material_tile.z < 0) {
@@ -60,7 +65,7 @@ vec3 surface_color()
     vec4 surface = texture(atlas, color_uv * texel);
     if (surface.a < 0.5)
         discard;
-    if (material.parameters.z > 0.0) return pow(surface.rgb, vec3(2.2));
+    if (material.mode_color.x == Additive) return pow(surface.rgb, vec3(2.2));
     vec3 baked = vec3(0.0);
     if (layer_styles.x == 255u) {
         baked = texture(atlas, lightmap_uv * texel).rgb;
@@ -86,7 +91,7 @@ void main()
     if (material.fog.w > 0) {
         float visibility = exp(-material.fog.w / max(gl_FragCoord.w, 0.000001));
         // Additive layers fade their own light contribution into the fog.
-        color = material.parameters.z > 0.0 ? color * visibility : mix(material.fog.xyz, color, visibility);
+        color = material.mode_color.x == Additive ? color * visibility : mix(material.fog.xyz, color, visibility);
     }
     pixel = vec4(color, material.parameters.y);
 }

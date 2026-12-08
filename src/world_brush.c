@@ -6,9 +6,9 @@
 bool vr_brush_capture(VrBrushFrame *frame, int type, const void *entity, const char *name)
 {
     enum {
-        NormalEntity = 0, TextureMode = 2, MaskedMode = 4, AdditiveMode = 5, NoDraw = 128,
+        NormalEntity = 0, ColorMode = 1, TextureMode = 2, MaskedMode = 4, AdditiveMode = 5, NoDraw = 128,
         SkinOffset = 0x2e8, EffectsOffset = 0x2ec, RenderModeOffset = 0x2f8, RenderAmountOffset = 0x2fc,
-        RenderPoseOffset = 0xb48,
+        RenderColorOffset = 0x300, RenderPoseOffset = 0xb48,
     };
     if (type != NormalEntity || !entity || !name || *name++ != '*' || *name < '1' || *name > '9')
         return false;
@@ -25,13 +25,17 @@ bool vr_brush_capture(VrBrushFrame *frame, int type, const void *entity, const c
     memcpy(&effects, state + EffectsOffset, sizeof(effects));
     memcpy(&mode, state + RenderModeOffset, sizeof(mode));
     if (!brush.entity || (effects & NoDraw) ||
-        (mode && mode != MaskedMode && mode != TextureMode && mode != AdditiveMode)) return false;
+        (mode && mode != ColorMode && mode != TextureMode && mode != MaskedMode && mode != AdditiveMode)) return false;
     memcpy(&brush.contents, state + SkinOffset, sizeof(brush.contents));
-    if (mode == TextureMode || mode == AdditiveMode) {
+    if (mode && mode != MaskedMode) {
         int32_t amount;
         memcpy(&amount, state + RenderAmountOffset, sizeof(amount));
         brush.blend = mode == AdditiveMode ? VrBrushAdditive : VrBrushAlpha;
         brush.opacity = fminf(1, fmaxf(0, amount / 255.0f));
+    }
+    if (mode == ColorMode) {
+        brush.solid_color = true;
+        memcpy(brush.color, state + RenderColorOffset, sizeof(brush.color));
     }
     memcpy(brush.origin, state + RenderPoseOffset, sizeof(brush.origin));
     memcpy(brush.angles, state + RenderPoseOffset + sizeof(brush.origin), sizeof(brush.angles));
@@ -47,12 +51,12 @@ bool vr_brush_capture(VrBrushFrame *frame, int type, const void *entity, const c
     return true;
 }
 
-typedef struct { unsigned index; float depth; VrBrushBlend blend; } BrushDepth;
+typedef struct { unsigned index; float depth; unsigned rank; } BrushDepth;
 
 static int compare_depth(const void *left, const void *right)
 {
     const BrushDepth *a = left, *b = right;
-    if (a->blend != b->blend) return a->blend < b->blend ? -1 : 1;
+    if (a->rank != b->rank) return a->rank < b->rank ? -1 : 1;
     if (a->depth > b->depth) return -1;
     if (a->depth < b->depth) return 1;
     return (a->index > b->index) - (a->index < b->index);
@@ -74,7 +78,8 @@ unsigned vr_brush_sort_translucent(unsigned order[VrWorldMaxBrushInstances], con
         float depth = projection[15];
         for (unsigned axis = 0; axis < 3; ++axis) depth += projection[3+axis*4]*center[axis];
         if (!isfinite(depth)) depth = 0;
-        entries[count++] = (BrushDepth){i, depth, brush->blend};
+        /* GoldSrc draws solid-color translucency before textured blends. */
+        entries[count++] = (BrushDepth){i, depth, brush->solid_color ? 0 : brush->blend};
     }
     qsort(entries, count, sizeof(*entries), compare_depth);
     for (unsigned i = 0; i < count; ++i) order[i] = entries[i].index;

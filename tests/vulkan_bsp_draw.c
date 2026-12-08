@@ -162,6 +162,17 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
                 !(instance->opacity >= 0 && instance->opacity <= 1)) return false;
             instance->blend = getenv("SVENVR_PROBE_BRUSH_ADDITIVE") ? VrBrushAdditive : VrBrushAlpha;
         }
+        const char *color = getenv("SVENVR_PROBE_BRUSH_COLOR");
+        if (color) {
+            unsigned rgb[3];
+            if (instance->blend != VrBrushAlpha ||
+                sscanf(color, "%u %u %u", &rgb[0], &rgb[1], &rgb[2]) != 3) return false;
+            for (unsigned i = 0; i < 3; ++i) {
+                if (rgb[i] > 255) return false;
+                instance->color[i] = (uint8_t)rgb[i];
+            }
+            instance->solid_color = true;
+        }
         brushes.count = 1;
     }
     VrStudioFrame studio = {0};
