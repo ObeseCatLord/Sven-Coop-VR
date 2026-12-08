@@ -45,9 +45,23 @@ int main(void)
     if (vr_brush_capture(&frame, 0, entity, "*51")) return 6;
     effects = 0;
     mode = 2;
+    int32_t amount = 128;
     memcpy(entity + 0x2ec, &effects, sizeof(effects));
     memcpy(entity + 0x2f8, &mode, sizeof(mode));
-    if (vr_brush_capture(&frame, 0, entity, "*51")) return 7;
+    memcpy(entity + 0x2fc, &amount, sizeof(amount));
+    if (!vr_brush_capture(&frame, 0, entity, "*51") || !frame.instances[0].translucent ||
+        !close_to(frame.instances[0].opacity, 128/255.0f)) return 7;
+    VrBrushFrame depth_test = {.count = 4, .instances = {
+        {.model = 1, .origin = {2,0,0}, .translucent = true, .opacity = .5f},
+        {.model = 2, .origin = {8,0,0}, .translucent = true, .opacity = .75f},
+        {.model = 3, .origin = {12,0,0}, .translucent = true},
+        {.model = 3, .origin = {32,0,0}},
+    }};
+    float centers[4][3] = {{0}, {10,0,0}, {0}, {0}};
+    const float forward_x[16] = {[3] = 1};
+    unsigned order[VrWorldMaxBrushInstances];
+    if (vr_brush_sort_translucent(order, &depth_test, forward_x, centers, 4) != 2 ||
+        order[0] != 0 || order[1] != 1) return 10;
     mode = 0;
     float nan = NAN;
     memcpy(entity + 0x2f8, &mode, sizeof(mode));

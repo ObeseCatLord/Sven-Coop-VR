@@ -9,6 +9,8 @@ enum { VrWorldMaxModels = 4096, VrWorldMaxBrushInstances = 1024 };
 typedef struct {
     uint32_t entity, model;
     float origin[3], angles[3];
+    float opacity;
+    bool translucent;
 } VrBrushInstance;
 
 typedef struct {
@@ -16,9 +18,11 @@ typedef struct {
     unsigned count;
 } VrBrushFrame;
 
-/* Capture an opaque inline model from Sven 5.26's i386 HUD_AddEntity. */
+/* Capture the pose and texture opacity of an inline model from Sven 5.26's HUD_AddEntity. */
 bool vr_brush_capture(VrBrushFrame *frame, int type, const void *entity, const char *name);
 /* Compose a GoldSrc brush model pose with a column-major eye projection. */
 void vr_brush_projection(float out[16], const float view_projection[16], const VrBrushInstance *instance);
+unsigned vr_brush_sort_translucent(unsigned order[VrWorldMaxBrushInstances], const VrBrushFrame *frame,
+    const float matrix[16], const float (*centers)[3], unsigned models);
 
 #endif

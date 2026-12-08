@@ -14,6 +14,7 @@ enum {
 };
 
 typedef VrBspLump Lump;
+typedef enum { SurfaceSolid, SurfaceSky, SurfaceLiquid, SurfaceSkip } Surface;
 typedef struct { unsigned x, y, w, h; } Tile;
 typedef struct {
     unsigned char *pixels;
@@ -121,10 +122,16 @@ static const unsigned char *miptex(Lump textures, uint32_t index, uint32_t count
     return textures.data + offset;
 }
 
-static bool sky_surface(Lump textures, const unsigned char *mapping, uint32_t count)
+static Surface surface_type(Lump textures, const unsigned char *mapping, uint32_t count, bool allow_sky)
 {
     const unsigned char *mip = miptex(textures, u32(mapping+32), count);
-    return mip && (mip[0] | 32) == 's' && (mip[1] | 32) == 'k' && (mip[2] | 32) == 'y';
+    if (mip && (mip[0] == '!' || (mip[0] == '*' && memcmp(mip, "*default", 8)) ||
+        !memcmp(mip, "water", 5) || !memcmp(mip, "laser", 5)))
+        return SurfaceLiquid;
+    if (!(u32(mapping+36) & 1u)) return SurfaceSolid;
+    if (allow_sky && mip && (mip[0] | 32) == 's' && (mip[1] | 32) == 'k' && (mip[2] | 32) == 'y')
+        return SurfaceSky;
+    return SurfaceSkip;
 }
 
 static Tile read_texture(Atlas *atlas, Lump textures, uint32_t index, uint32_t count,
@@ -160,11 +167,11 @@ static Tile pack_sky(Atlas *atlas, const char *path, Lump entities)
     return block.w ? (Tile){block.x+1, block.y+1, width, height} : (Tile){0};
 }
 
-static bool surface_uv(float uv[2], const float position[3], const unsigned char *texinfo)
+static bool surface_uv(float uv[2], const float position[3], const unsigned char *texinfo, bool liquid)
 {
     for (unsigned axis = 0; axis < 2; ++axis) {
         const unsigned char *vec = texinfo + axis*16;
-        uv[axis] = f32(vec+12);
+        uv[axis] = liquid ? 0 : f32(vec+12);
         for (unsigned j = 0; j < 3; ++j) uv[axis] += position[j]*f32(vec+j*4);
         if (!isfinite(uv[axis])) return false;
     }
@@ -232,7 +239,7 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
         !read_lump(file, size, LumpEntities, 1, &entities))
         return false;
     uint32_t capacity = 0;
-    uint32_t sky_faces = 0;
+    uint32_t sky_faces = 0, liquid_faces = 0;
     uint32_t texture_count = textures.count >= 4 ? u32(textures.data) : 0;
     if (texture_count > MaxTextures || (texture_count && 4 + texture_count*4 > textures.count))
         texture_count = 0;
@@ -248,10 +255,10 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
             if (corners < 3 || texture >= texinfo.count || start > surfedges.count ||
                 corners > surfedges.count-start) return false;
             const unsigned char *mapping = texinfo.data + texture*40u;
-            if (u32(mapping+36) & 1u) {
-                if (model || !path || !sky_surface(textures, mapping, texture_count)) continue;
-                ++sky_faces;
-            }
+            Surface surface = surface_type(textures, mapping, texture_count, !model && path);
+            if (surface == SurfaceSkip) continue;
+            sky_faces += surface == SurfaceSky;
+            liquid_faces += surface == SurfaceLiquid;
             uint32_t added = 3u*(corners-2u);
             if (added > MaxWorldVertices-capacity) return false;
             capacity += added;
@@ -262,10 +269,11 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
     VrBspVisibility *visibility = read_visibility(file, size, models.data);
     VrWorldVertex *mesh = malloc(capacity * sizeof(*mesh));
     VrWorldMesh *model_meshes = calloc(models.count, sizeof(*model_meshes));
+    float (*centers)[3] = calloc(models.count, sizeof(*centers));
     VrWorldVertex *corners = malloc(max_corners * sizeof(*corners));
     Atlas atlas = {.pixels = calloc((size_t)AtlasSize*AtlasSize, 4)};
     Tile *materials = calloc(texture_count ? texture_count : 1, sizeof(*materials));
-    if (!model_meshes || !mesh || !corners || !atlas.pixels || !materials) goto fail;
+    if (!model_meshes || !centers || !mesh || !corners || !atlas.pixels || !materials) goto fail;
     const unsigned char white[] = {255, 255, 255}, unlit[] = {170, 170, 170};
     Tile blank = reserve_tile(&atlas, 1, 1);
     paint_tile(&atlas, blank, white, NULL, false);
@@ -283,26 +291,39 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
         const unsigned char *entry = models.data + model*64;
         uint32_t first = u32(entry+56), count = u32(entry+60);
         uint32_t start_vertex = written;
+        for (unsigned axis = 0; axis < 3; ++axis)
+            centers[model][axis] = .5f*f32(entry+axis*4) + .5f*f32(entry+12+axis*4);
         for (uint32_t i = 0; i < count; ++i) {
             const unsigned char *face = faces.data + (first+i)*20u;
             uint16_t corner_count = u16(face+8);
             const unsigned char *mapping = texinfo.data + u16(face+10)*40u;
-            bool sky = (u32(mapping+36) & 1u) != 0;
-            if (sky && (model || !path || !sky_surface(textures, mapping, texture_count))) continue;
+            Surface surface = surface_type(textures, mapping, texture_count, !model && path);
+            if (surface == SurfaceSkip) continue;
             uint32_t image = u32(mapping+32), start = u32(face+4);
             Tile material = image < texture_count && materials[image].w ? materials[image] : blank;
             float minimum[2] = {INFINITY, INFINITY}, maximum[2] = {-INFINITY, -INFINITY};
             for (uint16_t j = 0; j < corner_count; ++j) {
-                if (sky) corners[j] = (VrWorldVertex){.tile = {0,0,-1,1}};
+                corners[j] = (VrWorldVertex){0};
                 if (!read_corner(&corners[j], vertices, edges, surfedges, start+j) ||
-                    (!sky && !surface_uv(corners[j].uv, corners[j].position, mapping))) goto fail;
-                if (sky) continue;
+                    (surface != SurfaceSky && !surface_uv(corners[j].uv, corners[j].position, mapping,
+                        surface == SurfaceLiquid))) goto fail;
+                if (surface == SurfaceSky) {
+                    corners[j].tile[2] = -1;
+                    corners[j].tile[3] = 1;
+                }
+                if (surface == SurfaceLiquid) {
+                    corners[j].tile[0] = (float)material.x;
+                    corners[j].tile[1] = (float)material.y;
+                    corners[j].tile[2] = (float)material.w;
+                    corners[j].tile[3] = -(float)material.h;
+                }
+                if (surface != SurfaceSolid) continue;
                 for (unsigned axis = 0; axis < 2; ++axis) {
                     minimum[axis] = fminf(minimum[axis], corners[j].uv[axis]);
                     maximum[axis] = fmaxf(maximum[axis], corners[j].uv[axis]);
                 }
             }
-            if (!sky) {
+            if (surface == SurfaceSolid) {
                 float grid[2] = {0};
                 Tile light = add_lightmap(&atlas, lighting, face, minimum, maximum, grid);
                 const unsigned char *fallback_rgb = NULL;
@@ -337,9 +358,10 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
                 mesh[i].tile[3] = (float)sky.h;
             }
     *world = (VrBspWorld){.vertices = mesh, .models = model_meshes, .model_count = (unsigned)models.count,
-        .count = written, .visibility = visibility, .atlas = atlas.pixels,
+        .count = written, .visibility = visibility, .atlas = atlas.pixels, .model_centers = centers,
         .atlas_width = AtlasSize, .atlas_height = atlas.y + atlas.row_height,
-        .materials = material_count, .lightmaps = lightmap_count, .sky_faces = sky.w ? sky_faces : 0};
+        .materials = material_count, .lightmaps = lightmap_count, .sky_faces = sky.w ? sky_faces : 0,
+        .liquid_faces = liquid_faces};
     free(materials);
     free(corners);
     return true;
@@ -349,6 +371,7 @@ fail:
     free(corners);
     free(atlas.pixels);
     free(model_meshes);
+    free(centers);
     free(mesh);
     return false;
 }
@@ -364,5 +387,6 @@ void vr_bsp_world_destroy(VrBspWorld *world)
     free(world->atlas);
     free(world->vertices);
     free(world->models);
+    free(world->model_centers);
     *world = (VrBspWorld){0};
 }

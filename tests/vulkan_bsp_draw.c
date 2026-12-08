@@ -149,6 +149,12 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
         for (unsigned axis = 0; axis < 3; ++axis)
             if (!isfinite(instance->origin[axis]) || !isfinite(instance->angles[axis])) return false;
         instance->model = model;
+        const char *alpha = getenv("SVENVR_PROBE_BRUSH_ALPHA");
+        if (alpha) {
+            if (sscanf(alpha, "%f", &instance->opacity) != 1 ||
+                !(instance->opacity >= 0 && instance->opacity <= 1)) return false;
+            instance->translucent = true;
+        }
         brushes.count = 1;
     }
     VrStudioFrame studio = {0};
@@ -157,14 +163,14 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
     bool ready = !model || (load_studio_pose(&studio, model, position, yaw) && textured_vertices(&studio));
     if (!ready) fputs("Could not build the textured Studio model's reference pose.\n", stderr);
     bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,
-        scoped ? zoom_matrix : NULL);
+        scoped ? zoom_matrix : NULL, 2.0f);
     if (scoped && !vr->scope_ready) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
     if (drawn && complete && refresh) {
         if (vr_begin_frame(vr)) {
             studio.count = 0;
             ready = load_studio_pose(&studio, refresh, position, yaw) && textured_vertices(&studio);
-            drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio, NULL);
+            drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio, NULL, 2.5f);
             complete = vr_end_frame(vr, drawn, false);
         } else complete = false;
     }

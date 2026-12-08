@@ -227,6 +227,16 @@ static int parse_fixture(void)
     if (vr_bsp_world_decode(&world, file, sizeof(file))) return 8;
     set_lump(file, 3, 124, 48);
     if (!check_sky(file, sizeof(file))) return 9;
+    memset(mip, 0, 16);
+    memcpy(mip, "!water", 6);
+    mip[381] = 1;
+    write_u32(file+172+12, 0x42000000u); /* Liquid warp ignores the texinfo shift. */
+    bool water = vr_bsp_world_decode(&world, file, sizeof(file)) && world.liquid_faces == 2 &&
+        world.models[0].count == 6 && world.models[1].count == 3 && !world.lightmaps &&
+        world.vertices[0].tile[3] == -16 && world.vertices[0].uv[0] == 0 &&
+        world.vertices[1].uv[0] == 16;
+    vr_bsp_world_destroy(&world);
+    if (!water) return 10;
     return 0;
 }
 
@@ -246,9 +256,9 @@ int main(int argc, char **argv)
     free(bytes);
     if (!decoded) return 7;
     printf("Decoded %u world triangles and %u inline triangles across %u submodels. "
-           "%u material tiles, %u baked lightmaps and %u textured sky portals\n", world.models[0].count/3,
+           "%u material tiles, %u baked lightmaps, %u textured sky portals, %u liquid faces\n", world.models[0].count/3,
         (world.count-world.models[0].count)/3, world.model_count-1, world.materials, world.lightmaps,
-        world.sky_faces);
+        world.sky_faces, world.liquid_faces);
     vr_bsp_world_destroy(&world);
     return 0;
 }

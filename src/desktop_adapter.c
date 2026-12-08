@@ -766,7 +766,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
 #ifdef SVENVR_HAVE_WORLD
         if (native_frame) {
             stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &studio_frame,
-                native_scope ? native_scope_matrix : NULL);
+                native_scope ? native_scope_matrix : NULL, base.time);
             expected_second_view = false;
         }
 #endif

@@ -18,10 +18,13 @@ VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *
     shader.pCode = vr_world_frag;
     result = vkCreateShaderModule(device, &shader, NULL, &modules[1]);
     if (result != VK_SUCCESS) goto done;
-    VkPushConstantRange push = {.stageFlags = VK_SHADER_STAGE_VERTEX_BIT, .size = 20*sizeof(float)};
+    const VkPushConstantRange push[] = {
+        {.stageFlags = VK_SHADER_STAGE_VERTEX_BIT, .size = 20*sizeof(float)},
+        {.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT, .offset = 20*sizeof(float), .size = 4*sizeof(float)},
+    };
     VkPipelineLayoutCreateInfo layout = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
         .setLayoutCount = 1, .pSetLayouts = &atlas,
-        .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
+        .pushConstantRangeCount = 2, .pPushConstantRanges = push};
     result = vkCreatePipelineLayout(device, &layout, NULL, &created.layout);
     if (result != VK_SUCCESS) goto done;
 
@@ -56,7 +59,7 @@ VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *
     VkPipelineDepthStencilStateCreateInfo depth = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO, .depthTestEnable = targets->depth,
         .depthWriteEnable = targets->depth, .depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL};
-    const VkPipelineColorBlendAttachmentState rgba = {.colorWriteMask =
+    VkPipelineColorBlendAttachmentState rgba = {.colorWriteMask =
         VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT};
     VkPipelineColorBlendStateCreateInfo blend = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
         .attachmentCount = 1, .pAttachments = &rgba};
@@ -69,6 +72,15 @@ VkResult vr_vulkan_world_create(VrVulkanWorld *world, const VrVulkanEyeTargets *
         .pDepthStencilState = &depth, .pColorBlendState = &blend, .pDynamicState = &dynamic,
         .layout = created.layout, .renderPass = targets->pass};
     result = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline, NULL, &created.pipeline);
+    if (result == VK_SUCCESS) {
+        depth.depthWriteEnable = VK_FALSE;
+        rgba.blendEnable = VK_TRUE;
+        rgba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        rgba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        rgba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        rgba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        result = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline, NULL, &created.translucent);
+    }
 
 done:
     for (unsigned i = 0; i < 2; ++i)
@@ -81,17 +93,18 @@ done:
 void vr_vulkan_world_destroy(VrVulkanWorld *world)
 {
     if (world->pipeline) vkDestroyPipeline(world->device, world->pipeline, NULL);
+    if (world->translucent) vkDestroyPipeline(world->device, world->translucent, NULL);
     if (world->layout) vkDestroyPipelineLayout(world->device, world->layout, NULL);
     *world = (VrVulkanWorld){0};
 }
 
 void vr_vulkan_world_bind(const VrVulkanWorld *world, VkCommandBuffer commands, VkExtent2D extent,
-    VkBuffer vertices, VkDescriptorSet atlas)
+    VkBuffer vertices, VkDescriptorSet atlas, bool translucent)
 {
     VkViewport viewport = {.width = extent.width, .height = extent.height, .maxDepth = 1};
     VkRect2D scissor = {.extent = extent};
     VkDeviceSize offset = 0;
-    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, world->pipeline);
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, translucent ? world->translucent : world->pipeline);
     vkCmdSetViewport(commands, 0, 1, &viewport);
     vkCmdSetScissor(commands, 0, 1, &scissor);
     vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, world->layout, 0, 1, &atlas, 0, NULL);
@@ -107,4 +120,10 @@ void vr_vulkan_world_eye_origin(const VrVulkanWorld *world, VkCommandBuffer comm
 {
     const float value[4] = {origin[0], origin[1], origin[2], 0};
     vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_VERTEX_BIT, 16*sizeof(float), sizeof(value), value);
+}
+
+void vr_vulkan_world_material(const VrVulkanWorld *world, VkCommandBuffer commands, float phase, float opacity)
+{
+    const float value[4] = {phase, opacity, 0, 0};
+    vkCmdPushConstants(commands, world->layout, VK_SHADER_STAGE_FRAGMENT_BIT, 20*sizeof(float), sizeof(value), value);
 }
