@@ -17,7 +17,7 @@ class InstallerTest(unittest.TestCase):
         self.game.mkdir()
         self.sources = root / "build"
         self.sources.mkdir()
-        self.names = ("openxr_loader.dll", "svenvr_xr_info.exe", "SDL2.dll")
+        self.names = ("openxr_loader.dll", "svenvr_openvr_api.dll", "svenvr_xr_info.exe", "SDL2.dll")
         self.files = {name: self.sources / name for name in self.names}
         for name, source in self.files.items():
             source.write_text(f"New {name}")

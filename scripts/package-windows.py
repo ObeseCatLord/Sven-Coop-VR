@@ -14,6 +14,7 @@ def main():
     parser.add_argument("loader", type=Path, help="matching OpenXR SDK's 32-bit loader DLL")
     parser.add_argument("sdk", type=Path, help="OpenXR SDK checkout for the loader's license files")
     parser.add_argument("output", type=Path, help="output ZIP path")
+    parser.add_argument("--openvr-sdk", type=Path, help="OpenVR SDK checkout with the i386 loader and license")
     args = parser.parse_args()
 
     installer = runpy.run_path(str(Path(__file__).with_name("install-windows.py")))
@@ -29,6 +30,17 @@ def main():
         parser.error("The supplied loader is a stock Sven Co-op file.")
     if args.output.suffix.lower() != ".zip":
         parser.error("The output filename must end in .zip.")
+
+    if args.openvr_sdk:
+        openvr_headers = args.openvr_sdk.resolve() / "headers"
+        openvr_loader = args.openvr_sdk / "bin/win32/openvr_api.dll"
+        openvr_license = args.openvr_sdk / "LICENSE"
+        if not (openvr_headers / "openvr_capi.h").is_file() or not openvr_license.is_file():
+            parser.error("Expected the OpenVR header and license.")
+        if not openvr_loader.is_file() or not installer["is_i386_pe"](openvr_loader, dll=True):
+            parser.error("Expected OpenVR's 32-bit Windows loader DLL.")
+        subprocess.run(["cmake", "-S", Path(__file__).resolve().parents[1], "-B", args.build,
+                        f"-DSVENVR_OPENVR_HEADERS={openvr_headers}"], check=True)
 
     subprocess.run(["cmake", "--build", args.build, "--config", "Release",
                     "--target", "svenvr_win", "svenvr_xr_info"], check=True)
@@ -51,6 +63,9 @@ def main():
         licenses.mkdir()
         for name, source in sdk_licenses.items():
             shutil.copyfile(source, licenses / name)
+        if args.openvr_sdk:
+            shutil.copyfile(openvr_loader, stage / "svenvr_openvr_api.dll")
+            shutil.copyfile(openvr_license, stage / "OpenVR-LICENSE")
 
         archive = root / "package.zip"
         with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=9) as package:

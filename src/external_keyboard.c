@@ -188,7 +188,13 @@ static bool open_steamvr(bool password)
 #else
     const char *library = "libopenvr_api.so";
 #endif
-    steamvr_library = SDL_LoadObject(path && *path ? path : library);
+    if (path && *path) steamvr_library = SDL_LoadObject(path);
+    else {
+#ifdef _WIN32
+        steamvr_library = SDL_LoadObject("svenvr_openvr_api.dll");
+#endif
+        if (!steamvr_library) steamvr_library = SDL_LoadObject(library);
+    }
     if (!steamvr_library) return false;
     typedef uint32_t (*VrInit)(EVRInitError *, EVRApplicationType);
     typedef void *(*VrInterface)(const char *, EVRInitError *);

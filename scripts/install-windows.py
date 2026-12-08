@@ -73,6 +73,9 @@ def main():
                         help="32-bit OpenXR loader (defaults to the packaged loader)")
     parser.add_argument("--probe", type=Path, help="built i386 svenvr_xr_info.exe")
     args = parser.parse_args()
+    openvr_loader = package / "svenvr_openvr_api.dll"
+    if openvr_loader.exists() and not is_i386_pe(openvr_loader, dll=True):
+        parser.error("Expected a 32-bit Windows DLL for the packaged OpenVR loader.")
     probe = args.probe or args.adapter.with_name("svenvr_xr_info.exe")
     if args.probe or probe.exists():
         if not probe.is_file() or not is_i386_pe(probe, dll=False):
@@ -95,6 +98,8 @@ def main():
         parser.error("Pass the built SvenVR DLL as the adapter.")
     files = {} if backup.exists() else {backup.name: stock}
     files["openxr_loader.dll"] = args.loader
+    if openvr_loader.is_file():
+        files[openvr_loader.name] = openvr_loader
     if probe:
         files["svenvr_xr_info.exe"] = probe
     files[existing.name] = args.adapter

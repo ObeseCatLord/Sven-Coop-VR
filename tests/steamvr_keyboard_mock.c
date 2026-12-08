@@ -1,3 +1,7 @@
+#include <stdbool.h>
+#ifdef _WIN32
+#undef bool
+#endif
 #include <openvr_capi.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,7 +17,7 @@ static const char *mode(void)
     return setting ? setting : "";
 }
 
-static EVROverlayError show(EGamepadTextInputMode input, EGamepadTextInputLineMode line,
+static EVROverlayError OPENVR_FNTABLE_CALLTYPE show(EGamepadTextInputMode input, EGamepadTextInputLineMode line,
     uint32_t flags, char *label, uint32_t length, char *initial, uint64_t user_token)
 {
     bool password = !strcmp(mode(), "accept");
@@ -27,17 +31,17 @@ static EVROverlayError show(EGamepadTextInputMode input, EGamepadTextInputLineMo
     return EVROverlayError_VROverlayError_None;
 }
 
-static uint32_t keyboard_text(char *text, uint32_t capacity)
+static uint32_t OPENVR_FNTABLE_CALLTYPE keyboard_text(char *text, uint32_t capacity)
 {
-    return (uint32_t)snprintf(text, capacity, "%s", "Co-op Ã©");
+    return (uint32_t)snprintf(text, capacity, "%s", "Co-op \xc3\xa9");
 }
 
-static void hide(void)
+static void OPENVR_FNTABLE_CALLTYPE hide(void)
 {
     token = 0;
 }
 
-static bool poll_event(struct VREvent_t *event, uint32_t size)
+static bool OPENVR_FNTABLE_CALLTYPE poll_event(struct VREvent_t *event, uint32_t size)
 {
     if (!token || size != sizeof(*event)) return false;
     memset(event, 0, size);

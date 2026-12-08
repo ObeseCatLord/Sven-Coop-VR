@@ -51,11 +51,16 @@ docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
     install -m 644 /out/loader/lib/libopenxr_loader.so.1 "$payload/"
     install -m 644 /openxr/LICENSE "$payload/OpenXR-SDK-LICENSE"
     install -m 644 /openxr/src/external/jsoncpp/LICENSE "$payload/JsonCpp-LICENSE"
+    libraries=("$payload/libsvenvr.so" "$payload/svenvr_xr_info" "$payload/libopenxr_loader.so.1")
     if (( ${#openvr[@]} )); then
         install -m 644 /openvr/LICENSE "$payload/OpenVR-LICENSE"
+        if [[ -r /openvr/bin/linux32/libopenvr_api.so ]]; then
+            install -m 644 /openvr/bin/linux32/libopenvr_api.so "$payload/"
+            libraries+=("$payload/libopenvr_api.so")
+        fi
     fi
 
-    for file in "$payload/libsvenvr.so" "$payload/svenvr_xr_info" "$payload/libopenxr_loader.so.1"; do
+    for file in "${libraries[@]}"; do
         readelf -h "$file" | grep -Eq "Machine:.*Intel 80386"
         dependencies=$(LD_LIBRARY_PATH="$payload" ldd "$file")
         if [[ $dependencies == *"not found"* ]]; then
