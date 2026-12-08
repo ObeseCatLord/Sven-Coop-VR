@@ -13,8 +13,9 @@ executable=svends_i686
 windows_depot=
 wine_observer=
 monado_wave=
+ladder=false
 usage() {
-    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--same-map] [--full-roster | --crowd | --monado-wave /absolute/path/to/capture] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
+    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--same-map] [--full-roster | --crowd | --monado-wave /absolute/path/to/capture | --ladder] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
     exit 2
 }
 while (( $# )); do
@@ -46,6 +47,7 @@ while (( $# )); do
         --same-map) same_map=true ;;
         --full-roster) full_roster=true ;;
         --crowd) crowd=true ;;
+        --ladder) ladder=true ;;
         *) break ;;
     esac
     shift
@@ -62,7 +64,8 @@ fi
 if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -d $1 ]] ||
    [[ -z $windows_depot && ! -x $1/$executable ]] || { $crowd && $full_roster; } ||
    { [[ -n $monado_wave ]] && { $crowd || $full_roster; }; } ||
-   { $same_map && { $crowd || [[ -n $monado_wave ]]; }; }; then
+   { $same_map && { $crowd || [[ -n $monado_wave ]]; }; } ||
+   { $ladder && { $crowd || $full_roster || $same_map || [[ -n $monado_wave || -n $wine_observer ]]; }; }; then
     usage
 fi
 if [[ $# == 2 && ( $2 != /* || ! -d $2 ) ]]; then
@@ -73,7 +76,7 @@ fi
 observer=("$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test")
 if [[ -n $wine_observer ]]; then
     observer=(wine "$wine_observer")
-elif [[ ! -x ${observer[0]} ]]; then
+elif ! $ladder && [[ ! -x ${observer[0]} ]]; then
     printf 'Build the Linux avatar_subscription_test target before running the relay fixture.\n' >&2
     exit 2
 fi
@@ -101,7 +104,11 @@ rm -f -- "$plugin" svencoop/default_plugins.txt
 cp -- "$SVENVR_TEST_ROOT/server/poses.as" "$plugin"
 cp -- "$SVENVR_TEST_ROOT/server/svenvr_plugins.txt" svencoop/default_plugins.txt
 capacity=4
-if [[ -n $monado_wave ]]; then
+map=svencoop1
+if $ladder; then
+    map=svencoop2
+    cp -- "$SVENVR_TEST_ROOT/tests/server_ladder.as" "$plugin"
+elif [[ -n $monado_wave ]]; then
     mapfile -t commands < "$monado_wave"
     pose_pattern='^\.svenvrpose 4( -?[0-9]{1,3}){16}$'
     if (( ${#commands[@]} != 4 )); then
@@ -142,7 +149,7 @@ fi
 find svencoop/logs -type l -delete
 find . -maxdepth 2 -type l -name 'console*.log' -delete
 
-server_args=(-nobreakpad -nomaster -port 27137 -maxplayers "$capacity" +sv_lan 1 +developer 1 +map svencoop1)
+server_args=(-nobreakpad -nomaster -port 27137 -maxplayers "$capacity" +sv_lan 1 +developer 1 +map "$map")
 if $windows; then
     log="console-$(date +%F).log"
     touch "$log"
@@ -161,6 +168,20 @@ cleanup() {
     if $use_wine; then wineserver -k 2>/dev/null || true; fi
 }
 trap cleanup EXIT
+
+if $ladder; then
+    for ((attempt = 1; attempt <= 300; ++attempt)); do
+        if rg -q 'SvenVR ladder (PASS|FAIL)|Failed to compile|Failed to load plugin' "$log"; then break; fi
+        kill -0 "$server" 2>/dev/null || break
+        sleep .2
+    done
+    if ! rg -q 'SvenVR ladder PASS' "$log"; then
+        tail -n 80 "$log" >&2
+        exit 1
+    fi
+    rg 'SvenVR ladder (displacement|PASS)' "$log"
+    exit
+fi
 
 if [[ -n $monado_wave ]]; then
     for ((attempt = 1; attempt <= 300; ++attempt)); do

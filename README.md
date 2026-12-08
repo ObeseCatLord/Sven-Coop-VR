@@ -114,7 +114,7 @@ When VR input adds movement, the client caps the combined keyboard, thumbstick, 
 
 Press jump twice within 300 ms and hold the second press to crouch mid-jump, as in Lambda1VR. Set `SVENVR_QUICK_CROUCH_JUMP=0` to make every press a normal jump. Set `SVENVR_SWAP_JUMP_DUCK=1` to exchange the jump and crouch inputs in Default, Alt, and Alt2, with either dominant hand.
 
-The movement stick also sets Sven’s directional buttons for ladders and scripted controls such as vehicles. While swimming, push forward and look up or down to swim along that slope, as in Lambda1VR. Your weapon still follows the controller. Jump and button crouch override look steering to ascend or descend. Keyboard swimming keeps the direction and depth that Sven calculated before the weapon angle is applied. Extreme weapon angles can reduce horizontal swim speed. Set `SVENVR_SWIM_LOOK=0` to restore water steering from the weapon’s pitch.
+The movement stick also sets Sven’s directional buttons for ladders and scripted controls such as vehicles. On stock servers, aim toward the ladder with the weapon controller and push forward to climb. Stock Sven uses the weapon controller’s command angles to steer climbing, including when you change the walking reference to the head or off hand. While swimming, push forward and look up or down to swim along that slope, as in Lambda1VR. Your weapon still follows the controller. Jump and button crouch override look steering to ascend or descend. Keyboard swimming keeps the direction and depth that Sven calculated before the weapon angle is applied. Extreme weapon angles can reduce horizontal swim speed. Set `SVENVR_SWIM_LOOK=0` to restore water steering from the weapon’s pitch.
 
 ### Controller profiles
 
@@ -240,6 +240,12 @@ The relay test stages symlinks to your Steam installation in its temporary direc
 ```sh
 ./scripts/run-isolated-test.sh --x11 -- bash "$PWD/tests/run-stock-relay.sh" \
   --windows-depot "/path/to/depot_225842" --full-roster "/path/to/Sven Co-op"
+```
+
+Run the stock ladder fixture with `--ladder`. It uses a dedicated server and a bot on `svencoop2` to check that forward and up movement values alone leave an attached player stationary, and that the forward button climbs according to the command’s yaw and pitch.
+
+```sh
+./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-relay.sh" --ladder "/path/to/Sven Co-op"
 ```
 
 For a live OpenXR controller smoke test, build the in-process 32-bit Monado runtime with `XRT_BUILD_DRIVER_REMOTE=ON` and `XRT_MODULE_AUX_VIVE=ON`. Use a runtime that supports the `mndrmt3` protocol. This fixture reuses Lambda1VR-PC’s Monado input sender to drive both Index hand poses, trigger, grip and stick inside the isolated runner. [Lambda1VR-PC controller fixture](https://github.com/ObeseCatLord/Lambda1VR-PC/blob/faeefc5067e0ec48d54036064445ad6a555f237b/tests/monado-remote-input.py)
