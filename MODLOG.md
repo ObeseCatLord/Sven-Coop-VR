@@ -1052,3 +1052,8 @@
 
 - `svenvr_pose_status` now reports each sender's server user ID, received samples, left and right wrist applications, and largest arm-length change. A recycled slot starts with fresh counters. The UDP regression distinguishes a rendered player from a second player whose poses arrive but whose model never draws.
 - All 28 isolated tests passed. The stock dedicated-server replay reached the Studio mesh in 125 ms under simulated loss and reordering. It kept the arm lengths fixed on 101 player rigs and 35 arm-attached models. The rebuilt Linux preview submitted stereo, scope and menu frames through Monado and Lavapipe. The rebuilt Windows installer preserved the original SDL DLL through two installations.
+
+## Confirm viewer subscriptions before the first pose
+
+- The relay acknowledges the viewer’s subscription after it opts in to the new mode. `svenvr_pose_status` shows that confirmation even when nobody is sending poses. Confirmed viewers check every second, so they can resubscribe sooner after a plugin reload. Older clients retain the existing formats and older relays keep the four-second check.
+- The UDP fixture rejected a confirmation for the wrong nonce and verified the new check interval. Both stock dedicated servers confirmed modern viewers, kept legacy viewers working, and relayed a wave through packet loss and reordering with fixed arm lengths on 101 player rigs and 35 arm-attached models. All 28 isolated tests passed. The Linux preview submitted software stereo, scope and menu frames, and the Windows installer passed two consecutive installations.

@@ -171,7 +171,9 @@ static unsigned geiger_range;
 static int active_weapon;
 static bool watch_gameplay, flashlight_on;
 static int subscription, last_subscription;
-static uint32_t subscription_checked_at, avatar_connection;
+static uint32_t subscription_checked_at, subscription_confirmed_at, avatar_connection;
+static bool subscription_confirmed;
+enum { ViewerCheckMs = 1000, LegacyViewerCheckMs = 4000, ViewerConfirmationMs = 2500 };
 static PlayerDraw *active_player;
 static bool enabled, viewing_requested, traced_pose, traced_mesh;
 static unsigned char *tracked_weapon;
@@ -200,6 +202,7 @@ static char avatar_level[VrLevelNameSize];
 void vr_avatar_reset(void)
 {
     subscription = 0;
+    subscription_confirmed = false;
     stereo_poses_valid = false;
     memset(poses, 0, sizeof(poses));
     received_samples = applied_wrist_samples = 0;
@@ -265,7 +268,8 @@ void vr_avatar_format_pose_status(char *out, size_t size)
             if (poses[i].active && now - poses[i].received < PoseTimeoutMs) ++fresh_players;
     const char *peer = net.connection ? "matched" : net.configured ? "waiting for match" : "unconfigured";
     const char *viewer = !viewing_requested || !net.configured ? "off" :
-        subscription ? "requested" : "waiting";
+        !subscription ? "waiting" :
+        subscription_confirmed && now-subscription_confirmed_at < ViewerConfirmationMs ? "confirmed" : "requested";
     const char *throws = !net.throws_enabled ? "off" : net.throws_confirmed ? "confirmed" : "waiting for server";
     snprintf(out, size, "SvenVR pose status: endpoint %s, relay capability %u, sender %s\n"
         "Viewer %s, fresh players %u, samples received %u, wrist samples applied %u\n"
@@ -309,6 +313,8 @@ static void subscribe_avatar(void)
     }
     snprintf(command, sizeof(command), ".svenvrwatch 10 %d", subscription);
     game_engine.server_command(command);
+    snprintf(command, sizeof(command), ".svenvrwatch 11 %d", subscription);
+    game_engine.server_command(command);
 }
 
 void vr_avatar_poll(bool in_world)
@@ -320,7 +326,7 @@ void vr_avatar_poll(bool in_world)
     if (avatar_peer() && in_world) {
         if (!subscription) {
             subscribe_avatar();
-        } else if (now-subscription_checked_at >= 4000) {
+        } else if (now-subscription_checked_at >= (subscription_confirmed ? ViewerCheckMs : LegacyViewerCheckMs)) {
             char command[40];
             snprintf(command, sizeof(command), ".svenvrwatch 9 %d", subscription);
             game_engine.server_command(command);
@@ -480,10 +486,17 @@ static int text_message(const char *name, int length, void *message)
         vr_pose_net_accept_throw(SDL_GetTicks());
         return 1;
     }
-    if (length == 12 && !memcmp(text, "\002SVIS ", 6) && text[11] == '\0') {
+    bool has_viewer_reply = length == 12 && text[11] == '\0' &&
+        (!memcmp(text, "\002SVIS ", 6) || !memcmp(text, "\002SVIA ", 6));
+    if (has_viewer_reply) {
         int nonce;
-        if (avatar_check_peer(connection) && subscription && parse(text+5, &nonce, 1) && nonce == subscription)
-            vr_avatar_reset();
+        if (avatar_check_peer(connection) && subscription && parse(text+5, &nonce, 1) && nonce == subscription) {
+            if (text[4] == 'S') vr_avatar_reset();
+            else {
+                subscription_confirmed = true;
+                subscription_confirmed_at = SDL_GetTicks();
+            }
+        }
         return 1;
     }
     if (length >= 8 && length <= 128 && !memcmp(text, "\002SVIR ", 6) &&

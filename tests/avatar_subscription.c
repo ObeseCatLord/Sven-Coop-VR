@@ -25,7 +25,7 @@ static Uint32 ticks;
 static Uint64 performance_counter_override;
 static unsigned commands;
 static unsigned compact_commands;
-static int compact_nonce;
+static int compact_nonce, confirmation_nonce;
 static char last_command[40];
 static char previous_command[40];
 static char oldest_command[40];
@@ -229,6 +229,7 @@ static int server_command(const char *command)
         ++compact_commands;
         return 1;
     }
+    if (sscanf(command, ".svenvrwatch 11 %d", &confirmation_nonce) == 1) return 1;
     ++commands;
     memcpy(mode2_command, earliest_command, sizeof(mode2_command));
     memcpy(earliest_command, oldest_command, sizeof(earliest_command));
@@ -763,7 +764,24 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     ticks += 300;
     vr_avatar_poll(true);
     int nonce;
-    if (sscanf(last_command, ".svenvrwatch 8 %d", &nonce) != 1) goto done;
+    if (sscanf(last_command, ".svenvrwatch 8 %d", &nonce) != 1 ||
+        confirmation_nonce != nonce || compact_nonce != nonce) goto done;
+    char status[384], reply[32];
+    snprintf(reply, sizeof(reply), "\002SVIA %d", nonce == 99999 ? 10000 : nonce + 1);
+    if (!deliver_datagram(relay, &observer_address, observer, reply)) goto done;
+    vr_avatar_format_pose_status(status, sizeof(status));
+    if (!strstr(status, "Viewer requested")) goto done;
+    snprintf(reply, sizeof(reply), "\002SVIA %d", nonce);
+    if (!deliver_datagram(relay, &observer_address, observer, reply)) goto done;
+    unsigned previous_commands = commands;
+    ticks += 750;
+    vr_avatar_poll(true);
+    if (commands != previous_commands) goto done;
+    ticks += 250;
+    vr_avatar_poll(true);
+    int checked_nonce;
+    if (commands != previous_commands + 1 || sscanf(last_command, ".svenvrwatch 9 %d", &checked_nonce) != 1 ||
+        checked_nonce != nonce || !deliver_datagram(relay, &observer_address, observer, reply)) goto done;
 
     const int twist[2] = {0, 30}, head[2] = {30, 0};
     int hands[2][3] = {{8, -8, 24}, {8, 8, 20}};
@@ -801,13 +819,12 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
                 fabsf(length_between(arm+1, arm+2) - 10) > .01f) goto done;
         if (memcmp(world, stock, sizeof(stock)) || memcmp(light, stock, sizeof(stock))) goto done;
     }
-    char status[384];
     simulate_render(studio);
     vr_avatar_format_pose_status(status, sizeof(status));
     const char *length_status = strstr(status, "max arm length delta ");
     float max_delta;
     if (!strstr(status, "endpoint matched, relay capability 3, sender recent pose attempt") ||
-        !strstr(status, "Viewer requested, fresh players 1, samples received 3, wrist samples applied 3") ||
+        !strstr(status, "Viewer confirmed, fresh players 1, samples received 3, wrist samples applied 3") ||
         !strstr(status, "Left wrist samples 3, right wrist samples 3") || !length_status ||
         sscanf(length_status, "max arm length delta %f units", &max_delta) != 1 ||
         !(max_delta >= 0 && max_delta < .001f))

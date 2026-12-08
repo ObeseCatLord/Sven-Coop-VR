@@ -80,6 +80,7 @@ bool g_svenVrTickSeen = false;
 EHandle g_labSender, g_labViewer, g_labLegacy;
 uint g_labLegacyPoses = 0;
 uint g_labInvalidSubscriptions = 0;
+uint g_labViewerConfirmations = 0;
 uint g_labLegacyCapabilities = 0, g_labWristCapabilities = 0;
 CConCommand g_labPoseCommand("svenvrlabpose", "Exercise the pose command parser", @SvenVRLabPoseCommand);
 CConCommand g_labWatchCommand("svenvrlabwatch", "Exercise the watch command parser", @SvenVRLabWatchCommand);
@@ -160,9 +161,20 @@ void SvenVRLabQueueWave()
     g_svenVrNonce[oldAudience] = 11801;
     g_svenVrMode[oldAudience] = 7;
     const uint slot = sender.entindex(), audience = viewer.entindex();
-    g_ConCommandSystem.ServerCommand(".svenvrlabwatch 10 11800");
+    if (g_svenVrSerial == 0)
+    {
+        g_ConCommandSystem.ServerCommand(".svenvrlabwatch 10 11800");
+        SvenVRSetModelViewer(viewer, 9, 11800);
+        SvenVRSetModelViewer(legacy, 9, 11801);
+        if (g_labViewerConfirmations != 0)
+        {
+            g_Game.AlertMessage(at_logged, "SvenVR server relay lab FAIL: legacy viewer got a modern reply\n");
+            return;
+        }
+        g_ConCommandSystem.ServerCommand(".svenvrlabwatch 11 11800");
+    }
     if (g_svenVrViewers[audience].GetEntity() !is viewer || g_svenVrNonce[audience] != 11800 ||
-        g_svenVrMode[audience] != g_svenVrCompactMode)
+        g_svenVrMode[audience] != g_svenVrConfirmMode || g_labViewerConfirmations != 1)
     {
         g_Game.AlertMessage(at_logged, "SvenVR server relay lab FAIL: compact subscription refused\n");
         return;
@@ -226,7 +238,7 @@ void SvenVRLabCheckDeath()
     if (viewer is null)
         return;
     SvenVRSetModelViewer(viewer, 9, 11800);
-    if (g_labInvalidSubscriptions != 0)
+    if (g_labInvalidSubscriptions != 0 || g_labViewerConfirmations != 2)
     {
         g_Game.AlertMessage(at_logged, "SvenVR subscription check lab FAIL: active viewer was invalidated\n");
         return;
@@ -261,6 +273,9 @@ void SvenVRLabCaptureText(CBasePlayer@ recipient, const string& in payload, bool
     if (legacy !is null && recipient is legacy && payload.Find("SVIK4 11801 ") == 0)
         ++g_labLegacyPoses;
     CBasePlayer@ viewer = cast<CBasePlayer@>(g_labViewer.GetEntity());
+    if (!reliable && ((viewer !is null && recipient is viewer && payload == "SVIA 11800") ||
+        (legacy !is null && recipient is legacy && payload == "SVIA 11801")))
+        ++g_labViewerConfirmations;
     if (viewer !is null && recipient is viewer && payload == "SVIS 11800")
         ++g_labInvalidSubscriptions;
     if (viewer !is null && recipient is viewer && (payload.Find("SVIB ") == 0 || payload.Find("SVIZ ") == 0))

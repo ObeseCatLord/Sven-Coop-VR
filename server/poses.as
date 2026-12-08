@@ -17,6 +17,7 @@ const uint g_svenVrBeamBudget = 32; // allowance per beam, including its message
 const uint8 g_svenVrRelayedPose = 1;
 const uint8 g_svenVrResetPending = 2;
 const int g_svenVrCompactMode = 10;
+const int g_svenVrConfirmMode = 11;
 const string g_svenVrPoseDigits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 class SvenVRPoseSample
@@ -119,6 +120,7 @@ void SvenVRSetModelViewer(CBasePlayer@ player, int mode, int nonce)
     if (mode == 9)
     {
         if (!alreadyViewing) SvenVRText(player, "SVIS " + nonce);
+        else if (g_svenVrMode[slot] == g_svenVrConfirmMode) SvenVRText(player, "SVIA " + nonce);
         return;
     }
     if (!alreadyViewing || g_svenVrMode[slot] != mode)
@@ -128,6 +130,7 @@ void SvenVRSetModelViewer(CBasePlayer@ player, int mode, int nonce)
     g_svenVrMode[slot] = mode;
     if (!alreadyViewing)
         g_EngineFuncs.ClientPrintf(player, print_console, "SvenVR model IK viewing enabled\n");
+    if (mode == g_svenVrConfirmMode) SvenVRText(player, "SVIA " + nonce);
 }
 
 void SvenVRWatch(const CCommand@ args)
@@ -140,7 +143,7 @@ void SvenVRWatchFor(CBasePlayer@ player, const CCommand@ args)
     if (player is null || args.ArgC() < 2)
         return;
     int mode, nonce;
-    if (args.ArgC() == 3 && SvenVRInt(args[1], 2, g_svenVrCompactMode, mode) &&
+    if (args.ArgC() == 3 && SvenVRInt(args[1], 2, g_svenVrConfirmMode, mode) &&
         SvenVRInt(args[2], 10000, 99999, nonce))
     {
         SvenVRSetModelViewer(player, mode, nonce);
@@ -434,7 +437,7 @@ void SvenVRRelay()
                 else if (mode >= 4 && sample.extended) version = 3;
                 Vector anchor = version == 1 ? origin : Vector(0, 0, 0);
                 string payload;
-                if (mode == g_svenVrCompactMode && version == 5 && slot <= 64)
+                if (mode >= g_svenVrCompactMode && version == 5 && slot <= 64)
                     payload = SvenVRCompactPayload(g_svenVrNonce[i], slot, g_svenVrGeneration[slot],
                         g_svenVrSequence[slot], sample);
                 else
