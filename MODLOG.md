@@ -895,3 +895,9 @@
 - The relay keeps a fresh pose eligible when a viewer is outside its 768-unit range. It can deliver that same sample once the players are close enough and the visibility trace passes. Out-of-range checks compare squared distances.
 - The old relay dropped the sample in the stock-server regression. The updated Linux and Windows servers delivered it once after the viewer entered range through a stock glass window. The opaque window test still suppressed delivery.
 - Isolated UDP replays preserved joint lengths across 101 player rigs and 35 held models. The 32-bot Linux server relayed at least 20 poses for all 992 sender-viewer pairs, with a 167 ms maximum gap. All 28 isolated CTests passed. Authenticated two-headset gameplay and physical Steam Frame testing remain open.
+
+## Keep VR available when the Steam Frame Vulkan session is rejected
+
+- The Steam Frame launcher prefers Vulkan and tries other OpenXR graphics bindings if the runtime rejects setup. On Windows those bindings are WGL and D3D11. Explicit Vulkan mode and the Frame preflight still require Vulkan. Session or device loss stops the setup attempt.
+- Isolated 32-bit Monado with Lavapipe and llvmpipe rejected Vulkan session creation at the probe boundary, then submitted OpenGL stereo, scope, and menu frames. The probe verified that strict Vulkan and session loss stopped without another graphics binding. Ordinary Vulkan stereo, scope, menu, and session restart also passed.
+- All 28 isolated CTests passed. Both Windows adapters and the Steam Linux payload built. The packaged launcher fixture verified the Vulkan preference and the explicit override. Physical Steam Frame and authenticated two-headset tests remain open.

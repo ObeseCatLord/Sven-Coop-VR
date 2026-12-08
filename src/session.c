@@ -563,12 +563,16 @@ bool vr_session_create(VrSession *vr)
     free(properties);
     const char *graphics = getenv("SVENVR_GRAPHICS");
     const VrFoveationExtensions ordinary = {0};
-    if (graphics && !strcmp(graphics, "vulkan")) {
+    bool require_vulkan = graphics && !strcmp(graphics, "vulkan");
+    bool prefer_vulkan = require_vulkan || (graphics && !strcmp(graphics, "prefer-vulkan"));
+    if (prefer_vulkan) {
 #ifdef SVENVR_HAVE_VULKAN
-        if (vulkan) return initialize_vulkan_session(vr, controller_profiles, advertised);
+        if (vulkan && initialize_vulkan_session(vr, controller_profiles, advertised)) return true;
 #endif
-        vr_log("SvenVR: Vulkan OpenXR transport unavailable in this build or runtime\n");
-        return false;
+        if (vr->stopping) return false;
+        vr_log("SvenVR: Vulkan OpenXR transport unavailable%s\n",
+            require_vulkan ? "" : ", trying the platform's other OpenXR bindings");
+        if (require_vulkan) return false;
     }
     if (gl && initialize_session(vr, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME, controller_profiles, ordinary)) return true;
     if (vr->stopping) return false;
@@ -577,7 +581,7 @@ bool vr_session_create(VrSession *vr)
     if (vr->stopping) return false;
 #endif
 #ifdef SVENVR_HAVE_VULKAN
-    if (vulkan) return initialize_vulkan_session(vr, controller_profiles, advertised);
+    if (!prefer_vulkan && vulkan) return initialize_vulkan_session(vr, controller_profiles, advertised);
 #endif
     return false;
 }

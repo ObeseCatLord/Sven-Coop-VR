@@ -8,6 +8,23 @@
 #include <unistd.h>
 #include "session.h"
 
+static XrResult reject_vulkan;
+static unsigned vulkan_attempts, other_attempts;
+XrResult XRAPI_CALL __real_xrCreateSession(XrInstance, const XrSessionCreateInfo *, XrSession *);
+
+XrResult XRAPI_CALL __wrap_xrCreateSession(XrInstance instance,
+    const XrSessionCreateInfo *info, XrSession *session)
+{
+    const XrBaseInStructure *binding = info->next;
+    if (binding && binding->type == XR_TYPE_GRAPHICS_BINDING_VULKAN2_KHR) {
+        ++vulkan_attempts;
+        if (reject_vulkan != XR_SUCCESS) return reject_vulkan;
+    } else {
+        ++other_attempts;
+    }
+    return __real_xrCreateSession(instance, info, session);
+}
+
 static void paint(int width, int height)
 {
     glDisable(GL_SCISSOR_TEST);
@@ -218,6 +235,63 @@ static bool begin_drawable_frame(VrSession *vr)
     return false;
 }
 
+static bool check_graphics_fallback(SDL_Window *window)
+{
+    VrSession vr = {0};
+    reject_vulkan = XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    bool created = vr_session_create(&vr);
+    bool strict = !created && !vr.stopping && vulkan_attempts == 1 && !other_attempts;
+    vr_session_destroy(&vr);
+    if (!strict || setenv("SVENVR_GRAPHICS", "prefer-vulkan", 1) != 0) return false;
+
+    vulkan_attempts = other_attempts = 0;
+    reject_vulkan = XR_ERROR_SESSION_LOST;
+    created = vr_session_create(&vr);
+    bool lost = !created && vr.stopping && vulkan_attempts == 1 && !other_attempts;
+    vr_session_destroy(&vr);
+    if (!lost) return false;
+
+    vulkan_attempts = other_attempts = 0;
+    reject_vulkan = XR_ERROR_GRAPHICS_DEVICE_INVALID;
+    created = vr_session_create(&vr);
+    bool fallback = created && !vr.vulkan.binding.device &&
+        vulkan_attempts == 1 && other_attempts == 1;
+    if (!fallback)
+        fprintf(stderr, "Fallback session setup failed: created=%d, Vulkan attempts=%u, other attempts=%u\n",
+            created, vulkan_attempts, other_attempts);
+    else if (!begin_drawable_frame(&vr)) {
+        fputs("Fallback OpenGL session had no drawable frame.\n", stderr);
+        fallback = false;
+    }
+    if (fallback) {
+        int width, height;
+        SDL_GL_GetDrawableSize(window, &width, &height);
+        paint(width, height);
+        bool eyes = vr_capture(&vr, &vr.eyes[0], 0, width, height) &&
+            vr_capture(&vr, &vr.eyes[1], 0, width, height);
+        vr.scope_ready = eyes && vr_capture(&vr, &vr.scope, 0, width, height);
+        bool scope = vr.scope_ready;
+        bool submitted = vr_end_frame(&vr, eyes, false);
+        fallback = submitted && scope && begin_drawable_frame(&vr);
+        if (!fallback) {
+            fprintf(stderr, "Fallback stereo or scope failed: eyes=%d, scope=%d, submitted=%d\n",
+                eyes, scope, submitted);
+        } else {
+            vr.panel_layout = (VrPanelLayout){.width = 1.6f, .height = .9f, .distance = 2};
+            bool panel = vr_capture(&vr, &vr.panel, 0, width, height);
+            submitted = vr_end_frame(&vr, false, panel);
+            GLenum gl_error = glGetError();
+            fallback = submitted && panel && gl_error == GL_NO_ERROR;
+            if (!fallback)
+                fprintf(stderr, "Fallback panel failed: captured=%d, submitted=%d, OpenGL error=%#x\n",
+                    panel, submitted, gl_error);
+        }
+    }
+    vr_session_destroy(&vr);
+    if (fallback) puts("Vulkan rejection fell back to OpenGL stereo with scope and menu. Strict mode and session loss did not retry.");
+    return fallback;
+}
+
 static bool check_runtime_restart(VrSession *vr, unsigned source, int width, int height)
 {
     if (!begin_drawable_frame(vr)) return false;
@@ -294,6 +368,16 @@ int main(int argc, char **argv)
 #ifdef SVENVR_HAVE_WORLD
     if (setenv("SVENVR_VULKAN_WORLD", "1", 1) != 0) return 5;
 #endif
+
+    if (getenv("SVENVR_PROBE_GRAPHICS_FALLBACK")) {
+        /* This fixture exercises ordinary Vulkan, then the OpenGL session. */
+        if (setenv("SVENVR_FOVEATION_LEVEL", "0", 1) != 0) return 5;
+        bool fallback = check_graphics_fallback(window);
+        SDL_GL_DeleteContext(context);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return fallback ? 0 : 11;
+    }
 
     int status = 6;
     VrSession vr = {0};

@@ -270,7 +270,7 @@ To build the Linux i386 payload against Valve’s Sniper SDK, install Docker and
 
 Copy the `svenvr` directory printed by the build into the Steam-installed Linux Sven Co-op 5.26 directory on the headset. A build made outside the SDK may require a newer glibc than the target provides. If you already build in a compatible i386 SDK, you can stage the adapter with `cmake --install build-linux --component linux-steam --prefix "/path/to/staging"`. For that manual build, add the matching i386 `libopenxr_loader.so.1` if the target lacks one.
 
-Set the Linux Sven Co-op title’s Steam launch options to the following. Sven’s launcher runs the adapter inside the same Steam session, with stereo and native Vulkan enabled by default. Clearing the launch options restores the ordinary Steam launch. [Valve’s Steam launch options](https://partner.steamgames.com/doc/steamhardware/steamframe/loadgames)
+Set the Linux Sven Co-op title’s Steam launch options to the following. Sven’s launcher runs the adapter inside the same Steam session with stereo enabled and native Vulkan preferred. If the runtime rejects Vulkan setup and offers OpenGL, the adapter falls back to ordinary OpenGL stereo. Clearing the launch options restores the ordinary Steam launch. [Valve’s Steam launch options](https://partner.steamgames.com/doc/steamhardware/steamframe/loadgames)
 
 ```sh
 GAMEEXE=svenvr/steam-entry-linux.sh %command%
@@ -291,7 +291,7 @@ SVENVR_FRAME_MODE=vulkan %command%
 Use `preflight` for the Frame foveation check, `controllers` to also check both controller profiles and poses, and `vulkan` to check ordinary Vulkan stereo, scope and menu submission. For gameplay, use these launch options instead.
 
 ```sh
-SVENVR_STEREO=1 SVENVR_GRAPHICS=vulkan SVENVR_VULKAN_WORLD=1 %command%
+SVENVR_STEREO=1 SVENVR_GRAPHICS=prefer-vulkan SVENVR_VULKAN_WORLD=1 %command%
 ```
 
 On native Windows, run `.\svenvr_xr_info.exe --require-frame` beside the game or set `SVENVR_FRAME_MODE` in the same environment from which you start Sven. Add `--check-controllers` to the standalone probe to verify both hands on the native profile. Run `--check-controllers` by itself on either platform to test a runtime without requiring Steam Frame’s profile or foveation. The input check uses the same action set and grip and aim spaces as gameplay. It lists the controls bound by the runtime, including menu buttons and haptics when available. [Khronos interaction profiles](https://raw.githubusercontent.com/KhronosGroup/OpenXR-Docs/main/specification/sources/chapters/input.adoc)
@@ -306,9 +306,9 @@ Use `build-linux/svenvr_xr_info` inside the same 32-bit Linux compatibility envi
 
 During eye-tracked rendering, the adapter waits for both previous eye draws before asking the runtime to refresh the density maps. It checks gaze validity and switches both eyes to fixed foveation for frames without a valid gaze. [Khronos eye-tracked foveation extension](https://github.com/KhronosGroup/OpenXR-Docs/blob/main/specification/sources/chapters/extensions/meta/meta_foveation_eye_tracked.adoc)
 
-Build with Vulkan headers and a loader library matching the game’s 32-bit architecture to enable Vulkan presentation. Set `SVENVR_GRAPHICS=vulkan` to select it explicitly. It is also available as a fallback after the platform’s existing OpenXR graphics paths. Windows builds with this option require a 32-bit `vulkan-1.dll` at runtime. This transport copies Sven’s OpenGL eyes and menu through CPU memory into OpenXR Vulkan swapchains, which carries a per-frame cost. Foveation requires moving the world draws to Vulkan.
+Build with Vulkan headers and a loader library matching the game’s 32-bit architecture to enable Vulkan presentation. Set `SVENVR_GRAPHICS=prefer-vulkan` to try Vulkan first and fall back to the platform’s other supported bindings if Vulkan setup fails. Set `SVENVR_GRAPHICS=vulkan` to require Vulkan. With no setting, the adapter tries Vulkan after the platform’s existing OpenXR graphics paths. Windows builds with this option require a 32-bit `vulkan-1.dll` at runtime. This transport copies Sven’s OpenGL eyes and menu through CPU memory into OpenXR Vulkan swapchains, which carries a per-frame cost. Foveation requires moving the world draws to Vulkan.
 
-The software-only `vulkan_gl_probe` submits stereo frames, a scope inset and menu panels through the adapter’s capture path and checks the staging image orientation and scope alpha. Run it with private X11, a Lavapipe ICD, and a Monado null compositor with a simulated headset.
+The software-only `vulkan_gl_probe` submits stereo frames, a scope inset and menu panels through the adapter’s capture path and checks the staging image orientation and scope alpha. Run it with private X11, a Lavapipe ICD, and a Monado null compositor with a simulated headset. With a Monado build that also enables OpenGL, set `SVENVR_PROBE_GRAPHICS_FALLBACK=1` to reject Vulkan session creation in the probe and test OpenGL stereo, scope, and floating-menu submission. The same probe checks that strict Vulkan mode and session loss skip the fallback.
 
 For Sven’s i386 path, use a 32-bit Lavapipe ICD and an in-process 32-bit Monado runtime. Build the runtime with its 32-bit dependencies, the simulated driver and null compositor enabled, and `XRT_FEATURE_SERVICE=OFF`. A 64-bit Lavapipe compositor and a 32-bit Lavapipe client could create their Vulkan devices but failed to exchange the swapchain images in this setup. Arch supplies the i386 software driver as `lib32-vulkan-swrast`. [Arch multilib package](https://archlinux.org/packages/multilib/x86_64/lib32-vulkan-swrast/) · [Monado source revision](https://gitlab.freedesktop.org/monado/monado/-/commit/107cd6c77)
 
