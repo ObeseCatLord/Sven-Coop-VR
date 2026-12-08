@@ -232,6 +232,7 @@ void vr_controls_clear_input(VrControls *controls)
     for (unsigned hand = 0; hand < 2; ++hand) {
         controls->pad_button[hand] = VR_PAD_NONE;
         controls->pad_held[hand] = true;
+        controls->pad_gripped[hand] = false;
     }
 }
 
@@ -282,13 +283,17 @@ bool vr_controls_read(VrControls *controls, XrSession session, XrSpace space,
             XrActionStateVector2f pad = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
             bool separate = XR_SUCCEEDED(xrGetActionStateVector2f(session, &info, &pad)) && pad.isActive;
             XrVector2f position = separate ? pad.currentState : out->stick;
-            if (!controls->pad_held[hand] && isfinite(position.x) && isfinite(position.y))
+            if (!controls->pad_held[hand] && isfinite(position.x) && isfinite(position.y)) {
                 controls->pad_button[hand] = pad_click(position, separate);
+                controls->pad_gripped[hand] = out->grip_valid && out->squeeze > .75f;
+            }
             VrPadButton binding = controls->pad_button[hand];
             out->stick_click |= binding == VR_PAD_STICK;
             out->primary |= binding == VR_PAD_PRIMARY;
             out->secondary |= binding == VR_PAD_SECONDARY;
             out->pad_left = binding == VR_PAD_LEFT && !separate;
+            out->pad_right = binding == VR_PAD_RIGHT && !separate;
+            out->pad_gripped = (out->pad_left || out->pad_right) && controls->pad_gripped[hand];
             out->bumper |= binding == VR_PAD_LEFT || binding == VR_PAD_RIGHT;
             if (!separate) out->stick = (XrVector2f){0};
         } else controls->pad_button[hand] = VR_PAD_NONE;
@@ -531,6 +536,43 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
         input->wait_center = false;
     if (!input->wait_center) action.speed = input->running ? 400 : 240;
     return action;
+}
+
+VrWandAction vr_controls_wand_shortcut(VrWandShortcut *state, const VrHand *hand, uint32_t now)
+{
+    enum { HoldForKeyboardMs = 550 };
+    if (!hand || !hand->grip_valid || !hand->aim_valid) {
+        *state = (VrWandShortcut){.held = true};
+        return VR_WAND_NO_SHORTCUT;
+    }
+    if (!hand->pad_right) {
+        VrWandAction action = state->pending ? (now - state->started >= HoldForKeyboardMs ?
+            VR_WAND_KEYBOARD : VR_WAND_MENU) : VR_WAND_NO_SHORTCUT;
+        *state = (VrWandShortcut){0};
+        return action;
+    }
+    if (!(hand->squeeze > .55f)) state->pending = false;
+    if (!state->held) {
+        state->held = true;
+        state->pending = hand->pad_gripped && hand->squeeze > .75f;
+        state->started = now;
+    }
+    if (state->pending && now - state->started >= HoldForKeyboardMs) {
+        state->pending = false;
+        return VR_WAND_KEYBOARD;
+    }
+    return VR_WAND_NO_SHORTCUT;
+}
+
+VrHand vr_controls_one_hand_light(VrHand hand)
+{
+    hand.secondary = hand.bumper;
+    /* A single shared wand pad cannot hold a face button and a stick click. */
+    if (hand.pad_left || hand.pad_right) {
+        hand.secondary = !hand.pad_gripped;
+        hand.squeeze = hand.pad_left ? 1.0f : 0.0f;
+    }
+    return hand;
 }
 
 bool vr_controls_backpack_zone(XrVector3f head, XrVector3f forward, XrVector3f hand)

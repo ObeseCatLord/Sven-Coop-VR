@@ -80,7 +80,7 @@ positional tracking. Haptics are sent to the active hand.
 | Quest and Rift family | Left X and Y, right A and B, analog grips and left Menu. Includes Touch, Touch Plus and Touch Pro profiles where the runtime supports them. |
 | Original Windows Mixed Reality | Thumbsticks for movement and turning. Use the separate trackpad’s center or top for the first button, bottom for the second, and sides for a bumper. |
 | HP Reverb G2 | Left X and Y, right A and B, analog grips and either menu button when exposed |
-| Vive wands | Touch the pads for movement and turning. Click center for a stick click, top for the first button, bottom for the second, or either side for a bumper. |
+| Vive wands | Touch the pads for movement and turning. Click center for a stick click, top for the first button, bottom for the second, or either side for a bumper. One-controller mode gives the pad sides dedicated shortcuts. |
 | Vive Cosmos | Left X and Y, right A and B, grip clicks, shoulder buttons and left Menu |
 | PICO Neo3, 4 and 4 Ultra | Left X and Y, right A and B, analog grips and thumbsticks. Use Menu or both stick clicks where the runtime reserves Menu. |
 
@@ -125,7 +125,9 @@ body-relative movement. The thumbstick also scrolls when a menu is open.
 | Grip and both face buttons | Toggle menu |
 | Grip, first face button and stick click, or grip and Menu | Toggle keyboard |
 | Grip, second face button and stick click, or grip and left pad click on a Vive wand | Hold for scoreboard |
-| Bumper, or grip and bumper | Toggle flashlight, or hold for push-to-talk, where the controller has a bumper |
+| Bumper, or grip and bumper | Toggle flashlight, or hold for push-to-talk, on controllers with a bumper and a separate movement stick |
+
+With one Vive wand, hold grip and tap the right side of the pad to toggle the menu. Hold that click for 550 ms to toggle the keyboard. Grip plus left pad shows the scoreboard. Without grip, left pad is push-to-talk and right pad toggles the flashlight.
 
 The two-hand mode remains the default. In one-controller mode, releasing the
 grip after cycling weapons requires returning the stick to center before it

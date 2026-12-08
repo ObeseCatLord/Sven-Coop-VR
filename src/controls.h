@@ -28,7 +28,7 @@ typedef struct {
     XrPath hands[2];
     XrSpace grip[2], aim[2];
     VrPadButton pad_button[2];
-    bool pad_held[2];
+    bool pad_held[2], pad_gripped[2];
 } VrControls;
 
 typedef struct {
@@ -36,7 +36,7 @@ typedef struct {
     bool grip_valid, aim_valid, stick_active;
     XrVector2f stick;
     float trigger, squeeze;
-    bool stick_click, primary, secondary, menu, bumper, pad_left;
+    bool stick_click, primary, secondary, menu, bumper, pad_left, pad_right, pad_gripped;
 } VrHand;
 
 typedef enum { VR_LAYOUT_DEFAULT, VR_LAYOUT_ALT, VR_LAYOUT_ALT2, VR_LAYOUT_ONE_HAND } VrControlLayout;
@@ -85,6 +85,11 @@ typedef struct {
 } VrOneHandActions;
 VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
     bool shifted, uint32_t now);
+
+typedef struct { uint32_t started; bool held, pending; } VrWandShortcut;
+typedef enum { VR_WAND_NO_SHORTCUT, VR_WAND_MENU, VR_WAND_KEYBOARD } VrWandAction;
+VrWandAction vr_controls_wand_shortcut(VrWandShortcut *state, const VrHand *hand, uint32_t now);
+VrHand vr_controls_one_hand_light(VrHand hand);
 
 typedef struct {
     uint32_t selected_at;

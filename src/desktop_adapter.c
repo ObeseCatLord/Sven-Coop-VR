@@ -112,6 +112,8 @@ static VrQuickJump jump;
 static VrAimBrace aim_brace;
 static VrWeaponInput weapon_input;
 static VrOneHandInput one_hand_input;
+static VrWandShortcut wand_shortcut;
+static VrWandAction wand_action;
 static bool one_hand;
 static VrControlLayout control_layout;
 static VrHandRoles roles;
@@ -203,7 +205,7 @@ static bool scoreboard_pressed(void)
     if (control_layout == VR_LAYOUT_ALT2) return vr.hands[dominant_hand].secondary || hand->stick_click;
     if (!one_hand) return hand->stick_click;
     return hand->grip_valid && hand->squeeze > .75f &&
-        ((hand->stick_click && hand->secondary) || hand->pad_left);
+        ((hand->stick_click && hand->secondary) || (hand->pad_left && hand->pad_gripped));
 }
 
 static void update_scoreboard(bool available)
@@ -540,6 +542,7 @@ static int studio_init(int version, void **interface, const void *engine)
 
 static void reset_hud(void)
 {
+    wand_action = vr_controls_wand_shortcut(&wand_shortcut, NULL, 0);
     update_scoreboard(false);
     close_keyboard(window, false);
     vr_avatar_reset();
@@ -604,7 +607,7 @@ static bool one_hand_menu_keyboard(void)
 static bool controller_menu_pressed(void)
 {
     const VrHand *hand = &vr.hands[dominant_hand];
-    return (hand->menu && !one_hand_menu_keyboard()) || vr.hands[1-dominant_hand].menu ||
+    return wand_action == VR_WAND_MENU || (hand->menu && !one_hand_menu_keyboard()) || vr.hands[1-dominant_hand].menu ||
         (vr.hands[0].stick_click && vr.hands[1].stick_click) ||
         (one_hand && hand->grip_valid && hand->squeeze > .75f && hand->primary && hand->secondary);
 }
@@ -612,7 +615,7 @@ static bool controller_menu_pressed(void)
 static bool keyboard_chord_pressed(void)
 {
     const VrHand *hand = &vr.hands[one_hand ? dominant_hand : 1-dominant_hand];
-    return one_hand_menu_keyboard() ||
+    return wand_action == VR_WAND_KEYBOARD || one_hand_menu_keyboard() ||
         (hand->grip_valid && hand->squeeze > .75f && hand->stick_click &&
             (!one_hand || hand->primary));
 }
@@ -620,7 +623,9 @@ static bool keyboard_chord_pressed(void)
 static void move(float frametime, UserCmd *cmd, int active)
 {
     comfort_moving = false;
-    bool gameplay = active && vr.focused && world_input && vr.running && vr.render &&
+    const VrHand *input_hand = &vr.hands[dominant_hand];
+    bool wand_panel = one_hand && input_hand->pad_right && input_hand->pad_gripped;
+    bool gameplay = active && vr.focused && world_input && vr.running && vr.render && !wand_panel &&
         !menu_down && !controller_menu_pressed() && !scoreboard.visible &&
         !vr.keyboard.visible && !keyboard_chord_pressed() && !(one_hand && scoreboard_pressed());
     uint32_t now = SDL_GetTicks();
@@ -723,7 +728,8 @@ static void move(float frametime, UserCmd *cmd, int active)
     cmd->forward = desktop.forward;
     cmd->side = desktop.side;
     VrHand extra_button = vr.hands[roles.light];
-    extra_button.secondary = one_hand ? dominant->bumper : roles.light_first ? extra_button.primary : extra_button.secondary;
+    if (one_hand) extra_button = vr_controls_one_hand_light(*dominant);
+    else if (roles.light_first) extra_button.secondary = extra_button.primary;
     update_support_button(&extra_button);
     if (flashlight_pending && cmd->impulse == 0) {
         cmd->impulse = SVEN_FLASHLIGHT_IMPULSE;
@@ -1121,6 +1127,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         if (!openxr || strcmp(openxr, "0")) vr_session_create(&vr);
     }
     if (vr.stopping) {
+        wand_action = vr_controls_wand_shortcut(&wand_shortcut, NULL, 0);
         update_scoreboard(false);
         close_keyboard(win, true);
         reset_controller_gestures();
@@ -1132,6 +1139,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         vr_session_destroy(&vr);
     } else {
         bool frame = vr_begin_frame(&vr);
+        wand_action = vr_controls_wand_shortcut(&wand_shortcut,
+            one_hand && frame && vr.render && vr.focused ? &vr.hands[dominant_hand] : NULL, SDL_GetTicks());
         bool active = frame && enable_stereo && vr.render && vr.focused && world_input &&
             !menu_screen && !menu_down && !controller_menu_pressed();
         bool keyboard_chord = keyboard_chord_pressed();
