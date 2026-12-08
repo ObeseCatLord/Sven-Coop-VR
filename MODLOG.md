@@ -919,3 +919,9 @@
 - The Studio hook validates the active pose connection before applying a cached wrist or head pose. A connection change clears the subscription and restores stock animation on that draw, even when reconnecting to the same address.
 - The regression reproduced a stale raised wrist in the previous build when Studio drew between an observed disconnect and the next viewer poll or pose message. It now checks stock animation on that draw, rejection of the delayed old sample, and recovery on a fresh subscription.
 - All 28 isolated tests passed. The Linux and Windows stock servers passed the relay and UDP replay. The Linux replay preserved joint lengths on 101 player rigs and 35 held models. Both Windows adapters and the Steam Linux payload built. Authenticated two-headset co-op and standalone Steam Frame gameplay remain open.
+
+## Keep synthetic keyboard events valid and release their keys
+
+- The adapter retries a rejected SDL key-up on later swaps, even after the OpenXR panel closes. A rejected key-down creates no release, and a destroyed window clears the pending release.
+- The isolated SteamVR mock exposed unterminated text chunks with Sven’s bundled SDL2 and a CPU crash when the host’s sdl2-compat library received a synthetic `SDL_TEXTINPUT` event. Each chunk now ends with a null byte and keeps UTF-8 characters intact. The adapter declines synthetic text on sdl2-compat. [SDL2 compatibility event conversion](https://github.com/libsdl-org/sdl2-compat/blob/release-2.32.72/src/sdl2_compat.c)
+- The isolated fixture received the exact SteamVR mock text and Enter release with bundled SDL2. The host compatibility layer canceled cleanly without a crash. All 28 CTests passed, both Windows adapters built, and the Steam Linux payload built. Physical SteamVR and WayVR keyboard testing remains open.

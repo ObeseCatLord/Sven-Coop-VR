@@ -176,6 +176,7 @@ static struct {
     uint32_t window_id;
     int x, y;
 } menu_click;
+static SDL_Event keyboard_release;
 static VrScoreboard scoreboard;
 static float panel_width, panel_distance, panel_offset;
 static bool panel_follow_head;
@@ -332,18 +333,29 @@ static void update_scoreboard(bool available)
     client_command(event == VR_SCOREBOARD_SHOW ? "+showscores -2" : "-showscores -2");
 }
 
+static bool release_keyboard_key(void)
+{
+    if (!keyboard_release.type) return true;
+    if (SDL_GetWindowFromID(keyboard_release.key.windowID) && SDL_PushEvent(&keyboard_release) != 1)
+        return false;
+    keyboard_release.type = 0;
+    return true;
+}
+
 static bool push_key(SDL_Window *win, SDL_Keycode key, SDL_Scancode scan)
 {
-    if (!win) return false;
+    if (!win || !release_keyboard_key()) return false;
     SDL_Event event = {.type = SDL_KEYDOWN};
     event.key.windowID = SDL_GetWindowID(win);
     event.key.state = SDL_PRESSED;
     event.key.keysym.sym = key;
     event.key.keysym.scancode = scan;
     if (SDL_PushEvent(&event) != 1) return false;
-    event.type = SDL_KEYUP;
-    event.key.state = SDL_RELEASED;
-    SDL_PushEvent(&event);
+
+    keyboard_release = event;
+    keyboard_release.type = SDL_KEYUP;
+    keyboard_release.key.state = SDL_RELEASED;
+    release_keyboard_key();
     return true;
 }
 
@@ -1369,6 +1381,19 @@ static void update_panel_anchor(bool stereo, bool watch_only)
 
 static bool push_text(SDL_Window *win, const char *text)
 {
+    if (!win) return false;
+    if (!*text) return true;
+    SDL_version version;
+    SDL_GetVersion(&version);
+    /* sdl2-compat uses patch numbers from 50, or reports 2.0.<minor> in legacy mode.
+       Its SDL_PushEvent path cannot convert an injected SDL_TEXTINPUT event. */
+    if (version.major == 2 && (version.patch >= 50 || (version.minor == 0 && version.patch >= 28))) {
+        static bool warned;
+        if (!warned)
+            vr_log("SvenVR: synthetic text input requires the game's bundled SDL2\n");
+        warned = true;
+        return false;
+    }
     while (*text) {
         SDL_Event event = {.type = SDL_TEXTINPUT};
         event.text.windowID = SDL_GetWindowID(win);
@@ -1379,6 +1404,7 @@ static bool push_text(SDL_Window *win, const char *text)
         }
         if (!bytes) return false;
         memcpy(event.text.text, text, bytes);
+        event.text.text[bytes] = '\0';
         if (SDL_PushEvent(&event) != 1) return false;
         text += bytes;
     }
@@ -1540,6 +1566,7 @@ static void stop_openxr_input(SDL_Window *win)
 void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
 {
     window = win;
+    release_keyboard_key();
     poll_keyboard(win);
     vr_avatar_poll(world_input);
     VrGameplayFeedback feedback = vr_avatar_take_feedback();
