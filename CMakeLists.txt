@@ -7,11 +7,26 @@ option(SVENVR_BUILD_DESKTOP "Build the x86 desktop OpenXR components" ON)
 set(SVENVR_STOCK_SDL_DLL "" CACHE FILEPATH "SDL2.dll from the Sven Co-op 5.26 Windows depot")
 find_package(OpenXR CONFIG REQUIRED)
 
-if(NOT WIN32)
-  add_executable(svenvr_xr_info tools/xr_info.c src/foveation.c)
-  target_include_directories(svenvr_xr_info PRIVATE src)
-  target_link_libraries(svenvr_xr_info PRIVATE OpenXR::openxr_loader)
+add_library(svenvr_openxr INTERFACE)
+if(MINGW AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+  # The Win32 loader exports undecorated names, while callers use stdcall.
+  set(xr_imports "${CMAKE_CURRENT_BINARY_DIR}/libsvenvr-openxr.a")
+  add_custom_command(OUTPUT "${xr_imports}"
+    COMMAND "${CMAKE_DLLTOOL}" --kill-at -d "${CMAKE_CURRENT_SOURCE_DIR}/src/openxr-win32.def"
+      -l "${xr_imports}"
+    DEPENDS src/openxr-win32.def VERBATIM)
+  add_custom_target(svenvr_openxr_imports DEPENDS "${xr_imports}")
+  add_dependencies(svenvr_openxr svenvr_openxr_imports)
+  target_include_directories(svenvr_openxr INTERFACE
+    "$<TARGET_PROPERTY:OpenXR::openxr_loader,INTERFACE_INCLUDE_DIRECTORIES>")
+  target_link_libraries(svenvr_openxr INTERFACE "${xr_imports}")
+else()
+  target_link_libraries(svenvr_openxr INTERFACE OpenXR::openxr_loader)
 endif()
+
+add_executable(svenvr_xr_info tools/xr_info.c src/foveation.c)
+target_include_directories(svenvr_xr_info PRIVATE src)
+target_link_libraries(svenvr_xr_info PRIVATE svenvr_openxr)
 
 if(SVENVR_BUILD_DESKTOP)
   if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
@@ -22,7 +37,7 @@ if(SVENVR_BUILD_DESKTOP)
     src/avatar_ik.c src/pose_net.c src/session.c src/controls.c src/foveation.c src/eye_mask.c)
   if(WIN32)
     add_library(svenvr_wgl STATIC src/session.c src/controls.c src/foveation.c src/eye_mask.c src/menu_keyboard.c)
-    target_link_libraries(svenvr_wgl PUBLIC OpenXR::openxr_loader OpenGL::GL d3d11 dxgi dxguid)
+    target_link_libraries(svenvr_wgl PUBLIC svenvr_openxr OpenGL::GL d3d11 dxgi dxguid)
     if(SVENVR_STOCK_SDL_DLL)
       if(NOT MINGW)
         message(FATAL_ERROR "The Windows game adapter currently builds with MinGW")
@@ -32,24 +47,18 @@ if(SVENVR_BUILD_DESKTOP)
       set(proxy_dir "${CMAKE_CURRENT_BINARY_DIR}")
       set(proxy_def "${proxy_dir}/svenvr-sdl2.def")
       set(stock_imports "${proxy_dir}/libsvenvr-stock-sdl2.a")
-      set(xr_imports "${proxy_dir}/libsvenvr-openxr.a")
       add_custom_command(OUTPUT "${proxy_def}" "${stock_imports}"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/windows-sdl-proxy.py"
           "${CMAKE_OBJDUMP}" "${CMAKE_DLLTOOL}" "${SVENVR_STOCK_SDL_DLL}" "${proxy_dir}"
         DEPENDS "${SVENVR_STOCK_SDL_DLL}" scripts/windows-sdl-proxy.py VERBATIM)
-      add_custom_command(OUTPUT "${xr_imports}"
-        COMMAND "${CMAKE_DLLTOOL}" --kill-at -d "${CMAKE_CURRENT_SOURCE_DIR}/src/openxr-win32.def"
-          -l "${xr_imports}"
-        DEPENDS src/openxr-win32.def VERBATIM)
       add_library(svenvr_win SHARED src/windows_adapter.c ${desktop_sources} "${proxy_def}")
-      add_custom_target(svenvr_win_imports DEPENDS "${stock_imports}" "${xr_imports}")
+      add_custom_target(svenvr_win_imports DEPENDS "${stock_imports}")
       add_dependencies(svenvr_win svenvr_win_imports)
       set_target_properties(svenvr_win PROPERTIES PREFIX "" OUTPUT_NAME SDL2)
       target_include_directories(svenvr_win PRIVATE
-        "$<TARGET_PROPERTY:SDL2::SDL2,INTERFACE_INCLUDE_DIRECTORIES>"
-        "$<TARGET_PROPERTY:OpenXR::openxr_loader,INTERFACE_INCLUDE_DIRECTORIES>")
+        "$<TARGET_PROPERTY:SDL2::SDL2,INTERFACE_INCLUDE_DIRECTORIES>")
       target_link_options(svenvr_win PRIVATE -static-libgcc)
-      target_link_libraries(svenvr_win PRIVATE "${stock_imports}" "${xr_imports}"
+      target_link_libraries(svenvr_win PRIVATE "${stock_imports}" svenvr_openxr
         OpenGL::GL ws2_32 d3d11 dxgi dxguid)
     endif()
   else()
@@ -153,17 +162,13 @@ if(Vulkan_FOUND)
     src/vulkan_eye_targets.c src/vulkan_device.c src/vulkan_upload.c src/foveation.c)
   set_target_properties(svenvr_vulkan_foveation PROPERTIES POSITION_INDEPENDENT_CODE ON)
   target_include_directories(svenvr_vulkan_foveation PUBLIC src ${Vulkan_INCLUDE_DIRS})
-  target_link_libraries(svenvr_vulkan_foveation PUBLIC OpenXR::openxr_loader Vulkan::Vulkan)
-  if(TARGET svenvr_xr_info)
-    target_sources(svenvr_xr_info PRIVATE tools/xr_vulkan_check.c)
-    target_compile_definitions(svenvr_xr_info PRIVATE SVENVR_HAVE_VULKAN)
-    target_link_libraries(svenvr_xr_info PRIVATE svenvr_vulkan_foveation)
-  endif()
+  target_link_libraries(svenvr_vulkan_foveation PUBLIC svenvr_openxr Vulkan::Vulkan)
+  target_sources(svenvr_xr_info PRIVATE tools/xr_vulkan_check.c)
+  target_compile_definitions(svenvr_xr_info PRIVATE SVENVR_HAVE_VULKAN)
+  target_link_libraries(svenvr_xr_info PRIVATE svenvr_vulkan_foveation)
   find_program(SVENVR_GLSLANG NAMES glslangValidator glslang)
   if(SVENVR_GLSLANG)
-    if(TARGET svenvr_xr_info)
-      target_compile_definitions(svenvr_xr_info PRIVATE SVENVR_HAVE_WORLD)
-    endif()
+    target_compile_definitions(svenvr_xr_info PRIVATE SVENVR_HAVE_WORLD)
     set(world_shaders)
     foreach(stage vert frag)
       set(shader_header "${CMAKE_CURRENT_BINARY_DIR}/vr_world_${stage}.h")

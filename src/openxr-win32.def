@@ -29,6 +29,7 @@ EXPORTS
   xrGetActionStateVector2f@16
   xrGetCurrentInteractionProfile@20
   xrGetInstanceProcAddr@16
+  xrGetInstanceProperties@12
   xrGetSystem@16
   xrGetSystemProperties@20
   xrLocateSpace@28

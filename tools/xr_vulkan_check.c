@@ -4,7 +4,12 @@
 #ifdef SVENVR_HAVE_WORLD
 #include "vulkan_depth.h"
 #include "vulkan_upload.h"
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <time.h>
+#endif
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -152,7 +157,11 @@ static bool submit_stereo_frame(XrInstance instance, XrSession session, XrSpace 
         }
         if (status != XR_EVENT_UNAVAILABLE) return false;
         if (!running) {
+#ifdef _WIN32
+            Sleep(20);
+#else
             nanosleep(&(const struct timespec){.tv_nsec = 20000000}, NULL);
+#endif
             continue;
         }
 

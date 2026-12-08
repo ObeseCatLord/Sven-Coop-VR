@@ -220,7 +220,19 @@ For the Linux i386 game, run these commands inside the same Steam compatibility 
 ./scripts/launch-linux.sh --steam-frame "/path/to/Sven Co-op copy" -windowed
 ```
 
-The preflight checks the game build, then queries the OpenXR runtime from the i386 process. It checks Valve’s native controller profile, the Vulkan foveation extensions, and the layer count for stereo plus the scope. It then opens a Vulkan session, allocates the menu, HUD and scope swapchains, and creates foveated eye framebuffers with depth and density maps. With the headset awake, it submits a clear-color stereo frame plus a scope quad and reports whether that frame used eye-tracked or fixed foveation. A successful run verifies compositor submission in the 32-bit environment. Gameplay and controller input still need an on-device test. The launch preset defaults to stereo and native Vulkan while honoring explicit environment overrides. For a Windows install with the Vulkan-enabled adapter, set `SVENVR_STEREO=1`, `SVENVR_GRAPHICS=vulkan` and `SVENVR_VULKAN_WORLD=1` inside the Windows compatibility environment.
+The preflight checks the game build, then queries the OpenXR runtime from the i386 process. It checks Valve’s native controller profile, the Vulkan foveation extensions, and the layer count for stereo plus the scope. It then opens a Vulkan session, allocates the menu, HUD and scope swapchains, and creates foveated eye framebuffers with depth and density maps. With the headset awake, it submits a clear-color stereo frame plus a scope quad and reports whether that frame used eye-tracked or fixed foveation. A successful run verifies compositor submission in the 32-bit environment. Gameplay and controller input still need an on-device test. The launch preset defaults to stereo and native Vulkan while honoring explicit environment overrides.
+
+For the Windows x86 version, build `svenvr_xr_info` alongside the Vulkan-enabled adapter. Copy `svenvr_xr_info.exe` beside `openxr_loader.dll` in the game copy. Run the probe in the same Windows compatibility environment you will use to launch Sven.
+
+```powershell
+.\svenvr_xr_info.exe --require-frame
+$env:SVENVR_STEREO = "1"
+$env:SVENVR_GRAPHICS = "vulkan"
+$env:SVENVR_VULKAN_WORLD = "1"
+.\svencoop.exe -windowed
+```
+
+The Windows probe needs the x86 Vulkan loader and the runtime’s Vulkan OpenXR binding. `--check-vulkan` checks ordinary swapchain allocation if the runtime lacks the Steam Frame extension set. [Valve’s standalone compatibility guide](https://partner.steamgames.com/doc/steamhardware/steamframe/compatibility)
 
 The foveation code checks the OpenXR extensions, queries eye-tracked foveation support, and can fall back to a fixed profile. When Vulkan development libraries are present, CMake also builds `svenvr_vulkan_foveation`. It creates the foveated swapchain, applies the profile, and binds each runtime density map to the corresponding eye framebuffer in the Vulkan world render pass. The renderer can supply a depth view for each image. Configure with `-DSVENVR_BUILD_DESKTOP=OFF` to build and test these components without the i386 desktop target. The default gameplay renderer uses OpenGL. The experimental Vulkan renderer can use the runtime’s density-map swapchains. While foveated rendering is active, ordinary eye swapchains are deferred until the game needs a fallback. Both modes share the same Vulkan command buffers. On-device Steam Frame validation is pending. [Valve’s foveation guidance](https://partner.steamgames.com/doc/steamhardware/steamframe/engines/custom#foveated_rendering)
 

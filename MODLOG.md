@@ -313,3 +313,8 @@
 
 - Reused Lambda1VR’s snap thresholds and quadratic smooth-turn response. `SVENVR_TURN_ANGLE` adjusts the snap angle or smooth rate and can disable stick turning. Sven keeps the previous default snap angle and maximum smooth rate. The smooth-rate calculation still limits long frame times.
 - Turning follows the turn stick action even when the weapon aim pose is unavailable. Snap turning requires centering the stick again after the turn action becomes unavailable. The turn updates the room-scale pivot before sending the co-op pose and contributes to the comfort mask only when smooth turning actually occurs.
+
+## Windows x86 Steam Frame preflight
+
+- The OpenXR capability tool builds for Win32 and shares the same undecorated loader imports as the game adapter. The Vulkan build can check and submit the same stereo and scope frames as the Linux i386 probe from inside the Windows compatibility environment.
+- Frame submission requires a composition-layer limit of at least two. Strict Steam Frame mode also requires the native controller profile and Vulkan foveation capabilities. Standalone gameplay and controller tracking still need on-device verification.

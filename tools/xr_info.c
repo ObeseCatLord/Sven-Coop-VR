@@ -46,7 +46,7 @@ int main(int argc, char **argv)
         return 2;
     }
     const char *vulkan = "XR_KHR_vulkan_enable2";
-    printf("SvenVR OpenXR capability check (%zu-bit process)\n", 8*sizeof(void *));
+    printf("SvenVR OpenXR capability check (%u-bit process)\n", (unsigned)(8*sizeof(void *)));
     uint32_t count = 0;
     const char *stage = "xrEnumerateInstanceExtensionProperties";
     XrResult result = xrEnumerateInstanceExtensionProperties(NULL, 0, &count, NULL);
@@ -103,18 +103,18 @@ int main(int argc, char **argv)
     }
     bool ready = true;
     if (require_frame) {
-#ifndef __i386__
-        fputs("Run this check with the Linux i386 build, in Sven’s compatibility environment.\n", stderr);
+#if !defined(__i386__) && !defined(_M_IX86)
+        fputs("Run the 32-bit x86 check in the same compatibility environment as Sven.\n", stderr);
         ready = false;
 #endif
         if (!frame || !foveation_count) {
             fputs("This runtime lacks the native Steam Frame profile or Vulkan foveation extension set.\n", stderr);
             ready = false;
         }
-        if (layers < FrameNeedsLayers) {
-            fputs("This runtime cannot compose stereo and the scope together.\n", stderr);
-            ready = false;
-        }
+    }
+    if (submit_frame && layers < FrameNeedsLayers) {
+        fputs("This runtime cannot compose stereo and the scope together.\n", stderr);
+        ready = false;
     }
     if (require_vulkan && !vulkan_available) {
         fputs("This runtime does not advertise XR_KHR_vulkan_enable2.\n", stderr);
