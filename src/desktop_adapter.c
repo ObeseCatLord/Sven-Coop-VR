@@ -172,6 +172,10 @@ static VrCinema cinema;
 static float cinema_fade = .2f;
 static bool menu_screen, relative_play, menu_released_mouse;
 static VrPanelInput menu_input;
+static struct {
+    uint32_t window_id;
+    int x, y;
+} menu_click;
 static VrScoreboard scoreboard;
 static float panel_width, panel_distance, panel_offset;
 static bool panel_follow_head;
@@ -1418,9 +1422,32 @@ static void keyboard_action(SDL_Window *win, int key)
     }
 }
 
+static bool queue_menu_button(uint32_t window_id, bool pressed, int x, int y)
+{
+    SDL_Event event = {.type = pressed ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP};
+    event.button.windowID = window_id;
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.state = pressed ? SDL_PRESSED : SDL_RELEASED;
+    event.button.x = x;
+    event.button.y = y;
+    if (SDL_PushEvent(&event) != 1) return false;
+    if (enable_trace) vr_log("SvenVR: panel click %s at %d,%d\n", pressed ? "pressed" : "released", x, y);
+    return true;
+}
+
+static void release_menu_click(void)
+{
+    if (!menu_click.window_id) return;
+    if (!SDL_GetWindowFromID(menu_click.window_id) ||
+        queue_menu_button(menu_click.window_id, false, menu_click.x, menu_click.y))
+        menu_click.window_id = 0;
+}
+
 static void menu_events(SDL_Window *win, bool panel)
 {
     uint32_t window_id = SDL_GetWindowID(win);
+    if (menu_click.window_id && menu_click.window_id != window_id)
+        menu_input = (VrPanelInput){0};
     bool down = vr.focused && controller_menu_pressed();
     bool keyboard = vr.keyboard.visible;
     if (down && !menu_down) {
@@ -1447,29 +1474,31 @@ static void menu_events(SDL_Window *win, bool panel)
     VrPanelEvents events = vr_panel_input(&menu_input,
         panel && vr.focused && !scoreboard.visible && !keyboard, hit,
         trigger, vr.hands[one_hand ? dominant_hand : 1-dominant_hand].stick.y, now);
-    int x, y;
-    SDL_GetMouseState(&x, &y);
+    int x = 0, y = 0;
     if (events.move) {
         int width, height;
         SDL_GetWindowSize(win, &width, &height);
         x = (int)(width * hit.u);
         y = (int)(height * hit.v);
         SDL_WarpMouseInWindow(win, x, y);
-    }
-    if (events.button) {
-        bool pressed = events.button > 0;
-        SDL_Event event = {.type = pressed ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP};
-        event.button.windowID = window_id;
-        event.button.button = SDL_BUTTON_LEFT;
-        event.button.state = pressed ? SDL_PRESSED : SDL_RELEASED;
-        event.button.x = x;
-        event.button.y = y;
-        if (SDL_PushEvent(&event) == 1) {
-            if (pressed) vr_controls_pulse(&vr.controls, vr.session, dominant_hand, SDL_GetTicks());
-            if (enable_trace) vr_log("SvenVR: panel click %s at %d,%d\n", pressed ? "pressed" : "released", x, y);
+        if (menu_click.window_id == window_id && events.button <= 0 &&
+            (menu_input.pressed || events.button < 0)) {
+            menu_click.x = x;
+            menu_click.y = y;
         }
     }
-    if (events.scroll) {
+    if (!menu_input.pressed || events.button > 0) release_menu_click();
+    if (events.button > 0) {
+        if (!menu_click.window_id && window_id && queue_menu_button(window_id, true, x, y)) {
+            menu_click.window_id = window_id;
+            menu_click.x = x;
+            menu_click.y = y;
+            vr_controls_pulse(&vr.controls, vr.session, dominant_hand, SDL_GetTicks());
+        } else {
+            menu_input.pressed = false;
+        }
+    }
+    if (events.scroll && !menu_click.window_id) {
         SDL_Event event = {.type = SDL_MOUSEWHEEL};
         event.wheel.windowID = window_id;
         event.wheel.y = events.scroll;
@@ -1520,6 +1549,11 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         vr.cinema_cached = false;
     }
     cinema_refdef = false;
+    if (!vr.begun && menu_click.window_id) {
+        menu_input = (VrPanelInput){0};
+        trigger_consumed = true;
+        release_menu_click();
+    }
     if (vr.begun) {
         int width, height;
         drawable(&width, &height);

@@ -26,7 +26,7 @@ With Steam and an OpenXR runtime running, launch from a separate local copy of y
 ./scripts/launch-linux.sh "/path/to/Sven Co-op copy" -windowed -w 1280 -h 720
 ```
 
-The launcher checks the hashes of the game client and renderer before loading the adapter. Point the dominant controller at the panel and use its trigger to click or drag. The off-hand thumbstick scrolls where you point. Press both thumbsticks together, or use Steam Frame’s left View or right Menu button, to open or close Sven’s menu. Selecting **Resume game** returns to stereo gameplay. The controller mappings still need testing on physical hardware.
+The launcher checks the hashes of the game client and renderer before loading the adapter. Point the dominant controller at the panel and use its trigger to click or drag. If tracking drops out during a drag, Sven VR releases the mouse button at the last pointer position. Release the trigger before starting another drag. The off-hand thumbstick scrolls where you point. Press both thumbsticks together, or use Steam Frame’s left View or right Menu button, to open or close Sven’s menu. Selecting **Resume game** returns to stereo gameplay. The controller mappings still need testing on physical hardware.
 
 Scripted map cameras play on a floating screen using their original framing. The screen fades in at the start. When the map returns the view to a player, the last camera image fades to black and stereo fades back in. Each step takes 0.2 seconds by default. Set `SVENVR_CINEMA_FADE=0` for immediate transitions, or set a duration of up to 2 seconds. The controller menu remains available during the sequence.
 

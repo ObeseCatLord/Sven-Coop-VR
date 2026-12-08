@@ -874,3 +874,8 @@
 - The crossbow and sniper scope retain their zoom when the headset or either grip stops reporting the distance used by the gesture. A tracked move past the release distance or a confirmed support-grip release still requests Sven’s ordinary unzoom. Manual secondary fire retains priority.
 - The adapter fixture reproduced an unintended unzoom after a long grip outage on the previous build. With the fix, the zoom survived on stock aim, tracked aim returned when the controller recovered, and releasing the support grip closed the scope.
 - All 28 isolated tests passed. Monado and Lavapipe submitted the native aim-following scope and the OpenGL scope fallback on the installed `svencoop1` map. Both Windows variants and the Steam Linux payload built. Live weapon gameplay and physical headset testing remain open.
+
+## Clear a floating-menu drag after an interrupted release
+
+- The adapter records a VR mouse-down only when SDL queues it. Releases use the last drag coordinates and retry if SDL declines the event, including during desktop frames after OpenXR stops providing frames. A filtered mouse-down does not leave an outstanding drag. [SDL event queue](https://wiki.libsdl.org/SDL2/SDL_PushEvent)
+- The private X11 fixture filtered a mouse-up after pointer tracking loss. The old adapter left the drag outstanding. The updated adapter delivered the release on the next desktop swap, emitted no duplicate mouse-up, and ignored a filtered mouse-down. All 28 isolated tests passed, and both Windows variants built.
