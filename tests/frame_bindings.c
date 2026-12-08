@@ -22,7 +22,7 @@ static unsigned untracked_orientation_source;
 static float aim_orientation_w = 1.0f;
 static bool sample_grip_velocity, invalid_grip_velocity;
 static bool secondary_pressed;
-static unsigned inactive_stick_hand;
+static unsigned inactive_stick_hand, inactive_analog_hand;
 static float analog_value;
 static XrVector2f stick_position = {.5f, -.5f}, pad_position;
 static unsigned profiles_seen;
@@ -347,8 +347,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateFloat(XrSession session,
     const XrActionStateGetInfo *info, XrActionStateFloat *state)
 {
     (void)session;
-    (void)info;
-    state->isActive = analog_active;
+    state->isActive = analog_active && info->subactionPath != inactive_analog_hand;
     state->currentState = analog_value;
     return XR_SUCCESS;
 }
@@ -1454,17 +1453,35 @@ int main(void)
     read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands);
     if (vr_controls_weapon(&interrupted, &hands[0], false, 60, VR_RELOAD_WINDOW_MS).reload ||
         interrupted.trigger_blocked || interrupted.grip_blocked) return 44;
-    analog_active = false;
     click_active = true;
     selected = squeeze_pressed = true;
-    analog_active = true;
     analog_value = .5f;
     if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].trigger != .5f || hands[1].squeeze != .5f) return 47;
-    analog_active = false;
+
+    /* Steam Frame reports both a value and a click. Changing the source on
+       one hand must not turn its held click into a new press. */
+    inactive_analog_hand = 1;
     if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
-        hands[0].trigger != 1 || hands[1].squeeze != 1) return 48;
+        !isnan(hands[0].trigger) || !isnan(hands[0].squeeze) ||
+        hands[1].trigger != .5f || hands[1].squeeze != .5f) return 48;
     selected = squeeze_pressed = false;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].trigger || hands[0].squeeze) return 62;
+    selected = squeeze_pressed = true;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].trigger != 1 || hands[0].squeeze != 1 || hands[1].squeeze != .5f) return 63;
+
+    inactive_analog_hand = 0;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !isnan(hands[0].trigger) || !isnan(hands[0].squeeze) || hands[1].squeeze != .5f) return 64;
+    analog_value = 0;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].trigger || hands[0].squeeze) return 65;
+    analog_value = .6f;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].trigger != .6f || hands[0].squeeze != .6f) return 66;
+    analog_active = selected = squeeze_pressed = false;
 
     tracked_position = false;
     if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||

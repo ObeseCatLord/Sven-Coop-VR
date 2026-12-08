@@ -41,7 +41,7 @@ typedef struct {
     XrSpace grip[2], aim[2];
     VrPadButton pad_button[2];
     bool pad_held[2], pad_gripped[2];
-    uint32_t release_pending[2];
+    uint32_t release_pending[2], analog_sources[2], sampled_analog[2];
     VrActiveHaptic haptics[2];
     uint32_t geiger_at;
     bool geiger_pulsed;

@@ -1233,3 +1233,8 @@
 
 - Like Lambda1VR, the adapter checks the input context before passing provider text to the game. SteamVR can take OpenXR focus while its keyboard is open. The result stays queued until focus returns, and a window replacement or client disconnect closes the provider without injecting its text.
 - The previous Linux build failed the focus regression. The updated Linux adapter fixture verifies one text event after focus returns, and no text after a window change or disconnect. The SteamVR and WayVR provider mocks and all 29 isolated tests passed. Simulated Monado verified Index input and the floating built-in keyboard with CPU-only rendering.
+
+## Rearm each grip and trigger when OpenXR switches input sources
+
+- Steam Frame exposes both analog values and digital clicks for both grips and triggers. If OpenXR switches between them, the new source must report a release before it can fire, reload, or engage a two-handed grip. The other hand keeps its current input. [Steam Frame OpenXR binding paths](https://partner.steamgames.com/doc/steamhardware/steamframe/input)
+- The previous implementation turned a held click into a press when the analog source dropped out. The regression covers analog-to-click and click-to-analog, an unaffected second hand, and recovery after release. All 29 isolated tests passed.

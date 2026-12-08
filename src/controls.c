@@ -281,20 +281,6 @@ static bool button(VrControls *controls, XrSession session, unsigned hand, VrAct
     return state.currentState;
 }
 
-static float analog_or_click(const VrControls *controls, XrSession session, unsigned hand,
-    VrAction analog_action, VrAction click_action, XrResult *loss)
-{
-    if (*loss != XR_SUCCESS) return NAN;
-    XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
-        .action = controls->actions[analog_action], .subactionPath = controls->hands[hand]};
-    XrActionStateFloat value = {.type = XR_TYPE_ACTION_STATE_FLOAT};
-    if (input_ok(xrGetActionStateFloat(session, &info, &value), loss) && value.isActive)
-        return value.currentState;
-    /* Gesture latches require an active input to report a release. */
-    XrActionStateBoolean click = button_state(controls, session, hand, click_action, loss);
-    return click.isActive ? (float)click.currentState : NAN;
-}
-
 static float rearm_analog(VrControls *controls, unsigned hand, VrAction action, float value)
 {
     uint32_t bit = 1u << action;
@@ -306,6 +292,29 @@ static float rearm_analog(VrControls *controls, unsigned hand, VrAction action, 
     if (value >= .25f) return NAN;
     controls->release_pending[hand] &= ~bit;
     return value;
+}
+
+static float analog_or_click(VrControls *controls, XrSession session, unsigned hand,
+    VrAction analog_action, VrAction click_action, XrResult *loss)
+{
+    if (*loss != XR_SUCCESS) return NAN;
+    XrActionStateGetInfo info = {.type = XR_TYPE_ACTION_STATE_GET_INFO,
+        .action = controls->actions[analog_action], .subactionPath = controls->hands[hand]};
+    XrActionStateFloat analog = {.type = XR_TYPE_ACTION_STATE_FLOAT};
+    bool use_analog = input_ok(xrGetActionStateFloat(session, &info, &analog), loss) && analog.isActive;
+    uint32_t bit = 1u << analog_action;
+    uint32_t source = use_analog ? bit : 0;
+    /* A held click or value can appear immediately after the other source drops out. */
+    if ((controls->sampled_analog[hand] & bit) && (controls->analog_sources[hand] & bit) != source)
+        controls->release_pending[hand] |= bit;
+    controls->sampled_analog[hand] |= bit;
+    controls->analog_sources[hand] = (controls->analog_sources[hand] & ~bit) | source;
+    float value = analog.currentState;
+    if (!use_analog) {
+        XrActionStateBoolean click = button_state(controls, session, hand, click_action, loss);
+        value = click.isActive ? (float)click.currentState : NAN;
+    }
+    return rearm_analog(controls, hand, analog_action, value);
 }
 
 static void clear_hand(VrControls *controls, unsigned hand)
@@ -383,10 +392,8 @@ XrResult vr_controls_read(VrControls *controls, XrSession session, XrSpace space
             out->stick_active = true;
             if (!untouched) out->stick = stick.currentState;
         }
-        out->trigger = rearm_analog(controls, hand, VR_TRIGGER,
-            analog_or_click(controls, session, hand, VR_TRIGGER, VR_TRIGGER_CLICK, &status));
-        out->squeeze = rearm_analog(controls, hand, VR_SQUEEZE,
-            analog_or_click(controls, session, hand, VR_SQUEEZE, VR_SQUEEZE_CLICK, &status));
+        out->trigger = analog_or_click(controls, session, hand, VR_TRIGGER, VR_TRIGGER_CLICK, &status);
+        out->squeeze = analog_or_click(controls, session, hand, VR_SQUEEZE, VR_SQUEEZE_CLICK, &status);
         out->stick_click = button(controls, session, hand, VR_STICK_CLICK, out, &status);
         out->primary = button(controls, session, hand, VR_PRIMARY, out, &status);
         out->secondary = button(controls, session, hand, VR_SECONDARY, out, &status);

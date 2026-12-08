@@ -146,7 +146,9 @@ orientation. A controller with a valid inferred position can still point
 while its orientation is tracked. Set
 `SVENVR_TRACE=1` to see the profile OpenXR selected for each hand. After a
 controller disconnects or an action becomes inactive, release the affected held
-buttons, trigger, or grip before using them again. Losing the flashlight button
+buttons, trigger, or grip before using them again. The same release is required
+if OpenXR switches a trigger or grip between its analog value and click binding.
+Losing the flashlight button
 clears its pending toggle and stops push-to-talk if it was active. Center a
 held thumbstick or lift your thumb from a trackpad before its movement and
 turning resume. If a WMR trackpad loses its position while clicked, the
