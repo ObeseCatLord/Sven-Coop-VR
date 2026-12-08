@@ -1,4 +1,5 @@
 #include "studio_mesh.h"
+#include "sven_world.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -127,8 +128,10 @@ static bool vertex(VrWorldVertex *out, const unsigned char *entry, const ModelVe
     transform(out->position, mesh->vertices + position*12, &bones[position_bone], true);
     float n[3];
     transform(n, mesh->normals + normal*12, &bones[normal_bone], false);
+    /* Animated models can extend past the map boundary. Bound extreme matrices without clipping edge poses. */
     for (unsigned i = 0; i < 3; ++i)
-        if (!isfinite(out->position[i]) || fabsf(out->position[i]) > 65536 || !isfinite(n[i])) return false;
+        if (!isfinite(out->position[i]) || fabsf(out->position[i]) > 2*VrSvenWorldLimit ||
+            !isfinite(n[i])) return false;
     float length = hypotf(hypotf(n[0], n[1]), n[2]);
     float diffuse = length > .001f && isfinite(length) ?
         fmaxf(0, (.36f*n[0] - .48f*n[1] + .8f*n[2])/length) : 0;

@@ -2,6 +2,7 @@
 #include "avatar.h"
 #include "avatar_ik.h"
 #include "pose_net.h"
+#include "sven_world.h"
 #include <SDL_timer.h>
 #include <errno.h>
 #include <limits.h>
@@ -221,7 +222,7 @@ static bool parse(const char *text, int *output, unsigned fields)
         char *end;
         errno = 0;
         long value = strtol(text, &end, 10);
-        if (end == text || errno || value < -32768 || value > INT_MAX) return false;
+        if (end == text || errno || value < INT_MIN || value > INT_MAX) return false;
         output[i] = (int)value;
         text = end;
     }
@@ -350,8 +351,6 @@ static int text_message(const char *name, int length, void *message)
             v[18] < -90 || v[18] > 90 || v[19] < -180 || v[19] > 180)
             return 1;
 
-        for (unsigned i = 6; i < 12; ++i)
-            if (v[i] > 32767) return 1;
         if (relative) {
             for (unsigned i = 0; i < 2; ++i) {
                 const int *hand = &v[6+i*3];
@@ -362,6 +361,10 @@ static int text_message(const char *name, int length, void *message)
                     hand[0]*hand[0] + hand[1]*hand[1] + hand[2]*hand[2] > 85*85)
                     return 1;
             }
+        } else {
+            const int limit = VrSvenWorldLimit + LegacyPoseRadius;
+            for (unsigned i = 6; i < 12; ++i)
+                if (v[i] < -limit || v[i] > limit) return 1;
         }
         RemotePose *pose = &poses[v[1]];
         uint32_t now = SDL_GetTicks();

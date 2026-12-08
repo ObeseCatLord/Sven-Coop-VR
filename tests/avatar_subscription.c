@@ -1230,6 +1230,31 @@ int main(int argc, char **argv)
     simulate_render(studio);
     if (captured.count) return 82;
     remote.render_mode = 0;
+    remote.index = 3;
+    remote.origin[0] = 131064;
+    remote.origin[1] = -131064;
+    deliver_pose('1', "11800 3 6 1 2 0 0 0 0 131072 -131056 20");
+    simulate_render(studio);
+    if (captured.count != 3 || fabsf(drawn[2].row[2][3] - 20) > .03f ||
+        fabsf(length_between(0, 1) - 12) > .03f || fabsf(length_between(1, 2) - 10) > .03f ||
+        captured.vertices[0].position[0] < 131064 || captured.vertices[0].position[1] > -131040)
+        return 83;
+    captured.count = 0;
+    /* A corrupt unused hand cannot push out an otherwise valid pose. */
+    deliver_pose('1', "11800 3 6 2 2 0 0 -131201 0 131072 -131056 26");
+    ticks += 85;
+    simulate_render(studio);
+    if (captured.count != 3 || fabsf(drawn[2].row[2][3] - 20) > .03f) return 84;
+    captured.count = 0;
+    deliver_pose('2', "11800 3 6 2 2 0 0 0 0 8 8 26");
+    ticks += 85;
+    simulate_render(studio);
+    if (captured.count != 3 || fabsf(drawn[2].row[2][3] - 26) > .03f ||
+        fabsf(length_between(0, 1) - 12) > .03f || fabsf(length_between(1, 2) - 10) > .03f)
+        return 85;
+    captured.count = 0;
+    remote.index = 2;
+    remote.origin[0] = remote.origin[1] = 0;
     vr_avatar_capture_studio(NULL, NULL);
     deliver_pose('1', "10600 2 7 1 2 0 0 0 0 8 8 26");
     simulate_render(studio);

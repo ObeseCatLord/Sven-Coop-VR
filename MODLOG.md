@@ -636,3 +636,8 @@
 
 - The server’s player-model pose relay uses Sven’s glass-aware visibility trace. Stock Linux and Windows servers relayed a wrist pose through a `svencoop1` window and withheld it when the same brush was made opaque. [Sven’s trace API](https://sven-coop.github.io/CUtility)
 - The observer replay used the exact packet captured through that window and verified wrist movement and fixed arm lengths. All 23 isolated tests passed. The stock-server fixtures ran on private loopback without graphics devices.
+
+## Studio models and network poses on extended maps
+
+- Native Vulkan captures animated Studio models across Sven’s extended map coordinates. The observer accepts legacy absolute wrist coordinates across the same range and retains its near-body check for stale poses. Player-relative packets retain their local offset limits. [Sven’s extended map limits](https://wiki.svencoop.com/Change_log/5.0#Game_engine)
+- All 23 isolated tests passed. Tests move a player near the coordinate limit on two axes, apply both pose formats to the Studio mesh, check fixed arm lengths, and reject an invalid coordinate. A software Vulkan probe submitted the installed Gordon mesh at the extended coordinates to stereo and the scope using the `svencoop1` BSP as a fixture. Linux, both Windows configurations, and the Steam Sniper payload built.
