@@ -14,6 +14,7 @@ static bool focus_cycle;
 static XrResult wait_result = XR_SUCCESS, sync_result = XR_SUCCESS;
 static XrResult compositor_result = XR_SUCCESS;
 static float trigger;
+static unsigned action_syncs;
 
 XRAPI_ATTR XrResult XRAPI_CALL xrPollEvent(XrInstance instance, XrEventDataBuffer *event)
 {
@@ -61,6 +62,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSyncActions(XrSession session, const XrActionsS
 {
     (void)session;
     (void)info;
+    ++action_syncs;
     return sync_result;
 }
 
@@ -207,6 +209,11 @@ static bool interrupted_input(void)
             !vr_end_frame(&vr, false, true)) return false;
         if (i == 0) {
             focus_cycle = true;
+            trigger = 0;
+            unsigned before = action_syncs;
+            if (!vr_begin_frame(&vr) || !vr.focused || !vr.render || !isnan(vr.hands[1].trigger) ||
+                action_syncs != before || !vr_end_frame(&vr, false, true)) return false;
+            trigger = 1;
         } else {
             /* Fail before OpenXR begins a frame, with a previously held trigger. */
             wait_result = XR_ERROR_RUNTIME_FAILURE;

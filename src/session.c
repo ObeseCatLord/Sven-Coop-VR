@@ -644,9 +644,12 @@ bool vr_begin_frame(VrSession *vr)
     vr->render = false;
     vr->position_tracked = false;
     memset(vr->hands, 0, sizeof(vr->hands));
+    for (unsigned hand = 0; hand < 2; ++hand)
+        vr->hands[hand].trigger = vr->hands[hand].squeeze = NAN;
     if (!vr->session || vr->stopping) goto no_frame;
     XrEventDataBuffer event = {.type = XR_TYPE_EVENT_DATA_BUFFER};
     XrResult result;
+    bool input_interrupted = false;
     while ((result = xrPollEvent(vr->instance, &event)) == XR_SUCCESS) {
         if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) vr->stopping = true;
         if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
@@ -678,8 +681,10 @@ bool vr_begin_frame(VrSession *vr)
         if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             XrEventDataSessionStateChanged *state = (void *)&event;
             if (state->session == vr->session) {
-                vr->focused = state->state == XR_SESSION_STATE_FOCUSED;
-                if (!vr->focused) vr_controls_clear_input(&vr->controls);
+                bool focused = state->state == XR_SESSION_STATE_FOCUSED;
+                input_interrupted |= vr->focused && !focused;
+                vr->focused = focused;
+                if (!focused) vr_controls_clear_input(&vr->controls);
                 if (state->state == XR_SESSION_STATE_READY && !vr->running) {
                     XrSessionBeginInfo begin = {.type = XR_TYPE_SESSION_BEGIN_INFO,
                         .primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO};
@@ -723,7 +728,8 @@ bool vr_begin_frame(VrSession *vr)
     vr->render = ok(vr, xrLocateViews(vr->session, &locate, &view_state, 2, &count, vr->views),
                     "xrLocateViews") && count == 2 && (view_state.viewStateFlags & valid) == valid;
     vr->position_tracked = vr->render && (view_state.viewStateFlags & XR_VIEW_STATE_POSITION_TRACKED_BIT);
-    if (vr->focused && vr->render) {
+    /* Cancel an old drag or gesture even if focus returned in this event batch. */
+    if (vr->focused && vr->render && !input_interrupted) {
         result = vr_controls_read(&vr->controls, vr->session, vr->local, vr->time, vr->hands);
         if (vr_xr_session_lost(result)) {
             ok(vr, result, "read controller actions");

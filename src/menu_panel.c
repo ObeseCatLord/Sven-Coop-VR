@@ -25,7 +25,7 @@ void vr_panel_anchor_update(VrPanelAnchor *anchor, bool available, const float h
         anchor->active = false;
         return;
     }
-    if (anchor->active || !isfinite(head_yaw) ||
+    if (anchor->active || !head || !isfinite(head_yaw) ||
         !isfinite(head[0]) || !isfinite(head[1]) || !isfinite(head[2])) return;
     /* Lambda1VR-PC uses the recentered heading when it is still in view. */
     const float turn = 6.28318530718f, limit = .6108652382f; /* 35 degrees */

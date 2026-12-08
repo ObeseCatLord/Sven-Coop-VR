@@ -1238,3 +1238,9 @@
 
 - Steam Frame exposes both analog values and digital clicks for both grips and triggers. If OpenXR switches between them, the new source must report a release before it can fire, reload, or engage a two-handed grip. The other hand keeps its current input. [Steam Frame OpenXR binding paths](https://partner.steamgames.com/doc/steamhardware/steamframe/input)
 - The previous implementation turned a held click into a press when the analog source dropped out. The regression covers analog-to-click and click-to-analog, an unaffected second hand, and recovery after release. All 29 isolated tests passed.
+
+## Keep an anchored menu stable through tracking and focus changes
+
+- The room anchor survives temporary headset position loss. A menu opened before positional tracking is available starts head-relative and anchors when tracking returns. Explicit recentering and a runtime reference-space change clear the old placement and end a drag at its last coordinates.
+- Match Lambda1VR’s input handling when focus is lost and regained in one OpenXR event batch. Discard that frame’s controller input so a neutral trigger or shifted pointer cannot finish the previous drag at a different location. [Lambda1VR OpenXR frame handling](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/ref/gl/gl_openxr.c)
+- All 29 isolated tests passed. The projection regression reproduced a controller sync after a focus interruption on the previous build and verified that the updated build skips it while continuing to render. The anchor test covers first opening without tracked position, preserving the anchor through position loss, and reopening at a new location.

@@ -391,10 +391,17 @@ static void close_keyboard(SDL_Window *win, bool cancel_chat)
     keyboard_window = 0;
 }
 
+static void reset_panel_pointer_input(void)
+{
+    menu_input = (VrPanelInput){0};
+    vr_keyboard_press(&vr.keyboard, -1, NAN, 0);
+}
+
 static void recenter(void)
 {
     vr_avatar_set_viewmodel(NULL, NULL, false);
     centered = false;
+    if (vr.panel_anchor.active) reset_panel_pointer_input();
     vr.panel_anchor.active = false;
     scope_aim.valid = false;
     turn_yaw = 0;
@@ -1442,8 +1449,7 @@ static VrPanelHit update_panel_pointer(bool available)
     int hand = vr_panel_pointer_hand(panel_hand, dominant_hand, hits, triggers);
     if (hand != panel_hand) {
         /* Finish the old SDL drag and require a release before clicking with the new pointer. */
-        menu_input = (VrPanelInput){0};
-        vr_keyboard_press(&vr.keyboard, -1, NAN, 0);
+        reset_panel_pointer_input();
         panel_hand = hand;
     }
     return hand < 0 ? (VrPanelHit){0} : hits[hand];
@@ -1452,13 +1458,17 @@ static VrPanelHit update_panel_pointer(bool available)
 static void update_panel_anchor(bool stereo, bool watch_only)
 {
     static bool previous_watch_only;
-    if (watch_only != previous_watch_only) vr.panel_anchor.active = false;
+    bool anchored = vr.panel_anchor.active;
+    bool context_changed = watch_only != previous_watch_only;
+    if (context_changed) vr.panel_anchor.active = false;
     previous_watch_only = watch_only;
-    bool place = !stereo && !scoreboard.visible && !panel_follow_head && vr.position_tracked;
+    bool place = !stereo && !scoreboard.visible && !panel_follow_head;
     XrVector3f head = head_position();
     float yaw = pose_yaw(vr.views[0].pose.orientation);
-    vr_panel_anchor_update(&vr.panel_anchor, place, (float[3]){head.x, head.y, head.z},
+    vr_panel_anchor_update(&vr.panel_anchor, place,
+        vr.position_tracked ? (float[3]){head.x, head.y, head.z} : NULL,
         yaw, centered ? center_yaw : NAN);
+    if (context_changed || anchored != vr.panel_anchor.active) reset_panel_pointer_input();
 }
 
 static bool push_text(SDL_Window *win, const char *text)
@@ -1933,7 +1943,9 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         vr_log("SvenVR: runtime lost, continuing in desktop mode\n");
         vr_session_destroy(&vr);
     } else {
+        bool anchored = vr.panel_anchor.active;
         bool frame = vr_begin_frame(&vr);
+        if (anchored && !vr.panel_anchor.active) reset_panel_pointer_input();
         /* Overlay keyboards may take OpenXR focus while open. Leave their result queued until focus returns.
            An inactive provider can still finish cleaning up its helper process. */
         if (!vr.keyboard.external || (frame && vr.focused && !vr.stopping)) poll_keyboard(win);

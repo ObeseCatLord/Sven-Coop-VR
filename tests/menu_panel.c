@@ -1,5 +1,6 @@
 #include "menu_keyboard.h"
 #include <math.h>
+#include <stddef.h>
 
 static bool anchored_panel(void)
 {
@@ -7,7 +8,10 @@ static bool anchored_panel(void)
     const VrPanelLayout layout = {2, 1.5f, 2, -.2f};
     const float head[3] = {1, 1.6f, 3}, moved[3] = {2, 1.6f, 4};
     const float quarter = 1.57079632679f;
+    vr_panel_anchor_update(&anchor, true, NULL, -quarter, 0);
+    if (anchor.active) return false;
     vr_panel_anchor_update(&anchor, true, head, -quarter, 0);
+    vr_panel_anchor_update(&anchor, true, NULL, 0, 0);
     vr_panel_anchor_update(&anchor, true, moved, 0, 0);
     float center[3];
     vr_panel_anchor_center(layout, &anchor, center);
@@ -19,7 +23,7 @@ static bool anchored_panel(void)
     if (!hit.inside || fabsf(hit.u-.5f) > .001f || fabsf(hit.v-.5f) > .001f ||
         vr_panel_anchor_hit(layout, &anchor, moved, behind).valid)
         return false;
-    vr_panel_anchor_update(&anchor, false, moved, 0, 0);
+    vr_panel_anchor_update(&anchor, false, NULL, 0, 0);
     if (anchor.active) return false;
     vr_panel_anchor_update(&anchor, true, moved, .3f, 0);
     vr_panel_anchor_center(layout, &anchor, center);

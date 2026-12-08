@@ -20,6 +20,7 @@ typedef struct {
 } VrPanelEvents;
 
 VrPanelHit vr_panel_hit(VrPanelLayout panel, const float origin[3], const float ray[3]);
+/* A missing tracked head position preserves an existing anchor. */
 void vr_panel_anchor_update(VrPanelAnchor *anchor, bool available, const float head[3],
     float head_yaw, float room_yaw);
 void vr_panel_anchor_center(VrPanelLayout panel, const VrPanelAnchor *anchor, float center[3]);
