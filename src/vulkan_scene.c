@@ -405,6 +405,7 @@ bool vr_vulkan_scope_prepare(VrSession *vr)
 
 static VkResult prepare_targets(VrSession *vr, struct VrVulkanScene *scene, bool foveated)
 {
+    if (!foveated && !vr_session_prepare_ordinary_eyes(vr)) return VK_ERROR_INITIALIZATION_FAILED;
     for (unsigned i = 0; i < 2; ++i) {
         VkResult result = prepare_eye(vr, scene, i, foveated);
         if (result != VK_SUCCESS) {
@@ -421,7 +422,9 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
 {
     VkDevice device = vr->vulkan.binding.device;
     if (!device || !path || !*path || strlen(path) >= sizeof(vr->native_scene->path)) return false;
-    if (vr->native_scene && !strcmp(vr->native_scene->path, path)) return vr->native_scene->models != NULL;
+    if (vr->native_scene && !strcmp(vr->native_scene->path, path))
+        return vr->native_scene->models && vr->native_scene->renderer[0].pipelines[VrBrushOpaque] &&
+            vr->native_scene->renderer[1].pipelines[VrBrushOpaque];
     vr_vulkan_scene_destroy(vr);
     struct VrVulkanScene *scene = calloc(1, sizeof(*scene));
     if (!scene) return false;
@@ -453,8 +456,10 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path)
     VkResult targets = VK_ERROR_FEATURE_NOT_PRESENT;
     if (vr->foveated_eyes[0].handle && vr->foveated_eyes[1].handle) {
         targets = prepare_targets(vr, scene, true);
-        if (targets != VK_SUCCESS)
+        if (targets != VK_SUCCESS) {
             vr_log("SvenVR: foveated world targets failed (%d), trying ordinary Vulkan\n", (int)targets);
+            vr_session_release_foveation(vr);
+        }
     }
     if (targets != VK_SUCCESS && prepare_targets(vr, scene, false) != VK_SUCCESS)
         goto fail;
@@ -608,8 +613,12 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
             vr_log("SvenVR: foveation update failed (%d), switching to ordinary Vulkan stereo\n", (int)status);
             free_target(scene, 0);
             free_target(scene, 1);
-            if (prepare_targets(vr, scene, false) != VK_SUCCESS) {
-                vr->stopping = true;
+            vr_session_release_foveation(vr);
+            scene->foveated = false;
+            VkResult fallback = prepare_targets(vr, scene, false);
+            if (fallback != VK_SUCCESS) {
+                vr_log("SvenVR: ordinary Vulkan stereo targets unavailable (%d)\n", (int)fallback);
+                if (fallback == VK_ERROR_DEVICE_LOST) vr->stopping = true;
                 return false;
             }
         } else if (tracked && !scene->reported_eye_tracking) {

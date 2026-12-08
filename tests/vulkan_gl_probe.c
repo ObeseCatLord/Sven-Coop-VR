@@ -75,6 +75,24 @@ static bool capture_hud_sample(VrSession *vr, int width, int height)
     return pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0 &&
         center[vr->hud.staging_read_format == GL_BGRA ? 2 : 0] == 255 && center[3] == 255;
 }
+static bool check_deferred_ordinary_eyes(VrSession *vr)
+{
+    if (vr->eyes[0].swapchain || vr->eyes[1].swapchain) return false;
+    /* Model command slots already owned by foveation, then fail eye two. */
+    for (unsigned eye = 0; eye < 2; ++eye)
+        if (vr_vulkan_upload_create(&vr->eyes[eye].vk_upload, &vr->vulkan,
+            vr->eyes[eye].width, vr->eyes[eye].height) != VK_SUCCESS) return false;
+    VkCommandBuffer left = vr->eyes[0].vk_upload.commands, right = vr->eyes[1].vk_upload.commands;
+    int height = vr->eyes[1].height;
+    vr->eyes[1].height = 0;
+    bool rolled_back = !vr_session_prepare_ordinary_eyes(vr) &&
+        !vr->eyes[0].swapchain && !vr->eyes[1].swapchain &&
+        vr->eyes[0].vk_upload.commands == left && vr->eyes[1].vk_upload.commands == right;
+    vr->eyes[1].height = height;
+    if (rolled_back) puts("Deferred eye allocation rolled back and kept both command slots");
+    return rolled_back;
+}
+
 static bool check_native_capture_fallback(VrSession *vr, int width, int height)
 {
     for (unsigned eye = 0; eye < 2; ++eye)
@@ -154,6 +172,10 @@ int main(int argc, char **argv)
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(vr.vulkan.binding.physicalDevice, &properties);
     if (properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) goto done;
+#ifdef SVENVR_HAVE_WORLD
+    if (!check_deferred_ordinary_eyes(&vr)) goto done;
+    VkCommandBuffer left_commands = vr.eyes[0].vk_upload.commands, right_commands = vr.eyes[1].vk_upload.commands;
+#endif
     vr.panel_layout = (VrPanelLayout){.width = 1.6f, .height = .9f, .distance = 2};
     unsigned stereo_frames = 0, panel_frames = 0;
     bool remote = getenv("SVENVR_PROBE_REMOTE_INPUT") != NULL;
@@ -226,6 +248,12 @@ int main(int argc, char **argv)
     }
 
 done:
+#ifdef SVENVR_HAVE_WORLD
+    if (!status && (!vr.eyes[0].swapchain || !vr.eyes[1].swapchain ||
+        vr.eyes[0].vk_upload.commands != left_commands || vr.eyes[1].vk_upload.commands != right_commands))
+        status = 8;
+    if (!status) puts("Ordinary eye swapchains reused both command slots");
+#endif
     vr_session_destroy(&vr);
     SDL_GL_DeleteContext(context);
     SDL_DestroyWindow(window);

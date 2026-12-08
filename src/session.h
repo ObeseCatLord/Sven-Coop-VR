@@ -35,6 +35,7 @@ typedef struct {
     VrControls controls;
     VrHand hands[2];
     VrImage eyes[2], panel, scope;
+    int64_t eye_format;
     bool scope_ready;
     uint32_t max_layers;
     unsigned blit_fbo, keyboard_fbo, keyboard_texture;
@@ -66,6 +67,11 @@ typedef struct {
 
 bool vr_session_create(VrSession *vr);
 void vr_session_destroy(VrSession *vr);
+bool vr_session_prepare_ordinary_eyes(VrSession *vr);
+#ifdef SVENVR_HAVE_WORLD
+/* Call only after retiring outstanding eye draws and freeing their framebuffers. */
+void vr_session_release_foveation(VrSession *vr);
+#endif
 bool vr_begin_frame(VrSession *vr);
 bool vr_capture(VrSession *vr, VrImage *image, int width, int height);
 #ifdef SVENVR_HAVE_WORLD

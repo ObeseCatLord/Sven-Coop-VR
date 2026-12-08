@@ -322,6 +322,7 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
     VkExtent2D extents[2];
     for (unsigned i = 0; i < 2; ++i) {
         extents[i] = (VkExtent2D){views[i].recommendedImageRectWidth, views[i].recommendedImageRectHeight};
+        if (require_frame) continue;
         stage = i ? "right Vulkan eye swapchain" : "left Vulkan eye swapchain";
         result = check_swapchain(session, format, extents[i], &swapchains[i]);
         if (XR_FAILED(result)) goto done;
@@ -332,7 +333,8 @@ bool check_vulkan(XrInstance instance, XrSystemId system, bool require_frame, bo
     stage = "Vulkan scope swapchain";
     result = check_swapchain(session, format, (VkExtent2D){512, 512}, &swapchains[3]);
     if (XR_FAILED(result)) goto done;
-    puts("Vulkan eye, menu and scope swapchains: ready");
+    puts(require_frame ? "Vulkan menu and scope swapchains: ready" :
+        "Vulkan eye, menu and scope swapchains: ready");
 
     ready = true;
 #ifdef SVENVR_HAVE_WORLD

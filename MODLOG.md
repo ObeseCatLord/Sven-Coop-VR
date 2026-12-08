@@ -276,6 +276,11 @@
 - The Linux launcher has a standalone preset for the native Vulkan stereo renderer and an i386 preflight for the same game copy and runtime environment. The preflight creates an OpenXR instance and queries Valve’s native controller profile, the Vulkan foveation extensions and the scope’s two-layer minimum. It also reports eye-tracked foveation when the runtime advertises it. Passing the preflight establishes runtime access and advertised capabilities. A gameplay session is still required to verify them on device. [Valve’s compatibility guidance](https://partner.steamgames.com/doc/steamhardware/steamframe/compatibility)
 - In the GPU-isolated runner both the i386 and x86-64 baseline checks reached simulated Monado. The strict i386 check reported missing Frame capabilities as expected, and the strict x86-64 check rejected the architecture. A launcher fixture with the stock build hashes verified the preset, argument forwarding and environment overrides. All 18 isolated tests and the fixed-length VRIK wave passed.
 
+## Deferred ordinary eye swapchains
+
+- A native Vulkan session keeps the recommended eye sizes and format at startup. Foveated rendering allocates its own swapchains and shares a command slot per eye with the optional ordinary swapchains. The first native ordinary draw or OpenGL eye capture provisions the ordinary pair. A failed second allocation rolls back the first without destroying the existing command slots. Failed foveation releases the density targets before allocating the ordinary pair.
+- The GPU-isolated Lavapipe probe forced a failed right-eye allocation, retried successfully, and submitted ordinary native stereo and stereo captured from OpenGL. It verified that both paths kept their existing command buffers. The Windows adapter variants compiled. Memory and fallback on the physical Steam Frame runtime remain unverified.
+
 ## Steam Frame preflight frame submission
 
 - The i386 preflight now waits for a renderable frame, acquires both foveated eye images with their density maps, and submits the two eyes and a separate scope quad through the OpenXR compositor. It uses the same Vulkan eye render pass and foveation profile update as gameplay. The log distinguishes a valid eye-tracked frame from a fixed-foveation frame.

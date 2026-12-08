@@ -162,6 +162,7 @@ static bool make_image(VrSession *vr, VrImage *image, int width, int height, int
         if (!ok(vr, xrEnumerateSwapchainImages(image->swapchain, image->count, &image->count,
             (XrSwapchainImageBaseHeader *)image->vk_images), "enumerate Vulkan images"))
             return false;
+        if (image->vk_upload.device) return true;
         VkResult result = vr_vulkan_upload_create(&image->vk_upload, &vr->vulkan, width, height);
         if (result != VK_SUCCESS) {
             vr_log("SvenVR: Vulkan swapchain command setup failed (%d)\n", (int)result);
@@ -196,6 +197,31 @@ static void destroy_image(VrImage *image)
 #endif
     if (image->staging_texture) glDeleteTextures(1, &image->staging_texture);
     *image = (VrImage){0};
+}
+
+bool vr_session_prepare_ordinary_eyes(VrSession *vr)
+{
+    if (vr->eyes[0].swapchain && vr->eyes[1].swapchain) return true;
+    if (!vr->session || !vr->eye_format || vr->eyes[0].swapchain || vr->eyes[1].swapchain) return false;
+
+    VrImage pending[2] = {0};
+    for (unsigned i = 0; i < 2; ++i) {
+#ifdef SVENVR_HAVE_VULKAN
+        /* Reuse the command slot already in use by the foveated eye. */
+        pending[i].vk_upload = vr->eyes[i].vk_upload;
+#endif
+        if (!make_image(vr, &pending[i], vr->eyes[i].width, vr->eyes[i].height, vr->eye_format)) {
+            for (unsigned j = 0; j <= i; ++j) {
+#ifdef SVENVR_HAVE_VULKAN
+                if (vr->eyes[j].vk_upload.device) pending[j].vk_upload = (VrVulkanUpload){0};
+#endif
+                destroy_image(&pending[j]);
+            }
+            return false;
+        }
+    }
+    for (unsigned i = 0; i < 2; ++i) vr->eyes[i] = pending[i];
+    return true;
 }
 
 static bool make_session(VrSession *vr, XrSystemId system, const char *graphics,
@@ -302,6 +328,12 @@ static bool make_session(VrSession *vr, XrSystemId system, const char *graphics,
 }
 
 #ifdef SVENVR_HAVE_WORLD
+void vr_session_release_foveation(VrSession *vr)
+{
+    for (unsigned i = 0; i < 2; ++i) vr_vulkan_eye_destroy(&vr->foveated_eyes[i]);
+    vr_foveation_destroy(&vr->foveation);
+}
+
 static void make_foveated_views(VrSession *vr, XrSystemId system, int64_t format,
     const XrViewConfigurationView config[2], bool eye_tracked)
 {
@@ -311,14 +343,23 @@ static void make_foveated_views(VrSession *vr, XrSystemId system, int64_t format
     };
     XrResult status = vr_vulkan_foveated_pair_open(vr->foveated_eyes, &vr->foveation,
         vr->instance, system, vr->session, format, extents, vr->vulkan.subsampled, eye_tracked);
-    if (status == XR_SUCCESS)
-        vr_log("SvenVR: Vulkan foveation swapchains ready (%s)\n",
-            vr->foveation.eye_tracked ? "eye-tracked" : "fixed");
-    else {
+    if (status != XR_SUCCESS) {
         ok(vr, status, "foveated swapchain setup");
         vr_log("SvenVR: foveated swapchains unavailable (%d), retaining ordinary stereo\n", (int)status);
-        vr_foveation_destroy(&vr->foveation);
+        vr_session_release_foveation(vr);
+        return;
     }
+    for (unsigned i = 0; i < 2; ++i) {
+        VkResult result = vr_vulkan_upload_create(&vr->eyes[i].vk_upload, &vr->vulkan,
+            extents[i].width, extents[i].height);
+        if (result != VK_SUCCESS) {
+            vr_log("SvenVR: foveated eye command setup failed (%d), retaining ordinary stereo\n", (int)result);
+            vr_session_release_foveation(vr);
+            return;
+        }
+    }
+    vr_log("SvenVR: Vulkan foveation swapchains ready (%s)\n",
+        vr->foveation.eye_tracked ? "eye-tracked" : "fixed");
 }
 #endif
 
@@ -402,9 +443,19 @@ static bool initialize_session(VrSession *vr, const char *graphics, unsigned con
         vr_log("SvenVR: OpenXR runtime offered no compatible RGBA8 swapchain format\n");
         goto fail;
     }
-    for (unsigned eye = 0; eye < 2; ++eye)
-        if (!make_image(vr, &vr->eyes[eye], (int)config[eye].recommendedImageRectWidth,
-                        (int)config[eye].recommendedImageRectHeight, format)) goto fail;
+    vr->eye_format = format;
+    for (unsigned eye = 0; eye < 2; ++eye) {
+        vr->eyes[eye].width = (int)config[eye].recommendedImageRectWidth;
+        vr->eyes[eye].height = (int)config[eye].recommendedImageRectHeight;
+        if (vr->eyes[eye].width <= 0 || vr->eyes[eye].height <= 0) goto fail;
+    }
+#ifdef SVENVR_HAVE_WORLD
+    const char *world = getenv("SVENVR_VULKAN_WORLD");
+    bool native_world = vr->vulkan.binding.device && world && !strcmp(world, "1");
+    if (!native_world && !vr_session_prepare_ordinary_eyes(vr)) goto fail;
+#else
+    if (!vr_session_prepare_ordinary_eyes(vr)) goto fail;
+#endif
     if (!make_image(vr, &vr->panel, 1280, 720, format)) goto fail;
     vr->max_layers = 1;
     const char *stereo = getenv("SVENVR_STEREO");
@@ -415,9 +466,7 @@ static bool initialize_session(VrSession *vr, const char *graphics, unsigned con
         if (vr->max_layers >= 2) {
             if (!make_image(vr, &vr->scope, 512, 512, format)) destroy_image(&vr->scope);
 #ifdef SVENVR_HAVE_WORLD
-            const char *world = getenv("SVENVR_VULKAN_WORLD");
-            if (vr->vulkan.binding.device && world && !strcmp(world, "1") &&
-                !make_image(vr, &vr->hud, 960, 540, format))
+            if (native_world && !make_image(vr, &vr->hud, 960, 540, format))
                 destroy_image(&vr->hud);
 #endif
         }
@@ -521,8 +570,7 @@ void vr_session_destroy(VrSession *vr)
         if (vr->controls.grip[hand]) xrDestroySpace(vr->controls.grip[hand]);
     }
 #ifdef SVENVR_HAVE_WORLD
-    for (unsigned i = 0; i < 2; ++i) vr_vulkan_eye_destroy(&vr->foveated_eyes[i]);
-    vr_foveation_destroy(&vr->foveation);
+    vr_session_release_foveation(vr);
 #endif
     if (vr->local) xrDestroySpace(vr->local);
     if (vr->head) xrDestroySpace(vr->head);
@@ -846,6 +894,9 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
 
 bool vr_capture(VrSession *vr, VrImage *image, int width, int height)
 {
+    if (vr->begun && vr->render && width > 0 && height > 0 && !image->swapchain &&
+        (image == &vr->eyes[0] || image == &vr->eyes[1]) && !vr_session_prepare_ordinary_eyes(vr))
+        return false;
     return capture_framebuffer(vr, image, 0, width, height);
 }
 
