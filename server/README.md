@@ -55,6 +55,8 @@ The stock Sven 5.26 dedicated server ran a budget fixture with 31 synthetic send
 ./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-relay.sh" "/path/to/Sven Co-op"
 ```
 
+The initial wave is also replayed against the installed Gordon, Barney, and Gina models in their reference poses. The test checks that both wrists move, the raised wrist moves the skinned mesh, all bone transforms stay rigid, and every parent-to-child length is preserved. The server’s death reset restores each reference pose exactly. The fixture reads these models from the local game installation.
+
 Server frame time, traffic overhead, and delivery to an authenticated client
 still need a full live match.
 

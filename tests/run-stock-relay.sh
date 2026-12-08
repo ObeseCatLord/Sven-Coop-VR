@@ -94,7 +94,11 @@ if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" ../server.
     done
     if rg 'SvenVR live reload lab PASS' ../server.log && kill -0 "$server" 2>/dev/null; then
         sed -n 's/^.* SvenVR test TextMsg: //p' ../server.log > ../server-pose-messages.txt
-        "$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test" --stock-relay ../server-pose-messages.txt
+        models=()
+        for player in gordon barney gina; do
+            models+=("svencoop/models/player/$player/$player.mdl")
+        done
+        "$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test" --stock-relay ../server-pose-messages.txt "${models[@]}"
         exit 0
     fi
 fi

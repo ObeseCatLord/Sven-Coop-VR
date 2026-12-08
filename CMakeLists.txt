@@ -142,7 +142,7 @@ if(BUILD_TESTING AND NOT WIN32)
   target_link_libraries(avatar_ik_test PRIVATE m)
   add_test(NAME avatar_ik COMMAND avatar_ik_test)
   if(SVENVR_BUILD_DESKTOP)
-    add_executable(avatar_subscription_test tests/avatar_subscription.c src/avatar.c src/avatar_ik.c
+    add_executable(avatar_subscription_test tests/avatar_subscription.c tests/studio_reference.c src/avatar.c src/avatar_ik.c
       src/pose_net.c src/studio_mesh.c src/studio_materials.c)
     target_compile_definitions(avatar_subscription_test PRIVATE SVENVR_HAVE_WORLD)
     target_include_directories(avatar_subscription_test PRIVATE src)
@@ -234,7 +234,8 @@ if(Vulkan_FOUND)
         target_link_libraries(vulkan_gl_probe PRIVATE svenvr_vulkan_foveation
           PkgConfig::SDL_PROBE OpenGL::GL OpenGL::GLX X11::X11 m)
         if(SVENVR_GLSLANG)
-          target_sources(vulkan_gl_probe PRIVATE tests/vulkan_bsp_draw.c src/vulkan_scene.c src/scope_view.c src/locomotion.c)
+          target_sources(vulkan_gl_probe PRIVATE tests/vulkan_bsp_draw.c tests/studio_reference.c
+            src/vulkan_scene.c src/scope_view.c src/locomotion.c)
           target_compile_definitions(vulkan_gl_probe PRIVATE SVENVR_HAVE_WORLD)
 
           add_executable(vulkan_projection_test tests/vulkan_projection.c src/session.c src/controls.c

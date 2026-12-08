@@ -2,90 +2,26 @@
 #include "vulkan_scene.h"
 #include "bsp_world.h"
 #include "world_camera.h"
+#include "studio_reference.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static uint32_t studio_u32(const unsigned char *data)
-{
-    return (uint32_t)data[0] | (uint32_t)data[1]<<8 | (uint32_t)data[2]<<16 | (uint32_t)data[3]<<24;
-}
-
-static float studio_float(const unsigned char *data)
-{
-    uint32_t bits = studio_u32(data);
-    float value;
-    memcpy(&value, &bits, sizeof(value));
-    return value;
-}
-
-static VrBoneMatrix local_pose(const unsigned char *bone)
-{
-    float x = studio_float(bone+76), y = studio_float(bone+80), z = studio_float(bone+84);
-    float sx = sinf(x), sy = sinf(y), sz = sinf(z);
-    float cx = cosf(x), cy = cosf(y), cz = cosf(z);
-    return (VrBoneMatrix){.row = {
-        {cz*cy, cz*sy*sx - sz*cx, cz*sy*cx + sz*sx, studio_float(bone+64)},
-        {sz*cy, sz*sy*sx + cz*cx, sz*sy*cx - cz*sx, studio_float(bone+68)},
-        {-sy, cy*sx, cy*cx, studio_float(bone+72)},
-    }};
-}
-
-static VrBoneMatrix compose(VrBoneMatrix parent, VrBoneMatrix local)
-{
-    VrBoneMatrix result;
-    for (unsigned i = 0; i < 3; ++i)
-        for (unsigned j = 0; j < 4; ++j)
-            result.row[i][j] = parent.row[i][0]*local.row[0][j] +
-                parent.row[i][1]*local.row[1][j] + parent.row[i][2]*local.row[2][j] +
-                (j == 3 ? parent.row[i][3] : 0);
-    return result;
-}
-
-static bool append_reference_pose(VrStudioFrame *frame, const unsigned char *data, size_t length,
-    const float position[3], float yaw, uint32_t colors)
-{
-    enum { HeaderSize = 244, BoneSize = 112 };
-    if (length < HeaderSize) return false;
-    unsigned count = studio_u32(data+140), offset = studio_u32(data+144);
-    if (!count || count > VR_STUDIO_BONES || offset < HeaderSize || offset > length ||
-        count > (length-offset)/BoneSize) return false;
-    VrBoneMatrix root = {.row = {
-        {1, 0, 0, position[0] + cosf(yaw)*96},
-        {0, 1, 0, position[1] + sinf(yaw)*96},
-        {0, 0, 1, position[2] - 24},
-    }};
-    VrBoneMatrix bones[VR_STUDIO_BONES];
-    for (unsigned i = 0; i < count; ++i) {
-        const unsigned char *bone = data+offset+i*BoneSize;
-        uint32_t parent = studio_u32(bone+32);
-        if (parent != UINT32_MAX && parent >= i) return false;
-        bones[i] = compose(parent == UINT32_MAX ? root : bones[parent], local_pose(bone));
-    }
-    unsigned parts = studio_u32(data+204);
-    if (!parts || parts > 32) return false;
-    const VrStudioSkin *skin = vr_studio_skin_decode(frame, data, length);
-    for (unsigned i = 0; i < parts; ++i) {
-        const void *model = vr_studio_body_model(data, length, i, 0);
-        if (!model || !vr_studio_append(frame, data, length, model, bones, count, skin, 0, colors)) return false;
-    }
-    return frame->count > 0;
-}
-
 static bool load_studio_pose(VrStudioFrame *frame, const char *path, const float position[3], float yaw, uint32_t colors)
 {
-    FILE *file = fopen(path, "rb");
-    if (!file) return false;
-    long length = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
-    unsigned char *data = NULL;
-    if (length > 0 && length <= 32*1024*1024 && fseek(file, 0, SEEK_SET) == 0)
-        data = malloc((size_t)length);
-    bool loaded = data && fread(data, 1, (size_t)length, file) == (size_t)length &&
-        append_reference_pose(frame, data, (size_t)length, position, yaw, colors);
-    fclose(file);
-    free(data);
-    return loaded;
+    const float origin[] = {position[0] + cosf(yaw)*96, position[1] + sinf(yaw)*96, position[2] - 24};
+    StudioReference reference;
+    if (!studio_reference_load(&reference, path, origin)) return false;
+    bool loaded = true;
+    const VrStudioSkin *skin = vr_studio_skin_decode(frame, reference.data, reference.length);
+    for (unsigned i = 0; i < reference.parts && loaded; ++i) {
+        const void *model = vr_studio_body_model(reference.data, reference.length, i, 0);
+        loaded = model && vr_studio_append(frame, reference.data, reference.length, model,
+            reference.bones, reference.count, skin, 0, colors);
+    }
+    free(reference.data);
+    return loaded && frame->count > 0;
 }
 
 static bool has_textured_pose(const VrStudioFrame *studio)
