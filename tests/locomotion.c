@@ -44,8 +44,40 @@ static bool clip_head_views(void)
         close_to(eyes[0][1], 0) && close_to(eyes[1][2], 28);
 }
 
+static bool room_scale(void)
+{
+    const int64_t frame = INT64_C(1000000000), step = INT64_C(10000000);
+    const float quarter = 1.57079632679f;
+    VrRoomScale state = {0};
+    float x = 0, z = 0;
+    VrMoveAxes metres = vr_room_scale_step(&state, .4f, -.3f, frame, &x, &z);
+    if (metres.forward || metres.side || !close_to(x, .4f) || !close_to(z, -.3f)) return false;
+
+    metres = vr_room_scale_step(&state, .405f, -.31f, frame + step, &x, &z);
+    if (!close_to(metres.forward, .01f) || !close_to(metres.side, .005f)) return false;
+    VrMoveAxes velocity = vr_room_scale_velocity(metres, .01f, 1, 0, quarter);
+    if (!close_to(velocity.forward, -20) || !close_to(velocity.side, 40)) return false;
+
+    metres = vr_room_scale_step(&state, .6f, -.5f, frame + step, &x, &z);
+    if (metres.forward || metres.side || !close_to(x, .405f) || !close_to(z, -.31f)) return false;
+    metres = vr_room_scale_step(&state, 2, 1, frame + 2*step, &x, &z);
+    if (metres.forward || metres.side || x != 2 || z != 1) return false;
+    metres = vr_room_scale_step(&state, 2, 0.99f, frame + 3*step, &x, &z);
+    if (!close_to(metres.forward, .01f) || metres.side) return false;
+    metres = vr_room_scale_step(&state, 2, 0.9f, frame + 100*step, &x, &z);
+    if (metres.forward || metres.side || !close_to(z, .9f)) return false;
+
+    vr_room_scale_step(&state, NAN, 0, frame + 101*step, &x, &z);
+    metres = vr_room_scale_step(&state, 2.1f, .9f, frame + 102*step, &x, &z);
+    if (metres.forward || metres.side || !close_to(x, 2.1f)) return false;
+    velocity = vr_room_scale_velocity((VrMoveAxes){.15f,.15f}, .01f, 2, 0, 0);
+    return close_to(hypotf(velocity.forward, velocity.side), 240) &&
+        !vr_room_scale_velocity((VrMoveAxes){.01f,0}, NAN, 1, 0, 0).forward;
+}
+
 int main(void)
 {
+    if (!room_scale()) return 19;
     const float quarter = 1.57079632679f;
     VrMoveAxes forward = vr_move_to_command((VrMoveAxes){1, 0}, 0, quarter);
     if (!close_to(forward.forward, 0) || !close_to(forward.side, 1))

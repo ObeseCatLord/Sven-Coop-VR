@@ -72,6 +72,8 @@ Press and release the off-hand second face button to toggle Sven’s flashlight.
 
 Set `SVENVR_PHYSICAL_CROUCH=1` on Linux or Windows to crouch by lowering your headset. Recenter in your normal playing posture first. Lowering your head by 32 cm presses Sven’s normal crouch, and rising within 23 cm of the starting height releases it. Button crouch remains available.
 
+Set `SVENVR_ROOM_SCALE=1` to walk the player body by walking in your tracked space. Physical horizontal motion uses Sven’s ordinary movement commands, so the server applies its usual movement limits and collision. `SVENVR_POSITIONAL_FACTOR` scales this motion from 0.25 to 2, with a default of 1. Room-scale walking pauses while swimming and while the menu is open. Physical crouching and stick movement remain available. The default keeps Sven’s existing lean and peek behavior.
+
 Press jump twice within 300 ms and hold the second press to crouch mid-jump, as in Lambda1VR. Set `SVENVR_QUICK_CROUCH_JUMP=0` to make every press a normal jump.
 
 The movement stick also sets Sven’s directional buttons for ladders and scripted controls such as vehicles. In water, press jump to ascend or use the crouch button to descend.

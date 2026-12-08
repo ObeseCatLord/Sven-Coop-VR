@@ -1,6 +1,38 @@
 #include "locomotion.h"
 #include <math.h>
 
+enum { GameUnitsPerMetre = 40, RoomScaleMaxSpeed = 240 };
+
+VrMoveAxes vr_room_scale_step(VrRoomScale *state, float x, float z, int64_t time,
+    float *center_x, float *center_z)
+{
+    if (!isfinite(x) || !isfinite(z)) {
+        state->valid = false;
+        return (VrMoveAxes){0};
+    }
+    if (state->valid && time == state->time) return (VrMoveAxes){0};
+
+    double elapsed = (double)time - (double)state->time;
+    VrMoveAxes metres = {state->z - z, x - state->x};
+    bool continuous = state->valid && elapsed > 0 && elapsed <= 250000000 &&
+        hypotf(metres.forward, metres.side) <= .25f;
+    *state = (VrRoomScale){.x = x, .z = z, .time = time, .valid = true};
+    *center_x = x;
+    *center_z = z;
+    return continuous ? metres : (VrMoveAxes){0};
+}
+
+VrMoveAxes vr_room_scale_velocity(VrMoveAxes metres, float frame_seconds, float factor,
+    float tracking_yaw, float command_yaw)
+{
+    if (!(frame_seconds > 0 && frame_seconds <= .25f) || !(factor > 0 && factor <= 2)) return (VrMoveAxes){0};
+    float distance = hypotf(metres.forward, metres.side);
+    if (!(distance > 0 && distance <= .25f)) return (VrMoveAxes){0};
+    float speed = fminf(RoomScaleMaxSpeed, distance * GameUnitsPerMetre * factor / frame_seconds);
+    VrMoveAxes input = {(metres.forward/distance)*speed, (metres.side/distance)*speed};
+    return vr_move_to_command(input, tracking_yaw, command_yaw);
+}
+
 VrMoveAxes vr_move_to_command(VrMoveAxes axes, float reference_yaw, float command_yaw)
 {
     float delta = command_yaw - reference_yaw;
@@ -88,9 +120,9 @@ void vr_turn_pivot(float x, float z, float radians, float *center_x, float *cent
 void vr_tracking_offset(float out[3], float x, float y, float z, float body_yaw)
 {
     float cosine = cosf(body_yaw), sine = sinf(body_yaw);
-    out[0] = 40 * (-z*cosine + x*sine);
-    out[1] = 40 * (-z*sine - x*cosine);
-    out[2] = 40 * y;
+    out[0] = GameUnitsPerMetre * (-z*cosine + x*sine);
+    out[1] = GameUnitsPerMetre * (-z*sine - x*cosine);
+    out[2] = GameUnitsPerMetre * y;
 }
 
 bool vr_clip_stereo_view(const float stock_origin[3], float eyes[2][3], VrViewTrace trace)

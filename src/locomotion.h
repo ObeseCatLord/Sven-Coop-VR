@@ -24,6 +24,15 @@ typedef struct {
     bool primed, wait_for_release;
 } VrQuickJump;
 
+typedef struct { float x, z; int64_t time; bool valid; } VrRoomScale;
+
+/* Consume one OpenXR sample and move the horizontal tracking origin with it.
+ * The returned axes are metres along tracking forward and right. */
+VrMoveAxes vr_room_scale_step(VrRoomScale *state, float x, float z, int64_t time,
+    float *center_x, float *center_z);
+VrMoveAxes vr_room_scale_velocity(VrMoveAxes metres, float frame_seconds, float factor,
+    float tracking_yaw, float command_yaw);
+
 VrMoveAxes vr_move_to_command(VrMoveAxes axes, float reference_yaw, float command_yaw);
 VrMoveAxes vr_move_stick(float forward, float side);
 uint16_t vr_move_buttons(uint16_t stock, VrMoveAxes stick);

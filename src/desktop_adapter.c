@@ -167,6 +167,9 @@ static float gesture_boundary;
 static VrUseReach reach_use[2];
 static unsigned dominant_hand = 1;
 static VrMoveDirection move_direction;
+static VrRoomScale room_motion;
+static bool room_scale;
+static float positional_factor;
 static int eye = -1;
 static float center_yaw, network_yaw, turn_yaw, turn_degrees;
 static float eye_origins[2][3];
@@ -235,6 +238,7 @@ static void reset_controller_gestures(void)
     vr_controls_weapon(&weapon_input, NULL, false, 0);
     vr_controls_one_hand(&one_hand_input, NULL, false, 0);
     inventory_ready = false;
+    room_motion.valid = false;
     snap_held = true;
     update_support_button(NULL);
     flashlight_pending = false;
@@ -775,6 +779,14 @@ static void move(float frametime, UserCmd *cmd, int active)
     VrJumpAction jump_action = vr_quick_jump(&jump, quick_jump_enabled && jump_hand->aim_valid,
                                            jump_pressed, now);
     XrVector3f head = head_position();
+    float tracking_yaw = body_yaw();
+    VrMoveAxes room_metres = {0};
+    if (room_scale && centered && vr.position_tracked && base.water_level < 2) {
+        room_metres = vr_room_scale_step(&room_motion, head.x, head.z, vr.time,
+            &center_position.x, &center_position.z);
+    } else {
+        room_motion.valid = false;
+    }
     XrVector3f forward = vr_tracking_rotate(vr.views[0].pose.orientation, (XrVector3f){0, 0, -1});
     bool over_shoulder = vr.position_tracked && dominant->grip_valid &&
         vr_controls_backpack_zone(head, forward, dominant->grip.position);
@@ -921,6 +933,11 @@ static void move(float frametime, UserCmd *cmd, int active)
     }
     comfort_moving = fabsf(cmd->forward) + fabsf(cmd->side) > 2.4f ||
         (smooth_turn && turn != 0);
+    /* Physical walking uses the analog axes without contributing to artificial movement masking. */
+    VrMoveAxes room = vr_room_scale_velocity(room_metres, frametime, positional_factor,
+        tracking_yaw, command_yaw);
+    cmd->forward += room.forward;
+    cmd->side += room.side;
 }
 
 void vr_desktop_projection(double *left, double *right, double *bottom, double *top, double near)
@@ -1295,6 +1312,9 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         dominant_hand = handedness && !strcmp(handedness, "left") ? 0u : 1u;
         roles = vr_controls_roles(control_layout, dominant_hand);
         smooth_turn = turn && !strcmp(turn, "smooth");
+        const char *physical_walk = getenv("SVENVR_ROOM_SCALE");
+        room_scale = physical_walk && !strcmp(physical_walk, "1");
+        positional_factor = float_setting("SVENVR_POSITIONAL_FACTOR", 1, .25f, 2);
         turn_degrees = float_setting("SVENVR_TURN_ANGLE", smooth_turn ? 15 : 30, 0, 180);
         move_direction = direction && !strcmp(direction, "head") ? VR_MOVE_HEAD :
             (direction && !strcmp(direction, "hand") ? VR_MOVE_HAND :
