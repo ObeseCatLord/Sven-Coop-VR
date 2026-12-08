@@ -595,7 +595,8 @@ int main(int argc, char **argv)
             drawn_hand != 1 || hand_cvar.value != .25f || strcmp(hand_cvar.string, "0.25") || hand_cvar.flags != 7)
             return 18;
         if (captured.count != 3 || captured.vertices[0].position[0] != pose.origin[0] ||
-            captured.vertices[0].position[1] != pose.origin[1] - 4)
+            captured.vertices[0].position[1] != pose.origin[1] - 4 ||
+            captured.vertices[0].light_uv[0] != 1)
             return 44;
     }
     vr_avatar_set_viewmodel(weapon, &pose, false);

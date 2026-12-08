@@ -73,8 +73,9 @@ static const char *(*get_level_name)(void);
 static int (*real_add_entity)(int, void *, const char *);
 static VrBrushFrame brushes;
 static VrStudioFrame studio_frame;
-static bool enable_native_world, native_frame;
+static bool enable_native_world, native_frame, native_scope;
 static float native_matrices[2][16];
+static float native_scope_matrix[16];
 #endif
 static VrSession vr;
 static RefParams base;
@@ -361,7 +362,15 @@ static void refdef(RefParams *params)
     if (vr.focused && vr.scope.swapchain && vr.hands[dominant_hand].aim_valid)
         scope_tangent = vr_scope_tangent(hud_fov, nominal_fov);
 #ifdef SVENVR_HAVE_WORLD
-    native_frame = scope_tangent == 0 && prepare_native_frame();
+    native_frame = prepare_native_frame();
+    if (native_frame && scope_tangent > 0) {
+        RefParams aim = base;
+        scope_camera(&aim);
+        native_scope = vr_vulkan_scope_prepare(&vr) &&
+            vr_world_scope_projection(native_scope_matrix, aim.origin,
+                aim.angles[0] * pi/180, aim.angles[1] * pi/180, (float)scope_tangent);
+        native_frame = native_scope;
+    }
     if (native_frame) {
         /* Capture animated geometry during the stock desktop pass. */
         studio_frame.count = 0;
@@ -742,7 +751,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         bool expected_second_view = eye == 0;
 #ifdef SVENVR_HAVE_WORLD
         if (native_frame) {
-            stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &studio_frame);
+            stereo = vr_vulkan_scene_draw(&vr, native_matrices, eye_origins, &brushes, &studio_frame,
+                native_scope ? native_scope_matrix : NULL);
             expected_second_view = false;
         }
 #endif
@@ -782,7 +792,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     eye = -1;
 #ifdef SVENVR_HAVE_WORLD
     vr_avatar_capture_studio(NULL, NULL);
-    native_frame = false;
+    native_frame = native_scope = false;
     brushes.count = 0;
 #endif
     vr_avatar_set_viewmodel(NULL, NULL, false);

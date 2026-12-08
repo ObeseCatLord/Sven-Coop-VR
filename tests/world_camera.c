@@ -40,5 +40,13 @@ int main(void)
         vr_world_view_projection(matrix, (float[3]){INFINITY, 0, 0}, right, up, forward,
             -1, 1, -1, 1, 2, 100))
         return 4;
+    const float quarter_turn = 1.57079632679f;
+    if (!vr_world_scope_projection(matrix, origin, 0, quarter_turn, .025f) ||
+        !projects_to(matrix, (float[3]){10,-18,30}, (float[3]){0,0,0}) ||
+        !projects_to(matrix, (float[3]){10.05f,-18,30.05f}, (float[3]){1,-1,0}) ||
+        !vr_world_scope_projection(matrix, origin, -quarter_turn, 0, .025f) ||
+        !projects_to(matrix, (float[3]){10,-20,32}, (float[3]){0,0,0}) ||
+        vr_world_scope_projection(matrix, origin, 0, 0, 0))
+        return 5;
     return 0;
 }

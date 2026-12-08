@@ -406,8 +406,13 @@ static void capture_studio_points(void)
     uint16_t skin;
     memcpy(&skin, (const unsigned char *)entity + 0x2e8, sizeof(skin));
     const VrStudioSkin *material = vr_studio_skin_load(studio_frame, studio_model);
+    uint32_t first = studio_frame->count;
     vr_studio_append(studio_frame, header, (size_t)header->length, selected_submodel,
         bones, (unsigned)header->bones, material, skin);
+    /* Studio materials leave lightmap coordinates unused. Mark the viewmodel for the scope pass. */
+    if (viewmodel)
+        for (uint32_t i = first; i < studio_frame->count; ++i)
+            studio_frame->vertices[i].light_uv[0] = 1;
 }
 #endif
 

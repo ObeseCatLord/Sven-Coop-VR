@@ -28,3 +28,13 @@ bool vr_world_view_projection(float out[16], const float origin[3], const float 
     for (unsigned row = 0; row < 4; ++row) out[12+row] = translation[row];
     return true;
 }
+
+bool vr_world_scope_projection(float out[16], const float origin[3], float pitch, float yaw, float tangent)
+{
+    float cp = cosf(pitch), sp = sinf(pitch), cy = cosf(yaw), sy = sinf(yaw);
+    const float right[3] = {sy, -cy, 0};
+    const float up[3] = {sp*cy, sp*sy, cp};
+    const float forward[3] = {cp*cy, cp*sy, -sp};
+    return vr_world_view_projection(out, origin, right, up, forward,
+        -tangent, tangent, -tangent, tangent, 2, 8192);
+}

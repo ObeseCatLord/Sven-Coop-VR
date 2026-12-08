@@ -114,6 +114,10 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
     if (!vr_vulkan_scene_prepare(vr, path)) return false;
     float matrices[2][16], origins[2][3];
     float yaw = degrees * .01745329252f;
+    float zoom_matrix[16];
+    bool scoped = getenv("SVENVR_PROBE_NATIVE_SCOPE") != NULL;
+    if (scoped && (!vr_vulkan_scope_prepare(vr) ||
+        !vr_world_scope_projection(zoom_matrix, position, 0, yaw, .025f))) return false;
     for (unsigned i = 0; i < 2; ++i) {
         const XrView *view = &vr->views[i];
         XrQuaternionf q = view->pose.orientation;
@@ -150,17 +154,21 @@ bool probe_bsp_draw(VrSession *vr, const char *path)
     const char *refresh = getenv("SVENVR_PROBE_STUDIO_REFRESH");
     bool ready = !model || (load_studio_pose(&studio, model, position, yaw) && textured_vertices(&studio));
     if (!ready) fputs("Could not build the textured Studio model's reference pose.\n", stderr);
-    bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio);
+    bool drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio,
+        scoped ? zoom_matrix : NULL);
+    if (scoped && !vr->scope_ready) drawn = false;
     bool complete = vr_end_frame(vr, drawn, false);
     if (drawn && complete && refresh) {
         if (vr_begin_frame(vr)) {
             studio.count = 0;
             ready = load_studio_pose(&studio, refresh, position, yaw) && textured_vertices(&studio);
-            drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio);
+            drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &studio, NULL);
             complete = vr_end_frame(vr, drawn, false);
         } else complete = false;
     }
     vr_studio_frame_destroy(&studio);
-    if (drawn && complete) puts("Submitted a depth-tested native Vulkan BSP scene with both eye projections");
+    if (drawn && complete) puts(scoped ?
+        "Submitted a native Vulkan BSP scene with both eye projections and a separate scope layer" :
+        "Submitted a depth-tested native Vulkan BSP scene with both eye projections");
     return drawn && complete;
 }

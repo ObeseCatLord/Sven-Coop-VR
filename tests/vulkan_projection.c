@@ -2,7 +2,7 @@
 #include "scope_view.h"
 #include <stdint.h>
 
-static enum { REGULAR, FOVEATED, PANEL, SCOPED } expected;
+static enum { REGULAR, FOVEATED, PANEL, SCOPED, FOVEATED_SCOPED } expected;
 
 static XrSwapchain swapchain(unsigned index)
 {
@@ -12,7 +12,9 @@ static XrSwapchain swapchain(unsigned index)
 XRAPI_ATTR XrResult XRAPI_CALL xrEndFrame(XrSession session, const XrFrameEndInfo *end)
 {
     (void)session;
-    if (end->layerCount != (expected == SCOPED ? 2u : 1u) || !end->layers) return XR_ERROR_VALIDATION_FAILURE;
+    bool scoped = expected == SCOPED || expected == FOVEATED_SCOPED;
+    bool foveated = expected == FOVEATED || expected == FOVEATED_SCOPED;
+    if (end->layerCount != (scoped ? 2u : 1u) || !end->layers) return XR_ERROR_VALIDATION_FAILURE;
     if (expected == PANEL) {
         if (end->layers[0]->type != XR_TYPE_COMPOSITION_LAYER_QUAD) return XR_ERROR_VALIDATION_FAILURE;
         const XrCompositionLayerQuad *panel = (const void *)end->layers[0];
@@ -23,11 +25,11 @@ XRAPI_ATTR XrResult XRAPI_CALL xrEndFrame(XrSession session, const XrFrameEndInf
     if (projection->viewCount != 2) return XR_ERROR_VALIDATION_FAILURE;
     for (unsigned i = 0; i < 2; ++i) {
         const XrSwapchainSubImage *image = &projection->views[i].subImage;
-        unsigned index = i + (expected == FOVEATED ? 3 : 1);
+        unsigned index = i + (foveated ? 3 : 1);
         if (image->swapchain != swapchain(index) || image->imageRect.extent.width != (int32_t)(index * 10))
             return XR_ERROR_VALIDATION_FAILURE;
     }
-    if (expected == SCOPED) {
+    if (scoped) {
         if (end->layers[1]->type != XR_TYPE_COMPOSITION_LAYER_QUAD) return XR_ERROR_VALIDATION_FAILURE;
         const XrCompositionLayerQuad *scope = (const void *)end->layers[1];
         if (scope->subImage.swapchain != swapchain(6) || scope->subImage.imageRect.extent.width != 512 ||
@@ -69,5 +71,8 @@ int main(void)
     vr.begun = vr.scope_ready = true;
     expected = PANEL;
     if (!vr_end_frame(&vr, false, true) || vr.scope_ready) return 6;
+    vr.begun = vr.scope_ready = vr.foveated_frame = true;
+    expected = FOVEATED_SCOPED;
+    if (!vr_end_frame(&vr, true, false) || vr.foveated_frame || vr.scope_ready) return 7;
     return 0;
 }
