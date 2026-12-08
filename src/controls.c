@@ -721,9 +721,8 @@ bool vr_controls_brace_aim(VrAimBrace *brace, const VrHand *dominant,
 }
 
 VrWeaponActions vr_controls_weapon(VrWeaponInput *input, const VrHand *hand,
-    bool trigger_consumed, uint32_t now)
+    bool trigger_consumed, uint32_t now, uint32_t reload_window_ms)
 {
-    const uint32_t reload_window_ms = 200;
     VrWeaponActions actions = {0};
     if (!hand || !hand->aim_valid) {
         *input = (VrWeaponInput){.grip_blocked = true, .trigger_blocked = true};
@@ -923,6 +922,16 @@ bool vr_controls_backpack_zone(XrVector3f head, XrVector3f forward, XrVector3f h
     float horizontal = hypotf(x, z), heading = hypotf(forward.x, forward.z);
     return distance <= .40f*.40f && horizontal > .001f && heading > .001f &&
         x*forward.x + z*forward.z < (wide ? -.3f : -.5f) * horizontal * heading;
+}
+
+/* Lambda1VR-PC's head-worn goggle gesture in OpenXR's right/up/back axes. */
+bool vr_controls_hand_at_head(XrVector3f head, XrQuaternionf orientation, XrVector3f hand)
+{
+    XrVector3f delta = {hand.x - head.x, hand.y - head.y, hand.z - head.z};
+    if (!(delta.x*delta.x + delta.y*delta.y + delta.z*delta.z <= .25f*.25f)) return false;
+    XrQuaternionf inverse = {-orientation.x, -orientation.y, -orientation.z, orientation.w};
+    XrVector3f local = vr_tracking_rotate(inverse, delta);
+    return fabsf(local.x) > fabsf(local.z);
 }
 
 VrBackpackAction vr_controls_backpack(VrBackpack *state, const VrHand *hand, bool in_zone,

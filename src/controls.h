@@ -99,8 +99,9 @@ typedef struct {
     bool grip_down, grip_blocked, trigger_blocked;
 } VrWeaponInput;
 typedef struct { bool reload, shifted; VrFireMode fire; } VrWeaponActions;
+enum { VR_RELOAD_WINDOW_MS = 200 };
 VrWeaponActions vr_controls_weapon(VrWeaponInput *input, const VrHand *hand,
-    bool trigger_consumed, uint32_t now);
+    bool trigger_consumed, uint32_t now, uint32_t reload_window_ms);
 
 typedef struct {
     uint32_t held_since, last_step;
@@ -143,6 +144,7 @@ typedef struct {
 typedef struct { const char *command; bool consume_grip, pulse; } VrBackpackAction;
 int vr_controls_backpack_weapon(const char *name);
 bool vr_controls_backpack_zone(XrVector3f head, XrVector3f forward, XrVector3f hand, bool wide);
+bool vr_controls_hand_at_head(XrVector3f head, XrQuaternionf orientation, XrVector3f hand);
 VrBackpackAction vr_controls_backpack(VrBackpack *state, const VrHand *hand, bool in_zone,
     uint32_t weapons, int active_weapon, int backpack_weapon, uint32_t now);
 

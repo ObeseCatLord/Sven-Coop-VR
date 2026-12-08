@@ -219,6 +219,8 @@ static int backpack_weapon = SVENVR_WEAPON_CROWBAR;
 static uint32_t weapon_bits;
 static VrSupportButton support_button;
 static bool flashlight_pending;
+static bool flashlight_requires_head;
+static uint32_t reload_window_ms = VR_RELOAD_WINDOW_MS;
 static bool gesture_use;
 static float gesture_boundary;
 static VrUseReach reach_use[2];
@@ -266,12 +268,24 @@ static float pose_yaw(XrQuaternionf orientation)
     return yaw_from(vr_tracking_rotate(orientation, (XrVector3f){0, 0, -1}));
 }
 
-static void update_support_button(const VrHand *hand)
+static void request_flashlight(unsigned hand_index)
+{
+    const VrHand *hand = &vr.hands[hand_index];
+    if (flashlight_requires_head) {
+        if (!vr.position_tracked || !hand->grip_valid ||
+            !vr_controls_hand_at_head(head_position(), vr.views[0].pose.orientation, hand->grip.position))
+            return;
+        vr_controls_pulse(&vr.controls, vr.session, hand_index, SDL_GetTicks());
+    }
+    flashlight_pending = !flashlight_pending;
+}
+
+static void update_support_button(const VrHand *hand, unsigned hand_index)
 {
     bool available = hand && hand->grip_valid && vr_hand_button_ready(hand, VR_SECONDARY);
     VrSupportAction action = vr_controls_support_button(&support_button, available,
         available && hand->secondary, available && client_command ? hand->squeeze : 0);
-    if (action == VR_SUPPORT_TOGGLE_LIGHT) flashlight_pending = !flashlight_pending;
+    if (action == VR_SUPPORT_TOGGLE_LIGHT) request_flashlight(hand_index);
     if (client_command) {
         if (action == VR_SUPPORT_VOICE_START) client_command("+voicerecord");
         if (action == VR_SUPPORT_VOICE_STOP) client_command("-voicerecord");
@@ -304,7 +318,7 @@ static void reset_controller_gestures(void)
     vr_controls_chooser(&chooser, false, false, 0);
     update_weapon_confirm(SDL_GetTicks(), false);
     vr_quick_jump(&jump, false, false, 0);
-    vr_controls_weapon(&weapon_input, NULL, false, 0);
+    vr_controls_weapon(&weapon_input, NULL, false, 0, reload_window_ms);
     melee_swing = (VrMeleeSwing){0};
     grenade_throw = (VrGrenadeThrow){0};
     vr_controls_one_hand(&one_hand_input, NULL, false, 0);
@@ -313,7 +327,7 @@ static void reset_controller_gestures(void)
     inventory_selection = (VrInventorySelection){0};
     room_motion.valid = false;
     snap_held = true;
-    update_support_button(NULL);
+    update_support_button(NULL, 0);
     flashlight_pending = false;
     memset(reach_use, 0, sizeof(reach_use));
 }
@@ -1068,7 +1082,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     bool selection_active = chooser.choosing || select.confirm || weapon_confirm != ConfirmIdle;
     if (selection_active) cmd->buttons &= ~1u;
     VrWeaponActions weapon = vr_controls_weapon(&weapon_input, &weapon_hand,
-        trigger_consumed || selection_active || inventory_selection.pending, now);
+        trigger_consumed || selection_active || inventory_selection.pending, now, reload_window_ms);
     VrOneHandActions solo = {0};
     if (one_hand) solo = vr_controls_one_hand(&one_hand_input, dominant, weapon.shifted, now);
     bool can_cycle = client_command && weapon_confirm == ConfirmIdle && !grab.consume_grip && !grab.command;
@@ -1192,7 +1206,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     VrHand extra_button = vr.hands[roles.light];
     if (one_hand) {
         extra_button = vr_controls_one_hand_light(*dominant);
-        if (solo.flashlight) flashlight_pending = !flashlight_pending;
+        if (solo.flashlight) request_flashlight(dominant_hand);
         if (solo.voice) {
             extra_button.secondary = true;
             extra_button.squeeze = 1;
@@ -1203,7 +1217,7 @@ static void move(float frametime, UserCmd *cmd, int active)
         extra_button.buttons_ready &= ~(1u << VR_SECONDARY);
         if (vr_hand_button_ready(&extra_button, VR_PRIMARY)) extra_button.buttons_ready |= 1u << VR_SECONDARY;
     }
-    update_support_button(&extra_button);
+    update_support_button(&extra_button, one_hand ? dominant_hand : roles.light);
     if (flashlight_pending && cmd->impulse == 0) {
         cmd->impulse = SVEN_FLASHLIGHT_IMPULSE;
         flashlight_pending = false;
@@ -1827,6 +1841,9 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         physical_crouch = crouch && !strcmp(crouch, "1");
         const char *clip = getenv("SVENVR_HEAD_COLLISION");
         clip_head = !clip || strcmp(clip, "0");
+        const char *light_gesture = getenv("SVENVR_FLASHLIGHT_REQUIRES_HEAD");
+        flashlight_requires_head = light_gesture && !strcmp(light_gesture, "1");
+        reload_window_ms = (uint32_t)float_setting("SVENVR_RELOAD_TIMEOUT_MS", VR_RELOAD_WINDOW_MS, 0, 1000);
 #ifdef SVENVR_HAVE_WORLD
         const char *native = getenv("SVENVR_VULKAN_WORLD");
         enable_native_world = native && !strcmp(native, "1");
@@ -1945,6 +1962,6 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             }
         }
         if (!active || scoreboard.visible || vr.keyboard.visible || keyboard_held ||
-            !vr.hands[roles.light].grip_valid) update_support_button(NULL);
+            !vr.hands[roles.light].grip_valid) update_support_button(NULL, 0);
     }
 }

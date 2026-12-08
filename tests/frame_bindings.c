@@ -325,43 +325,55 @@ static bool weapon_gestures(void)
 {
     VrWeaponInput input = {0};
     VrHand hand = {.grip_valid = true, .aim_valid = true, .squeeze = 1};
-    if (vr_controls_weapon(&input, &hand, false, 0).reload) return false;
-    hand.squeeze = .6f;
-    if (vr_controls_weapon(&input, &hand, false, 100).reload) return false;
+    const uint32_t longer_window = 350;
+    vr_controls_weapon(&input, &hand, false, 10, longer_window);
     hand.squeeze = 0;
-    if (!vr_controls_weapon(&input, &hand, false, 199).reload ||
-        vr_controls_weapon(&input, &hand, false, 200).reload) return false;
+    if (!vr_controls_weapon(&input, &hand, false, 309, longer_window).reload) return false;
+    hand.squeeze = 1;
+    vr_controls_weapon(&input, &hand, false, UINT32_MAX - 49, longer_window);
+    if (vr_controls_weapon(&input, &hand, false, 299, longer_window).shifted ||
+        !vr_controls_weapon(&input, &hand, false, 300, longer_window).shifted) return false;
+    hand.squeeze = 0;
+    if (vr_controls_weapon(&input, &hand, false, 301, longer_window).reload) return false;
+    input = (VrWeaponInput){0};
+    hand.squeeze = 1;
+    if (vr_controls_weapon(&input, &hand, false, 0, VR_RELOAD_WINDOW_MS).reload) return false;
+    hand.squeeze = .6f;
+    if (vr_controls_weapon(&input, &hand, false, 100, VR_RELOAD_WINDOW_MS).reload) return false;
+    hand.squeeze = 0;
+    if (!vr_controls_weapon(&input, &hand, false, 199, VR_RELOAD_WINDOW_MS).reload ||
+        vr_controls_weapon(&input, &hand, false, 200, VR_RELOAD_WINDOW_MS).reload) return false;
 
     hand.squeeze = 1;
-    vr_controls_weapon(&input, &hand, false, 300);
+    vr_controls_weapon(&input, &hand, false, 300, VR_RELOAD_WINDOW_MS);
     hand.trigger = 1;
-    if (vr_controls_weapon(&input, &hand, false, 499).fire != VR_FIRE_PRIMARY ||
-        vr_controls_weapon(&input, &hand, false, 500).fire != VR_FIRE_PRIMARY) return false;
+    if (vr_controls_weapon(&input, &hand, false, 499, VR_RELOAD_WINDOW_MS).fire != VR_FIRE_PRIMARY ||
+        vr_controls_weapon(&input, &hand, false, 500, VR_RELOAD_WINDOW_MS).fire != VR_FIRE_PRIMARY) return false;
     hand.trigger = 0;
-    if (vr_controls_weapon(&input, &hand, false, 510).fire != VR_FIRE_NONE) return false;
+    if (vr_controls_weapon(&input, &hand, false, 510, VR_RELOAD_WINDOW_MS).fire != VR_FIRE_NONE) return false;
     hand.trigger = 1;
-    if (vr_controls_weapon(&input, &hand, false, 520).fire != VR_FIRE_SECONDARY) return false;
+    if (vr_controls_weapon(&input, &hand, false, 520, VR_RELOAD_WINDOW_MS).fire != VR_FIRE_SECONDARY) return false;
     hand.squeeze = 0;
-    VrWeaponActions action = vr_controls_weapon(&input, &hand, false, 525);
+    VrWeaponActions action = vr_controls_weapon(&input, &hand, false, 525, VR_RELOAD_WINDOW_MS);
     if (action.reload || action.fire != VR_FIRE_SECONDARY) return false;
     hand.trigger = .50f;
-    if (vr_controls_weapon(&input, &hand, false, 530).fire != VR_FIRE_SECONDARY) return false;
+    if (vr_controls_weapon(&input, &hand, false, 530, VR_RELOAD_WINDOW_MS).fire != VR_FIRE_SECONDARY) return false;
     hand.trigger = .44f;
-    if (vr_controls_weapon(&input, &hand, false, 540).fire != VR_FIRE_NONE) return false;
+    if (vr_controls_weapon(&input, &hand, false, 540, VR_RELOAD_WINDOW_MS).fire != VR_FIRE_NONE) return false;
 
     hand.squeeze = hand.trigger = 1;
-    if (vr_controls_weapon(&input, &hand, true, 550).fire != VR_FIRE_NONE ||
-        vr_controls_weapon(&input, &hand, false, 560).fire != VR_FIRE_NONE) return false;
+    if (vr_controls_weapon(&input, &hand, true, 550, VR_RELOAD_WINDOW_MS).fire != VR_FIRE_NONE ||
+        vr_controls_weapon(&input, &hand, false, 560, VR_RELOAD_WINDOW_MS).fire != VR_FIRE_NONE) return false;
     hand.aim_valid = false;
-    vr_controls_weapon(&input, &hand, false, 565);
+    vr_controls_weapon(&input, &hand, false, 565, VR_RELOAD_WINDOW_MS);
     hand.aim_valid = true;
-    action = vr_controls_weapon(&input, &hand, false, 570);
+    action = vr_controls_weapon(&input, &hand, false, 570, VR_RELOAD_WINDOW_MS);
     if (action.reload || action.fire != VR_FIRE_NONE) return false;
     hand.squeeze = hand.trigger = 0;
-    action = vr_controls_weapon(&input, &hand, false, 580);
+    action = vr_controls_weapon(&input, &hand, false, 580, VR_RELOAD_WINDOW_MS);
     if (action.reload || action.fire != VR_FIRE_NONE) return false;
     hand.trigger = 1;
-    return vr_controls_weapon(&input, &hand, false, 590).fire == VR_FIRE_PRIMARY;
+    return vr_controls_weapon(&input, &hand, false, 590, VR_RELOAD_WINDOW_MS).fire == VR_FIRE_PRIMARY;
 }
 
 static bool inventory_gestures(void)
@@ -532,6 +544,18 @@ static bool reach_use_gestures(void)
 
 static bool support_face_button(void)
 {
+    const XrVector3f head = {0, 1.5f, 0};
+    const XrQuaternionf straight = {.w = 1}, turned = {.y = .70710678f, .w = .70710678f};
+    if (!vr_controls_hand_at_head(head, straight, (XrVector3f){.25f, 1.5f, 0}) ||
+        !vr_controls_hand_at_head(head, straight, (XrVector3f){-.20f, 1.5f, 0}) ||
+        vr_controls_hand_at_head(head, straight, (XrVector3f){.26f, 1.5f, 0}) ||
+        vr_controls_hand_at_head(head, straight, (XrVector3f){.20f, 1.7f, 0}) ||
+        vr_controls_hand_at_head(head, straight, (XrVector3f){.05f, 1.5f, .20f}) ||
+        vr_controls_hand_at_head(head, straight, (XrVector3f){.05f, 1.5f, -.20f}) ||
+        vr_controls_hand_at_head(head, straight, (XrVector3f){NAN, 1.5f, 0}) ||
+        !vr_controls_hand_at_head(head, turned, (XrVector3f){0, 1.5f, -.20f}) ||
+        vr_controls_hand_at_head(head, turned, (XrVector3f){.20f, 1.5f, 0}))
+        return false;
     VrSupportButton state = VR_SUPPORT_WAIT_RELEASE;
     if (vr_controls_support_button(&state, true, true, 1) != VR_SUPPORT_NONE ||
         vr_controls_support_button(&state, true, false, 1) != VR_SUPPORT_NONE ||
@@ -1330,18 +1354,18 @@ int main(void)
     click_active = false;
     if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !isnan(hands[0].trigger) || !isnan(hands[0].squeeze)) return 41;
-    VrWeaponActions after_loss = vr_controls_weapon(&interrupted, &hands[0], false, 50);
+    VrWeaponActions after_loss = vr_controls_weapon(&interrupted, &hands[0], false, 50, VR_RELOAD_WINDOW_MS);
     if (after_loss.reload || after_loss.fire || !interrupted.trigger_blocked || !interrupted.grip_blocked)
         return 42;
     analog_active = true;
     analog_value = 1;
     if (!vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !isnan(hands[0].trigger) || !isnan(hands[0].squeeze) ||
-        vr_controls_weapon(&interrupted, &hands[0], false, 55).fire || interrupted.grip_down)
+        vr_controls_weapon(&interrupted, &hands[0], false, 55, VR_RELOAD_WINDOW_MS).fire || interrupted.grip_down)
         return 43;
     analog_value = 0;
     vr_controls_read(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands);
-    if (vr_controls_weapon(&interrupted, &hands[0], false, 60).reload ||
+    if (vr_controls_weapon(&interrupted, &hands[0], false, 60, VR_RELOAD_WINDOW_MS).reload ||
         interrupted.trigger_blocked || interrupted.grip_blocked) return 44;
     analog_active = false;
     click_active = true;
