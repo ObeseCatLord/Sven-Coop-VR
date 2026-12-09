@@ -1749,3 +1749,8 @@
 
 - Hold Menu and center the stick, then hold the upper-left diagonal for voice or the upper-right diagonal for the scoreboard. A selected diagonal stays assigned to that shortcut until the stick centers. Returning through left or right does not trigger reload, weapon cycling, or the flashlight.
 - The desktop regression checks both holds, stick and Menu release without a movement command, and rearming after stick input drops out. The previous Linux archive failed at the first voice hold. The packaged adapter passed all 71 Linux tests, including the existing PICO G3 weapon and keyboard shortcuts.
+
+## Reject hardware Vulkan manifests in the isolated runner
+
+- Read the Vulkan ICD manifest before launch and require its declared library to be Lavapipe. The runner still starts tests without GPU device nodes, with a private display and with Mesa software rendering.
+- The installed NVIDIA manifest was rejected before the command started. The default run kept Vulkan disabled. With the Lavapipe manifest, simulated Monado rendered the two eyes and doubled the scope target's pixel width without changing its width in either eye.

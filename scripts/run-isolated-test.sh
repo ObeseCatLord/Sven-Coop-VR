@@ -38,9 +38,27 @@ fi
 
 icd=/dev/null
 if [[ -n ${SVENVR_LAVAPIPE_ICD:-} ]]; then
-    icd=$(realpath -e -- "$SVENVR_LAVAPIPE_ICD")
-    if [[ ! -f $icd ]]; then
+    if ! icd=$(realpath -e -- "$SVENVR_LAVAPIPE_ICD") || [[ ! -f $icd ]]; then
         printf 'The Lavapipe ICD must be a regular manifest file.\n' >&2
+        exit 1
+    fi
+    # Validate the library named inside the manifest before starting a renderer.
+    # The filename alone does not tell the Vulkan loader which driver to load.
+    if ! python3 - "$icd" <<'PYTHON'
+import json
+import os
+import re
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as manifest:
+        library = os.path.basename(json.load(manifest)["ICD"]["library_path"])
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit(1)
+sys.exit(0 if re.fullmatch(r"libvulkan_lvp\.so(?:\.[0-9]+)*", library) else 1)
+PYTHON
+    then
+        printf 'SVENVR_LAVAPIPE_ICD must name a JSON manifest for libvulkan_lvp.so.\n' >&2
         exit 1
     fi
 fi

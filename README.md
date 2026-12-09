@@ -270,7 +270,7 @@ Run automated graphics and game tests on a Linux host inside the software-only t
 ./scripts/run-isolated-test.sh --x11 -- glxinfo -B
 ```
 
-This requires Bubblewrap, Xvfb, xauth, and Mesa software GL. Vulkan is disabled by default. To test software Vulkan, set `SVENVR_LAVAPIPE_ICD` to an installed Lavapipe manifest. A sandbox or software runtime failure ends the test. Ordinary CTest runs use CPU code and mocked graphics calls.
+This requires Bubblewrap, Xvfb, xauth, and Mesa software GL. Vulkan is disabled by default. To test software Vulkan, set `SVENVR_LAVAPIPE_ICD` to an installed Lavapipe manifest. This uses Python 3 to check that the manifest names `libvulkan_lvp.so` before starting the test. A sandbox or software runtime failure ends the test. Ordinary CTest runs use CPU code and mocked graphics calls.
 
 ### Regular Linux validation
 
