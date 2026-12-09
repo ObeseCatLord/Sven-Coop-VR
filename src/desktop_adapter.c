@@ -1159,6 +1159,11 @@ static void client_disconnect(void)
 
 static void transmit_pose(void)
 {
+    uint32_t now = SDL_GetTicks();
+    if (vr.head_orientation_lost) {
+        vr_pose_net_suspend(now);
+        return;
+    }
     XrVector3f tracking_center = centered ? center_position : head_position();
     float eye_height = centered ? base.view_height[2] + crouch_compensation : 26;
     float yaw_reference = centered ? body_yaw() : network_yaw * pi / 180;
@@ -1166,8 +1171,9 @@ static void transmit_pose(void)
     if (vr_pose_track_sample(vr.hands, vr.views[0].pose.orientation,
         vr.position_tracked ? &tracking_center : NULL,
         centered, yaw_reference, eye_height, &sample))
-        vr_pose_net_send(SDL_GetTicks(), sample.mask, sample.yaw, sample.hands,
+        vr_pose_net_send(now, sample.mask, sample.yaw, sample.hands,
                          sample.twist, sample.head_tilt, sample.wrist);
+    else vr_pose_net_suspend(now);
 }
 
 static bool one_hand_menu_keyboard(void)
@@ -2343,7 +2349,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             reset_panel_pointer_input();
         } else if (anchored && !vr.panel_anchor.active) reset_panel_pointer_input();
         poll_keyboard(win, frame && vr.focused && !vr.stopping);
-        if (!vr.focused) vr_pose_net_suspend(SDL_GetTicks());
+        if (!vr.focused || vr.head_orientation_lost) vr_pose_net_suspend(SDL_GetTicks());
         if (!frame)
             vr_controls_update_haptics(&vr.controls, vr.session, (VrHand[2]){0},
                 vr.focused && !vr.stopping, false, SDL_GetTicks());

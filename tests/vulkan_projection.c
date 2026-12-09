@@ -16,6 +16,9 @@ static unsigned origin_event_next, origin_event_count;
 static XrTime display_time;
 static XrResult wait_result = XR_SUCCESS, sync_result = XR_SUCCESS;
 static XrResult compositor_result = XR_SUCCESS;
+static XrBool32 should_render = XR_TRUE;
+static XrViewStateFlags view_flags = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT |
+    XR_VIEW_STATE_POSITION_TRACKED_BIT | XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
 static float trigger;
 static unsigned action_syncs;
 
@@ -42,7 +45,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrWaitFrame(XrSession session, const XrFrameWaitI
 {
     (void)session;
     (void)wait;
-    state->shouldRender = XR_TRUE;
+    state->shouldRender = should_render;
     state->predictedDisplayTime = display_time;
     return wait_result;
 }
@@ -61,8 +64,7 @@ XRAPI_ATTR XrResult XRAPI_CALL xrLocateViews(XrSession session, const XrViewLoca
     (void)locate;
     (void)capacity;
     (void)views;
-    state->viewStateFlags = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT |
-        XR_VIEW_STATE_POSITION_TRACKED_BIT;
+    state->viewStateFlags = view_flags;
     *count = 2;
     return XR_SUCCESS;
 }
@@ -337,6 +339,29 @@ static bool lost_controller_session(void)
     return true;
 }
 
+static bool head_tracking_flags(void)
+{
+    VrSession vr = {.session = (XrSession)(uintptr_t)1, .running = true, .focused = true};
+    expected = EMPTY;
+    unsigned prior = ended_empty;
+    if (!vr_begin_frame(&vr) || !vr.render || vr.head_orientation_lost) return false;
+    vr_end_frame(&vr, false, false);
+
+    view_flags &= ~XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
+    if (!vr_begin_frame(&vr) || !vr.render || !vr.head_orientation_lost) return false;
+    vr_end_frame(&vr, false, false);
+
+    should_render = XR_FALSE;
+    if (!vr_begin_frame(&vr) || vr.render || vr.head_orientation_lost) return false;
+    vr_end_frame(&vr, false, false);
+
+    should_render = XR_TRUE;
+    view_flags &= ~XR_VIEW_STATE_ORIENTATION_VALID_BIT;
+    if (!vr_begin_frame(&vr) || vr.render || !vr.head_orientation_lost) return false;
+    vr_end_frame(&vr, false, false);
+    return ended_empty == prior + 4;
+}
+
 int main(void)
 {
     VrSession vr = {.begun = true, .render = true, .foveated_frame = VrFoveatedEyeTracked};
@@ -465,5 +490,6 @@ int main(void)
     if (!interrupted_input()) return 22;
     if (!reference_space_change()) return 27;
     if (!lost_controller_session()) return 24;
+    if (!head_tracking_flags()) return 28;
     return 0;
 }

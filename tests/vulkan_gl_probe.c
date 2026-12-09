@@ -671,7 +671,7 @@ static bool write_remote_pose(FILE *file, const VrSession *vr, const XrVector3f 
 
 static bool record_remote_pose(const VrSession *vr, const char *path, unsigned stage)
 {
-    if (!vr->position_tracked) return false;
+    if (!vr->position_tracked || vr->head_orientation_lost) return false;
     XrVector3f left = vr->views[0].pose.position, right = vr->views[1].pose.position;
     XrVector3f head = {(left.x+right.x)*.5f, (left.y+right.y)*.5f, (left.z+right.z)*.5f};
     bool first = stage == RemoteAwaitPress;

@@ -721,6 +721,7 @@ bool vr_begin_frame(VrSession *vr)
     vr->local_origin_changed = false;
     vr->render = false;
     vr->position_tracked = false;
+    vr->head_orientation_lost = false;
     memset(vr->hands, 0, sizeof(vr->hands));
     for (unsigned hand = 0; hand < 2; ++hand)
         vr->hands[hand].trigger = vr->hands[hand].squeeze = NAN;
@@ -809,8 +810,11 @@ bool vr_begin_frame(VrSession *vr)
     uint32_t count = 0;
     const XrViewStateFlags valid = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
     for (unsigned eye = 0; eye < 2; ++eye) vr->views[eye].type = XR_TYPE_VIEW;
-    vr->render = ok(vr, xrLocateViews(vr->session, &locate, &view_state, 2, &count, vr->views),
-                    "xrLocateViews") && count == 2 && (view_state.viewStateFlags & valid) == valid;
+    bool located = ok(vr, xrLocateViews(vr->session, &locate, &view_state, 2, &count, vr->views),
+                      "xrLocateViews") && count == 2;
+    const XrViewStateFlags orientation = XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
+    vr->head_orientation_lost = !located || (view_state.viewStateFlags & orientation) != orientation;
+    vr->render = located && (view_state.viewStateFlags & valid) == valid;
     vr->position_tracked = vr->render && (view_state.viewStateFlags & XR_VIEW_STATE_POSITION_TRACKED_BIT);
     /* A focus interruption or local-origin change invalidates old gestures. */
     if (vr->focused && vr->render && !input_interrupted) {

@@ -3,6 +3,8 @@
 #include "avatar.h"
 #include "external_keyboard.h"
 #include "locomotion.h"
+#include "pose_net.h"
+#include "pose_net_fixture.h"
 #include "session.h"
 #include "studio_gl.h"
 #include "weapon_inventory.h"
@@ -34,6 +36,9 @@ static bool swim_fixture, swim_duck;
 static float swim_head_pitch, swim_weapon_pitch;
 static bool headset_turned;
 static bool room_scale_fixture;
+static bool head_orientation_lost;
+static unsigned pose_samples, pose_stops;
+static int pose_mask;
 static bool scope_fixture, lost_poses, scope_captured;
 static int scope_weapon = 23;
 static bool stock_lens_enabled, stock_lens_sample;
@@ -205,6 +210,7 @@ bool vr_begin_frame(VrSession *vr)
 {
     vr->focused = focused;
     vr->render = true;
+    vr->head_orientation_lost = head_orientation_lost;
     vr->hands[0].keyboard = shortcut && focused;
     if (stereo_dropout) {
         vr->begun = vr->running = true;
@@ -1074,6 +1080,69 @@ static int test_scope_release(void)
 
 static int chat_initialize(const void *engine, int version) { return engine && version == 7; }
 
+static void pose_status(TestStatus *status)
+{
+    *status = (TestStatus){.connected = true, .remote.type = 1};
+}
+
+static int pose_command(const char *command)
+{
+    if (!strcmp(command, ".svenvrpose stop")) ++pose_stops;
+    else if (sscanf(command, ".svenvrpose 4 %d", &pose_mask) == 1) ++pose_samples;
+    return 1;
+}
+
+static int test_pose_head_tracking_gap(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_ROOM_SCALE", "0", 1) ||
+        setenv("SVENVR_POSE_SERVER", "loopback", 1)) return 1;
+    room_scale_fixture = stereo_dropout = true;
+    static const TestNetApi network = {.status = pose_status};
+    const void *engine[134] = {[86] = &network, [97] = (void *)pose_command};
+    SDL_Window *window = (SDL_Window *)&first_window;
+    int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)chat_initialize);
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!initialize || !refdef || !move || !initialize(engine, 7)) return 2;
+    vr_pose_net_accept_capability(scope_time, 4);
+
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 3;
+    vr_desktop_swap(window, swap);
+    TestMove command = {0};
+    move(.01f, &command, 1);
+    if (!submitted_stereo || pose_samples != 1 || pose_stops || pose_mask != 3) return 4;
+
+    if (!draw_stereo(refdef)) return 5;
+    head_orientation_lost = true;
+    scope_time = 90;
+    vr_desktop_swap(window, swap);
+    // Stop on tracking loss even if Sven builds no movement command.
+    if (!submitted_stereo || pose_stops != 1 || pose_samples != 1) return 6;
+    scope_time = 210;
+    move(.01f, &command, 1);
+    if (pose_samples != 1 || pose_stops != 1) return 7;
+
+    // Orientation can recover while position tracking still has no live sample.
+    if (!draw_stereo(refdef)) return 8;
+    head_orientation_lost = false;
+    lost_poses = true;
+    scope_time = 220;
+    vr_desktop_swap(window, swap);
+    move(.01f, &command, 1);
+    if (!submitted_stereo || pose_samples != 2 || pose_mask != 0 || pose_stops != 1) return 9;
+
+    if (!draw_stereo(refdef)) return 10;
+    lost_poses = false;
+    scope_time = 310;
+    vr_desktop_swap(window, swap);
+    move(.01f, &command, 1);
+    if (!submitted_stereo || pose_samples != 3 || pose_mask != 3 || pose_stops != 1) return 11;
+    puts("The avatar suspended on head orientation loss, recovered head-only, then restored both tracked wrists.");
+    return 0;
+}
+
 static int backpack_server_command(const char *command)
 {
     if (!strcmp(command, backpack_classname) || (grid_fixture && !strcmp(command, grid_last_weapon))) ++backpack_draws;
@@ -1410,6 +1479,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--stock-reverse-flashlight")) return test_stock_flashlight(false, true);
     if (argc == 2 && !strcmp(argv[1], "--stereo-dropout")) return test_stereo_dropout();
     if (argc == 2 && !strcmp(argv[1], "--room-scale-tracking-gap")) return test_room_scale_tracking_gap();
+    if (argc == 2 && !strcmp(argv[1], "--pose-head-tracking-gap")) return test_pose_head_tracking_gap();
     if (argc == 2 && !strcmp(argv[1], "--scope-release")) return test_scope_release();
     if (argc == 2 && !strcmp(argv[1], "--external-text-retry")) return test_external_text_retry();
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_KEYBOARD", "steamvr", 1)) return 1;

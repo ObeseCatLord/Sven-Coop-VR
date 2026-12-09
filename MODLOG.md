@@ -1643,3 +1643,8 @@
 
 - The stock 32-player server checked all 992 sender-viewer pairs, with at least 17 samples per pair, a peak of 848 bytes per viewer tick, and a longest gap of 174 ms in the instrumented run.
 - Two independent observers loaded the packaged Linux adapter. Each saw the other viewer and 30 more teammates wave, kept both arm segments fixed, and restored stock animation after expiry. Each also rejected the other viewer’s packets, including packets from teammates common to both viewers. The Metamod fixture verified Sven’s outgoing message bytes and recipients for both recordings.
+
+## Suspend avatar sharing when headset orientation loses tracking
+
+- OpenXR can supply a usable view during a tracking loss. The Linux adapter continues rendering that view and requests a network pose reset as soon as it detects that headset orientation is no longer tracked, even when Sven issues no movement command. A frame skipped by the runtime leaves the existing timeout in effect.
+- The adapter regression checks the stop command, head-only recovery, and return of both wrists. It also passed with the extracted Linux archive. All 52 Linux CTests passed inside the isolated runner.

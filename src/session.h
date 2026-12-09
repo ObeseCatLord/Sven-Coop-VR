@@ -96,6 +96,7 @@ typedef struct {
     float world_dark;
     float eye_height_adjust; /* Applied vertical offset in tracking metres. */
     bool running, focused, begun, render, stopping, position_tracked;
+    bool head_orientation_lost; /* An attempted view locate lacks tracked orientation. */
 } VrSession;
 
 bool vr_session_create(VrSession *vr);
