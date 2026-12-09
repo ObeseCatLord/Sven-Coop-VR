@@ -43,6 +43,8 @@ static int backpack_active_weapon;
 static unsigned backpack_draws, backpack_returns, backpack_wrong_commands;
 static const char backpack_classname[] = "weapon_custom_42";
 static bool grid_fixture, grid_alt, grid_button, grid_accept = true, grid_miss;
+static unsigned desktop_view_saves, desktop_view_restores;
+static bool restored_after_scope;
 static float grid_grip, grid_axis;
 static unsigned grid_support, grid_frames, grid_hover, grid_page;
 static const char grid_last_weapon[] = "weapon_grid_54";
@@ -238,6 +240,21 @@ bool vr_capture(VrSession *vr, VrImage *image, unsigned source, int width, int h
     if (image != &vr->eyes[1] || !fail_right) return true;
     vr->stereo_wait_deferred = true;
     return false;
+}
+
+void vr_save_desktop_view(VrSession *vr, int width, int height)
+{
+    vr->mirror_saved = width == 640 && height == 480;
+    if (vr->mirror_saved) ++desktop_view_saves;
+}
+
+void vr_restore_desktop_view(VrSession *vr, int width, int height)
+{
+    if (vr->mirror_saved && width == 640 && height == 480) {
+        ++desktop_view_restores;
+        restored_after_scope = scope_captured;
+    }
+    vr->mirror_saved = false;
 }
 
 bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
@@ -746,6 +763,7 @@ static int test_scope_mount(bool stock)
     vr_desktop_swap(window, swap);
     if (!draw_stereo(refdef)) return 3;
     vr_desktop_swap(window, swap);
+    if (desktop_view_saves || desktop_view_restores) return 10;
 
     float client_data[8] = {[7] = 40};
     if (!update(client_data, .01f) || client_data[7] != 90 || !draw_stereo(refdef)) return 4;
@@ -754,6 +772,7 @@ static int test_scope_mount(bool stock)
         fabsf(submitted_lens.pose.position.x - .05f) > .0001f ||
         fabsf(submitted_lens.pose.position.y - .075f) > .0001f ||
         fabsf(submitted_lens.pose.position.z + .5f) > .0001f) return 5;
+    if (desktop_view_saves != 1 || desktop_view_restores != 1 || !restored_after_scope) return 11;
     if (stock && !stock_lens_enabled) return 9;
 
     lost_poses = true;

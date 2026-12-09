@@ -726,6 +726,11 @@ static void prepare_aim_sight(void)
 
 static void start_scope_pass(RefParams *params, bool render_scope)
 {
+    if (render_scope) {
+        int width, height;
+        drawable(&width, &height);
+        vr_save_desktop_view(&vr, width, height);
+    }
     *params = base;
     eye = ScopePass;
     projection_pending = render_scope;
@@ -1996,6 +2001,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         bool watch_only = (scripted_camera || fading_panel) && !menu_screen && !vr.keyboard.visible;
         if (vr.render) update_panel_anchor(gameplay_view, watch_only);
         vr.panel_pointer = update_panel_pointer(!gameplay_view && !watch_only && !scoreboard.visible && !vr.keyboard.external);
+        vr_restore_desktop_view(&vr, width, height);
         bool panel = !gameplay_view && (fading_panel ?
             vr_capture_cinema(&vr, cinema.camera, width, height, cinema.panel_light) :
             vr_capture(&vr, &vr.panel, 0, width, height));

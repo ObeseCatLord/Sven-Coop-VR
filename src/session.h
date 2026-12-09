@@ -55,6 +55,9 @@ typedef struct {
     int resolve_width, resolve_height;
     unsigned cinema_fbo, cinema_texture;
     bool cinema_cached;
+    unsigned mirror_fbo, mirror_texture, mirror_format;
+    int mirror_width, mirror_height;
+    bool mirror_saved;
     int keyboard_hover;
     bool keyboard_shifted;
     VrKeyboard keyboard;
@@ -111,4 +114,6 @@ int vr_capture_hud(VrSession *vr, int width, int height, int (*redraw)(float, in
 #endif
 bool vr_end_frame(VrSession *vr, bool stereo, bool panel);
 bool vr_capture_cinema(VrSession *vr, bool camera, int width, int height, float light);
+void vr_save_desktop_view(VrSession *vr, int width, int height);
+void vr_restore_desktop_view(VrSession *vr, int width, int height);
 #endif

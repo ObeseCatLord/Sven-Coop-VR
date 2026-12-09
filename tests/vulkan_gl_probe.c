@@ -645,6 +645,58 @@ static bool begin_drawable_frame(VrSession *vr)
     return false;
 }
 
+static bool window_matches_wide_view(int width, int height)
+{
+    unsigned char top[4], bottom[4];
+    glReadPixels(width/2, 3*height/4, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, top);
+    glReadPixels(width/2, height/4, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, bottom);
+    return top[0] == 255 && top[1] == 0 && top[2] == 0 &&
+        bottom[0] == 0 && bottom[1] == 0 && bottom[2] == 255;
+}
+
+static bool check_scope_mirror(VrSession *vr, unsigned source, int width, int height)
+{
+    if (!begin_drawable_frame(vr)) return false;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glEnable(GL_FRAMEBUFFER_SRGB);
+    paint(width, height);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(0, 0, 1, 1);
+    vr_save_desktop_view(vr, width, height);
+    if (!vr->mirror_saved || !glIsEnabled(GL_SCISSOR_TEST) ||
+        !glIsEnabled(GL_FRAMEBUFFER_SRGB)) return false;
+
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0, 1, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBindFramebuffer(GL_FRAMEBUFFER, source);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (!vr_capture(vr, &vr->scope, source, width, height)) return false;
+    const unsigned char *pixels = vr->scope.vk_upload.pixels;
+    size_t sample = (size_t)vr->scope.width * (vr->scope.height*3/8) + vr->scope.width*3/8;
+    if (!pixels || pixels[4*sample+1] != 255) return false;
+
+    glEnable(GL_SCISSOR_TEST);
+    vr_restore_desktop_view(vr, width, height);
+    GLint read, draw;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+    if ((unsigned)read != source || (unsigned)draw != source || vr->mirror_saved ||
+        !glIsEnabled(GL_SCISSOR_TEST) || !glIsEnabled(GL_FRAMEBUFFER_SRGB)) return false;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (!window_matches_wide_view(width, height)) return false;
+    vr_save_desktop_view(vr, width, height);
+    if (!vr->mirror_saved) return false;
+    glDisable(GL_SCISSOR_TEST);
+    glClear(GL_COLOR_BUFFER_BIT);
+    vr_restore_desktop_view(vr, width + 1, height);
+    if (vr->mirror_saved || window_matches_wide_view(width, height) || glGetError() != GL_NO_ERROR)
+        return false;
+    printf("The window retained its wide view after scope capture%s, with GL state restored.\n",
+        source ? " from a four-sample framebuffer" : "");
+    return true;
+}
+
 static bool grid_probe_eyes(VrSession *vr, GLuint source, int width, int height)
 {
     if (!begin_drawable_frame(vr)) return false;
@@ -988,7 +1040,10 @@ int main(int argc, char **argv)
     bool multisample = msaa != NULL;
     SDL_Window *window = SDL_CreateWindow("SvenVR Vulkan transport probe", 0, 0, 96, 80, SDL_WINDOW_OPENGL);
     SDL_GLContext context = window ? SDL_GL_CreateContext(window) : NULL;
-    if (!context) return 3;
+    if (!context) {
+        fprintf(stderr, "Could not create the software OpenGL window: %s\n", SDL_GetError());
+        return 3;
+    }
     const char *renderer = (const char *)glGetString(GL_RENDERER);
     if (!renderer || !strstr(renderer, "llvmpipe")) return 4;
     if (setenv("SVENVR_GRAPHICS", "vulkan", 1) != 0 || setenv("SVENVR_STEREO", "1", 1) != 0) return 5;
@@ -1051,6 +1106,10 @@ int main(int argc, char **argv)
         glGetIntegerv(GL_SAMPLES, &samples);
         if (samples != 4 || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) goto done;
         printf("OpenGL capture source uses %d samples\n", samples);
+    }
+    if (getenv("SVENVR_PROBE_SCOPE_MIRROR")) {
+        status = check_scope_mirror(&vr, source, width, height) ? 0 : 17;
+        goto cleanup;
     }
     for (unsigned attempt = 0; attempt < attempts && panel_frames < 2 && !vr.stopping; ++attempt) {
         if (!vr_begin_frame(&vr)) {
@@ -1222,6 +1281,7 @@ done:
         status = 13;
     if (!status && !input_loss_fixture && getenv("SVENVR_PROBE_RESTART") && !check_runtime_restart(&vr, source, width, height))
         status = 10;
+cleanup:
     if (source) glDeleteFramebuffers(1, &source);
     if (source_color) glDeleteRenderbuffers(1, &source_color);
     vr_session_destroy(&vr);

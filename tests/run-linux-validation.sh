@@ -68,6 +68,10 @@ run 'Simulated Monado rendering matrix' --x11 -- bash -ceu '
         env SVENVR_PROBE_GRAPHICS_FALLBACK=1 "$probe"
     check "CPU transfer from a multisampled sRGB framebuffer" "OpenGL capture source uses 4 samples" \
         env SVENVR_PROBE_MSAA=srgb "$probe"
+    check "Wide monitor view beside the VR scope" "window retained its wide view" \
+        env SVENVR_PROBE_SCOPE_MIRROR=1 "$probe"
+    check "Wide monitor view with a multisampled scope source" "wide view after scope capture from a four-sample framebuffer" \
+        env SVENVR_PROBE_SCOPE_MIRROR=1 SVENVR_PROBE_MSAA=srgb "$probe"
     check "OpenXR session restart" "Recreated the OpenXR session" \
         env SVENVR_PROBE_RESTART=1 "$probe"
     check "Controller-poll session loss" "ended an empty frame without acquiring" \

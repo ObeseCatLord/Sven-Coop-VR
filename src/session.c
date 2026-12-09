@@ -637,6 +637,8 @@ void vr_session_destroy(VrSession *vr)
     if (vr->resolve_texture) glDeleteTextures(1, &vr->resolve_texture);
     if (vr->cinema_fbo) glDeleteFramebuffers(1, &vr->cinema_fbo);
     if (vr->cinema_texture) glDeleteTextures(1, &vr->cinema_texture);
+    if (vr->mirror_fbo) glDeleteFramebuffers(1, &vr->mirror_fbo);
+    if (vr->mirror_texture) glDeleteTextures(1, &vr->mirror_texture);
     if (vr->keyboard_fbo) glDeleteFramebuffers(1, &vr->keyboard_fbo);
     if (vr->keyboard_texture) glDeleteTextures(1, &vr->keyboard_texture);
     if (vr->weapon_grid_fbo) glDeleteFramebuffers(1, &vr->weapon_grid_fbo);
@@ -707,6 +709,7 @@ static bool apply_local_origin_changes(VrSession *vr)
 
 bool vr_begin_frame(VrSession *vr)
 {
+    vr->mirror_saved = false;
     vr->local_origin_changed = false;
     vr->render = false;
     vr->position_tracked = false;
@@ -1095,6 +1098,80 @@ static bool allocate_color_attachment(unsigned texture, GLenum format, int width
     if (actual_width != width || actual_height != height || (GLenum)actual_format != format) return false;
     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
     return glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+}
+
+static bool prepare_mirror(VrSession *vr, int width, int height)
+{
+    if (!vr->mirror_fbo) glGenFramebuffers(1, &vr->mirror_fbo);
+    if (!vr->mirror_texture) glGenTextures(1, &vr->mirror_texture);
+    if (!vr->mirror_fbo || !vr->mirror_texture) return false;
+    GLint encoding = GL_LINEAR;
+    glGetFramebufferAttachmentParameteriv(GL_READ_FRAMEBUFFER, GL_BACK_LEFT,
+        GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING, &encoding);
+    GLenum format = encoding == GL_SRGB ? GL_SRGB8_ALPHA8 : GL_RGBA8;
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vr->mirror_fbo);
+    if (width == vr->mirror_width && height == vr->mirror_height && format == vr->mirror_format)
+        return true;
+    vr->mirror_width = vr->mirror_height = 0;
+    if (!allocate_color_attachment(vr->mirror_texture, format, width, height)) return false;
+    vr->mirror_width = width;
+    vr->mirror_height = height;
+    vr->mirror_format = format;
+    return true;
+}
+
+static bool copy_desktop_view(VrSession *vr, int width, int height, bool saving)
+{
+    if (width <= 0 || height <= 0) return false;
+    GLint read, draw, buffer;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    GLboolean double_buffered = GL_FALSE;
+    glGetBooleanv(GL_DOUBLEBUFFER, &double_buffered);
+    if (!double_buffered) {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+        return false;
+    }
+    GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST), srgb = glIsEnabled(GL_FRAMEBUFFER_SRGB);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_FRAMEBUFFER_SRGB);
+
+    bool ready;
+    if (saving) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        glGetIntegerv(GL_READ_BUFFER, &buffer);
+        glReadBuffer(GL_BACK);
+        ready = glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE &&
+            prepare_mirror(vr, width, height);
+    } else {
+        glGetIntegerv(GL_DRAW_BUFFER, &buffer);
+        glDrawBuffer(GL_BACK);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, vr->mirror_fbo);
+        ready = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE &&
+            glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    }
+    if (ready)
+        glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    if (saving) glReadBuffer(buffer);
+    else glDrawBuffer(buffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+    if (srgb) glEnable(GL_FRAMEBUFFER_SRGB);
+    if (scissor) glEnable(GL_SCISSOR_TEST);
+    return ready;
+}
+
+void vr_save_desktop_view(VrSession *vr, int width, int height)
+{
+    vr->mirror_saved = copy_desktop_view(vr, width, height, true);
+}
+
+void vr_restore_desktop_view(VrSession *vr, int width, int height)
+{
+    bool current = vr->mirror_saved && width == vr->mirror_width && height == vr->mirror_height;
+    vr->mirror_saved = false;
+    if (current) copy_desktop_view(vr, width, height, false);
 }
 
 static bool resolve_capture_source(VrSession *vr, unsigned source, int width, int height)

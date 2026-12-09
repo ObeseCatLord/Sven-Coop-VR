@@ -104,6 +104,8 @@ If the weapon controller loses aim tracking while zoomed, the inset centers and 
 
 Set `SVENVR_SCOPE_MOUNT="4 2 3 4"` to mount the circular inset on the tracked weapon model. The four values are forward, right, up, and lens diameter in GoldSrc units. This example is a starting point for tuning a viewmodel. The mount mirrors its lateral offset for left-handed play and uses the lens’s size and distance to calculate its zoom. Without a tracked weapon model, the inset uses your usual aim-following or centered layout.
 
+The Linux monitor keeps the wide gameplay view during OpenGL lens capture.
+
 Set `SVENVR_SCOPE_MOUNT=stock` to position the inset on the animated eyepiece of Sven Co-op 5.26’s stock crossbow or M40A1 viewmodel. An unrecognized weapon model uses the usual scope placement. Custom models can use the four-value mount setting.
 
 Set `SVENVR_AIM_SIGHT=beam` for a red laser beam or `SVENVR_AIM_SIGHT=dot` for a dot. Both follow one- or two-handed aim from Sven’s predicted firing origin. The beam stops at the first obstruction and uses scene depth. Each eye checks whether it can see the dot. The scope crosshair takes over while zoomed, and the RPG keeps its own guidance sight. The sight defaults to off. Double-click the off-hand stick while unzoomed to cycle through beam, dot, and off. Holding that stick click still opens the scoreboard. The same cycle is available through `svenvr_cycle_aim_sight` in the game console.
@@ -459,6 +461,8 @@ Set `SVENVR_PROBE_SCOPE_FENCE_DEFERRAL=1` to simulate a busy scope upload or `SV
 Set `SVENVR_PROBE_HUD_FENCE_DEFERRAL=1` to verify that a busy Vulkan HUD upload skips the HUD for a frame while stereo and the scope continue. The next frame checks that the HUD returns alongside the scope.
 
 Set `SVENVR_PROBE_SCOPE_MAGNIFICATION=1` with `SVENVR_PROBE_NATIVE_SCOPE=1` to measure magnification from rendered pixels in the lens and both stereo eyes. Pass the installed `svencoop1.bsp` and set `SVENVR_PROBE_CAMERA="-2504 776 -247 180"` to reproduce the test.
+
+Set `SVENVR_PROBE_SCOPE_MIRROR=1` to verify the wide monitor view and the OpenXR scope pixels independently, including the resize fallback. Add `SVENVR_PROBE_MSAA=srgb` to test a four-sample scope source.
 
 With a BSP map passed to the probe, set `SVENVR_PROBE_EYE_FENCE_DEFERRAL=1` to simulate unfinished work for the right eye. The probe checks that neither eye acquires a new swapchain image, skips the projection while staying in gameplay, and then resumes native stereo and the scope. Set `SVENVR_PROBE_EYE_SETUP_RECOVERY=1` to test the floating-panel fallback for a command buffer setup failure.
 

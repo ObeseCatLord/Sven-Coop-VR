@@ -1503,3 +1503,9 @@
 
 - A viewer that had received an acknowledgement kept checking the old subscription indefinitely if a replacement relay never answered its health checks. It now starts a fresh subscription after four seconds without a matching acknowledgement or accepted pose. Valid poses keep the subscription alive, and older relays that never acknowledged stay on their existing check interval.
 - The regression reproduces silent failure, then verifies that fresh poses avoid unnecessary resubscription and that queued packets under the old nonce are rejected. The stock Linux relay test replays the real reload traffic a second time with its reset reply withheld. The observer negotiates again and applies the next wave at fixed joint lengths. The full roster, engine-captured simulated Monado wave and all 43 Linux CTests passed inside the GPU-isolated runner.
+
+## Preserve the desktop view during scope rendering
+
+- The OpenGL scope pass now saves the wide desktop view and restores it after the scope lens is captured. The same fix applies when the Vulkan renderer uses OpenGL to capture the lens. The copy runs only when the game draws a separate OpenGL scope pass.
+- Simulated Monado verified the desktop and lens pixels separately, including a 4× MSAA scope source. A separate llvmpipe test restored the pixels of a 4× MSAA desktop back buffer. On the installed `svencoop1` map, the native Vulkan lens enlarged the marker from 87 to 174 pixels while it stayed at 3 pixels per eye in the wide view. All 43 Linux CTests passed.
+- The simulated right-hand wave passed through the stock Linux relay and UDP replay. The Studio observer preserved joint lengths on 101 player rigs and 37 attached models. Tests ran with software graphics in the existing isolated runner.
