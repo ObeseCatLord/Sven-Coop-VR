@@ -378,7 +378,8 @@ static void reset_controller_gestures(void)
 
 static bool scope_zoomed(void)
 {
-    return vr.scope.swapchain && vr_scope_weapon_tangent(&scope_zoom, vr_avatar_active_weapon(), nominal_fov) > 0;
+    return vr_session_has_scope(&vr) &&
+        vr_scope_weapon_tangent(&scope_zoom, vr_avatar_active_weapon(), nominal_fov) > 0;
 }
 
 static bool scoreboard_pressed(void)
@@ -708,7 +709,7 @@ static double prepare_scope(const VrViewmodelPose *model)
     const VrHand *hand = &vr.hands[dominant_hand];
     vr.scope_placement = (VrScopePlacement){0};
     vr_avatar_begin_scope_sample(false);
-    if (!vr.focused || !vr.scope.swapchain) return 0;
+    if (!vr.focused || !vr_session_has_scope(&vr)) return 0;
     double tangent = vr_scope_weapon_tangent(&scope_zoom, vr_avatar_active_weapon(), nominal_fov);
     if (tangent <= 0 || !vr_scope_origin(scope_origin, base.sim_origin, base.view_height)) return 0;
     float body = body_yaw();
@@ -1445,7 +1446,7 @@ static void move(float frametime, UserCmd *cmd, int active)
         !trigger_consumed && !weapon.shifted && !(cmd->buttons & (1u | (1u << 11)));
     if (vr_controls_melee(&melee_swing, swing_ready ? weapon_id : 0, head, dominant->grip.position, vr.time))
         cmd->buttons |= 1u;
-    if (scope_proximity_enabled && !one_hand && vr.scope.swapchain) {
+    if (scope_proximity_enabled && !one_hand && vr_session_has_scope(&vr)) {
         float distance = NAN;
         /* Distance comes from the head and dominant grip. Only entry needs the brace. */
         if (vr.position_tracked && dominant->grip_valid) {
@@ -1647,14 +1648,14 @@ static int hud_redraw(float time, int intermission)
 #ifdef SVENVR_HAVE_WORLD
     if (native_frame) {
         capture_scope_for_native_eyes(width, height);
-        if ((native_scope || vr.scope_ready) && vr.max_layers < 3)
+        if ((native_scope || vr.scope_ready) && (vr.max_layers < 3 || vr.scope_layer_exclusive))
             return real_hud_redraw(time, intermission);
     } else
 #endif
     {
         unsigned overlays = (scope_tangent > 0) + weapon_grid.open;
         if (!vr.gl_hud_pixels || eye < 0 || projection_pending || !world_input ||
-            vr.max_layers < 2u + overlays)
+            vr.max_layers < 2u + overlays || (scope_tangent > 0 && vr.scope_layer_exclusive))
             return real_hud_redraw(time, intermission);
     }
     vr.hud_weapon_hand = dominant_hand;
@@ -1680,7 +1681,7 @@ static int update_client_data(void *data, float time)
         if (!zoomed || prior_scope_weapon != scope_zoom.weapon)
             scope_aim = (VrScopeAim){.stable = scope_default_stable, .switch_armed = scope_aim.switch_armed};
         if (enable_stereo && vr.focused && world_input && !scoreboard.visible &&
-            !vr.keyboard.visible && vr.scope.swapchain && (zoomed || scope_zoom.stale)) {
+            !vr.keyboard.visible && vr_session_has_scope(&vr) && (zoomed || scope_zoom.stale)) {
             /* Keep the engine culling frustum wide, including the peripheral passes. */
             memcpy(fov, &nominal_fov, sizeof(nominal_fov));
         }

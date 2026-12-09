@@ -1556,9 +1556,10 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     scope.subImage.imageRect.extent = (XrExtent2Di){vr->scope.width, vr->scope.height};
     enum { MaxFrameLayers = 3 + VrHudRegions };
     const XrCompositionLayerBaseHeader *layers[MaxFrameLayers] = {stereo ? (const void *)&view : (const void *)&screen};
-    bool show_scope = stereo && !vr->world_dark && vr->scope_ready && vr->scope.swapchain;
-    bool show_grid = stereo && !vr->world_dark && vr->weapon_grid_ready && vr->weapon_grid.swapchain &&
-        vr->local && vr->max_layers >= 2u + show_scope;
+    bool show_scope = stereo && !vr->world_dark && vr->scope_ready && vr_session_has_scope(vr);
+    bool extra_overlays = !(show_scope && vr->scope_layer_exclusive);
+    bool show_grid = stereo && !vr->world_dark && extra_overlays && vr->weapon_grid_ready &&
+        vr->weapon_grid.swapchain && vr->local && vr->max_layers >= 2u + show_scope;
     XrCompositionLayerQuad grid = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = vr->local,
         .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = vr->weapon_grid_pose,
         .subImage = {.swapchain = vr->weapon_grid.swapchain, .imageRect.extent = {VrGridWidth, VrGridHeight}},
@@ -1571,7 +1572,7 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
         .layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT,
         .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = {.orientation.w = 1,
             .position = {0, -.20f, -1.65f}}, .size = {1.25f,0}};
-    if (stereo && !vr->world_dark && vr->hud_ready && vr->hud.swapchain && vr->hud_width > 0 &&
+    if (stereo && !vr->world_dark && extra_overlays && vr->hud_ready && vr->hud.swapchain && vr->hud_width > 0 &&
         vr->hud_height > 0 && vr->max_layers >= 2u + overlays) {
         hud.size.height = hud.size.width * (float)vr->hud_height / (float)vr->hud_width;
         hud.subImage.swapchain = vr->hud.swapchain;
@@ -1612,6 +1613,21 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     if (show_grid && result == XR_ERROR_LAYER_INVALID) {
         vr->weapon_grid_unavailable = true;
         vr_log("SvenVR: OpenXR rejected the weapon grid layer\n");
+    }
+    bool scope_rejected = show_scope &&
+        (result == XR_ERROR_LAYER_INVALID || result == XR_ERROR_LAYER_LIMIT_EXCEEDED);
+#ifdef SVENVR_HAVE_WORLD
+    /* Retry without the rejected depth chain before blaming the scope quad. */
+    if (show_depth && result == XR_ERROR_LAYER_INVALID) scope_rejected = false;
+#endif
+    if (scope_rejected) {
+        if (layer_count > 2) {
+            vr->scope_layer_exclusive = true;
+            vr_log("SvenVR: retrying the scope as the only overlay on the next frame\n");
+        } else {
+            vr->scope_layer_unavailable = true;
+            vr_log("SvenVR: OpenXR rejected the scope overlay, continuing with stereo\n");
+        }
     }
     vr->begun = false;
     vr->render = false;

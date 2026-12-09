@@ -102,6 +102,8 @@ In stereo mode, use a weapon’s normal zoom control to open a **picture-in-pict
 
 With the stock crossbow or sniper rifle, brace the weapon with both hands and bring the dominant grip within 28 cm of the headset to request zoom. If a conflicting input delays the request, keep the weapon braced and close. Move it past 33 cm or release the support grip to leave a gesture-activated zoom. The inset follows Sven’s actual zoom state, and manual secondary fire takes priority. Set `SVENVR_SCOPE_PROXIMITY=0` to disable the gesture. Live weapon gameplay still needs verification.
 
+If the compositor rejects a frame containing the scope and other overlays, the next frame reserves the overlay slot for the scope. If the scope fails on its own, stereo gameplay continues without the inset for that OpenXR session. The desktop game keeps its stock weapon FOV in that case.
+
 If the weapon controller loses aim tracking while zoomed, the inset centers and follows Sven’s normal aim. The surrounding view stays at normal magnification. The inset follows the controller again when aim tracking returns. An interruption in either hand’s aim or grip tracking also keeps gesture-activated zoom open. Once tracking is back, move the weapon past the release distance or release the support grip to unzoom.
 
 When you switch weapons, the old lens closes while Sven restores its normal field of view. A fresh zoom opens the lens for the new weapon.

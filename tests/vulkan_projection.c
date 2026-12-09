@@ -5,7 +5,7 @@
 #include <string.h>
 
 static enum {
-    REGULAR, FOVEATED, PANEL, ANCHORED_PANEL, SCOPED, FOVEATED_SCOPED, WITH_HUD,
+    REGULAR, FOVEATED, PANEL, ANCHORED_PANEL, SCOPED, SCOPED_WITH_HUD, FOVEATED_SCOPED, WITH_HUD,
     FOVEATED_ALL, WRIST, WRIST_DOCKED, EMPTY
 } expected;
 static unsigned ended_empty;
@@ -152,9 +152,10 @@ XRAPI_ATTR XrResult XRAPI_CALL xrEndFrame(XrSession session, const XrFrameEndInf
         ++ended_empty;
         return XR_SUCCESS;
     }
-    bool scoped = expected == SCOPED || expected == FOVEATED_SCOPED || expected == FOVEATED_ALL;
+    bool scoped = expected == SCOPED || expected == SCOPED_WITH_HUD ||
+        expected == FOVEATED_SCOPED || expected == FOVEATED_ALL;
     bool foveated = expected == FOVEATED || expected == FOVEATED_SCOPED || expected == FOVEATED_ALL;
-    bool with_hud = expected == WITH_HUD || expected == FOVEATED_ALL;
+    bool with_hud = expected == WITH_HUD || expected == SCOPED_WITH_HUD || expected == FOVEATED_ALL;
     bool wrist = expected == WRIST || expected == WRIST_DOCKED;
     if (end->layerCount != 1u + scoped + with_hud + 3u*wrist || !end->layers) return XR_ERROR_VALIDATION_FAILURE;
     if (expected == PANEL || expected == ANCHORED_PANEL) {
@@ -362,9 +363,49 @@ static bool head_tracking_flags(void)
     return ended_empty == prior + 4;
 }
 
+static bool scope_layer_recovery(void)
+{
+    VrSession vr = {.max_layers = 3, .head = (XrSpace)(uintptr_t)1,
+        .eyes = {{.swapchain = swapchain(1), .width = 10}, {.swapchain = swapchain(2), .width = 20}},
+        .scope = {.swapchain = swapchain(6), .width = 512, .height = 512},
+        .hud = {.swapchain = swapchain(7), .width = 960, .height = 540},
+        .hud_width = 800, .hud_height = 600};
+
+    vr.begun = vr.hud_ready = vr.scope_ready = true;
+    expected = SCOPED_WITH_HUD;
+    compositor_result = XR_ERROR_LAYER_LIMIT_EXCEEDED;
+    if (vr_end_frame(&vr, true, false) || !vr.scope_layer_exclusive || !vr_session_has_scope(&vr))
+        return false;
+
+    vr.begun = vr.hud_ready = vr.scope_ready = true;
+    expected = SCOPED;
+    compositor_result = XR_SUCCESS;
+    if (!vr_end_frame(&vr, true, false)) return false;
+
+    vr.begun = vr.hud_ready = true;
+    expected = WITH_HUD;
+    if (!vr_end_frame(&vr, true, false)) return false;
+
+    vr.begun = vr.hud_ready = vr.scope_ready = true;
+    expected = SCOPED;
+    compositor_result = XR_ERROR_LAYER_INVALID;
+    if (vr_end_frame(&vr, true, false) || vr_session_has_scope(&vr)) return false;
+
+    vr.begun = vr.hud_ready = vr.scope_ready = true;
+    expected = WITH_HUD;
+    compositor_result = XR_SUCCESS;
+    if (!vr_end_frame(&vr, true, false)) return false;
+
+    vr.begun = vr.scope_ready = true;
+    vr.scope_layer_unavailable = false;
+    vr.max_layers = 1;
+    expected = REGULAR;
+    return !vr_session_has_scope(&vr) && vr_end_frame(&vr, true, false);
+}
+
 int main(void)
 {
-    VrSession vr = {.begun = true, .render = true, .foveated_frame = VrFoveatedEyeTracked};
+    VrSession vr = {.begun = true, .render = true, .max_layers = 3, .foveated_frame = VrFoveatedEyeTracked};
     for (unsigned i = 0; i < 2; ++i) {
         vr.eyes[i].swapchain = swapchain(i + 1);
         vr.eyes[i].width = (int)(i + 1) * 10;
@@ -491,5 +532,6 @@ int main(void)
     if (!reference_space_change()) return 27;
     if (!lost_controller_session()) return 24;
     if (!head_tracking_flags()) return 28;
+    if (!scope_layer_recovery()) return 29;
     return 0;
 }

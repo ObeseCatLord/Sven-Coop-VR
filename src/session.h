@@ -97,7 +97,13 @@ typedef struct {
     float eye_height_adjust; /* Applied vertical offset in tracking metres. */
     bool running, focused, begun, render, stopping, position_tracked;
     bool head_orientation_lost; /* An attempted view locate lacks tracked orientation. */
+    bool scope_layer_exclusive, scope_layer_unavailable;
 } VrSession;
+
+static inline bool vr_session_has_scope(const VrSession *vr)
+{
+    return vr->max_layers >= 2 && vr->scope.swapchain && !vr->scope_layer_unavailable;
+}
 
 bool vr_session_create(VrSession *vr);
 bool vr_session_restart(VrSession *vr);

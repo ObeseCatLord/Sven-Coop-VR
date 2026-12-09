@@ -22,6 +22,7 @@ static unsigned loss_ends, loss_acquires;
 static XrSwapchain grid_image, grid_probe_scope;
 static XrSpace grid_space;
 static bool check_grid_layers, expect_grid, expect_grid_scope;
+static bool reject_grid_and_scope;
 static float grid_expected_y;
 #ifdef SVENVR_HAVE_WORLD
 static VkFence defer_hud_fence;
@@ -103,6 +104,14 @@ XrResult XRAPI_CALL __wrap_xrEndFrame(XrSession session, const XrFrameEndInfo *i
             scope |= quad->subImage.swapchain == grid_probe_scope;
         }
         if (grid != expect_grid || scope != expect_grid_scope) return XR_ERROR_VALIDATION_FAILURE;
+        if (reject_grid_and_scope && grid && scope) {
+            reject_grid_and_scope = false;
+            XrFrameEndInfo empty = *info;
+            empty.layerCount = 0;
+            empty.layers = NULL;
+            XrResult result = __real_xrEndFrame(session, &empty);
+            return result == XR_SUCCESS ? XR_ERROR_LAYER_LIMIT_EXCEEDED : result;
+        }
     }
 #ifdef SVENVR_HAVE_WORLD
     if (gl_hud_verify_layout && !check_gl_hud_layers(info)) {
@@ -853,6 +862,21 @@ static bool check_weapon_grid(VrSession *vr, GLuint source, int width, int heigh
     if (!vr->weapon_grid_submitted || probe_late_eye_acquires != 1 || probe_late_eye_releases != 1 ||
         !grid_highlight(&vr->weapon_grid, 2) || glGetError() != GL_NO_ERROR) return false;
     vr->max_layers = layers;
+    if (layers >= 3) {
+        if (!grid_probe_eyes(vr, source, width, height) ||
+            !vr_capture_weapon_grid(vr, &grid, pose) || !vr_capture(vr, &vr->scope, source, width, height))
+            return false;
+        vr->scope_ready = reject_grid_and_scope = true;
+        if (grid_probe_end(vr, pose, true, true) || reject_grid_and_scope || !vr->scope_layer_exclusive)
+            return false;
+        if (!grid_probe_eyes(vr, source, width, height) ||
+            !vr_capture_weapon_grid(vr, &grid, pose) || !vr_capture(vr, &vr->scope, source, width, height))
+            return false;
+        vr->scope_ready = true;
+        if (!grid_probe_end(vr, pose, false, true)) return false;
+        vr->scope_layer_exclusive = false;
+        puts("Monado accepted stereo and the scope after an injected rejection of concurrent overlays.");
+    }
     puts("Monado accepted the wrist weapon grid with stereo, reused its pixels during pose changes, and recovered from an overlay wait timeout.");
     puts("Grid pixels matched the highlighted cell and the scope retained priority with a two-layer limit.");
     return true;

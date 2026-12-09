@@ -1648,3 +1648,8 @@
 
 - OpenXR can supply a usable view during a tracking loss. The Linux adapter continues rendering that view and requests a network pose reset as soon as it detects that headset orientation is no longer tracked, even when Sven issues no movement command. A frame skipped by the runtime leaves the existing timeout in effect.
 - The adapter regression checks the stop command, head-only recovery, and return of both wrists. It also passed with the extracted Linux archive. All 52 Linux CTests passed inside the isolated runner.
+
+## Recover stereo when the compositor rejects the scope overlay
+
+- When the runtime rejects a scoped frame with additional overlays, the next scoped frame reserves the overlay slot for the scope. An invalid layer error with projection depth first uses the existing color-only retry. If the standalone scope still fails, stereo continues with the inset disabled for the session and the desktop retains its stock weapon FOV.
+- The isolated Monado software probe injected a layer-limit rejection and then submitted both eyes with the scope. It also verified scope priority at a two-layer limit. All 52 Linux CTests passed, and the rebuilt Linux archive passed the adapter's scope placement and fallback checks.

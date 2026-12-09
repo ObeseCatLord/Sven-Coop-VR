@@ -40,6 +40,7 @@ static bool head_orientation_lost;
 static unsigned pose_samples, pose_stops;
 static int pose_mask;
 static bool scope_fixture, lost_poses, scope_captured;
+static bool scope_layer_unavailable;
 static int scope_weapon = 23;
 static bool stock_lens_enabled, stock_lens_sample;
 static VrScopePlacement submitted_lens;
@@ -226,6 +227,8 @@ bool vr_begin_frame(VrSession *vr)
         vr->hands[0].secondary = offhand_secondary;
         if (scope_fixture) {
             vr->scope.swapchain = (XrSwapchain)(uintptr_t)1;
+            vr->max_layers = 3;
+            vr->scope_layer_unavailable = scope_layer_unavailable;
             vr->position_tracked = !lost_poses;
             vr->hands[1].grip.position.z = dominant_depth;
             vr->hands[0].grip.position = (XrVector3f){.25f, 0, dominant_depth};
@@ -1333,7 +1336,16 @@ static int test_scope_mount(bool stock)
     if (!draw_stereo(refdef)) return 7;
     vr_desktop_swap(window, swap);
     if (!submitted_stereo || !scope_captured || submitted_lens.width || stock_lens_enabled) return 8;
-    puts("The tracked weapon placed the scope at its eyepiece and tracking loss restored the centered inset.");
+
+    scope_layer_unavailable = true;
+    if (!draw_stereo(refdef)) return 12;
+    vr_desktop_swap(window, swap);
+    scope_captured = false;
+    client_data[7] = 40;
+    if (!update(client_data, .01f) || client_data[7] != 40 || !draw_stereo(refdef)) return 13;
+    vr_desktop_swap(window, swap);
+    if (!submitted_stereo || scope_captured || submitted_lens.width) return 14;
+    puts("The scope followed its eyepiece, centered after tracking loss, and left stereo and stock FOV available when the inset was disabled.");
     return 0;
 }
 
