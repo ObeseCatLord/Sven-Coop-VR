@@ -259,7 +259,11 @@ SVENVR_LAVAPIPE_ICD=/path/to/lvp_icd.json ./tests/run-linux-validation.sh \
   /path/to/32-bit-libraries "$HOME/.steam/sdk32"
 ```
 
-The suite runs Linux CTests, checks both graphics paths, exercises floating panels and the scope on the installed `svencoop1` map, and verifies that either simulated hand can wave through the stock dedicated server relay and UDP observer without stretching any installed player or held model. It also checks reconnects, crowded relays, and stock ladder movement. Exit status 77 means the fixtures passed and the two real clients both stopped at Steam initialization before ordinary LAN sign-on. Exit status 1 indicates a failed check.
+The suite runs Linux CTests, checks both graphics paths, exercises floating panels and the scope on the installed `svencoop1` map, and verifies that either simulated hand can wave through the stock dedicated server relay and UDP observer without stretching any installed player or held model. It also checks reconnects, same-map restarts, the transition to `svencoop2`, a crowded relay with players waving different hands, and stock ladder movement.
+
+Append the absolute paths to the i386 `metamod.so` library and its source tree to check the engine's actual outgoing `TextMsg` bytes for both simulated waves. With these arguments, the suite also tests physical grenade launches and independent VR ladder steering on the stock Linux server.
+
+Exit status 77 means the fixtures passed and the two real clients both stopped at Steam initialization before ordinary LAN sign-on. Exit status 1 indicates a failed check.
 
 To run CTest through the sandbox, copy its test manifest into the writable scratch directory. The built test binaries are executed from the read-only build directory.
 

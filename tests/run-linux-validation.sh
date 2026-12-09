@@ -2,10 +2,11 @@
 # Exercise the regular i386 Linux adapter with simulated Monado and software graphics.
 set -euo pipefail
 
-if [[ $# != 4 || $1 != /* || ! -r $1/svencoop/maps/svencoop1.bsp ||
+if [[ ( $# != 4 && $# != 6 ) || $1 != /* || ! -r $1/svencoop/maps/svencoop1.bsp ||
       $2 != /* || ! -r $2 || ( -n $3 && $3 != /* ) ||
-      $4 != /* || ! -r $4/steamclient.so || ! -r ${SVENVR_LAVAPIPE_ICD:-} ]]; then
-    printf 'Set SVENVR_LAVAPIPE_ICD and supply absolute paths to Sven, the i386 Monado manifest, the library search path (or ""), and the Steam sdk32 directory.\n' >&2
+      $4 != /* || ! -r $4/steamclient.so || ! -r ${SVENVR_LAVAPIPE_ICD:-} ||
+      ( $# == 6 && ( $5 != /* || ! -r $5 || $6 != /* || ! -r $6/include/meta_api.h ) ) ]]; then
+    printf 'Set SVENVR_LAVAPIPE_ICD and supply absolute paths to Sven, the i386 Monado manifest, the library search path (or ""), and the Steam sdk32 directory. Optionally append the Metamod library and source tree.\n' >&2
     exit 2
 fi
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -23,6 +24,10 @@ game=$1
 runtime=$2
 libraries=$3
 steam_sdk=$4
+engine_messages=()
+if (( $# == 6 )); then
+    engine_messages=(--engine-messages "$5" "$6")
+fi
 failed=0
 run() {
     local label=$1 result=0
@@ -104,15 +109,27 @@ for hand in left right; do
         if [[ $1 == left ]]; then export SVENVR_PROBE_POSE_OPT_OUT=1; fi
         SVENVR_PROBE_POSE_WAVE="$PWD/wave.txt" SVENVR_PROBE_CROUCH_TEST=1 \
             SVENVR_PROBE_PROFILE_RETRY=1 bash "$SVENVR_TEST_ROOT/tests/run-monado-controls.sh" "$2" "$3"
-        bash "$SVENVR_TEST_ROOT/tests/run-stock-relay.sh" --full-roster --monado-wave "$PWD/wave.txt" "$4" ${3:+"$3"}
-    ' -- "$hand" "$runtime" "$libraries" "$game" || failed=1
+        game=$4
+        libraries=$3
+        shift 4
+        bash "$SVENVR_TEST_ROOT/tests/run-stock-relay.sh" --full-roster --monado-wave "$PWD/wave.txt" \
+            "$@" "$game" ${libraries:+"$libraries"}
+    ' -- "$hand" "$runtime" "$libraries" "$game" "${engine_messages[@]}" || failed=1
 done
-run 'Stock Linux relay reconnect and impaired UDP replay' -- \
+run 'Stock Linux relay restart on the same map and impaired UDP replay' -- \
     bash "$tests/run-stock-relay.sh" --same-map "$game" ${libraries:+"$libraries"} || failed=1
+run 'Stock Linux relay transition from svencoop1 to svencoop2' -- \
+    bash "$tests/run-stock-relay.sh" --full-roster "$game" ${libraries:+"$libraries"} || failed=1
 run 'Stock Linux relay with 32 players' -- \
     bash "$tests/run-stock-relay.sh" --crowd "$game" ${libraries:+"$libraries"} || failed=1
 run 'Stock Linux ladder movement' -- \
     bash "$tests/run-stock-relay.sh" --ladder "$game" ${libraries:+"$libraries"} || failed=1
+if (( ${#engine_messages[@]} )); then
+    run 'Stock Linux physical grenade launch' -- \
+        bash "$tests/run-stock-throw.sh" "$game" "$5" "$6" ${libraries:+"$libraries"} || failed=1
+    run 'Stock Linux VR ladder steering with independent weapon aim' -- \
+        bash "$tests/run-stock-throw.sh" --ladder "$game" "$5" "$6" ${libraries:+"$libraries"} || failed=1
+fi
 
 sign_on=0
 run 'Steam-authenticated ordinary LAN sign-on' --x11 -- \

@@ -1509,3 +1509,9 @@
 - The OpenGL scope pass now saves the wide desktop view and restores it after the scope lens is captured. The same fix applies when the Vulkan renderer uses OpenGL to capture the lens. The copy runs only when the game draws a separate OpenGL scope pass.
 - Simulated Monado verified the desktop and lens pixels separately, including a 4× MSAA scope source. A separate llvmpipe test restored the pixels of a 4× MSAA desktop back buffer. On the installed `svencoop1` map, the native Vulkan lens enlarged the marker from 87 to 174 pixels while it stayed at 3 pixels per eye in the wide view. All 43 Linux CTests passed.
 - The simulated right-hand wave passed through the stock Linux relay and UDP replay. The Studio observer preserved joint lengths on 101 player rigs and 37 attached models. Tests ran with software graphics in the existing isolated runner.
+
+## Qualify Linux pose traffic across a map transition
+
+- The regular Linux suite now tests both a same-map restart and a change from `svencoop1` to `svencoop2`. The stock dedicated server relay and UDP observer rejected old poses and resumed fixed-length animation across the full roster of 101 player rigs and 37 attached models.
+- In the 32-player relay fixture, alternating players raise different hands. All 992 sender–viewer pairs received their updates. The Studio replay checked the assigned hand for all 31 visible teammates, verified that their other hand stayed in place, and checked that both arms kept their lengths and returned to stock animation after expiry.
+- With the optional i386 Metamod build, the suite checks Sven's outgoing capability, subscription, pose and reliable reset message bytes for both simulated Index hands. The same arguments add stock Linux physical grenade and independent ladder-steering checks.

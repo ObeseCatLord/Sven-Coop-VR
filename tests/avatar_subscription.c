@@ -1977,9 +1977,13 @@ static bool stock_crowd_wave(const StudioInterface *studio, const char *recordin
         int fields[20];
         if (!read_stock_payload(file, packet) || !vr_pose_unpack(packet, strlen(packet) + 1, fields) ||
             fields[0] != 11800 || fields[1] < FirstSender || fields[1] > LastSender ||
-            fields[2] <= 0 || fields[4] != 3 || (fields[11] != 20 && fields[11] != 26))
+            fields[2] <= 0 || fields[4] != 3)
             goto finish;
-        unsigned stage = fields[11] == 26;
+        bool wave_left = fields[1] % 2 != 0;
+        int wave_height = fields[wave_left ? 8 : 11];
+        int other_height = fields[wave_left ? 11 : 8];
+        if ((wave_height != 20 && wave_height != 26) || other_height != 20) goto finish;
+        unsigned stage = wave_height == 26;
         char *saved = samples[stage][fields[1]];
         if (*saved) goto finish;
         strcpy(saved, packet);
@@ -1994,10 +1998,11 @@ static bool stock_crowd_wave(const StudioInterface *studio, const char *recordin
         for (unsigned slot = FirstSender; slot <= LastSender; ++slot) {
             remote.index = slot;
             simulate_render(studio);
-            bool raised = stage == 2 || (stage == 1 && slot % 2 == 0);
-            if (fabsf(drawn[2].row[2][3] - (raised ? 26 : 20)) > .01f ||
+            bool wave_left = slot % 2 != 0;
+            bool raised = stage == 2 || (stage == 1 && !wave_left);
+            if (fabsf(drawn[2].row[2][3] - (raised && !wave_left ? 26 : 20)) > .01f ||
                 fabsf(drawn[2].row[2][2] - .42261826f) > .001f ||
-                fabsf(drawn[5].row[2][3] - 24) > .01f ||
+                fabsf(drawn[5].row[2][3] - (raised && wave_left ? 26 : 20)) > .01f ||
                 fabsf(drawn[6].row[2][2] - .5f) > .001f) goto finish;
             for (unsigned arm = 0; arm < 6; arm += 3)
                 if (fabsf(length_between(arm, arm+1) - 12) > .01f ||
@@ -2015,7 +2020,7 @@ finish:
     if (relay != TestInvalidSocket) close_socket(relay);
     if (observer != TestInvalidSocket) close_socket(observer);
     fclose(file);
-    if (ok) puts("All 31 captured teammates waved with fixed arm lengths and restored stock animation after expiry.");
+    if (ok) puts("All 31 captured teammates waved with their assigned hand, kept both arm lengths fixed, and restored stock animation after expiry.");
     else fputs("Crowd recording did not produce 31 independent fixed-length waves.\n", stderr);
     return ok;
 }

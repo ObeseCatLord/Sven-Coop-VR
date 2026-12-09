@@ -64,7 +64,10 @@ void SvenVRCrowdPublish()
     const int height = g_crowdRound <= g_crowdRounds / 2 ? 20 : 26;
     for (g_crowdSender = 1; g_crowdSender < g_crowdSlots; ++g_crowdSender)
     {
-        g_ConCommandSystem.ServerCommand(".svenvrcrowdpose 4 3 0 8 -8 24 8 8 " + height +
+        const bool waveLeft = g_crowdSender % 2 != 0;
+        const int leftHeight = waveLeft ? height : 20;
+        const int rightHeight = waveLeft ? 20 : height;
+        g_ConCommandSystem.ServerCommand(".svenvrcrowdpose 4 3 0 8 -8 " + leftHeight + " 8 8 " + rightHeight +
             " 0 30 30 0 -20 35 -25 50");
         if (g_svenVrSequence[g_crowdSender] != int(g_crowdRound))
         {
@@ -115,7 +118,8 @@ void SvenVRCrowdCapture(CBasePlayer@ viewer, const string& in payload, bool reli
     }
     ++g_crowdDeliveries[pair];
     g_crowdLast[pair] = g_Engine.time;
-    const uint height = g_svenVrSamples[source].right.z == 26 ? 2 : 1;
+    SvenVRPoseSample@ sample = g_svenVrSamples[source];
+    const uint height = (source % 2 != 0 ? sample.left.z : sample.right.z) == 26 ? 2 : 1;
     if (audience == 1 && (g_crowdHeights[pair] & height) == 0)
         g_Game.AlertMessage(at_logged, "SvenVR crowd TextMsg: %1\n", payload);
     g_crowdHeights[pair] |= height;
