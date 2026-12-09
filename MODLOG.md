@@ -1613,3 +1613,8 @@
 - The Linux suite can verify the distribution checksums and stage the packaged client for the Steam entry and ordinary-server checks. It can use the packaged AngelScript relay for both simulated Monado waves, same-map restart, map transition, and the 32-player test.
 - The client rebuilt with the room-scale fix passed the movement and pose-sharing regressions when those tests loaded the extracted adapter library. Package checks found no copied game files. Corrupting a copy of the relay archive caused validation to stop at its checksum before any test launched.
 - All 50 Linux CTests and the software OpenXR fixtures passed. Both captured hand waves preserved lengths across 101 player rigs and 37 attachments. The archived relay passed packet loss, restart, map transition, and crowd tests. The unmodified dedicated server answered the LAN ping and sign-on challenge. The stock and packaged clients both stopped at Steam initialization, leaving the live Steam join unverified.
+
+## Replay server messages through the packaged client adapter
+
+- The Linux UDP observer can link the game adapter and verifies the resolved library when it stages a client archive. It sends the captured engine messages through the shipped packet decoder and Studio IK. The standalone observer remains available for builds without the native renderer and for Wine tests.
+- The archived adapter applied both simulated Monado waves and the reliable reset from the stock Sven dedicated server. All 101 player rigs and 37 attached models kept their joint lengths. A loopback test using the linked adapter passed with dropped and reordered messages, and the archived adapter replayed all 31 teammates in the crowd test at fixed arm lengths.

@@ -37,9 +37,14 @@ if [[ -n $package_dir ]]; then
         printf 'SVENVR_LINUX_PACKAGE_DIR must be an absolute path to the client and relay archives and their SHA256SUMS.\n' >&2
         exit 2
     fi
+    if [[ ! -x $build/avatar_adapter_test ]]; then
+        printf 'Build the Linux avatar_adapter_test target before validating a client archive.\n' >&2
+        exit 2
+    fi
     (cd "$package_dir" && sha256sum --strict -c SHA256SUMS)
     client_archive=("$package_dir/svenvr-linux-i386.tar.gz")
-    relay_archive=(--pose-server-archive "$package_dir/svenvr-pose-server.tar.gz")
+    relay_archive=(--pose-server-archive "$package_dir/svenvr-pose-server.tar.gz"
+        --client-archive "${client_archive[0]}")
 fi
 failed=0
 run() {

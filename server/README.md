@@ -136,6 +136,8 @@ Pass `--same-map` to the isolated stock-relay script to restart the current map 
 
 Pass `--pose-server-archive /absolute/path/to/svenvr-pose-server.tar.gz` to test a packaged relay. The fixture stages its script and adds its plugin entry to the private copy of Sven’s plugin list, preserving the existing entries.
 
+Pass `--client-archive /absolute/path/to/svenvr-linux-i386.tar.gz` to make the Linux UDP observer load the packaged adapter. Build the `avatar_adapter_test` target with the native renderer enabled. The fixture verifies which shared library the observer will load before starting the server.
+
 After reload, the fixture kicks the sender through Sven’s server console while the replacement waits for the same player slot. The server sends a reliable retirement message and relays the replacement’s first full-wrist pose under a new user ID. The observer replay injects the former player’s last packet both before and after the replacement pose. It checks that the original animation returns at disconnect, the replacement moves only in response to their own packet, and the arm lengths stay fixed.
 
 After the map changes, the fixture uses the stock server’s command parser to send a complete pose, a left-hand-only pose, a head-only pose, and a complete pose again. The observer replays those messages and checks that only the missing hand fades when tracking is lost on one side, head tracking continues when both hands are absent, and both hands return without stretching their arms.

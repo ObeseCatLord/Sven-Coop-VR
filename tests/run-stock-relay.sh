@@ -16,9 +16,10 @@ monado_wave=
 metamod=
 metamod_sdk=
 pose_archive=
+client_archive=
 ladder=false
 usage() {
-    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--same-map] [--full-roster] [--crowd | --monado-wave /absolute/path/to/capture | --ladder] [--pose-server-archive /absolute/path/to/svenvr-pose-server.tar.gz] [--engine-messages /path/to/metamod.so /path/to/Metamod-source] /absolute/path/to/sven [absolute/library/directories]\n' "$0" >&2
+    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--same-map] [--full-roster] [--crowd | --monado-wave /absolute/path/to/capture | --ladder] [--pose-server-archive /absolute/path/to/svenvr-pose-server.tar.gz] [--client-archive /absolute/path/to/svenvr-linux-i386.tar.gz] [--engine-messages /path/to/metamod.so /path/to/Metamod-source] /absolute/path/to/sven [absolute/library/directories]\n' "$0" >&2
     exit 2
 }
 while (( $# )); do
@@ -60,6 +61,12 @@ while (( $# )); do
             pose_archive=$2
             shift
             ;;
+        --client-archive)
+            (( $# >= 2 )) || usage
+            [[ $2 == /* && -f $2 ]] || usage
+            client_archive=$2
+            shift
+            ;;
         --same-map) same_map=true ;;
         --full-roster) full_roster=true ;;
         --crowd) crowd=true ;;
@@ -81,6 +88,7 @@ if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -d $1 ]] ||
    [[ -z $windows_depot && ! -x $1/$executable ]] || { $crowd && $full_roster; } ||
    { [[ -n $monado_wave ]] && $crowd; } ||
    { $same_map && { $crowd || [[ -n $monado_wave ]]; }; } ||
+   { [[ -n $client_archive ]] && { $ladder || [[ -n $wine_observer ]]; }; } ||
    { $ladder && { $crowd || $full_roster || $same_map || [[ -n $monado_wave || -n $wine_observer || -n $pose_archive ]]; }; } ||
    { [[ -n $metamod ]] && { $use_wine || [[ -z $monado_wave ]]; }; }; then
     usage
@@ -102,6 +110,17 @@ fi
 observer=("$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test")
 if [[ -n $wine_observer ]]; then
     observer=(wine "$wine_observer")
+elif [[ -n $client_archive ]]; then
+    adapter_test="$SVENVR_TEST_ROOT/build-linux/avatar_adapter_test"
+    if [[ ! -x $adapter_test ]]; then
+        printf 'Build the Linux avatar_adapter_test target with the native renderer before replaying a client archive.\n' >&2
+        exit 2
+    fi
+    mkdir -- observer-payload
+    tar -xzf "$client_archive" -C observer-payload -- svenvr
+    payload="$PWD/observer-payload/svenvr"
+    observer_libraries="$payload:$PWD/game${2:+:$2}"
+    observer=(env "LD_LIBRARY_PATH=$observer_libraries" "$adapter_test")
 elif ! $ladder && [[ ! -x ${observer[0]} ]]; then
     printf 'Build the Linux avatar_subscription_test target before running the relay fixture.\n' >&2
     exit 2
@@ -155,6 +174,15 @@ if [[ -n $windows_depot ]]; then
     cp -as --remove-destination -- "$windows_depot/." game/
 fi
 cd game
+if [[ -n $client_archive ]]; then
+    LD_LIBRARY_PATH="$observer_libraries" ldd "$adapter_test" > ../observer-links.txt
+    if ! rg -Fq "libsvenvr.so => $payload/libsvenvr.so " ../observer-links.txt; then
+        cat ../observer-links.txt >&2
+        printf 'The UDP observer did not resolve the archived adapter.\n' >&2
+        exit 1
+    fi
+    printf 'The UDP observer will use the archived Linux adapter.\n'
+fi
 plugin=svencoop/scripts/plugins/SvenVR/poses.as
 mkdir -p -- "$(dirname -- "$plugin")" svencoop/logs
 relay_source="$SVENVR_TEST_ROOT/server/poses.as"
