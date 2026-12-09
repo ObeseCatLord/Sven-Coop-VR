@@ -8,7 +8,7 @@ Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. The Linux laun
 | Windows x86 | The experimental adapter submitted stereo gameplay through OpenXR under GE-Proton and sent controller poses to a LAN server. Native Windows hardware validation is pending. |
 | Controllers | Native bindings cover Steam Frame, Index, Quest, Rift, Rift S, WMR, Reverb G2, Vive wands, Vive Cosmos and PICO Neo3, 4, 4 Ultra and G3. Physical validation is pending. |
 | Steam Frame standalone | An experimental Vulkan renderer requests OpenXR foveation. On-device boot and rendering still need validation. |
-| Co-op | The adapter uses Sven’s standard movement command structure. An optional Sven server plugin drives both arms of supported player models on a modded Linux observer. The arm motion and pose timeout were verified with a synthetic wave on a LAN dedicated server. A stock local dedicated server accepted the VR client. Internet server compatibility still needs testing. |
+| Co-op | The adapter uses Sven’s standard movement commands. The optional server plugin relayed both simulated hand waves on the stock Linux dedicated server. Replaying those messages through the packaged observer preserved joint lengths. Earlier Linux builds also joined a local LAN and applied live poses to player models. Steam authentication for the current build remains unverified in the isolated runner. |
 
 ## Build and launch the Linux prototype
 
@@ -275,7 +275,7 @@ The suite runs Linux CTests, checks both graphics paths, exercises floating pane
 
 Append the absolute paths to the i386 `metamod.so` library and its source tree to check the engine's outgoing `TextMsg` bytes for both simulated waves and two viewers in the 32-player fixture. With these arguments, the suite also tests physical grenade launches and independent VR ladder steering on the stock Linux server.
 
-To validate a build from `scripts/build-steam-linux.sh`, set `SVENVR_LINUX_PACKAGE_DIR` to the absolute output directory containing both archives and `SHA256SUMS`. The suite verifies the checksums and uses the archived client for the installed launcher and ordinary-server join checks. For the wave, restart, map-change, and crowd checks, the stock server runs the archived relay and the UDP observer loads the archived client adapter for pose decoding and Studio IK. The unit tests and renderer probes still come from `build-linux`.
+To validate a build from `scripts/build-steam-linux.sh`, set `SVENVR_LINUX_PACKAGE_DIR` to the absolute output directory containing both archives and `SHA256SUMS`. The suite verifies the checksums and uses the archived client for the installed launcher and ordinary-server join checks. For the wave, restart, map-change, and crowd checks, the stock server runs the archived relay and the UDP observer loads the archived client adapter for pose decoding and Studio IK. Test executables and renderer probes come from `build-linux`. CTests that link to the adapter use the archived library.
 
 The ordinary Linux server and the simulated-wave relay both answer a stock LAN ping and Steam sign-on challenge over UDP. The ordinary-server test then launches the two real clients. Exit status 77 means both clients stopped at Steam initialization after the server checks passed. Exit status 1 indicates a failed check.
 

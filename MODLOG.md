@@ -1673,3 +1673,9 @@
 
 - Jump, crouch, and off-hand Use in the two-controller layouts accept either a tracked grip or aim pose. The quick crouch-jump sequence clears when its action is unavailable, including on frames when Sven builds no movement command.
 - The previous Linux archive dropped all three inputs for the tested grip-only and aim-only controllers. The rebuilt archive kept them and passed the jump rearming regression. The stock Sven server also applied a swimmer's crouch and descended with the off hand's aim pose alone. All 54 Linux CTests passed.
+
+## Qualify the packaged Linux client and relay
+
+- On game client commit `43da845`, the full isolated Linux suite passed all 54 CTests, the installed launcher, the software OpenGL and Vulkan matrix, and the stock-server swimming, ladder and physical grenade checks. The stock server emitted both simulated hand waves, and the packaged observer preserved joint lengths across 101 player rigs and 37 attachments. Same-map restart, map transition, impaired UDP delivery and the 32-player relay also passed.
+- The stock server answered a LAN ping and Steam sign-on challenge. Both current clients stopped at Steam initialization before joining, so the suite returned 77. Earlier LAN runs reached the game and displayed networked poses. Those runs used LAN identities and predated this isolated qualification.
+- The CTest step now verifies that the desktop, pose console and avatar adapter test executables resolve the library from the archive when a package is supplied. Both archive and local-build CTest paths passed all 54 tests.

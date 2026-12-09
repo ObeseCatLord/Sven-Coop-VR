@@ -59,9 +59,17 @@ run() {
 }
 
 run 'Linux CTest suite' -- bash -ceu '
+    if (( $# == 2 )); then
+        tar -xzf "$2" -- svenvr
+        export LD_LIBRARY_PATH="$PWD/svenvr${1:+:$1}"
+        for test_binary in desktop_keyboard_test pose_console_test avatar_adapter_test; do
+            ldd "$SVENVR_TEST_ROOT/build-linux/$test_binary" |
+                rg -F "libsvenvr.so => $PWD/svenvr/libsvenvr.so"
+        done
+    fi
     cp "$SVENVR_TEST_ROOT/build-linux/CTestTestfile.cmake" .
     ctest --output-on-failure -E "^windows_"
-' || failed=1
+' -- "$libraries" "${client_archive[@]}" || failed=1
 run 'Regular Linux launchers and installed Steam OpenXR probe' --x11 -- \
     bash "$tests/run-linux-launcher.sh" "$game" "$libraries" "$runtime" "${client_archive[@]}" || failed=1
 run 'Software OpenGL comfort mask and aim beam' --x11 -- "$build/eye_mask_gl_probe" || failed=1
