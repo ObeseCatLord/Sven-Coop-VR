@@ -8,11 +8,17 @@ static bool matches(const VrEngineLight *light, int key, float radius, double no
         light->expires >= (float)now && light->expires <= (float)(now + .25);
 }
 
+bool vr_stock_flashlight_matches(const VrEngineLight *world, const VrEngineLight *entity,
+    int player, double now)
+{
+    return player >= 1 && player <= 64 && isfinite(now) &&
+        matches(world, player, 80, now) && matches(entity, player + 64, 128, now);
+}
+
 bool vr_stock_flashlight_apply(VrStockFlashlight *patch, VrEngineLight *world,
     VrEngineLight *entity, int player, double now, const VrFlashlight *beam)
 {
-    if (patch->world.light || player < 1 || player > 64 || !isfinite(now) ||
-        !matches(world, player, 80, now) || !matches(entity, player + 64, 128, now) ||
+    if (patch->world.light || !vr_stock_flashlight_matches(world, entity, player, now) ||
         !(beam->range > 0 && beam->range <= 2000)) return false;
 
     VrEngineLight target = *world, near = *entity;

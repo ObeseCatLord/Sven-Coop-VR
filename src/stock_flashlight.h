@@ -13,6 +13,8 @@ typedef struct {
 } VrStockFlashlight;
 
 /* The stock renderer owns allocation, keys, and expiry. */
+bool vr_stock_flashlight_matches(const VrEngineLight *world, const VrEngineLight *entity,
+    int player, double now);
 bool vr_stock_flashlight_apply(VrStockFlashlight *patch, VrEngineLight *world,
     VrEngineLight *entity, int player, double now, const VrFlashlight *beam);
 void vr_stock_flashlight_restore(VrStockFlashlight *patch);

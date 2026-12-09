@@ -526,7 +526,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
         engine_light.color[1] = (uint8_t)g;
         engine_light.color[2] = (uint8_t)b;
     }
-    vr_world_dynamic_lights(&lights, &engine_light, 1, 2, position);
+    vr_world_dynamic_lights(&lights, &engine_light, 1, 2, position, NULL);
     if (test_dlight && !lights.count[0]) ready = false;
     if (getenv("SVENVR_PROBE_AIM_DOT")) {
         vr->aim_dot[0] = (VrPanelHit){.u = .35f, .v = .65f, .inside = true};
@@ -837,7 +837,7 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
                 if (ready && !vr_vulkan_scene_set_sky(vr, next_sky)) ready = false;
             }
             light_styles[32] = 275;
-            vr_world_dynamic_lights(&lights, &engine_light, 1, 2.5, position);
+            vr_world_dynamic_lights(&lights, &engine_light, 1, 2.5, position, NULL);
             if (test_dlight && lights.count[0] != 0) ready = false;
             if (captured_scope && !capture_test_lens(vr, width, drawable_height)) ready = false;
             drawn = ready && vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,

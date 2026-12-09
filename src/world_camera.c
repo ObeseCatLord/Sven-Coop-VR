@@ -107,13 +107,14 @@ _Static_assert(sizeof(VrEngineLight) == 40 && offsetof(VrEngineLight, expires) =
     "Sven renderer dynamic light ABI");
 
 void vr_world_dynamic_lights(VrDynamicLights *out, const VrEngineLight *engine,
-    unsigned count, double time, const float camera[3])
+    unsigned count, double time, const float camera[3], const VrEngineLight *replaced)
 {
     *out = (VrDynamicLights){0};
     if (!engine || !isfinite(time)) return;
     float scores[VrDynamicLightCount] = {0};
     for (unsigned i = 0; i < count; ++i) {
         const VrEngineLight *light = &engine[i];
+        if (light == replaced) continue;
         if (!isfinite(light->expires) || light->expires < time ||
             !isfinite(light->minimum) || !isfinite(light->radius) || light->radius <= 0 ||
             light->minimum >= light->radius) continue;

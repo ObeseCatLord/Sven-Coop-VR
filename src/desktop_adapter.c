@@ -565,6 +565,18 @@ static VrEngineLight *stock_light_slot(VrEngineLight *const *slot, const VrEngin
     return *slot;
 }
 
+#ifdef SVENVR_HAVE_WORLD
+static const VrEngineLight *replaced_stock_light(const VrFlashlight *beam)
+{
+    if (!stock_light_time || beam->range <= 0) return NULL;
+    const VrEngineLight *world = stock_light_slot(stock_world_light, stock_world_pool);
+    const VrEngineLight *entity = stock_light_slot(stock_entity_light, stock_entity_pool);
+    double time;
+    memcpy(&time, stock_light_time, sizeof(time));
+    return vr_stock_flashlight_matches(world, entity, vr_avatar_local_flashlight_player(), time) ? world : NULL;
+}
+#endif
+
 static bool relocate_stock_flashlight(const XrVector3f *braced_direction)
 {
     if (!stock_light_time || !vr_avatar_flashlight_on() || !trace_line) return false;
@@ -775,6 +787,17 @@ static void start_scope_pass(RefParams *params, bool render_scope)
         int width, height;
         drawable(&width, &height);
         vr_save_desktop_view(&vr, width, height);
+#ifdef SVENVR_HAVE_WORLD
+        if (native_frame && vr.focused && stock_light_time) {
+            VrAimBrace brace = aim_brace;
+            XrVector3f direction;
+            bool braced = !one_hand && vr_controls_brace_aim(&brace, &vr.hands[dominant_hand],
+                &vr.hands[1-dominant_hand], &direction);
+            /* Use the same lens position as native stereo, without drawing the prop in the inset. */
+            relocate_stock_flashlight(braced ? &direction : NULL);
+            gl_hand_frame.count = 0;
+        }
+#endif
     }
     *params = base;
     eye = ScopePass;
@@ -1058,6 +1081,8 @@ static int studio_init(int version, void **interface, const void *engine)
 
 static void reset_hud(void)
 {
+    vr_stock_flashlight_restore(&stock_flashlight);
+    gl_hand_frame.count = 0;
     wand_action = vr_controls_wand_shortcut(&wand_shortcut, NULL, 0);
     update_scoreboard(false);
     sight_shortcut = (VrSightShortcut){0};
@@ -1095,6 +1120,9 @@ static void reset_hud(void)
 
 static void client_disconnect(void)
 {
+    vr_stock_flashlight_restore(&stock_flashlight);
+    gl_hand_frame.count = 0;
+    vr_avatar_reset_local_hud();
     cancel_weapon_grid();
     close_keyboard(NULL, false);
     inventory_selection.pending = false;
@@ -2015,7 +2043,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             double time = base.time;
             if (engine_light_time) memcpy(&time, engine_light_time, sizeof(time));
             VrDynamicLights dynamic;
-            vr_world_dynamic_lights(&dynamic, engine_dynamic_lights, VrEngineLightCount, time, base.origin);
+            vr_world_dynamic_lights(&dynamic, engine_dynamic_lights, VrEngineLightCount, time,
+                base.origin, replaced_stock_light(&light));
             VrEngineParticlePool particles = {0};
             if (engine_particle_pool && engine_particle_count) {
                 memcpy(&particles.address, engine_particle_pool, sizeof(particles.address));

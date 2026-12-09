@@ -544,8 +544,10 @@ static int test_stock_flashlight(bool head, bool reverse)
     SDL_Window *window = (SDL_Window *)&first_window;
     void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
     int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)stock_initialize);
+    int (*update)(void *, float) = vr_desktop_client_export("HUD_UpdateClientData", (void *)stock_client_data);
+    void (*disconnect)(void) = vr_desktop_client_export("HUD_OnClientDisconnect", (void *)stock_disconnect);
     const void *engine[140] = {[59] = trace_flashlight};
-    if (!refdef || !initialize || !initialize(engine, 7)) return 2;
+    if (!refdef || !initialize || !update || !disconnect || !initialize(engine, 7)) return 2;
 
     static VrEngineLight worlds[VrEngineLightCount], entities[VrEngineLightCount];
     const VrEngineLight world = {.radius = 80, .expires = 1.2f, .key = 1};
@@ -562,6 +564,18 @@ static int test_stock_flashlight(bool head, bool reverse)
         fabsf(entity_slot->origin[0] - ((head ? 0 : 16) + (reverse ? -18 : 18))) > .01f) return 3;
     vr_desktop_swap(window, swap);
     if (memcmp(world_slot, &world, sizeof(world)) || memcmp(entity_slot, &entity, sizeof(entity))) return 4;
+
+    float client_data[8] = {[7] = 40};
+    if (!update(client_data, .01f) || !draw_stereo(refdef) ||
+        fabsf(world_slot->origin[0] - x) > .01f) return 9;
+    vr_desktop_swap(window, swap);
+    if (!scope_captured || memcmp(world_slot, &world, sizeof(world))) return 10;
+
+    if (!draw_stereo(refdef) || fabsf(world_slot->origin[0] - x) > .01f) return 11;
+    disconnect();
+    if (stock_disconnects != 1 || memcmp(world_slot, &world, sizeof(world)) ||
+        memcmp(entity_slot, &entity, sizeof(entity))) return 12;
+    vr_desktop_swap(window, swap);
 
     flashlight_local = false;
     if (!draw_stereo(refdef) || memcmp(world_slot, &world, sizeof(world))) return 5;

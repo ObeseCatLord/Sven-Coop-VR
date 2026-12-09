@@ -27,7 +27,7 @@ typedef struct {
 } VrDynamicLights;
 
 void vr_world_dynamic_lights(VrDynamicLights *out, const VrEngineLight *engine,
-    unsigned count, double time, const float camera[3]);
+    unsigned count, double time, const float camera[3], const VrEngineLight *replaced);
 
 typedef struct {
     float origin[3], direction[3], range;

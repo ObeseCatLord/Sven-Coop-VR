@@ -1,6 +1,7 @@
 #include "world_camera.h"
 #include <float.h>
 #include <math.h>
+#include <stddef.h>
 
 static bool projects_to(const float matrix[16], const float position[3], const float expected[3])
 {
@@ -90,11 +91,17 @@ static bool dynamic_lights(void)
     input[3].dark = 1;
     VrDynamicLights frame;
     const float origin[3] = {0};
-    vr_world_dynamic_lights(&frame, input, sizeof(input)/sizeof(*input), 1, origin);
+    vr_world_dynamic_lights(&frame, input, sizeof(input)/sizeof(*input), 1, origin, NULL);
     if (frame.count[0] != VrDynamicLightCount || frame.origin_radius[0][0] != 130 ||
         frame.color_minimum[0][0] != -1 || frame.color_minimum[1][0] != 1 ||
         frame.origin_radius[VrDynamicLightCount-1][0] != 280) return false;
-    vr_world_dynamic_lights(&frame, input, sizeof(input)/sizeof(*input), 2.01, origin);
+    /* A replaced flashlight must free its slot for another light even at capacity. */
+    input[2].minimum = 0;
+    vr_world_dynamic_lights(&frame, input, sizeof(input)/sizeof(*input), 1, origin, &input[3]);
+    if (frame.count[0] != VrDynamicLightCount || frame.origin_radius[0][0] != 120 ||
+        frame.origin_radius[1][0] != 140 || frame.color_minimum[1][0] != 1 ||
+        frame.origin_radius[VrDynamicLightCount-1][0] != 280) return false;
+    vr_world_dynamic_lights(&frame, input, sizeof(input)/sizeof(*input), 2.01, origin, NULL);
     return frame.count[0] == 0 && frame.origin_radius[0][3] == 0;
 }
 
