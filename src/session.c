@@ -1203,18 +1203,15 @@ void vr_restore_desktop_view(VrSession *vr, int width, int height)
     if (current) copy_desktop_view(vr, width, height, false);
 }
 
-static bool resolve_capture_source(VrSession *vr, unsigned source, int width, int height)
+static bool resolve_capture_source(VrSession *vr, unsigned source, int width, int height, GLint attachment)
 {
     /* Sample buffer queries use the draw binding, even though the source is read below. */
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, source);
     GLint multisampled = 0;
     glGetIntegerv(GL_SAMPLE_BUFFERS, &multisampled);
     if (!multisampled) return true;
-    if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
 
-    GLint attachment, encoding = GL_LINEAR;
-    glGetIntegerv(GL_READ_BUFFER, &attachment);
-    if (attachment == GL_NONE) return false;
+    GLint encoding = GL_LINEAR;
     if (!source && attachment == GL_BACK) attachment = GL_BACK_LEFT;
     if (!source && (attachment == GL_FRONT || attachment == GL_LEFT)) attachment = GL_FRONT_LEFT;
     if (!source && attachment == GL_RIGHT) attachment = GL_FRONT_RIGHT;
@@ -1319,8 +1316,18 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
     GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
-    bool source_ready = (width == image->width && height == image->height) ||
-        resolve_capture_source(vr, source, width, height);
+    GLint attachment = GL_NONE;
+    glGetIntegerv(GL_READ_BUFFER, &attachment);
+    bool source_ready = attachment != GL_NONE &&
+        glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    if (source && source_ready) {
+        GLint object_type = GL_NONE;
+        glGetFramebufferAttachmentParameteriv(GL_READ_FRAMEBUFFER, attachment,
+            GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &object_type);
+        source_ready = object_type != GL_NONE;
+    }
+    if (source_ready && (width != image->width || height != image->height))
+        source_ready = resolve_capture_source(vr, source, width, height, attachment);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, vr->blit_fbo);
     GLuint texture = 0;
     bool flip = image->staging_texture != 0;

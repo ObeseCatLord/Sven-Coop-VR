@@ -972,14 +972,63 @@ static bool scope_upload_recovery(VrSession *vr, GLuint source, int width, int h
     return true;
 }
 
+static bool check_missing_color_source(VrSession *vr, SDL_Window *window)
+{
+    if (!begin_drawable_frame(vr)) return false;
+    GLuint source, color;
+    glGenFramebuffers(1, &source);
+    glGenRenderbuffers(1, &color);
+    int width, height;
+    SDL_GL_GetDrawableSize(window, &width, &height);
+
+    /* The exact-size fast path still needs a readable color attachment. */
+    bool incomplete_skipped = !vr_capture(vr, &vr->eyes[0], source, vr->eyes[0].width, vr->eyes[0].height);
+    glBindFramebuffer(GL_FRAMEBUFFER, source);
+    glBindRenderbuffer(GL_RENDERBUFFER, color);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, color);
+    glReadBuffer(GL_NONE);
+    bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    bool no_read_buffer_skipped = !vr_capture(vr, &vr->eyes[0], source, width, height);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
+    glReadBuffer(GL_COLOR_ATTACHMENT1);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    bool missing_attachment_skipped = !vr_capture(vr, &vr->eyes[0], source, width, height);
+    GLint read, draw;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+    glDeleteRenderbuffers(1, &color);
+    glDeleteFramebuffers(1, &source);
+    bool clean = glGetError() == GL_NO_ERROR && !read && !draw;
+
+    paint(width, height);
+    bool eyes = vr_capture(vr, &vr->eyes[0], 0, width, height) &&
+        vr_capture(vr, &vr->eyes[1], 0, width, height);
+    vr->scope_ready = eyes && vr_capture(vr, &vr->scope, 0, width, height);
+    bool scope = vr->scope_ready;
+    bool submitted = vr_end_frame(vr, eyes, false);
+    if (!incomplete_skipped || !complete || !no_read_buffer_skipped || !missing_attachment_skipped || !clean ||
+        !scope || !submitted || glGetError() != GL_NO_ERROR) {
+        fprintf(stderr, "Missing OpenGL color source: incomplete skipped=%d, draw-only skipped=%d, "
+            "unattached read buffer skipped=%d, recovered=%d\n",
+            incomplete_skipped, no_read_buffer_skipped, missing_attachment_skipped, scope && submitted);
+        return false;
+    }
+    puts("OpenGL skipped missing color sources and recovered stereo and scope");
+    return true;
+}
+
 static bool check_graphics_fallback(SDL_Window *window)
 {
     VrSession vr = {0};
     if (unsetenv("SVENVR_GRAPHICS") != 0 || unsetenv("SVENVR_VULKAN_WORLD") != 0) return false;
     bool opened_default = vr_session_create(&vr) && !vr.vulkan.binding.device &&
         !vulkan_attempts && other_attempts == 1;
+    bool captured_default = opened_default && check_missing_color_source(&vr, window);
     vr_session_destroy(&vr);
-    if (!opened_default) return false;
+    if (!captured_default) return false;
     puts("The default OpenXR session opened OpenGL on its first attempt");
 
     vulkan_attempts = other_attempts = 0;

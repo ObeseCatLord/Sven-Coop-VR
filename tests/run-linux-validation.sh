@@ -70,7 +70,7 @@ run 'Simulated Monado rendering matrix' --x11 -- bash -ceu '
     check "Scripted camera fades and retained view" "Verified cinema fade" \
         env SVENVR_PROBE_CINEMA=1 "$probe"
     check "Default OpenGL XR and fallback from Vulkan rejection" \
-        "default OpenXR session opened OpenGL|Vulkan rejection fell back to OpenGL stereo" \
+        "default OpenXR session opened OpenGL|OpenGL skipped missing color|Vulkan rejection fell back to OpenGL stereo" \
         env SVENVR_PROBE_GRAPHICS_FALLBACK=1 "$probe"
     check "Tracked gloves in OpenGL stereo" "Submitted both OpenGL eyes with textured gloves" \
         env SVENVR_PROBE_GL_HANDS=1 "$probe"

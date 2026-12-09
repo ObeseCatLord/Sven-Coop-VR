@@ -1597,3 +1597,8 @@
 
 - The installed Steam entry uses the same renderer order as the direct Linux launcher. The explicit `SVENVR_FRAME_MODE=play` preset prefers native Vulkan for Steam Frame and continues to honor renderer overrides.
 - The launcher tests check both modes. Simulated Monado opened OpenGL first with the ordinary defaults and submitted OpenGL stereo, scope, and menu after an injected Vulkan setup failure. The rebuilt archive also passed the installed-entry check and ordinary Vulkan preflight.
+
+## Reject incomplete OpenGL captures
+
+- The capture path now checks for a complete framebuffer and a readable color attachment before blitting. Unreadable sources return a failed capture and release the acquired OpenXR image without carrying stale pixels forward as a successful capture.
+- The isolated OpenGL fixture exercises an incomplete framebuffer, a draw-only framebuffer, and an unattached read buffer. It then submits both eyes and the scope from a valid source. The four-sample sRGB transport and wide monitor mirror checks also passed.
