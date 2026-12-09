@@ -1537,3 +1537,8 @@
 - When native Vulkan draws the tracked flashlight, its dynamic light list skips the validated stock wall-light record for that player. Other world lights retain their normal priority. When the native scope falls back to an OpenGL render, Sven's stock light records use the tracked beam for that pass.
 - HUD resets and disconnects restore the temporary light changes immediately and discard pending glove or flashlight geometry. The regression checks a zoomed frame and an interruption after the light was moved. The dynamic-light regression checks that an unrelated light fills the freed slot at capacity.
 - All 48 isolated Linux CTests passed. Simulated Monado accepted the OpenGL flashlight prop and the Vulkan scene with a forced scope fallback on `svencoop1`.
+
+## Keep the welcome dialog's trigger press out of gameplay
+
+- Sven can show the VGUI cursor before it has ever enabled relative mouse mode. The adapter now recognizes the visible stock cursor on the first view and checks it again before building a gameplay command. A trigger held in the menu stays consumed through dismissal until a neutral sample arrives. Outstanding synthetic mouse presses also suppress stock primary attack until the adapter releases the click.
+- The previous build scheduled stereo behind the initial modal in the fixture. The regression now verifies panel presentation, release of the synthetic mouse click, a second modal opening after the view callback, recovery from a failed panel capture, and firing after a fresh trigger press. All 49 Linux CTests passed. Simulated Monado passed the separate OpenGL menu and scope submission check with software rendering.

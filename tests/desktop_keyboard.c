@@ -55,6 +55,18 @@ static unsigned hands_built, hands_draws, hands_drawn, stock_triangles;
 static unsigned hud_layers, hud_captures, stock_hud_calls;
 static unsigned char hud_fixture_pixel;
 static bool flashlight_fixture, flashlight_local;
+static bool modal_fixture, modal_relative, modal_fail_capture, modal_mouse_down;
+
+SDL_bool SDLCALL SDL_GetRelativeMouseMode(void)
+{
+    return !modal_fixture || modal_relative ? SDL_TRUE : SDL_FALSE;
+}
+
+int SDLCALL SDL_ShowCursor(int toggle)
+{
+    (void)toggle;
+    return modal_fixture && !modal_relative ? SDL_ENABLE : SDL_DISABLE;
+}
 
 bool vr_studio_append_hand(VrStudioFrame *frame, bool left, const VrBoneMatrix *pose)
 {
@@ -135,6 +147,7 @@ int SDLCALL SDL_PushEvent(SDL_Event *event)
     if (menu_drag_fixture && (event->type == SDL_MOUSEBUTTONDOWN || event->type == SDL_MOUSEBUTTONUP)) {
         if (menu_button_count >= sizeof(menu_buttons) / sizeof(menu_buttons[0])) return 0;
         menu_buttons[menu_button_count++] = event->button;
+        if (modal_fixture) modal_mouse_down = event->type == SDL_MOUSEBUTTONDOWN;
         return 1;
     }
     if (text_retry_fixture && event->type == SDL_TEXTINPUT) {
@@ -278,7 +291,10 @@ XrResult XRAPI_CALL xrLocateSpace(XrSpace space, XrSpace base, XrTime time, XrSp
 bool vr_capture(VrSession *vr, VrImage *image, unsigned source, int width, int height)
 {
     if (!stereo_dropout || source || width != 640 || height != 480) return false;
-    if (image == &vr->panel) ++panel_captures;
+    if (image == &vr->panel) {
+        ++panel_captures;
+        if (modal_fail_capture) return false;
+    }
     if (image == &vr->scope) scope_captured = true;
     if (image != &vr->eyes[1] || !fail_right) return true;
     vr->stereo_wait_deferred = true;
@@ -740,6 +756,90 @@ static int test_menu_drag(void)
     return 0;
 }
 
+static void modal_stock_move(float time, void *cmd, int active)
+{
+    (void)time;
+    (void)active;
+    if (modal_mouse_down) ((TestMove *)cmd)->buttons |= 1u;
+}
+
+static int test_stock_modal(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_CONTROLS", "default", 1) ||
+        setenv("SVENVR_HANDEDNESS", "right", 1)) return 1;
+    modal_fixture = menu_drag_fixture = stereo_dropout = true;
+    menu_x[0] = 3;
+    menu_x[1] = 0;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)modal_stock_move);
+    if (!refdef || !move) return 2;
+    vr_desktop_swap(window, swap);
+
+    /* Welcome dialog takes the cursor before Sven ever enters relative mode. */
+    TestRefdef camera = {.max_clients = 4, .view_entity = 1};
+    refdef(&camera);
+    vr_desktop_swap(window, swap);
+    if (camera.next_view || submitted_stereo || !submitted_panel) return 3;
+    menu_trigger[1] = 1;
+    vr_desktop_swap(window, swap);
+    vr_desktop_swap(window, swap);
+    if (menu_button_count != 1 || menu_buttons[0].type != SDL_MOUSEBUTTONDOWN) return 4;
+    modal_relative = true;
+    if (!draw_stereo(refdef)) return 5;
+    TestMove command = {0};
+    move(.01f, &command, 1);
+    if (command.buttons & 1u) return 6;
+    vr_desktop_swap(window, swap);
+    if (menu_button_count != 2 || menu_buttons[1].type != SDL_MOUSEBUTTONUP) return 7;
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (command.buttons & 1u) return 8;
+
+    menu_trigger[1] = 0;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 9;
+    vr_desktop_swap(window, swap);
+    menu_trigger[1] = 1;
+    vr_desktop_swap(window, swap);
+
+    /* A second modal appears after refdef. It still owns the trigger if its panel drops. */
+    if (!draw_stereo(refdef)) return 10;
+    modal_relative = false;
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (command.buttons & 1u) return 11;
+    vr_desktop_swap(window, swap);
+    modal_fail_capture = true;
+    camera = (TestRefdef){.max_clients = 4, .view_entity = 1};
+    refdef(&camera);
+    vr_desktop_swap(window, swap);
+    if (camera.next_view || submitted_panel) return 12;
+    modal_relative = true;
+    if (!draw_stereo(refdef)) return 13;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (command.buttons & 1u) return 14;
+
+    menu_trigger[1] = 0;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 15;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (command.buttons & 1u) return 15;
+    menu_trigger[1] = 1;
+    if (!draw_stereo(refdef)) return 15;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (!(command.buttons & 1u)) return 16;
+    puts("The initial welcome dialog claimed the trigger, a late modal blocked attack through a dropped panel, and a new press fired after release.");
+    return 0;
+}
+
 static int test_scope_release(void)
 {
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
@@ -1081,6 +1181,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--walk-heading")) return test_walk_heading(false);
     if (argc == 2 && !strcmp(argv[1], "--alt2-walk-heading")) return test_walk_heading(true);
     if (argc == 2 && !strcmp(argv[1], "--menu-drag")) return test_menu_drag();
+    if (argc == 2 && !strcmp(argv[1], "--stock-modal")) return test_stock_modal();
     if (argc == 2 && !strcmp(argv[1], "--gl-hands")) return test_gl_hands();
     if (argc == 2 && !strcmp(argv[1], "--gl-wrist-hud")) return test_gl_wrist_hud();
     if (argc == 2 && !strcmp(argv[1], "--stock-flashlight")) return test_stock_flashlight(false, false);

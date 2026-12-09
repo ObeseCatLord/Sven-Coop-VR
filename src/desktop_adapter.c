@@ -811,6 +811,19 @@ static void start_scope_pass(RefParams *params, bool render_scope)
     }
 }
 
+static bool stock_cursor_menu(bool relative)
+{
+    return !relative && SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE;
+}
+
+static void update_trigger_ownership(bool ui)
+{
+    const VrHand *hand = &vr.hands[dominant_hand];
+    if (!vr.focused || !hand->aim_valid || !isfinite(hand->trigger)) trigger_consumed = true;
+    else if (hand->trigger <= .45f) trigger_consumed = false;
+    else if (ui) trigger_consumed = true;
+}
+
 static void refdef(RefParams *params)
 {
     if (!seen_refdef) {
@@ -868,8 +881,11 @@ static void refdef(RefParams *params)
         else if (menu_released_mouse) menu_screen = menu_released_mouse = false;
     }
     bool stock_menu = !scoreboard.visible && !vr.keyboard.visible &&
-        relative_play && !relative && SDL_ShowCursor(SDL_QUERY) == SDL_ENABLE;
-    if (stock_menu) vr_pose_net_suspend(SDL_GetTicks());
+        stock_cursor_menu(relative);
+    if (stock_menu) {
+        update_trigger_ownership(true);
+        vr_pose_net_suspend(SDL_GetTicks());
+    }
     vr_cinema_update(&cinema, enable_stereo && vr.session && !vr.stopping && !menu_screen &&
         !stock_menu && !scoreboard.visible && !vr.keyboard.visible && !params->intermission &&
         !params->spectator && params->max_clients > 0 && params->view_entity > 0,
@@ -1217,13 +1233,18 @@ static void move(float frametime, UserCmd *cmd, int active)
     comfort_moving = false;
     const VrHand *input_hand = &vr.hands[dominant_hand];
     bool wand_panel = one_hand && input_hand->pad_right && input_hand->pad_gripped;
+    /* Sven can open a VGUI modal after the last refdef and before building this command. */
+    bool cursor_menu = enable_stereo && vr.running &&
+        stock_cursor_menu(SDL_GetRelativeMouseMode() == SDL_TRUE);
+    bool ui = cursor_menu || menu_screen || menu_down || controller_menu_pressed() ||
+        scoreboard.visible || vr.keyboard.visible || keyboard_pressed() || wand_panel;
+    if (enable_stereo && vr.running) update_trigger_ownership(ui || menu_click.window_id);
     bool gameplay = active && vr.focused && world_input && vr.running && vr.render && !vr.local_origin_changed &&
-        !wand_panel && !menu_down && !controller_menu_pressed() && !scoreboard.visible &&
-        !vr.keyboard.visible && !keyboard_pressed() && !(one_hand && scoreboard_pressed());
+        !ui && !(one_hand && scoreboard_pressed());
     uint32_t now = SDL_GetTicks();
     update_weapon_confirm(now, gameplay);
     real_move(frametime, cmd, active);
-    if (weapon_confirm != ConfirmIdle) cmd->buttons &= ~1u;
+    if (weapon_confirm != ConfirmIdle || menu_click.window_id) cmd->buttons &= ~1u;
     int weapon_id = vr_avatar_active_weapon();
     int backpack_weapon = backpack_owned_weapon();
     const char *owned_weapon = backpack_weapon ? backpack_weapon_name : NULL;
@@ -1892,11 +1913,7 @@ static void menu_events(SDL_Window *win, bool panel)
     }
     menu_down = down;
 
-    const VrHand *weapon_hand = &vr.hands[dominant_hand];
-    float weapon_trigger = weapon_hand->aim_valid ? weapon_hand->trigger : NAN;
-    if (!vr.focused || !isfinite(weapon_trigger)) trigger_consumed = true;
-    else if (weapon_trigger <= .45f) trigger_consumed = false;
-    else if ((panel || scoreboard.visible) && weapon_trigger > .55f) trigger_consumed = true;
+    update_trigger_ownership(panel || !world_input || menu_screen || down || keyboard || scoreboard.visible);
 
     if (!menu_input.pressed && menu_click.window_id) {
         release_menu_click();
@@ -2314,7 +2331,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         wand_action = vr_controls_wand_shortcut(&wand_shortcut,
             one_hand && frame && vr.render && vr.focused ? &vr.hands[dominant_hand] : NULL, SDL_GetTicks());
         bool active = frame && enable_stereo && vr.render && vr.focused && world_input &&
-            !menu_screen && !menu_down && !controller_menu_pressed();
+            !menu_screen && !menu_down && !controller_menu_pressed() &&
+            !stock_cursor_menu(SDL_GetRelativeMouseMode() == SDL_TRUE);
         bool keyboard_held = keyboard_pressed();
         bool zoomed = scope_zoomed();
         unsigned offhand = 1 - dominant_hand;
