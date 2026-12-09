@@ -1602,3 +1602,8 @@
 
 - The capture path now checks for a complete framebuffer and a readable color attachment before blitting. Unreadable sources return a failed capture and release the acquired OpenXR image without carrying stale pixels forward as a successful capture.
 - The isolated OpenGL fixture exercises an incomplete framebuffer, a draw-only framebuffer, and an unattached read buffer. It then submits both eyes and the scope from a valid source. The four-sample sRGB transport and wide monitor mirror checks also passed.
+
+## Rebase room-scale motion when tracking returns
+
+- The Linux adapter discards its previous room-scale sample when an OpenXR frame skips rendering, loses focus, or lacks position tracking. It does this at frame time, so it also works when Sven builds no movement command during the gap.
+- The adapter regression reproduced a 200-unit-per-second side command after a 5 cm tracking discontinuity. The corrected first sample sends zero movement and recenters the tracked position. A subsequent step moves normally. The check also covers consecutive Sven commands sharing one OpenXR sample and resuming after a menu pause.

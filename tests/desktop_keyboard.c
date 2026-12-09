@@ -28,6 +28,7 @@ static float headset_x, first_eye_y;
 static bool walk_fixture, walk_aim = true, walk_grip = true;
 static unsigned walk_fixture_hand;
 static bool headset_turned;
+static bool room_scale_fixture;
 static bool scope_fixture, lost_poses, scope_captured;
 static int scope_weapon = 23;
 static bool stock_lens_enabled, stock_lens_sample;
@@ -232,6 +233,10 @@ bool vr_begin_frame(VrSession *vr)
         walk->grip_valid = walk_grip;
         walk->stick_active = true;
         walk->stick = (XrVector2f){.y = 1};
+    }
+    if (room_scale_fixture) {
+        vr->position_tracked = !lost_poses;
+        vr->time = (XrTime)scope_time * 1000000;
     }
     if (backpack_fixture) {
         vr->position_tracked = true;
@@ -462,6 +467,74 @@ static bool draw_stereo(void (*refdef)(void *))
         vr_desktop_projection(&left, &right, &down, &up, 1);
     }
     return camera.next_view == 0;
+}
+
+static int test_room_scale_tracking_gap(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_ROOM_SCALE", "1", 1)) return 1;
+    room_scale_fixture = stereo_dropout = true;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!refdef || !move) return 2;
+
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 3;
+    vr_desktop_swap(window, swap);
+    TestMove command = {0};
+    move(.01f, &command, 1);
+    if (command.forward || command.side || !submitted_stereo) return 4;
+
+    if (!draw_stereo(refdef)) return 5;
+    headset_x = .01f;
+    scope_time = 10;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (fabsf(command.forward) > .01f || fabsf(fabsf(command.side) - 40) > .01f) return 6;
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (command.forward || command.side) return 7;
+
+    /* The renderer observes one frame without position tracking. Sven can build
+       no movement commands at all during that interval. */
+    if (!draw_stereo(refdef)) return 8;
+    lost_poses = true;
+    scope_time = 20;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 9;
+    headset_x = .06f;
+    lost_poses = false;
+    scope_time = 30;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (command.forward || command.side) {
+        fprintf(stderr, "Tracking recovery sent catch-up movement (%g, %g).\n", command.forward, command.side);
+        return 10;
+    }
+
+    if (!draw_stereo(refdef) || fabsf(first_eye_y) > .01f) return 11;
+    headset_x = .07f;
+    scope_time = 40;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (fabsf(command.forward) > .01f || fabsf(fabsf(command.side) - 40) > .01f) return 12;
+
+    TestRefdef menu = {.only_client_draw = 1};
+    refdef(&menu);
+    headset_x = .12f;
+    scope_time = 50;
+    vr_desktop_swap(window, swap);
+    if (!submitted_panel || !draw_stereo(refdef)) return 13;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (command.forward || command.side) return 14;
+    puts("Room-scale movement rebased after a tracking gap and a menu pause without replaying motion.");
+    return 0;
 }
 
 static int test_stereo_dropout(void)
@@ -1213,6 +1286,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--stock-head-flashlight")) return test_stock_flashlight(true, false);
     if (argc == 2 && !strcmp(argv[1], "--stock-reverse-flashlight")) return test_stock_flashlight(false, true);
     if (argc == 2 && !strcmp(argv[1], "--stereo-dropout")) return test_stereo_dropout();
+    if (argc == 2 && !strcmp(argv[1], "--room-scale-tracking-gap")) return test_room_scale_tracking_gap();
     if (argc == 2 && !strcmp(argv[1], "--scope-release")) return test_scope_release();
     if (argc == 2 && !strcmp(argv[1], "--external-text-retry")) return test_external_text_retry();
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_KEYBOARD", "steamvr", 1)) return 1;

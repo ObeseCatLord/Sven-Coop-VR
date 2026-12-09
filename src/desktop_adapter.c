@@ -2323,6 +2323,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     } else {
         bool anchored = vr.panel_anchor.active;
         bool frame = vr_begin_frame(&vr);
+        /* Sven may issue no movement commands while positional tracking is unavailable. */
+        if (!frame || !vr.render || !vr.focused || !vr.position_tracked) room_motion.valid = false;
         if (vr.local_origin_changed) {
             /* Reset tracking-space history and retain the player's artificial turn. */
             float saved_turn_yaw = turn_yaw;
