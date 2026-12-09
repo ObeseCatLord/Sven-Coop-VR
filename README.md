@@ -10,6 +10,36 @@ Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. The Linux laun
 | Steam Frame standalone | An experimental Vulkan renderer requests OpenXR foveation. On-device boot and rendering still need validation. |
 | Co-op | The adapter uses Sven’s standard movement commands. The optional server plugin relayed both simulated hand waves on the stock Linux dedicated server. Replaying those messages through the packaged observer preserved joint lengths. Earlier Linux builds also joined a local LAN and applied live poses to player models. Steam authentication for the current build remains unverified in the isolated runner. |
 
+## Install from a release
+
+Install stock Sven Co-op 5.26 from Steam first, then download the installer for
+the device you're using. [GitHub releases](https://github.com/ObeseCatLord/Sven-Coop-VR/releases)
+
+| Device | Installer |
+| --- | --- |
+| Windows x64 | `svenvr-installer-windows-x86_64.exe` |
+| Linux x86-64 | `svenvr-installer-linux-x86_64` |
+| Steam Frame or Linux ARM64 | `svenvr-installer-linux-arm64` |
+
+Close Sven Co-op before installing. Double-click the Windows installer or run
+`chmod +x svenvr-installer-linux-*` and launch the matching Linux file in a
+terminal. Select **Install or update**. The installer checks the stock game's
+version and searches Steam's libraries. It prompts for the game directory if
+it cannot select one. The release contains only the mod and its dependencies.
+
+For SSH or scripted use, pass `install --yes` and optionally
+`--game "/path/to/Sven Co-op"`. Use `--dry-run` to check without writing,
+`status` to see the installed version, or `uninstall` to remove the files
+recorded in the receipt. Windows uninstall restores Sven's original SDL
+library. Back up or uninstall an older manual mod installation before using
+this installer.
+
+Linux installers print the Steam launch option to enter. On ARM64 the mod
+still runs inside Sven's i386 game process, so the Steam compatibility
+environment must support i386. The ARM64 installer also includes a standalone
+native OpenXR diagnostic at `svenvr/frame-arm64/svenvr_xr_info`. Launch
+options and headset display settings are managed in Steam.
+
 ## Build and launch the Linux prototype
 
 For a packaged Linux build, extract `svenvr-linux-i386.tar.gz` into your Steam installation of Sven Co-op 5.26. It creates a `svenvr` folder beside `svencoop_linux`. Use the Steam launch option below. To uninstall, clear the launch option and remove the `svenvr` folder. For the optional co-op relay, use the separate `svenvr-pose-server.tar.gz` and its server README.
