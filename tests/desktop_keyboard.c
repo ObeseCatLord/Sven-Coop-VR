@@ -30,7 +30,7 @@ static bool stereo_dropout, fail_right, submitted_stereo, submitted_panel;
 static unsigned panel_captures;
 static float trigger;
 static bool offhand_secondary, origin_changed;
-static float headset_x, headset_y, first_eye_y, first_eye_z;
+static float headset_x, headset_y, first_eye_y, first_eye_z, first_eye_yaw;
 static bool walk_fixture, walk_aim = true, walk_grip = true;
 static unsigned walk_fixture_hand;
 static bool swim_fixture, swim_duck;
@@ -455,8 +455,8 @@ static void show_keyboard(SDL_Window *window)
 }
 
 typedef struct {
-    float origin[3];
-    unsigned char camera[0x54 - sizeof(float)*3];
+    float origin[3], angles[3];
+    unsigned char camera[0x54 - sizeof(float)*6];
     int water_level;
     unsigned char view[0xac - 0x58];
     int max_clients, view_entity;
@@ -537,6 +537,7 @@ static bool draw_stereo(void (*refdef)(void *))
     if (camera.next_view != 1) return false;
     first_eye_y = camera.origin[1];
     first_eye_z = camera.origin[2];
+    first_eye_yaw = camera.angles[1];
     vr_desktop_projection(&left, &right, &down, &up, 1);
     refdef(&camera);
     vr_desktop_projection(&left, &right, &down, &up, 1);
@@ -579,6 +580,63 @@ static int test_lean_resume(bool resume_center)
             first_eye_y, expected_y, first_eye_z);
         return 6;
     }
+    return 0;
+}
+
+static int test_first_tracked_crouch(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_ROOM_SCALE", "0", 1) ||
+        setenv("SVENVR_LEAN_RADIUS", "0", 1) || setenv("SVENVR_PHYSICAL_CROUCH", "1", 1) ||
+        setenv("SVENVR_CROUCH_THRESHOLD", "0.32", 1)) return 1;
+    room_scale_fixture = walk_fixture = stereo_dropout = true;
+    lost_poses = true;
+    headset_x = .50f;
+    headset_y = 1.7f;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!refdef || !move) return 2;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef) || fabsf(first_eye_yaw) > .01f) return 3;
+
+    /* The inferred startup pose differs from the first tracked sample.
+       Sven can build a movement command before drawing the next view. */
+    lost_poses = false;
+    headset_turned = true;
+    headset_x = .25f;
+    headset_y = 1.25f;
+    scope_time = 20;
+    vr_desktop_swap(window, swap);
+    TestMove command = {0};
+    move(.01f, &command, 1);
+    const unsigned duck = 1u << 2;
+    if (command.buttons & duck) {
+        fputs("The first tracked headset pose crouched relative to the inferred startup pose.\n", stderr);
+        return 4;
+    }
+    if (!draw_stereo(refdef) || fabsf(first_eye_y) > .01f || fabsf(first_eye_z) > .01f ||
+        fabsf(fabsf(first_eye_yaw) - 90) > .01f) return 5;
+
+    headset_y = .86f;
+    scope_time = 40;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (!(command.buttons & duck) || !draw_stereo(refdef) || fabsf(first_eye_z + 15.6f) > .01f) return 6;
+
+    lost_poses = true;
+    scope_time = 60;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (command.buttons & duck || !draw_stereo(refdef)) return 7;
+    lost_poses = false;
+    scope_time = 80;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (!(command.buttons & duck) || !draw_stereo(refdef) || fabsf(first_eye_z + 15.6f) > .01f) return 8;
     return 0;
 }
 
@@ -1980,6 +2038,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--stock-head-flashlight")) return test_stock_flashlight(true, false);
     if (argc == 2 && !strcmp(argv[1], "--stock-reverse-flashlight")) return test_stock_flashlight(false, true);
     if (argc == 2 && !strcmp(argv[1], "--stereo-dropout")) return test_stereo_dropout();
+    if (argc == 2 && !strcmp(argv[1], "--first-tracked-crouch")) return test_first_tracked_crouch();
     if (argc == 2 && !strcmp(argv[1], "--room-scale-tracking-gap")) return test_room_scale_tracking_gap();
     if (argc == 2 && !strcmp(argv[1], "--pose-head-tracking-gap")) return test_pose_head_tracking_gap();
     if (argc == 2 && !strcmp(argv[1], "--digital-movement-tracking")) return test_digital_movement_tracking();

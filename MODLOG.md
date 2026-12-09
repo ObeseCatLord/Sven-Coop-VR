@@ -1719,3 +1719,8 @@
 
 - A trigger or grip switching between its analog value and click binding now reports one unavailable sample. A neutral value from the replacement binding no longer completes a grip tap that started on the previous binding.
 - The controller test verifies both switch directions, continued input on the other hand, and normal firing and grip-tap reload after rearming. The Linux desktop test now links to the adapter so archive qualification checks the shipped controller code. The standalone Linux build still runs the same test.
+
+## Calibrate physical crouch from a tracked gameplay pose
+
+- The first tracked gameplay position now establishes the shared position origin for leaning, room-scale movement, physical crouch, and networked wrist offsets. The initial headset heading is preserved. Brief position loss keeps the calibrated origin.
+- The previous Linux archive falsely crouched when the first tracked position differed from the inferred startup pose. The regression verifies that the tracked view starts centered, a real head drop crouches, and the held crouch returns after position tracking recovers.

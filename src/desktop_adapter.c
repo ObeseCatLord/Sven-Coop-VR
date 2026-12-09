@@ -205,7 +205,7 @@ static SDL_Window *window;
 static bool tried, enable_stereo, enable_trace, enable_openxr, restart_requested;
 static bool capture_left, projection_pending, seen_menu, seen_stereo, seen_refdef;
 static bool warned_stereo;
-static bool centered, snap_held, world_input, menu_down, trigger_consumed;
+static bool centered, position_centered, snap_held, world_input, menu_down, trigger_consumed;
 static bool scripted_camera, saw_refdef;
 static VrCinema cinema;
 static float cinema_fade = .2f;
@@ -476,7 +476,7 @@ static void recenter(void)
 {
     cancel_weapon_grid();
     vr_avatar_set_viewmodel(NULL, NULL, false);
-    centered = lean_paused = false;
+    centered = position_centered = lean_paused = false;
     pending_menu_window = 0;
     if (vr.panel_anchor.active) reset_panel_pointer_input();
     vr.panel_anchor.active = false;
@@ -508,10 +508,22 @@ static float trace_head(float start[3], float end[3])
     return hit->fraction;
 }
 
+static void calibrate_tracking_position(void)
+{
+    if (position_centered || !vr.position_tracked || !vr.focused) return;
+    XrVector3f head = head_position();
+    if (!isfinite(head.x) || !isfinite(head.y) || !isfinite(head.z)) return;
+    /* An inferred startup pose can draw stereo, but it cannot calibrate
+       physical movement. Keep heading and position calibration independent. */
+    center_position = head;
+    position_centered = true;
+    lean_paused = false;
+}
+
 static void prepare_eye_origins(void)
 {
     if (!centered) {
-        center_position = head_position();
+        if (!position_centered) center_position = head_position();
         center_yaw = pose_yaw(vr.views[0].pose.orientation);
         centered = true;
         lean_paused = false;
@@ -913,7 +925,7 @@ static void refdef(RefParams *params)
         if (!vr.focused || !world_input || scoreboard.visible || vr.keyboard.visible ||
             menu_down || controller_menu_pressed() || keyboard_pressed()) {
             lean_paused = true;
-        } else if (eye == -1 && vr.render && centered && vr.position_tracked) {
+        } else if (eye == -1 && vr.render && position_centered && vr.position_tracked) {
             XrVector3f head = head_position();
             vr_lean_limit(head.x, head.z, lean_paused && lean_resume_center ? 0 : lean_radius,
                 &center_position.x, &center_position.z);
@@ -937,6 +949,7 @@ static void refdef(RefParams *params)
         vr.keyboard.visible || params->next_view || eye != -1)
         return;
     base = *params;
+    calibrate_tracking_position();
     vr_controls_camera_punch(camera_punch, weapon_recoil, base.punch_angles, event_punch);
     crouch_compensation = 0;
     if (physical_crouch) {
@@ -1182,7 +1195,7 @@ static void transmit_pose(void)
         vr_pose_net_suspend(now);
         return;
     }
-    XrVector3f tracking_center = centered ? center_position : head_position();
+    XrVector3f tracking_center = position_centered ? center_position : head_position();
     float eye_height = centered ? base.view_height[2] + crouch_compensation : 26;
     float yaw_reference = centered ? body_yaw() : network_yaw * pi / 180;
     VrTrackedPose sample;
@@ -1309,6 +1322,7 @@ static void move(float frametime, UserCmd *cmd, int active)
         reset_controller_gestures();
         return;
     }
+    if (centered) calibrate_tracking_position();
     if (!seen_stereo) {
         transmit_pose();
         return;
@@ -1340,7 +1354,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     XrVector3f head = head_position();
     float tracking_yaw = body_yaw();
     VrMoveAxes room_metres = {0};
-    if (room_scale && centered && vr.position_tracked && base.water_level < 2) {
+    if (room_scale && position_centered && vr.position_tracked && base.water_level < 2) {
         room_metres = vr_room_scale_step(&room_motion, head.x, head.z, vr.time,
             &center_position.x, &center_position.z);
     } else {
@@ -1408,7 +1422,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     float turn = vr_turn_delta(turn_available ? turn_hand->stick.x : NAN,
         frametime, turn_degrees, smooth_turn, &snap_held);
     if (turn) {
-        if (vr.position_tracked)
+        if (position_centered && vr.position_tracked)
             vr_turn_pivot(head.x, head.z, turn, &center_position.x, &center_position.z);
         turn_yaw = remainderf(turn_yaw + turn, 2*pi);
     }
@@ -1603,7 +1617,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     if (aim_valid && !scope_zoomed()) vr_pose_net_request_use_cue(now);
     if (physical_crouch) {
         bool before = head_crouched;
-        head_crouched = vr_head_crouch(before, vr.position_tracked && centered,
+        head_crouched = vr_head_crouch(before, vr.position_tracked && position_centered,
             head_position().y - center_position.y, physical_crouch_drop);
         if (head_crouched && !before && !(cmd->buttons & SVENVR_IN_DUCK) && isfinite(standing_view_height))
             crouch_view = (VrCrouchView){.active = true};
