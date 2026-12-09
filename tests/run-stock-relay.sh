@@ -216,7 +216,9 @@ fi
 find svencoop/logs -type l -delete
 find . -maxdepth 2 -type l -name 'console*.log' -delete
 
-server_args=(-nobreakpad -nomaster -port 27137 -maxplayers "$capacity" +sv_lan 1 +developer 1 +map "$map")
+port=27137
+server_args=(-nobreakpad -nomaster -port "$port" -maxplayers "$capacity" +sv_lan 1 +developer 1 +map "$map")
+if ! $windows && [[ -n $monado_wave ]]; then server_args+=(+ip 127.0.0.1); fi
 if $windows; then
     log="console-$(date +%F).log"
     touch "$log"
@@ -259,6 +261,9 @@ if [[ -n $monado_wave ]]; then
     if ! rg 'SvenVR Monado use cue PASS' "$log" || ! rg 'SvenVR Monado relay PASS' "$log"; then
         tail -n 80 "$log" >&2
         exit 1
+    fi
+    if ! $windows; then
+        python3 "$SVENVR_TEST_ROOT/tests/check-stock-endpoint.py" "$port"
     fi
     sed -n -e 's/\r$//' -e 's/^.* SvenVR Monado TextMsg: //p' "$log" > ../monado-pose-messages.txt
     replay_mode=--stock-monado

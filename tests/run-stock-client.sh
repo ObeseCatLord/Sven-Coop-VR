@@ -37,7 +37,8 @@ exec 7<>server.stdin
 (
     cd server
     export LD_LIBRARY_PATH="$PWD${libraries:+:$libraries}"
-    exec ./svends_i686 -nobreakpad -nomaster -port "$port" -maxplayers 4 +sv_lan 1 +log on +map "$map" <&7
+    exec ./svends_i686 -nobreakpad -nomaster -port "$port" -maxplayers 4 +ip 127.0.0.1 \
+        +sv_lan 1 +log on +map "$map" <&7
 ) > server.log 2>&1 &
 server_pid=$!
 
@@ -51,6 +52,7 @@ until rg -qs "Started map \"$map\"" server.log server/svencoop/logs; do
     sleep .2
 done
 printf 'Stock Sven 5.26 server started %s on loopback port %s.\n' "$map" "$port"
+python3 "$SVENVR_TEST_ROOT/tests/check-stock-endpoint.py" "$port"
 
 run_client() {
     local slot=$1 name=$2 deadline result=1

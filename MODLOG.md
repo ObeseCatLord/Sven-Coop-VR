@@ -1542,3 +1542,8 @@
 
 - Sven can show the VGUI cursor before it has ever enabled relative mouse mode. The adapter now recognizes the visible stock cursor on the first view and checks it again before building a gameplay command. A trigger held in the menu stays consumed through dismissal until a neutral sample arrives. Outstanding synthetic mouse presses also suppress stock primary attack until the adapter releases the click.
 - The previous build scheduled stereo behind the initial modal in the fixture. The regression now verifies panel presentation, release of the synthetic mouse click, a second modal opening after the view callback, recovery from a failed panel capture, and firing after a fresh trigger press. All 49 Linux CTests passed. Simulated Monado passed the separate OpenGL menu and scope submission check with software rendering.
+
+## Verify the stock Linux LAN endpoint before client sign-on
+
+- The ordinary-server check and the simulated-wave relay now verify a stock LAN ping and a `getchallenge steam` reply from the running Sven 5.26 dedicated server over private loopback UDP. Failure to reach the server is a test failure, distinct from the clients stopping during Steam initialization.
+- The ordinary server and the VRIK relay both answered. The simulated left-hand wave reached the production pose handler through the recorded engine messages and UDP observer. It kept the joint lengths of all 101 installed player rigs and 37 attached models. Both real clients stopped during Steam initialization, so the ordinary-server test returned 77 after the UDP check.
