@@ -1607,3 +1607,9 @@
 
 - The Linux adapter discards its previous room-scale sample when an OpenXR frame skips rendering, loses focus, or lacks position tracking. It does this at frame time, so it also works when Sven builds no movement command during the gap.
 - The adapter regression reproduced a 200-unit-per-second side command after a 5 cm tracking discontinuity. The corrected first sample sends zero movement and recenters the tracked position. A subsequent step moves normally. The check also covers consecutive Sven commands sharing one OpenXR sample and resuming after a menu pause.
+
+## Run Linux qualification with the installable archives
+
+- The Linux suite can verify the distribution checksums and stage the packaged client for the Steam entry and ordinary-server checks. It can use the packaged AngelScript relay for both simulated Monado waves, same-map restart, map transition, and the 32-player test.
+- The client rebuilt with the room-scale fix passed the movement and pose-sharing regressions when those tests loaded the extracted adapter library. Package checks found no copied game files. Corrupting a copy of the relay archive caused validation to stop at its checksum before any test launched.
+- All 50 Linux CTests and the software OpenXR fixtures passed. Both captured hand waves preserved lengths across 101 player rigs and 37 attachments. The archived relay passed packet loss, restart, map transition, and crowd tests. The unmodified dedicated server answered the LAN ping and sign-on challenge. The stock and packaged clients both stopped at Steam initialization, leaving the live Steam join unverified.

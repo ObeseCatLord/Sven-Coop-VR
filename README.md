@@ -269,6 +269,8 @@ The suite runs Linux CTests, checks both graphics paths, exercises floating pane
 
 Append the absolute paths to the i386 `metamod.so` library and its source tree to check the engine's actual outgoing `TextMsg` bytes for both simulated waves. With these arguments, the suite also tests physical grenade launches and independent VR ladder steering on the stock Linux server.
 
+To validate a build from `scripts/build-steam-linux.sh`, set `SVENVR_LINUX_PACKAGE_DIR` to the absolute output directory containing both archives and `SHA256SUMS`. The suite verifies the checksums, uses the archived client for the installed launcher and ordinary-server join checks, and uses the archived pose relay for the wave, restart, map-change, and crowd checks. The unit tests and renderer probes still come from `build-linux`.
+
 The ordinary Linux server and the simulated-wave relay both answer a stock LAN ping and Steam sign-on challenge over UDP. The ordinary-server test then launches the two real clients. Exit status 77 means both clients stopped at Steam initialization after the server checks passed. Exit status 1 indicates a failed check.
 
 To run CTest through the sandbox, copy its test manifest into the writable scratch directory. The built test binaries are executed from the read-only build directory.

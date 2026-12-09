@@ -3,8 +3,9 @@ set -euo pipefail
 
 if [[ -z ${SVENVR_TEST_ROOT:-} || $PWD != "${SVENVR_TEST_OUTPUT:-}" || -z ${DISPLAY:-} ||
       -e /dev/dri || -e /dev/nvidiactl || -z ${VK_DRIVER_FILES:-} || $VK_DRIVER_FILES == /dev/null ||
-      $# != 3 || $1 != /* || ! -r $1/hw.so || ! -r $1/svencoop/cl_dlls/client.so || ! -r $3 ]]; then
-    printf 'Use the isolated X11 runner with Lavapipe, the Sven install, i386 library path and Monado manifest.\n' >&2
+      ( $# != 3 && $# != 4 ) || $1 != /* || ! -r $1/hw.so || ! -r $1/svencoop/cl_dlls/client.so || ! -r $3 ||
+      ( $# == 4 && ( $4 != /* || ! -f $4 ) ) ]]; then
+    printf 'Use the isolated X11 runner with Lavapipe, the Sven install, i386 library path, Monado manifest and optional client archive.\n' >&2
     exit 2
 fi
 
@@ -44,11 +45,16 @@ int main(int argc, char **argv)
 }
 C
 cc -m32 -Wall -Wextra launch-check.c -o "$game/svencoop_linux" -ldl
-mkdir -- "$game/svenvr"
-install -m 755 -- "$SVENVR_TEST_ROOT/scripts/launch-linux.sh" "$game/svenvr/"
-install -m 644 -- "$SVENVR_TEST_ROOT/build-linux/libsvenvr.so" "$game/svenvr/"
-install -m 755 -- "$SVENVR_TEST_ROOT/scripts/steam-entry-linux.sh" \
-    "$SVENVR_TEST_ROOT/build-linux/svenvr_xr_info" "$game/svenvr/"
+if (( $# == 4 )); then
+    tar -xzf "$4" -C "$game" -- svenvr
+    printf 'Staged the archived client and its bundled OpenXR loader.\n'
+else
+    mkdir -- "$game/svenvr"
+    install -m 755 -- "$SVENVR_TEST_ROOT/scripts/launch-linux.sh" "$game/svenvr/"
+    install -m 644 -- "$SVENVR_TEST_ROOT/build-linux/libsvenvr.so" "$game/svenvr/"
+    install -m 755 -- "$SVENVR_TEST_ROOT/scripts/steam-entry-linux.sh" \
+        "$SVENVR_TEST_ROOT/build-linux/svenvr_xr_info" "$game/svenvr/"
+fi
 
 for launcher in "$SVENVR_TEST_ROOT/scripts/launch-linux.sh" "$game/svenvr/launch-linux.sh"; do
     args=("$game" -windowed +name "SvenVR test player")

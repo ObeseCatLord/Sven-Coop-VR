@@ -28,6 +28,19 @@ engine_messages=()
 if (( $# == 6 )); then
     engine_messages=(--engine-messages "$5" "$6")
 fi
+client_archive=()
+relay_archive=()
+package_dir=${SVENVR_LINUX_PACKAGE_DIR:-}
+if [[ -n $package_dir ]]; then
+    if [[ $package_dir != /* || ! -r $package_dir/SHA256SUMS ||
+          ! -r $package_dir/svenvr-linux-i386.tar.gz || ! -r $package_dir/svenvr-pose-server.tar.gz ]]; then
+        printf 'SVENVR_LINUX_PACKAGE_DIR must be an absolute path to the client and relay archives and their SHA256SUMS.\n' >&2
+        exit 2
+    fi
+    (cd "$package_dir" && sha256sum --strict -c SHA256SUMS)
+    client_archive=("$package_dir/svenvr-linux-i386.tar.gz")
+    relay_archive=(--pose-server-archive "$package_dir/svenvr-pose-server.tar.gz")
+fi
 failed=0
 run() {
     local label=$1 result=0
@@ -45,7 +58,7 @@ run 'Linux CTest suite' -- bash -ceu '
     ctest --output-on-failure -E "^windows_"
 ' || failed=1
 run 'Regular Linux launchers and installed Steam OpenXR probe' --x11 -- \
-    bash "$tests/run-linux-launcher.sh" "$game" "$libraries" "$runtime" || failed=1
+    bash "$tests/run-linux-launcher.sh" "$game" "$libraries" "$runtime" "${client_archive[@]}" || failed=1
 run 'Software OpenGL comfort mask and aim beam' --x11 -- "$build/eye_mask_gl_probe" || failed=1
 
 run 'Simulated Monado rendering matrix' --x11 -- bash -ceu '
@@ -121,14 +134,14 @@ for hand in left right; do
         shift 4
         bash "$SVENVR_TEST_ROOT/tests/run-stock-relay.sh" --full-roster --monado-wave "$PWD/wave.txt" \
             "$@" "$game" ${libraries:+"$libraries"}
-    ' -- "$hand" "$runtime" "$libraries" "$game" "${engine_messages[@]}" || failed=1
+    ' -- "$hand" "$runtime" "$libraries" "$game" "${engine_messages[@]}" "${relay_archive[@]}" || failed=1
 done
 run 'Stock Linux relay restart on the same map and impaired UDP replay' -- \
-    bash "$tests/run-stock-relay.sh" --same-map "$game" ${libraries:+"$libraries"} || failed=1
+    bash "$tests/run-stock-relay.sh" --same-map "${relay_archive[@]}" "$game" ${libraries:+"$libraries"} || failed=1
 run 'Stock Linux relay transition from svencoop1 to svencoop2' -- \
-    bash "$tests/run-stock-relay.sh" --full-roster "$game" ${libraries:+"$libraries"} || failed=1
+    bash "$tests/run-stock-relay.sh" --full-roster "${relay_archive[@]}" "$game" ${libraries:+"$libraries"} || failed=1
 run 'Stock Linux relay with 32 players' -- \
-    bash "$tests/run-stock-relay.sh" --crowd "$game" ${libraries:+"$libraries"} || failed=1
+    bash "$tests/run-stock-relay.sh" --crowd "${relay_archive[@]}" "$game" ${libraries:+"$libraries"} || failed=1
 run 'Stock Linux ladder movement' -- \
     bash "$tests/run-stock-relay.sh" --ladder "$game" ${libraries:+"$libraries"} || failed=1
 if (( ${#engine_messages[@]} )); then
@@ -140,7 +153,7 @@ fi
 
 sign_on=0
 run 'Steam-authenticated ordinary LAN sign-on' --x11 -- \
-    bash "$tests/run-stock-client.sh" "$game" "$runtime" "$libraries" "$steam_sdk" || sign_on=$?
+    bash "$tests/run-stock-client.sh" "$game" "$runtime" "$libraries" "$steam_sdk" "${client_archive[@]}" || sign_on=$?
 if (( sign_on != 0 && sign_on != 77 )); then failed=1; fi
 
 if (( failed )); then

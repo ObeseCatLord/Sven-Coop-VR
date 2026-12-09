@@ -4,9 +4,10 @@ set -euo pipefail
 
 if [[ -z ${SVENVR_TEST_ROOT:-} || $PWD != "${SVENVR_TEST_OUTPUT:-}" || -z ${DISPLAY:-} ||
       -e /dev/dri || -e /dev/nvidiactl || -z ${VK_DRIVER_FILES:-} || $VK_DRIVER_FILES == /dev/null ||
-      $# != 4 || $1 != /* || ! -x $1/svencoop_linux || ! -x $1/svends_i686 ||
-      $2 != /* || ! -r $2 || ( -n $3 && $3 != /* ) || $4 != /* || ! -r $4/steamclient.so ]]; then
-    printf 'Use the isolated X11 runner with Lavapipe. Supply the Sven install, Monado manifest, library path and Steam sdk32 directory.\n' >&2
+      ( $# != 4 && $# != 5 ) || $1 != /* || ! -x $1/svencoop_linux || ! -x $1/svends_i686 ||
+      $2 != /* || ! -r $2 || ( -n $3 && $3 != /* ) || $4 != /* || ! -r $4/steamclient.so ||
+      ( $# == 5 && ( $5 != /* || ! -f $5 ) ) ]]; then
+    printf 'Use the isolated X11 runner with Lavapipe. Supply the Sven install, Monado manifest, library path, Steam sdk32 directory and optional client archive.\n' >&2
     exit 2
 fi
 game=$1
@@ -20,6 +21,12 @@ for slot in server stock modded; do
     rm -rf -- "$slot/svencoop/logs"
     mkdir -p -- "$slot/svencoop/logs"
 done
+mod_launcher="$SVENVR_TEST_ROOT/scripts/launch-linux.sh"
+if (( $# == 5 )); then
+    tar -xzf "$5" -C modded -- svenvr
+    mod_launcher="$SVENVR_TEST_OUTPUT/modded/svenvr/launch-linux.sh"
+    printf 'Staged the archived client for the ordinary-server join test.\n'
+fi
 
 server_pid=
 client_pid=
@@ -67,7 +74,7 @@ run_client() {
         if [[ $slot == modded ]]; then
             export XR_RUNTIME_JSON="$monado" XRT_COMPOSITOR_NULL=1 SIMULATED_ENABLE=1
             export SVENVR_FOVEATION_LEVEL=0
-            command=("$SVENVR_TEST_ROOT/scripts/launch-linux.sh" "$PWD")
+            command=("$mod_launcher" "$PWD")
         fi
         exec "${command[@]}" -nobreakpad -windowed -w 800 -h 600 -novid -console \
             +name "$name" +connect "127.0.0.1:$port" 7>&-
