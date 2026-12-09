@@ -177,8 +177,10 @@ static const int subscription_modes[] = {2, 3, 4, 5, 6, 7, 8, 10, 11};
 static unsigned subscription_next;
 enum { SubscriptionModeCount = sizeof(subscription_modes) / sizeof(subscription_modes[0]) };
 static uint32_t subscription_checked_at, subscription_confirmed_at, subscription_alive_at, avatar_connection;
+static uint32_t unsubscribe_connection, unsubscribe_attempt_at;
 static bool subscription_confirmed;
-enum { ViewerCheckMs = 1000, LegacyViewerCheckMs = 4000, ViewerConfirmationMs = 2500, ViewerRetryMs = 4000 };
+enum { ViewerPollMs = 250, ViewerCheckMs = 1000, LegacyViewerCheckMs = 4000,
+    ViewerConfirmationMs = 2500, ViewerRetryMs = 4000 };
 static PlayerDraw *active_player;
 static bool enabled, viewing_requested, traced_pose, traced_mesh;
 static unsigned char *tracked_weapon;
@@ -326,11 +328,21 @@ static void subscribe_avatar(uint32_t now)
     subscription_checked_at = now;
 }
 
+static void unsubscribe_avatar(uint32_t now)
+{
+    unsubscribe_attempt_at = now;
+    if (vr_pose_net_connection() != unsubscribe_connection || !game_engine.server_command ||
+        game_engine.server_command(".svenvrwatch 0") > 0)
+        unsubscribe_connection = 0;
+}
+
 void vr_avatar_poll(bool in_world)
 {
     static uint32_t last_check;
     uint32_t now = SDL_GetTicks();
-    if (!viewing_requested || now-last_check < 250) return;
+    if (unsubscribe_connection && now - unsubscribe_attempt_at >= ViewerPollMs)
+        unsubscribe_avatar(now);
+    if (!viewing_requested || now-last_check < ViewerPollMs) return;
     last_check = now;
     if (avatar_peer() && in_world) {
         /* An older relay may ignore the health check after a live replacement.
@@ -917,8 +929,11 @@ const void *vr_avatar_prepare_engine(const void *engine, int version, bool monit
 
 void vr_avatar_request_viewing(bool viewing)
 {
-    if (!viewing && subscription && avatar_peer() && game_engine.server_command)
-        game_engine.server_command(".svenvrwatch 0");
+    if (viewing) unsubscribe_connection = 0;
+    else if (viewing_requested && avatar_peer() && subscription && game_engine.server_command) {
+        unsubscribe_connection = avatar_connection;
+        unsubscribe_avatar(SDL_GetTicks());
+    }
     viewing_requested = viewing && enabled && game_engine.server_command;
     vr_avatar_reset();
 }
@@ -933,7 +948,7 @@ static void toggle_avatar(void)
         vr_log("SvenVR: use svenvr_pose_share or configure SVENVR_POSE_SERVER before subscribing to model IK\n");
         return;
     }
-    viewing_requested = true;
+    vr_avatar_request_viewing(true);
     subscribe_avatar(SDL_GetTicks());
 }
 
@@ -942,6 +957,7 @@ void vr_avatar_init(void)
     if (!enabled || !game_engine.server_command || !game_engine.add_command) return;
     const char *view = getenv("SVENVR_AVATAR");
     viewing_requested = getenv("SVENVR_POSE_SERVER") && (view ? !strcmp(view, "1") : watch_gameplay);
+    if (viewing_requested) unsubscribe_connection = 0;
     game_engine.add_command("svenvr_avatar", toggle_avatar);
 }
 

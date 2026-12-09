@@ -1567,3 +1567,8 @@
 
 - The preload adapter checks the loaded client's ELF build ID before wrapping callbacks that use Sven 5.26 structures. A matching path and export name previously sufficed when the adapter was preloaded directly. The launcher still checks both library hashes before starting the game and identifies which library failed verification.
 - The isolated fixture uses harmless 32-bit libraries with and without the installed client's build ID to exercise callback selection. It also checks each launcher hash rejection and verifies that a game path containing a backslash works with both launchers.
+
+## Retry a refused VRIK viewer unsubscribe
+
+- Turning model viewing off clears the local pose immediately. A refused reliable unsubscribe now retries every 250 ms on the connection where viewing was enabled. A reconnect or a new viewing request cancels the retry.
+- The regression refuses the command twice, checks that the next accepted attempt ends the retry, and covers re-enrollment and reconnecting to the same endpoint before a stop can be sent.

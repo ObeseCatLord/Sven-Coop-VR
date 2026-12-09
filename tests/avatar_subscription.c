@@ -36,6 +36,7 @@ static Uint32 ticks;
 static Uint64 performance_counter_override;
 static unsigned commands;
 static int refused_mode = -1, refused_nonce;
+static unsigned unsubscribe_attempts, refused_unsubscribes;
 static unsigned compact_commands;
 static int compact_nonce, confirmation_nonce;
 static char last_command[40];
@@ -242,6 +243,13 @@ static int add_command(const char *name, void (*callback)(void))
 static int server_command(const char *command)
 {
     int mode, nonce;
+    if (!strcmp(command, ".svenvrwatch 0")) {
+        ++unsubscribe_attempts;
+        if (refused_unsubscribes) {
+            --refused_unsubscribes;
+            return 0;
+        }
+    }
     if (sscanf(command, ".svenvrwatch %d %d", &mode, &nonce) == 2 && mode == refused_mode) {
         refused_nonce = nonce;
         refused_mode = -1;
@@ -1941,7 +1949,48 @@ static bool subscription_retry(void)
     vr_avatar_poll(true);
     if (commands != 31 || confirmation_nonce != nonce || strstr(last_command, ".svenvrwatch 9 ") != last_command)
         return false;
-    puts("Avatar viewing recovered after queue rejection, same-map sign-on and a silent relay");
+
+    refused_unsubscribes = 2;
+    toggle();
+    vr_avatar_format_pose_status(status, sizeof(status));
+    if (unsubscribe_attempts != 1 || !strstr(status, "Viewer off")) return false;
+    vr_avatar_poll(true);
+    if (unsubscribe_attempts != 1) return false;
+    poll_avatar(false);
+    if (unsubscribe_attempts != 2 || commands != 31) return false;
+    poll_avatar(true);
+    if (unsubscribe_attempts != 3 || commands != 32 || strcmp(last_command, ".svenvrwatch 0"))
+        return false;
+    poll_avatar(true);
+    if (unsubscribe_attempts != 3) return false;
+
+    /* A refused opt-out from one connection must never reach the next. */
+    toggle();
+    refused_unsubscribes = 1;
+    toggle();
+    if (unsubscribe_attempts != 4) return false;
+    configured_peer = false;
+    if (vr_pose_net_connection()) return false;
+    configured_peer = true;
+    poll_avatar(true);
+    if (unsubscribe_attempts != 4) return false;
+
+    /* Re-enrolling before a retry must cancel the pending stop. */
+    toggle();
+    refused_unsubscribes = 1;
+    toggle();
+    toggle();
+    poll_avatar(true);
+    if (unsubscribe_attempts != 5) return false;
+
+    /* A disconnect can also happen immediately before the opt-out command. */
+    configured_peer = false;
+    if (vr_pose_net_connection()) return false;
+    configured_peer = true;
+    toggle();
+    if (unsubscribe_attempts != 5) return false;
+    puts("Avatar viewing recovered after queue rejection, same-map sign-on and a silent relay. "
+        "A refused opt-out retried only until queued, re-enabled, or disconnected.");
     return true;
 }
 
