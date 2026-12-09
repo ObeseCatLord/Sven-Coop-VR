@@ -97,16 +97,20 @@ double vr_scope_tangent(float hud_fov, float default_fov)
 
 void vr_scope_observe_zoom(VrScopeZoom *zoom, int weapon, float fov, float default_fov)
 {
+    bool changed_weapon = zoom->weapon > 0 && zoom->weapon != weapon;
+    bool widening = fov >= zoom->fov - .5f;
     if (vr_scope_tangent(fov, default_fov) <= 0) {
         zoom->weapon = 0;
         zoom->stale = false;
+    } else if ((changed_weapon || zoom->stale) && (weapon <= 0 || widening)) {
+        /* CurWeapon can arrive before the end of a gradual FOV reset. */
+        zoom->weapon = 0;
+        zoom->stale = true;
     } else if (fov != zoom->fov) {
-        /* CurWeapon and the reset to default FOV can arrive in separate updates. */
+        /* A new reduction can also start a scope before FOV returns to default. */
         zoom->weapon = weapon;
         zoom->stale = false;
     } else if (zoom->weapon != weapon) {
-        /* Repeated copies of the departing weapon's FOV cannot start a new scope. */
-        if (zoom->weapon > 0) zoom->stale = true;
         zoom->weapon = 0;
     }
     zoom->fov = fov;

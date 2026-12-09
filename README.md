@@ -102,6 +102,8 @@ With the stock crossbow or sniper rifle, brace the weapon with both hands and br
 
 If the weapon controller loses aim tracking while zoomed, the inset centers and follows Sven’s normal aim. The surrounding view stays at normal magnification. The inset follows the controller again when aim tracking returns. An interruption in either hand’s aim or grip tracking also keeps gesture-activated zoom open. Once tracking is back, move the weapon past the release distance or release the support grip to unzoom.
 
+When you switch weapons, the old lens closes while Sven restores its normal field of view. A fresh zoom opens the lens for the new weapon.
+
 Set `SVENVR_SCOPE_MOUNT="4 2 3 4"` to mount the circular inset on the tracked weapon model. The four values are forward, right, up, and lens diameter in GoldSrc units. This example is a starting point for tuning a viewmodel. The mount mirrors its lateral offset for left-handed play and uses the lens’s size and distance to calculate its zoom. Without a tracked weapon model, the inset uses your usual aim-following or centered layout.
 
 The Linux monitor keeps the wide gameplay view during OpenGL lens capture.

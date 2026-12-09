@@ -1577,3 +1577,8 @@
 
 - `svenvr_pose_share` clears the selected endpoint immediately. It retains only the pending stop and unsubscribe for the original connection if Sven's queues refuse them. Pose-stop retries end at the pose's normal expiry. Peer changes, disconnect, sign-on, and a new sharing selection clear the pending commands.
 - The console regression rejects both stops and checks that a later frame queues them while pose sharing stays disabled. The simulated Monado opt-out fixture also rejects both queues before retrying the reliable pose stop and passing it through the stock relay.
+
+## Clear the old scope when switching weapons or connections
+
+- A weapon change can arrive between the reduced FOV and the end of the reset. The Linux adapter keeps both eyes wide while the departing weapon's FOV widens, then accepts a new zoom for the new weapon. Disconnect clears the previous scope and tracking state.
+- The desktop fixture checks that two successive residual FOV samples leave stereo active without a lens, then reconnects with the same reported FOV and verifies that a fresh scope renders.

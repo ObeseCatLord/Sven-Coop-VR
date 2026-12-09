@@ -1095,6 +1095,14 @@ static int studio_init(int version, void **interface, const void *engine)
     return vr_avatar_studio_interface(real_studio_init, version, interface, engine, get_viewmodel != NULL);
 }
 
+static void reset_scope(void)
+{
+    scope_zoom = (VrScopeZoom){0};
+    scope_proximity = (VrScopeProximity){0};
+    scope_stick = (VrScopeStick){0};
+    scope_aim = (VrScopeAim){.stable = scope_default_stable};
+}
+
 static void reset_hud(void)
 {
     vr_stock_flashlight_restore(&stock_flashlight);
@@ -1108,9 +1116,7 @@ static void reset_hud(void)
     vr_avatar_reset_local_hud();
     weapon_bits = 0;
     backpack = (VrBackpack){0};
-    scope_zoom = (VrScopeZoom){0};
-    scope_proximity = (VrScopeProximity){0};
-    scope_stick = (VrScopeStick){0};
+    reset_scope();
     world_input = false;
     scripted_camera = false;
     saw_refdef = false;
@@ -1139,6 +1145,7 @@ static void client_disconnect(void)
     vr_stock_flashlight_restore(&stock_flashlight);
     gl_hand_frame.count = 0;
     vr_avatar_reset_local_hud();
+    reset_scope();
     cancel_weapon_grid();
     close_keyboard(NULL, false);
     inventory_selection.pending = false;

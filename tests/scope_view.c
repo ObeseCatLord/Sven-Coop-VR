@@ -315,6 +315,9 @@ static bool keeps_zoom_with_its_weapon(void)
     vr_scope_observe_zoom(&zoom, 23, 40, 70);
     if (!zoom.stale || vr_scope_weapon_tangent(&zoom, 23, 70) || vr_scope_weapon_tangent(&zoom, 6, 70))
         return false;
+    vr_scope_observe_zoom(&zoom, 23, 52, 70);
+    vr_scope_observe_zoom(&zoom, 23, 61, 70);
+    if (!zoom.stale || vr_scope_weapon_tangent(&zoom, 23, 70)) return false;
     vr_scope_observe_zoom(&zoom, 23, 70, 70);
     if (zoom.stale) return false;
     vr_scope_observe_zoom(&zoom, 23, 40, 70);
@@ -325,8 +328,13 @@ static bool keeps_zoom_with_its_weapon(void)
     vr_scope_observe_zoom(&zoom, 23, 35, 70);
     if (vr_scope_weapon_tangent(&zoom, 23, 70)) return false;
     vr_scope_observe_zoom(&zoom, 42, 25, 70);
-    return fabs(vr_scope_weapon_tangent(&zoom, 42, 70) - vr_scope_tangent(25, 70)) < 1e-8 &&
-        vr_scope_weapon_tangent(&zoom, 42, 70) > 0;
+    if (fabs(vr_scope_weapon_tangent(&zoom, 42, 70) - vr_scope_tangent(25, 70)) > 1e-8 ||
+        vr_scope_weapon_tangent(&zoom, 42, 70) <= 0) return false;
+    /* The reset can already be underway when CurWeapon changes. */
+    vr_scope_observe_zoom(&zoom, 6, 40, 70);
+    if (!zoom.stale || vr_scope_weapon_tangent(&zoom, 6, 70)) return false;
+    vr_scope_observe_zoom(&zoom, 6, 32, 70);
+    return !zoom.stale && vr_scope_weapon_tangent(&zoom, 6, 70) > 0;
 }
 
 int main(void)

@@ -29,6 +29,7 @@ static bool walk_fixture, walk_aim = true, walk_grip = true;
 static unsigned walk_fixture_hand;
 static bool headset_turned;
 static bool scope_fixture, lost_poses, scope_captured;
+static int scope_weapon = 23;
 static bool stock_lens_enabled, stock_lens_sample;
 static VrScopePlacement submitted_lens;
 static float support_squeeze, dominant_depth = -.4f;
@@ -94,7 +95,7 @@ Uint32 SDLCALL SDL_GetTicks(void) { return scope_time; }
 int vr_avatar_active_weapon(void)
 {
     if (hands_fixture) return hands_weapon;
-    return backpack_fixture ? backpack_active_weapon : scope_fixture ? 23 : grid_fixture ? 2 : 0;
+    return backpack_fixture ? backpack_active_weapon : scope_fixture ? scope_weapon : grid_fixture ? 2 : 0;
 }
 bool vr_avatar_flashlight_on(void) { return flashlight_fixture; }
 int vr_avatar_local_flashlight_player(void) { return flashlight_local ? 1 : 0; }
@@ -901,6 +902,30 @@ static int test_scope_release(void)
     vr_desktop_swap(window, swap);
     if (!submitted_stereo || scope_captured) return 14;
     puts("A real off-hand grip release sent one stock zoom-out command without tracked poses.");
+
+    client_data[7] = 20;
+    if (!update(client_data, .01f) || !draw_stereo(refdef)) return 15;
+    vr_desktop_swap(window, swap);
+    if (!submitted_stereo || !scope_captured) return 16;
+    scope_weapon = 2;
+    for (float residual = 40; residual <= 60; residual += 20) {
+        client_data[7] = residual;
+        scope_captured = false;
+        if (!update(client_data, .01f) || client_data[7] != 90 || !draw_stereo(refdef)) return 17;
+        vr_desktop_swap(window, swap);
+        if (!submitted_stereo || scope_captured) return 18;
+    }
+
+    /* A fresh connection can begin with the same FOV as the last one. */
+    void (*disconnect)(void) = vr_desktop_client_export("HUD_OnClientDisconnect", (void *)stock_disconnect);
+    if (!disconnect) return 19;
+    disconnect();
+    scope_weapon = 6;
+    client_data[7] = 60;
+    if (!update(client_data, .01f) || !draw_stereo(refdef)) return 20;
+    vr_desktop_swap(window, swap);
+    if (!submitted_stereo || !scope_captured) return 21;
+    puts("Switching weapons kept the peripheral stereo views wide, and a new connection could zoom on its first FOV.");
     return 0;
 }
 
