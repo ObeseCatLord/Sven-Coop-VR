@@ -1373,6 +1373,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     bool ok = false;
     const char *wave_side = getenv("SVENVR_TEST_WAVE_HAND");
     bool left_wave = monado && wave_side && !strcmp(wave_side, "left");
+    bool silent_reload = !monado && getenv("SVENVR_TEST_SILENT_RELOAD");
     bool (*read_wave)(FILE *, char *) = engine_textmsg ? read_engine_textmsg : read_stock_payload;
     const unsigned waving_bone = left_wave ? 5 : 2, stationary_bone = left_wave ? 2 : 5;
     WaveModel *models = model_count ? calloc(model_count, sizeof(*models)) : NULL;
@@ -1384,6 +1385,9 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         vr_avatar_format_pose_status(status, sizeof(status));
         if (!strstr(status, "Viewer confirmed")) goto done;
     }
+    if (!monado &&
+        (!read_wave(file, last_pose) || strcmp(last_pose, "\002SVIA 11800") ||
+        (silent_reload && !deliver_datagram(relay, &observer_address, observer, last_pose)))) goto done;
     /* The player entity is centered in the standing hull. The model's reference origin is at its feet. */
     const float feet[] = {remote.origin[0], remote.origin[1], remote.origin[2] - 36};
     for (unsigned m = 0; m < model_count; ++m) {
@@ -1637,12 +1641,14 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     if (memcmp(drawn, stock, sizeof(stock)) || memcmp(attached_drawn, attached_stock, sizeof(attached_drawn)))
         goto done;
 
+    if (!read_stock_payload(file, reset) || strcmp(reset, "\002SVIS 11800")) goto done;
     ticks += 4100;
-    vr_avatar_poll(true);
-    if (strcmp(last_command, ".svenvrwatch 9 11800") || !read_stock_payload(file, reset) ||
-        strcmp(reset, "\002SVIS 11800") || !deliver_datagram(relay, &observer_address, observer, reset))
-        goto done;
-    ticks += 300;
+    if (!silent_reload) {
+        vr_avatar_poll(true);
+        if (strcmp(last_command, ".svenvrwatch 9 11800") ||
+            !deliver_datagram(relay, &observer_address, observer, reset)) goto done;
+        ticks += 300;
+    }
     performance_counter_override = 1900;
     vr_avatar_poll(true);
     performance_counter_override = 0;
@@ -1835,6 +1841,7 @@ done:
         else fputs("The Monado wave failed the stock Sven relay or observer IK check.\n", stderr);
     } else if (!ok) fputs("Stock-server payload failed the wave, reset, slot reuse, visibility, map transition, tracking or teleport check\n", stderr);
     else {
+        if (silent_reload) puts("The observer recovered from a silent relay reload and rejected the old subscription's packets.");
         puts("Stock Sven relay payloads drove a fixed-length Studio wave over UDP. Death restored stock animation, the real plugin reload resumed full wrist IK, and the reused slot rejected the previous player's pose.");
         puts("The stock window reset the hidden avatar, blocked a delayed pose and restored fixed-length arms from a fresh visible pose.");
         puts(getenv("SVENVR_TEST_SAME_MAP") ?
@@ -1902,7 +1909,39 @@ static bool subscription_retry(void)
     poll_avatar(true);
     if (commands != 22 || confirmation_nonce == nonce || confirmation_nonce != compact_nonce)
         return false;
-    puts("Avatar subscription resumed after queue rejection and restarted on a new sign-on");
+
+    nonce = confirmation_nonce;
+    snprintf(acknowledgement, sizeof(acknowledgement), "\002SVIA %d", nonce);
+    receive_pose("TextMsg", sizeof(acknowledgement), acknowledgement);
+    ticks += 4000;
+    char pose[96];
+    snprintf(pose, sizeof(pose), "%d 2 7 3 2 0 0 0 0 8 8 26", nonce);
+    deliver_pose('2', pose);
+    vr_avatar_poll(true);
+    if (commands != 23 || confirmation_nonce != nonce || strstr(last_command, ".svenvrwatch 9 ") != last_command)
+        return false;
+
+    /* A relay that loses its viewer table may also stop answering health checks. */
+    ticks += 4000;
+    vr_avatar_poll(false);
+    if (commands != 23) return false;
+    poll_avatar(true);
+    if (commands != 30 || confirmation_nonce == nonce || confirmation_nonce != compact_nonce)
+        return false;
+    deliver_pose('2', pose);
+    vr_avatar_format_pose_status(status, sizeof(status));
+    if (!strstr(status, "samples received 0")) return false;
+    nonce = confirmation_nonce;
+    snprintf(pose, sizeof(pose), "%d 2 7 1 2 0 0 0 0 8 8 24", nonce);
+    deliver_pose('2', pose);
+    vr_avatar_format_pose_status(status, sizeof(status));
+    if (!strstr(status, "samples received 1")) return false;
+
+    ticks += 4000;
+    vr_avatar_poll(true);
+    if (commands != 31 || confirmation_nonce != nonce || strstr(last_command, ".svenvrwatch 9 ") != last_command)
+        return false;
+    puts("Avatar viewing recovered after queue rejection, same-map sign-on and a silent relay");
     return true;
 }
 

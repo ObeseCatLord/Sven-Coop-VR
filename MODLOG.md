@@ -1498,3 +1498,8 @@
 
 - The stock Linux parser reproduced a case where a reliable stop arrived before the sender’s first queued pose. The relay accepted that pose even though sharing had stopped. The relay now applies its existing 75 ms sender limit on a stop when the first sample has yet to arrive or the previous sample has expired. An expired sample does not generate another viewer reset, and a duplicate stop after clearing an active pose still lets the next valid stream resume.
 - The dedicated-server fixture passed both ordering cases and its existing duplicate-stop and resume checks. Simulated Monado also passed the full-roster wave and opt-out replay using captured engine messages. All 43 Linux CTests passed.
+
+## Recover a confirmed viewer after the relay goes silent
+
+- A viewer that had received an acknowledgement kept checking the old subscription indefinitely if a replacement relay never answered its health checks. It now starts a fresh subscription after four seconds without a matching acknowledgement or accepted pose. Valid poses keep the subscription alive, and older relays that never acknowledged stay on their existing check interval.
+- The regression reproduces silent failure, then verifies that fresh poses avoid unnecessary resubscription and that queued packets under the old nonce are rejected. The stock Linux relay test replays the real reload traffic a second time with its reset reply withheld. The observer negotiates again and applies the next wave at fixed joint lengths. The full roster, engine-captured simulated Monado wave and all 43 Linux CTests passed inside the GPU-isolated runner.

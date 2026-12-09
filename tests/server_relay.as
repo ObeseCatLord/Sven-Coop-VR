@@ -301,6 +301,7 @@ void SvenVRLabCaptureText(CBasePlayer@ recipient, const string& in payload, bool
         ++g_labViewerConfirmations;
     if (reliable && viewer !is null && recipient is viewer && payload == "SVIS 11800")
         ++g_labInvalidSubscriptions;
-    if (viewer !is null && recipient is viewer && (payload.Find("SVIB ") == 0 || payload.Find("SVIZ ") == 0))
+    if (viewer !is null && recipient is viewer && (payload.Find("SVIB ") == 0 || payload.Find("SVIZ ") == 0 ||
+        (g_labViewerConfirmations == 1 && payload == "SVIA 11800")))
         g_Game.AlertMessage(at_logged, "SvenVR test TextMsg: %1\n", payload);
 }

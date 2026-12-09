@@ -374,6 +374,7 @@ if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" "$log" &&
         export LD_LIBRARY_PATH="$PWD${2:+:$2}"
         replay=("${observer[@]}" --stock-relay ../server-pose-messages.txt)
         "${replay[@]}" "${models[@]}"
+        SVENVR_TEST_SILENT_RELOAD=1 "${replay[@]}" "${models[@]}"
         if $full_roster; then
             shopt -s nullglob
             replay_roster "${replay[@]}"

@@ -176,9 +176,9 @@ static int subscription, last_subscription;
 static const int subscription_modes[] = {2, 3, 4, 5, 6, 7, 8, 10, 11};
 static unsigned subscription_next;
 enum { SubscriptionModeCount = sizeof(subscription_modes) / sizeof(subscription_modes[0]) };
-static uint32_t subscription_checked_at, subscription_confirmed_at, avatar_connection;
+static uint32_t subscription_checked_at, subscription_confirmed_at, subscription_alive_at, avatar_connection;
 static bool subscription_confirmed;
-enum { ViewerCheckMs = 1000, LegacyViewerCheckMs = 4000, ViewerConfirmationMs = 2500 };
+enum { ViewerCheckMs = 1000, LegacyViewerCheckMs = 4000, ViewerConfirmationMs = 2500, ViewerRetryMs = 4000 };
 static PlayerDraw *active_player;
 static bool enabled, viewing_requested, traced_pose, traced_mesh;
 static unsigned char *tracked_weapon;
@@ -333,6 +333,10 @@ void vr_avatar_poll(bool in_world)
     if (!viewing_requested || now-last_check < 250) return;
     last_check = now;
     if (avatar_peer() && in_world) {
+        /* An older relay may ignore the health check after a live replacement.
+           A fresh valid pose also proves the current subscription is alive. */
+        if (subscription_confirmed && now - subscription_alive_at >= ViewerRetryMs)
+            vr_avatar_reset();
         if (!subscription || subscription_next < SubscriptionModeCount) {
             subscribe_avatar(now);
         } else if (now-subscription_checked_at >= (subscription_confirmed ? ViewerCheckMs : LegacyViewerCheckMs)) {
@@ -511,6 +515,7 @@ static int text_message(const char *name, int length, void *message)
             else {
                 subscription_confirmed = true;
                 subscription_confirmed_at = SDL_GetTicks();
+                subscription_alive_at = subscription_confirmed_at;
             }
         }
         return 1;
@@ -669,6 +674,7 @@ static int text_message(const char *name, int length, void *message)
         pose->interval = interval;
         pose->last_gap = steady ? gap : 0;
         pose->applied_hands = 0;
+        subscription_alive_at = now;
         ++received_samples;
         ++pose->draw_stats.received;
         if (!traced_pose) {
