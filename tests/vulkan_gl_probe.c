@@ -715,10 +715,10 @@ static bool record_remote_pose(const VrSession *vr, const char *path, unsigned s
             unsigned attempts = pose_wave_attempts;
             reject_reliable_wave_stop = reject_wave_stop = true;
             vr_pose_net_stop_sharing(paused_at, capture_reliable_wave_stop, 0);
-            vr_pose_net_poll_opt_out(paused_at + 249);
+            vr_pose_net_poll(paused_at + 249);
             written = !reject_reliable_wave_stop && !reject_wave_stop && !reliable_wave_stops &&
                 pose_wave_attempts == attempts + 1 && pose_wave_samples == prior && !vr_pose_net_configured();
-            vr_pose_net_poll_opt_out(paused_at + 250);
+            vr_pose_net_poll(paused_at + 250);
             written = written && reliable_wave_stops == 1 && pose_wave_attempts == attempts + 1;
             if (written) puts("OpenXR remote input: captured the wave and the reliable opt-out stop after queue refusal");
         } else {

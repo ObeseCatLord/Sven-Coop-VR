@@ -39,7 +39,7 @@ static bool headset_turned, ladder_pose_active;
 static bool room_scale_fixture;
 static bool digital_movement_fixture, movement_jump_ready, movement_jump, movement_support;
 static unsigned movement_jump_poses, movement_support_poses;
-static bool head_orientation_lost;
+static bool head_orientation_lost, frame_unavailable, frame_hidden;
 static unsigned pose_samples, pose_stops;
 static int pose_mask;
 static bool scope_fixture, lost_poses, scope_captured;
@@ -216,6 +216,12 @@ bool vr_session_create(VrSession *vr)
 bool vr_begin_frame(VrSession *vr)
 {
     vr->focused = focused;
+    if (frame_unavailable || frame_hidden) {
+        vr->begun = !frame_unavailable;
+        vr->render = vr->position_tracked = vr->head_orientation_lost = false;
+        memset(vr->hands, 0, sizeof(vr->hands));
+        return !frame_unavailable;
+    }
     vr->render = true;
     vr->head_orientation_lost = head_orientation_lost;
     vr->hands[0].keyboard = shortcut && focused;
@@ -1360,7 +1366,7 @@ static int test_pose_head_tracking_gap(void)
     if (!draw_stereo(refdef)) return 8;
     head_orientation_lost = false;
     lost_poses = true;
-    scope_time = 220;
+    scope_time = 214;
     vr_desktop_swap(window, swap);
     move(.01f, &command, 1);
     if (!submitted_stereo || pose_samples != 2 || pose_mask != 0 || pose_stops != 1) return 9;
@@ -1383,7 +1389,39 @@ static int test_pose_head_tracking_gap(void)
     vr_desktop_swap(window, swap);
     move(.01f, &command, 1);
     if (!submitted_stereo || pose_samples != 4 || pose_mask != 3 || pose_stops != 2) return 14;
-    puts("Avatar tracking recovered after orientation loss and a loading screen without gameplay callbacks.");
+    scope_time = 650;
+    if (!draw_stereo(refdef)) return 15;
+    frame_unavailable = true;
+    vr_desktop_swap(window, swap);
+    if (pose_samples != 4 || pose_stops != 3) {
+        fprintf(stderr, "Missing OpenXR frame kept the avatar live: %u poses, %u stops\n",
+            pose_samples, pose_stops);
+        return 16;
+    }
+    frame_unavailable = false;
+    TestRefdef camera = {.max_clients = 4, .view_entity = 1};
+    refdef(&camera);
+    scope_time = 660;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 17;
+    scope_time = 775;
+    vr_desktop_swap(window, swap);
+    if (pose_samples != 4 || pose_stops != 4) {
+        fprintf(stderr, "The pose stop was not retried after rendering resumed: %u poses, %u stops\n",
+            pose_samples, pose_stops);
+        return 18;
+    }
+
+    scope_time = 860;
+    move(.01f, &command, 1);
+    if (pose_samples != 5 || pose_stops != 4 || pose_mask != 3) return 19;
+    if (!draw_stereo(refdef)) return 20;
+    frame_hidden = true;
+    scope_time = 950;
+    vr_desktop_swap(window, swap);
+    if (pose_samples != 5 || pose_stops != 5) return 21;
+
+    puts("Avatar tracking recovered after orientation loss and loading, and stopped during missing OpenXR frames.");
     return 0;
 }
 

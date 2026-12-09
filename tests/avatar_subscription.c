@@ -1259,7 +1259,7 @@ static bool loopback_wave(const StudioInterface *studio, const void *api, WavePe
     vr_pose_net_send(ticks, 3, 0, hands, twist, head, wrist_angles);
     if (reject_next_pose || vr_pose_net_status(ticks).recent_pose) goto done;
     ticks = paused_at + 125;
-    vr_pose_net_suspend(ticks);
+    vr_pose_net_poll(ticks);
     if (receive_datagram(relay, command, sizeof(command)) < 0 || strcmp(command, ".svenvrpose stop"))
         goto done;
     simulate_render(studio);

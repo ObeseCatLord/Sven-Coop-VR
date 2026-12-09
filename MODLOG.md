@@ -1699,3 +1699,8 @@
 
 - An old eye or scope snapshot now yields to a relay reset, retirement, or replacement generation. The remaining draws use stock animation until the next frame takes a fresh snapshot. Ordinary pose packets still stay queued for the next frame so both eyes use the same sample.
 - The previous archive reproduced a lost post-teleport wrist pose when the reset and replacement sample arrived between eye passes. The regression also retires the old slot, switches to a shorter custom rig at the same position, and checks that the new pose preserves its 9- and 8-unit arm segments.
+
+## Stop remote poses when OpenXR skips a frame
+
+- The Linux sender now suspends the current pose if OpenXR returns no frame or marks the frame as non-renderable. A pending stop can retry after rendering resumes, even if Sven has not queued a replacement movement command. A fresh queued pose cancels the retry.
+- The previous client archive reproduced a live pose after an OpenXR frame failure. The new regression checks missing and non-renderable frames and recovery without a movement callback. The UDP loopback test drops the first stop and rejects a replacement pose, then verifies that the retry restores stock animation in the observer.

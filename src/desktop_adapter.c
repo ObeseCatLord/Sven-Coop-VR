@@ -2046,7 +2046,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     if (vr.keyboard.visible && window_id != keyboard_window)
         close_keyboard(NULL, false);
     /* Spectators and scripted cameras can draw teammates without gameplay input. */
-    vr_pose_net_poll_opt_out(SDL_GetTicks());
+    vr_pose_net_poll(SDL_GetTicks());
     vr_avatar_poll(saw_refdef);
     VrGameplayFeedback feedback = vr_avatar_take_feedback();
     if (!saw_refdef) {
@@ -2379,7 +2379,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             reset_panel_pointer_input();
         } else if (anchored && !vr.panel_anchor.active) reset_panel_pointer_input();
         poll_keyboard(win, frame && vr.focused && !vr.stopping);
-        if (!vr.focused || vr.head_orientation_lost) vr_pose_net_suspend(SDL_GetTicks());
+        if (!frame || !vr.render || !vr.focused || vr.head_orientation_lost)
+            vr_pose_net_suspend(SDL_GetTicks());
         if (!frame)
             vr_controls_update_haptics(&vr.controls, vr.session, (VrHand[2]){0},
                 vr.focused && !vr.stopping, false, SDL_GetTicks());

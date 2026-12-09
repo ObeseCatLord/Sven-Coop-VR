@@ -113,24 +113,24 @@ static bool check_opt_out_connection(void)
     uint32_t connection = vr_pose_net_connection();
     if (!connection) return false;
     vr_pose_net_stop_sharing(21000, refuse_opt_out, connection);
-    vr_pose_net_poll_opt_out(21250);
+    vr_pose_net_poll(21250);
     if (opt_out_attempts != 1 || vr_pose_net_configured()) return false;
 
     uint16_t port = current.remote.port;
     current.remote.port = htons(27016);
-    vr_pose_net_poll_opt_out(21300);
+    vr_pose_net_poll(21300);
     current.remote.port = port;
-    vr_pose_net_poll_opt_out(21500);
+    vr_pose_net_poll(21500);
     if (opt_out_attempts != 1 || !vr_pose_net_select_current()) return false;
 
     /* A viewer stop from an earlier connection cannot transfer to this one. */
     vr_pose_net_stop_sharing(22000, refuse_opt_out, connection);
-    vr_pose_net_poll_opt_out(22250);
+    vr_pose_net_poll(22250);
     if (opt_out_attempts != 1 || !vr_pose_net_select_current()) return false;
 
     vr_pose_net_stop_sharing(23000, refuse_opt_out, vr_pose_net_connection());
     vr_pose_net_disconnect();
-    vr_pose_net_poll_opt_out(23250);
+    vr_pose_net_poll(23250);
     return opt_out_attempts == 1;
 }
 

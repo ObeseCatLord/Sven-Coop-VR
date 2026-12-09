@@ -386,8 +386,11 @@ void vr_pose_net_stop_sharing(uint32_t now_ms, int (*send_reliable)(const char *
     opt_out.stop_viewing = matched && matched == viewer_connection && send_reliable;
 }
 
-void vr_pose_net_poll_opt_out(uint32_t now_ms)
+void vr_pose_net_poll(uint32_t now_ms)
 {
+    /* Rendering may resume before Sven queues another movement command. */
+    if (pose_state == PoseStopPending || pose_state == PoseStopRetry)
+        vr_pose_net_suspend(now_ms);
     if (!opt_out.stop_pose && !opt_out.stop_viewing) return;
     /* Selection is already cleared. Disconnect and sign-on also clear these retries. */
     NetStatus status = {0};
