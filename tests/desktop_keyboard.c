@@ -43,7 +43,7 @@ static bool head_orientation_lost, frame_unavailable, frame_hidden;
 static unsigned pose_samples, pose_stops;
 static int pose_mask;
 static bool scope_fixture, lost_poses, scope_captured;
-static bool scope_layer_unavailable;
+static bool scope_layer_unavailable, scope_aim_lost, scope_offhand_click;
 static int scope_weapon = 23;
 static bool stock_lens_enabled, stock_lens_sample;
 static VrScopePlacement submitted_lens;
@@ -243,6 +243,9 @@ bool vr_begin_frame(VrSession *vr)
             vr->max_layers = 3;
             vr->scope_layer_unavailable = scope_layer_unavailable;
             vr->position_tracked = !lost_poses;
+            vr->hands[1].aim_valid = !scope_aim_lost;
+            vr->hands[0].stick_click = scope_offhand_click;
+            vr->hands[0].buttons_ready |= 1u << VR_STICK_CLICK;
             vr->hands[1].grip.position.z = dominant_depth;
             vr->hands[0].grip.position = (XrVector3f){.25f, 0, dominant_depth};
             vr->hands[0].squeeze = support_squeeze;
@@ -1628,6 +1631,77 @@ static int test_scope_mount(bool stock)
     return 0;
 }
 
+static unsigned scores_shown, scores_hidden;
+
+static int scoreboard_command(const char *command)
+{
+    if (!strcmp(command, "+showscores -2")) ++scores_shown;
+    else if (!strcmp(command, "-showscores -2")) ++scores_hidden;
+    return 1;
+}
+
+static int test_scope_scoreboard(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_CONTROLS", "default", 1) ||
+        setenv("SVENVR_HANDEDNESS", "right", 1) || setenv("SVENVR_SCOPE_FOLLOW_AIM", "1", 1)) return 1;
+    scope_fixture = stereo_dropout = true;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    const void *symbols[134] = {[20] = (void *)scoreboard_command};
+    int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)chat_initialize);
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    int (*update)(void *, float) = vr_desktop_client_export("HUD_UpdateClientData", (void *)stock_client_data);
+    if (!initialize || !refdef || !update || !initialize(symbols, 7)) return 2;
+
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 3;
+    vr_desktop_swap(window, swap);
+    float client_data[8] = {[7] = 40};
+    if (!update(client_data, .01f) || client_data[7] != 90) return 4;
+
+    /* Begin a stabilization click, then lose only the weapon aim. */
+    const struct {
+        Uint32 time;
+        bool lost, held;
+        float fov;
+        unsigned shows, hides;
+    } steps[] = {
+        { 20, false, true,  40, 0, 0},
+        { 40, true,  true,  40, 0, 0},
+        {220, true,  true,  40, 0, 0},
+        {230, false, true,  40, 0, 0},
+        {235, false, true,  40, 0, 0},
+        {240, false, true,  90, 0, 0},
+        {410, false, true,  90, 0, 0},
+        {420, false, false, 90, 0, 0},
+        {430, false, true,  90, 0, 0},
+        {590, false, true,  90, 1, 0},
+    };
+    for (size_t i = 0; i < sizeof(steps)/sizeof(steps[0]); ++i) {
+        scope_time = steps[i].time;
+        scope_aim_lost = steps[i].lost;
+        scope_offhand_click = steps[i].held;
+        client_data[7] = steps[i].fov;
+        scope_captured = false;
+        if (!update(client_data, .01f) || !draw_stereo(refdef)) return 5;
+        vr_desktop_swap(window, swap);
+        if (scores_shown != steps[i].shows || scores_hidden != steps[i].hides) {
+            fprintf(stderr, "Scope/scoreboard at %u ms: %u shows, %u hides\n",
+                scope_time, scores_shown, scores_hidden);
+            return 6;
+        }
+        if (scope_time == 220 && (!submitted_stereo || !scope_captured || submitted_lens.width > 0)) return 7;
+        if (scope_time == 235 && (!scope_captured || !(submitted_lens.width > 0))) return 8;
+    }
+
+    scope_offhand_click = false;
+    scope_time = 600;
+    TestRefdef camera = {.max_clients = 4, .view_entity = 1};
+    refdef(&camera);
+    vr_desktop_swap(window, swap);
+    return scores_shown == 1 && scores_hidden == 1 ? 0 : 9;
+}
+
 static int chat_command(const char *command)
 {
     if (strcmp(command, "messagemode")) return 0;
@@ -1892,6 +1966,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid-left")) return test_weapon_grid(true, false);
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid-alt")) return test_weapon_grid(false, true);
     if (argc == 2 && !strcmp(argv[1], "--backpack-inventory")) return test_backpack_inventory();
+    if (argc == 2 && !strcmp(argv[1], "--scope-scoreboard")) return test_scope_scoreboard();
     if (argc == 2 && !strcmp(argv[1], "--scope-mount")) return test_scope_mount(false);
     if (argc == 2 && !strcmp(argv[1], "--scope-stock-mount")) return test_scope_mount(true);
     if (argc == 2 && !strcmp(argv[1], "--walk-heading")) return test_walk_heading(false);

@@ -225,6 +225,7 @@ static struct {
     size_t sent;
 } keyboard_reply;
 static VrScoreboard scoreboard;
+static bool scoreboard_stick_armed;
 static float panel_width, panel_distance, panel_offset;
 static bool panel_follow_head;
 static bool smooth_turn;
@@ -390,14 +391,22 @@ static bool scoreboard_pressed(void)
     if (vr.hands[0].scoreboard || vr.hands[1].scoreboard) return true;
     const VrHand *hand = &vr.hands[one_hand ? dominant_hand : 1-dominant_hand];
     if (control_layout == VR_LAYOUT_ALT2 && vr.hands[dominant_hand].secondary) return true;
-    if (!one_hand) return hand->stick_click && (!scope_zoomed() || !vr.hands[dominant_hand].aim_valid);
+    if (!one_hand) return scoreboard_stick_armed && hand->stick_click;
     return hand->grip_valid && hand->squeeze > .75f &&
         ((hand->stick_click && hand->secondary) || (hand->pad_left && hand->pad_gripped));
 }
 
 static void update_scoreboard(bool available)
 {
-    VrScoreboardEvent event = vr_scoreboard_input(&scoreboard, available && client_command,
+    available = available && client_command;
+    const VrHand *support = &vr.hands[1-dominant_hand];
+    /* An off-hand click used for scope stabilization needs a real release
+       before it can become a scoreboard hold. */
+    if (!available || one_hand || scope_zoomed() || !vr_hand_has_pose(support) ||
+        !vr_hand_button_ready(support, VR_STICK_CLICK))
+        scoreboard_stick_armed = false;
+    else if (!support->stick_click) scoreboard_stick_armed = true;
+    VrScoreboardEvent event = vr_scoreboard_input(&scoreboard, available,
         scoreboard_pressed(), SDL_GetTicks());
     if (event == VR_SCOREBOARD_NONE || !client_command) return;
     /* Give the controller its own token in Sven’s held-command state. */

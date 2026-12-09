@@ -1709,3 +1709,8 @@
 
 - A controller Menu press now retries Escape after a temporary SDL queue error. The pending shortcut stays with its original window and clears on focus loss, disconnect, or an OpenXR interruption. Trigger clicks stay blocked during the menu handoff.
 - The previous Linux archive lost a short PICO G3 tap when SDL rejected the first event. The regression checks that the retry queues one Escape, holds back gameplay fire, and discards a pending shortcut on window replacement.
+
+## Keep a held scope shortcut from opening the scoreboard
+
+- The shared off-hand stick click remains assigned to the scope during a loss of weapon aim. After unzooming, the scoreboard waits for a release and a fresh hold. The off-hand poses and stick action must be available when rearming the shortcut.
+- The previous Linux archive opened the scoreboard over the centered fallback scope when the weapon controller lost its aim. The regression covers that transition, restoration of the tracked lens, and the scoreboard hold after the stick is released.
