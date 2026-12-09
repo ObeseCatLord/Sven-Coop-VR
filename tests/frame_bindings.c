@@ -34,6 +34,10 @@ static XrVector2f stick_position = {.5f, -.5f}, pad_position;
 static unsigned profiles_seen;
 static bool profile_valid = true;
 enum { PicoSdkUltraProfile = 19, PicoG3Profile, ProfileCount };
+static bool partial_profile_fixture;
+static unsigned reverb_attempts, unavailable_profile_attempts;
+static uint32_t reverb_defaults, reverb_retained;
+static XrPath reverb_expected[2 * VR_ACTION_COUNT], reverb_accepted[2 * VR_ACTION_COUNT];
 static const char *const expected_profiles[ProfileCount] = {
     "/interaction_profiles/oculus/touch_controller",
     "/interaction_profiles/valve/index_controller",
@@ -94,6 +98,28 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSuggestInteractionProfileBindings(XrInstance in
     const char *profile = paths[info->interactionProfile - 1];
     unsigned index = 0;
     while (index < ProfileCount && strcmp(profile, expected_profiles[index])) ++index;
+    if (partial_profile_fixture &&
+        !strcmp(profile, "/interaction_profiles/bytedance/pico4s_controller")) {
+        ++unavailable_profile_attempts;
+        return XR_ERROR_PATH_UNSUPPORTED;
+    }
+    if (partial_profile_fixture &&
+        !strcmp(profile, "/interaction_profiles/hp/mixed_reality_controller")) {
+        bool unsupported = false;
+        for (uint32_t i = 0; i < info->countSuggestedBindings; ++i) {
+            XrPath binding = info->suggestedBindings[i].binding;
+            const char *path = paths[binding - 1];
+            if (!strcmp(path, "/user/hand/right/input/menu/click") ||
+                !strcmp(path, "/user/hand/right/output/haptic")) unsupported = true;
+            else if (!reverb_attempts) reverb_expected[reverb_defaults++] = binding;
+        }
+        ++reverb_attempts;
+        if (unsupported) return XR_ERROR_PATH_UNSUPPORTED;
+        reverb_retained = info->countSuggestedBindings;
+        for (uint32_t i = 0; i < reverb_retained; ++i)
+            reverb_accepted[i] = info->suggestedBindings[i].binding;
+        return XR_SUCCESS;
+    }
     if (index == ProfileCount || (profiles_seen & (1u << index))) {
         profile_valid = false;
         return XR_ERROR_VALIDATION_FAILURE;
@@ -1548,6 +1574,19 @@ static bool controller_pose_dropout(VrControls *controls)
         hands[0].squeeze == 1 && hands[0].stick.y == .8f;
 }
 
+static bool partial_profile_bindings(void)
+{
+    VrControls controls = {0};
+    path_count = action_count = profiles_seen = 0;
+    partial_profile_fixture = true;
+    XrResult result = vr_controls_create(&controls, XR_NULL_HANDLE, VR_PROFILE_REVERB | VR_PROFILE_PICO, true);
+    partial_profile_fixture = false;
+    return result == XR_SUCCESS && profile_valid && reverb_attempts == reverb_defaults + 3 &&
+        unavailable_profile_attempts == 5 && (profiles_seen & (1u << PicoG3Profile)) &&
+        reverb_defaults && reverb_retained == reverb_defaults &&
+        !memcmp(reverb_accepted, reverb_expected, reverb_defaults * sizeof(*reverb_expected));
+}
+
 int main(void)
 {
     if (!camera_recoil()) return 34;
@@ -1796,6 +1835,7 @@ int main(void)
     if (!controller_profile_handoff(&controls)) return 46;
     if (!controller_profile_query_retry(&controls)) return 73;
     if (!controller_profile_haptics(&controls)) return 74;
+    if (!partial_profile_bindings()) return 75;
     profile_result = XR_ERROR_INSTANCE_LOST;
     unsigned changed;
     if (vr_controls_update_profiles(&controls, XR_NULL_HANDLE, &changed) != XR_ERROR_INSTANCE_LOST ||

@@ -128,6 +128,29 @@ unsigned vr_controller_request(unsigned enabled, const char **names)
 
 static const char *const hand_paths[] = {"/user/hand/left", "/user/hand/right"};
 
+static XrResult suggest_supported(XrInstance instance, XrInteractionProfileSuggestedBinding *info,
+    XrActionSuggestedBinding bindings[], const char *profile)
+{
+    enum { PoseBindingCount = 2 * (VR_AIM + 1) };
+    uint32_t total = info->countSuggestedBindings, accepted = 0;
+    for (uint32_t i = 0; i < total; ++i) {
+        /* Each successful suggestion replaces the previous list. Preserve
+           the accepted prefix while testing the next binding. */
+        bindings[accepted] = bindings[i];
+        info->countSuggestedBindings = accepted + 1;
+        XrResult result = xrSuggestInteractionProfileBindings(instance, info);
+        if (result == XR_SUCCESS) ++accepted;
+        else if (result != XR_ERROR_PATH_UNSUPPORTED) return result;
+        /* The two aim and grip pairs are first. The adapter can't use any
+           controls from this profile if the runtime accepts none of them. */
+        if (i + 1 == PoseBindingCount && !accepted) return XR_ERROR_PATH_UNSUPPORTED;
+    }
+    if (!accepted) return XR_ERROR_PATH_UNSUPPORTED;
+    vr_log("SvenVR: retained %u of %u default bindings for %s\n",
+        (unsigned)accepted, (unsigned)total, profile);
+    return XR_SUCCESS;
+}
+
 static XrResult suggest(VrControls *controls, XrInstance instance, const Profile *profile)
 {
     XrActionSuggestedBinding bindings[2 * VR_ACTION_COUNT];
@@ -135,9 +158,9 @@ static XrResult suggest(VrControls *controls, XrInstance instance, const Profile
     XrResult result = xrStringToPath(instance, profile->path, &info.interactionProfile);
     if (XR_FAILED(result)) return result;
     if (profile->left == vive_bindings) controls->vive_profile = info.interactionProfile;
-    for (unsigned hand = 0; hand < 2; ++hand) {
-        const char *const *paths = hand == 0 ? profile->left : profile->right;
-        for (unsigned action = 0; action < VR_ACTION_COUNT; ++action) {
+    for (unsigned action = 0; action < VR_ACTION_COUNT; ++action) {
+        for (unsigned hand = 0; hand < 2; ++hand) {
+            const char *const *paths = hand == 0 ? profile->left : profile->right;
             if (!paths[action]) continue;
             char path[XR_MAX_PATH_LENGTH];
             snprintf(path, sizeof(path), "%s%s", hand_paths[hand], paths[action]);
@@ -148,7 +171,10 @@ static XrResult suggest(VrControls *controls, XrInstance instance, const Profile
         }
     }
     info.suggestedBindings = bindings;
-    return xrSuggestInteractionProfileBindings(instance, &info);
+    result = xrSuggestInteractionProfileBindings(instance, &info);
+    if (result == XR_ERROR_PATH_UNSUPPORTED)
+        return suggest_supported(instance, &info, bindings, profile->path);
+    return result;
 }
 
 XrResult vr_controls_create(VrControls *controls, XrInstance instance, unsigned extensions, bool core_11)

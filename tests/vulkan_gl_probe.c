@@ -24,6 +24,24 @@ static XrSpace grid_space;
 static bool check_grid_layers, expect_grid, expect_grid_scope;
 static bool reject_grid_and_scope;
 static float grid_expected_y;
+
+XrResult XRAPI_CALL __real_xrSuggestInteractionProfileBindings(XrInstance, const XrInteractionProfileSuggestedBinding *);
+XrResult XRAPI_CALL __wrap_xrSuggestInteractionProfileBindings(XrInstance instance,
+    const XrInteractionProfileSuggestedBinding *info)
+{
+    if (getenv("SVENVR_PROBE_PARTIAL_BINDINGS")) {
+        XrPath index, rejected;
+        if (xrStringToPath(instance, "/interaction_profiles/valve/index_controller", &index) != XR_SUCCESS ||
+            xrStringToPath(instance, "/user/hand/right/input/trigger/click", &rejected) != XR_SUCCESS)
+            return XR_ERROR_VALIDATION_FAILURE;
+        if (info->interactionProfile == index)
+            for (uint32_t i = 0; i < info->countSuggestedBindings; ++i)
+                if (info->suggestedBindings[i].binding == rejected)
+                    return XR_ERROR_PATH_UNSUPPORTED;
+    }
+    return __real_xrSuggestInteractionProfileBindings(instance, info);
+}
+
 #ifdef SVENVR_HAVE_WORLD
 static VkFence defer_hud_fence;
 static XrSwapchain monitored_hud, expected_scope;

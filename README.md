@@ -167,8 +167,10 @@ positional tracking. Haptics are sent to the active hand.
 | PICO Neo3, 4 and 4 Ultra | Left X and Y, right A and B, analog grips and thumbsticks. Use Menu or both stick clicks where the runtime reserves Menu. The 4 Ultra supports both PICO's vendor-specific profile and the standardized OpenXR profile. |
 | PICO G3 | Use the one-controller layout for the stick, trigger, and Menu. The OpenXR profile has no squeeze, face buttons, or haptic output. Position-dependent actions require tracked positions from the runtime. |
 
-Runtime-reserved buttons can remain unavailable. Click both sticks to open the
-menu on controllers with clickable sticks. The Khronos Generic
+Runtime-reserved buttons can remain unavailable. If the runtime rejects a
+profile's suggested paths, the adapter keeps the paths the runtime accepts
+and logs the number retained. Click both sticks to open the menu on controllers
+with clickable sticks. The Khronos Generic
 Controller profile provides both tracked poses, full stick movement, two face
 actions per hand, and haptics when the runtime advertises it. SteamVR can use
 it to remap Steam Frame controls when native bindings are unavailable. The

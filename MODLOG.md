@@ -1663,3 +1663,8 @@
 
 - The client accepts helper bones between recognized shoulder, elbow, and wrist joints. Each section moves rigidly, preserving the original offsets, and a wrist under an unrelated branch remains in stock animation.
 - The unit test covers an arm with off-axis helpers in both sections, a target beyond its reach, and partial blends. The Studio regression moves a synthetic custom rig with decoded network poses. The previous Linux archive left that arm in stock animation, and the rebuilt archive moved it while preserving every link length. All 53 Linux CTests passed.
+
+## Keep supported OpenXR bindings when a runtime rejects individual paths
+
+- When a runtime rejects the complete suggestion as an unsupported path, the adapter rebuilds the binding list from paths the runtime accepts. It stops retrying an unsupported profile when no aim or grip binding is accepted.
+- The mocked Reverb G2 profile retained all 18 supported suggestions after rejecting two paths. The isolated Monado run injected rejection of one Index trigger-click path, accepted the other 19 paths, and recovered both controllers after tracking loss. All 53 Linux CTests and the rebuilt client archive's installed launcher check passed.

@@ -131,9 +131,12 @@ run 'Simulated Monado rendering matrix' --x11 -- bash -ceu '
 for hand in left right; do
     run "Simulated Index $hand-hand wave through the stock Linux relay" --x11 -- bash -ceu '
         export SVENVR_TEST_WAVE_HAND="$1"
-        if [[ $1 == left ]]; then export SVENVR_PROBE_POSE_OPT_OUT=1; fi
+        if [[ $1 == left ]]; then export SVENVR_PROBE_POSE_OPT_OUT=1 SVENVR_PROBE_PARTIAL_BINDINGS=1; fi
         SVENVR_PROBE_POSE_WAVE="$PWD/wave.txt" SVENVR_PROBE_CROUCH_TEST=1 \
             SVENVR_PROBE_PROFILE_RETRY=1 bash "$SVENVR_TEST_ROOT/tests/run-monado-controls.sh" "$2" "$3"
+        if [[ $1 == left ]]; then
+            rg -F "retained 19 of 20 default bindings for /interaction_profiles/valve/index_controller" probe.log
+        fi
         game=$4
         libraries=$3
         shift 4
