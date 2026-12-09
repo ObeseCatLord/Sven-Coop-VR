@@ -79,10 +79,29 @@ XRAPI_ATTR XrResult XRAPI_CALL xrSyncActions(XrSession session, const XrActionsS
     XRAPI_ATTR XrResult XRAPI_CALL xrGetActionState##kind(XrSession session, \
         const XrActionStateGetInfo *info, XrActionState##kind *state) \
     { (void)session; (void)info; state->isActive = XR_FALSE; return XR_SUCCESS; }
-INACTIVE_ACTION_STATE(Pose)
 INACTIVE_ACTION_STATE(Boolean)
 INACTIVE_ACTION_STATE(Vector2f)
 #undef INACTIVE_ACTION_STATE
+
+XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStatePose(XrSession session,
+    const XrActionStateGetInfo *info, XrActionStatePose *state)
+{
+    (void)session;
+    state->isActive = info->action == (XrAction)(uintptr_t)2;
+    return XR_SUCCESS;
+}
+
+XRAPI_ATTR XrResult XRAPI_CALL xrLocateSpace(XrSpace space, XrSpace base, XrTime time,
+    XrSpaceLocation *location)
+{
+    (void)base;
+    (void)time;
+    if ((uintptr_t)space != 3 && (uintptr_t)space != 4) return XR_ERROR_HANDLE_INVALID;
+    location->locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT |
+        XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+    location->pose = (XrPosef){.orientation.w = 1};
+    return XR_SUCCESS;
+}
 
 XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateFloat(XrSession session,
     const XrActionStateGetInfo *info, XrActionStateFloat *state)
@@ -210,6 +229,9 @@ static bool interrupted_input(void)
 {
     VrSession vr = {.session = (XrSession)(uintptr_t)1, .running = true, .focused = true};
     vr.controls.actions[VR_TRIGGER] = (XrAction)(uintptr_t)1;
+    vr.controls.actions[VR_AIM] = (XrAction)(uintptr_t)2;
+    vr.controls.aim[0] = (XrSpace)(uintptr_t)3;
+    vr.controls.aim[1] = (XrSpace)(uintptr_t)4;
     vr.panel.swapchain = swapchain(5);
     expected = PANEL;
     for (unsigned i = 0; i < 2; ++i) {
@@ -243,6 +265,9 @@ static bool reference_space_change(void)
 {
     VrSession vr = {.session = (XrSession)(uintptr_t)1, .running = true, .focused = true};
     vr.controls.actions[VR_TRIGGER] = (XrAction)(uintptr_t)1;
+    vr.controls.actions[VR_AIM] = (XrAction)(uintptr_t)2;
+    vr.controls.aim[0] = (XrSpace)(uintptr_t)3;
+    vr.controls.aim[1] = (XrSpace)(uintptr_t)4;
     vr.panel.swapchain = swapchain(5);
     expected = PANEL;
     trigger = 1;

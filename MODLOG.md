@@ -1618,3 +1618,8 @@
 
 - The Linux UDP observer can link the game adapter and verifies the resolved library when it stages a client archive. It sends the captured engine messages through the shipped packet decoder and Studio IK. The standalone observer remains available for builds without the native renderer and for Wine tests.
 - The archived adapter applied both simulated Monado waves and the reliable reset from the stock Sven dedicated server. All 101 player rigs and 37 attached models kept their joint lengths. A loopback test using the linked adapter passed with dropped and reordered messages, and the archived adapter replayed all 31 teammates in the crowd test at fixed arm lengths.
+
+## Require neutral input after a controller loses both poses
+
+- A runtime can report active buttons and axes while a controller has lost its aim and grip poses. The adapter now suspends that hand's input and waits for release or stick center as applicable. A remaining pose keeps input available, and the other hand retains its own input state.
+- The regression removes only one hand's poses while keeping its actions active. It checks that held inputs stay blocked when tracking returns, that the other hand keeps working, and that the affected hand responds after returning to neutral.

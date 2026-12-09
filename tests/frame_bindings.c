@@ -2,6 +2,7 @@
 #include "../tools/xr_probe_bindings.h"
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 static char paths[512][XR_MAX_PATH_LENGTH];
@@ -23,6 +24,7 @@ static bool click_active = true, pad_click_active = true, analog_active;
 static unsigned inactive_click_hand, inactive_secondary_hand, inactive_touch_hand, pending_pose_source;
 static unsigned inactive_pose_source, located_poses;
 static unsigned untracked_orientation_source;
+static unsigned untracked_hand;
 static float aim_orientation_w = 1.0f;
 static bool sample_grip_velocity, invalid_grip_velocity;
 static bool secondary_pressed;
@@ -270,6 +272,8 @@ XRAPI_ATTR XrResult XRAPI_CALL xrLocateSpace(XrSpace source, XrSpace base, XrTim
             XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
         if ((uintptr_t)source == untracked_orientation_source)
             location->locationFlags &= ~XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+        if (untracked_hand && ((uintptr_t)source == untracked_hand || (uintptr_t)source == untracked_hand + 2))
+            location->locationFlags = 0;
         if (tracked_position) location->locationFlags |= XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
         float w = (uintptr_t)source > 2 ? aim_orientation_w : 1.0f;
         location->pose = (XrPosef){.orientation = {.w = invalid_pose ? NAN : w},
@@ -1505,6 +1509,45 @@ static bool controller_action_dropout(VrControls *controls)
         hands[0].keyboard && hands[0].secondary && hands[0].trigger == 1 && hands[0].squeeze == 1;
 }
 
+static bool controller_pose_dropout(VrControls *controls)
+{
+    VrHand hands[2];
+    vr_controls_clear_input(controls);
+    click_active = keyboard_active = true;
+    analog_active = touch_active = pad_click_active = false;
+    selected = squeeze_pressed = keyboard_pressed = secondary_pressed = false;
+    stick_position = (XrVector2f){0};
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return false;
+    selected = squeeze_pressed = keyboard_pressed = secondary_pressed = true;
+    stick_position.y = .8f;
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !hands[0].aim_valid || !hands[0].keyboard || !hands[0].secondary ||
+        hands[0].trigger != 1 || !hands[0].stick_active || !hands[1].secondary) return false;
+
+    /* The action states stay active and held while both poses on one hand disappear. */
+    untracked_hand = 1;
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].grip_valid || hands[0].aim_valid || hands[0].keyboard || hands[0].secondary ||
+        hands[0].buttons_ready || hands[0].stick_active || !isnan(hands[0].trigger) || !isnan(hands[0].squeeze) ||
+        !hands[1].aim_valid || !hands[1].grip_valid || !hands[1].secondary ||
+        hands[1].trigger != 1 || !hands[1].stick_active) return false;
+
+    untracked_hand = 0;
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !hands[0].aim_valid || !hands[0].grip_valid || hands[0].keyboard || hands[0].secondary ||
+        hands[0].stick_active || !isnan(hands[0].trigger) || !isnan(hands[0].squeeze) ||
+        !hands[1].secondary || hands[1].trigger != 1) return false;
+    selected = squeeze_pressed = keyboard_pressed = secondary_pressed = false;
+    stick_position = (XrVector2f){0};
+    if (!read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !vr_hand_button_ready(&hands[0], VR_SECONDARY) || !hands[0].stick_active) return false;
+    selected = squeeze_pressed = keyboard_pressed = secondary_pressed = true;
+    stick_position.y = .8f;
+    return read_controls(controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) &&
+        hands[0].keyboard && hands[0].secondary && hands[0].trigger == 1 &&
+        hands[0].squeeze == 1 && hands[0].stick.y == .8f;
+}
+
 int main(void)
 {
     if (!camera_recoil()) return 34;
@@ -1577,6 +1620,8 @@ int main(void)
     support.grip.position.z = -.3f;
     if (vr_controls_brace_aim(&brace, &dominant, &support, &aim)) return 8;
     if (fallback_bindings != 0x3f) return 9;
+    if (XR_FAILED(vr_controls_attach(&controls, XR_NULL_HANDLE))) return 20;
+    sample_pose = tracked_position = true;
     VrHand hands[2];
     keyboard_pressed = scoreboard_pressed = true;
     if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
@@ -1614,8 +1659,6 @@ int main(void)
     if (!alternate_layouts()) return 29;
     if (!wand_shortcuts()) return 30;
 
-    if (XR_FAILED(vr_controls_attach(&controls, XR_NULL_HANDLE))) return 20;
-    sample_pose = tracked_position = true;
     if (!head_relative_pointer(&controls)) return 60;
     if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         !hands[0].grip_valid || !hands[1].grip_valid || !hands[0].aim_valid || !hands[1].aim_valid ||
@@ -1704,6 +1747,9 @@ int main(void)
     if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].grip_valid || hands[1].grip_valid || hands[0].aim_valid || hands[1].aim_valid) return 28;
     invalid_pose = false;
+    /* Both hands must report a neutral pad after losing their poses. */
+    stick_position = (XrVector2f){0};
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return 76;
 
     touch_active = touched = true;
     stick_position = (XrVector2f){0, .8f};
@@ -1757,5 +1803,9 @@ int main(void)
         return 62;
 
     if (!controller_action_dropout(&controls)) return 49;
+    if (!controller_pose_dropout(&controls)) {
+        fputs("Held actions survived a controller pose-only tracking loss.\n", stderr);
+        return 75;
+    }
     return pad_position_dropout(controls) ? 0 : 50;
 }

@@ -408,6 +408,12 @@ XrResult vr_controls_read(VrControls *controls, XrSession session, XrSpace space
         VrHand *out = &hands[hand];
         out->grip_valid = pose(controls, session, hand, VR_GRIP, space, time, &out->grip, out, &status);
         out->aim_valid = pose(controls, session, hand, VR_AIM, space, time, &out->aim, NULL, &status);
+        if (!out->grip_valid && !out->aim_valid) {
+            /* A runtime can keep its buttons active after losing both tracked poses. */
+            clear_hand(controls, hand);
+            out->trigger = out->squeeze = NAN;
+            continue;
+        }
         if (controls->profile_pending & (1u << hand)) {
             /* Poses can still be tracked, but the stale profile cannot classify the inputs. */
             out->trigger = out->squeeze = NAN;
