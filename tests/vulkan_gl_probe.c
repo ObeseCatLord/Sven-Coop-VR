@@ -538,14 +538,17 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, V
 #ifdef SVENVR_HAVE_WORLD
     float drop = head_height - *neutral_height;
     if (stage == RemoteAwaitCrouch && vr->position_tracked && drop < -.22f && drop > -.30f &&
-        vr_head_crouch(false, true, drop, .20f) && !vr_head_crouch(false, true, drop, .32f)) {
+        vr_head_crouch(false, true, drop, .20f) && !vr_head_crouch(false, true, drop, .32f) &&
+        vr_head_crouch_ratio(false, true, drop, .86f) && !vr_head_crouch_ratio(false, true, drop, .85f)) {
         puts("OpenXR remote input: seated height change met the configured crouch threshold");
         fflush(stdout);
         return RemoteAwaitRise;
     }
     if (stage == RemoteAwaitRise && vr->position_tracked && drop > -.18f && drop < -.12f &&
-        vr_head_crouch(true, true, drop, .20f) && !vr_head_crouch(false, true, drop, .20f)) {
-        puts("OpenXR remote input: crouch stayed active during a partial rise");
+        vr_head_crouch(true, true, drop, .20f) && !vr_head_crouch(false, true, drop, .20f) &&
+        !vr_head_crouch_ratio(true, true, drop, .86f)) {
+        puts("OpenXR remote input: crouch stayed active during a partial rise with the metre threshold");
+        puts("OpenXR remote input: the percentage threshold released during the same rise");
         fflush(stdout);
         return RemoteAwaitStand;
     }

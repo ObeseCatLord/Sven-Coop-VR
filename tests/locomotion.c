@@ -301,6 +301,15 @@ int main(void)
         vr_head_crouch(true, true, -.10f, .20f) || vr_head_crouch(false, true, -.34f, .48f) ||
         vr_head_crouch(true, true, -.6f, NAN))
         return 8;
+    if (vr_head_crouch_ratio(false, true, -.254f, .85f) ||
+        !vr_head_crouch_ratio(false, true, -.256f, .85f) ||
+        !vr_head_crouch_ratio(true, true, -.222f, .85f) ||
+        vr_head_crouch_ratio(true, true, -.220f, .85f) ||
+        vr_head_crouch_ratio(true, false, -.6f, .85f) ||
+        vr_head_crouch_ratio(true, true, NAN, .85f) ||
+        vr_head_crouch_ratio(true, true, -.6f, 0) ||
+        vr_head_crouch_ratio(true, true, -.6f, .98f))
+        return 25;
 
     if (!close_to(vr_crouch_view_compensation(-.35f, 28, 24), 4) ||
         !close_to(vr_crouch_view_compensation(-.35f, 28, 12), 14) ||

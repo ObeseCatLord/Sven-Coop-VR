@@ -233,7 +233,7 @@ static bool comfort_moving;
 static float comfort_strength;
 static bool physical_crouch, head_crouched;
 static VrCrouchView crouch_view;
-static float physical_crouch_drop;
+static float physical_crouch_drop, physical_crouch_ratio;
 static bool clip_head = true;
 static bool quick_crouch_jump = true;
 static bool gameplay_haptics = true;
@@ -1617,14 +1617,17 @@ static void move(float frametime, UserCmd *cmd, int active)
     if (aim_valid && !scope_zoomed()) vr_pose_net_request_use_cue(now);
     if (physical_crouch) {
         bool before = head_crouched;
-        head_crouched = vr_head_crouch(before, vr.position_tracked && position_centered,
-            head_position().y - center_position.y, physical_crouch_drop);
+        bool tracked = vr.position_tracked && position_centered;
+        float height_delta = head.y - center_position.y;
+        head_crouched = physical_crouch_ratio > 0 ?
+            vr_head_crouch_ratio(before, tracked, height_delta, physical_crouch_ratio) :
+            vr_head_crouch(before, tracked, height_delta, physical_crouch_drop);
         if (head_crouched && !before && !(cmd->buttons & SVENVR_IN_DUCK) && isfinite(standing_view_height))
             crouch_view = (VrCrouchView){.active = true};
         if (head_crouched) cmd->buttons |= SVENVR_IN_DUCK;
         if (enable_trace && before != head_crouched)
             vr_log("SvenVR: physical crouch %s, head offset %.2f m\n",
-                head_crouched ? "pressed" : "released", head_position().y - center_position.y);
+                head_crouched ? "pressed" : "released", height_delta);
     }
     comfort_moving = fabsf(cmd->forward) + fabsf(cmd->side) > 2.4f ||
         (smooth_turn && turn != 0);
@@ -2286,6 +2289,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const char *crouch = getenv("SVENVR_PHYSICAL_CROUCH");
         physical_crouch = crouch && !strcmp(crouch, "1");
         physical_crouch_drop = float_setting("SVENVR_CROUCH_THRESHOLD", .32f, .15f, .70f);
+        float crouch_ratio = float_setting("SVENVR_CROUCH_HEIGHT_RATIO", 0, 0, .98f);
+        physical_crouch_ratio = crouch_ratio < .98f ? crouch_ratio : 0;
         const char *clip = getenv("SVENVR_HEAD_COLLISION");
         clip_head = !clip || strcmp(clip, "0");
         const char *light_gesture = getenv("SVENVR_FLASHLIGHT_REQUIRES_HEAD");

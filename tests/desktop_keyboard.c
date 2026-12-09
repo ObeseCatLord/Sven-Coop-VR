@@ -640,6 +640,43 @@ static int test_first_tracked_crouch(void)
     return 0;
 }
 
+static int test_crouch_height_ratio(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_PHYSICAL_CROUCH", "1", 1) ||
+        setenv("SVENVR_CROUCH_THRESHOLD", "0.70", 1) ||
+        setenv("SVENVR_CROUCH_HEIGHT_RATIO", "0.85", 1)) return 1;
+    room_scale_fixture = stereo_dropout = true;
+    const float starting_height = 1.2f;
+    headset_y = starting_height;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!refdef || !move) return 2;
+    vr_desktop_swap(window, swap);
+
+    const struct { float drop; bool lost, crouched; } steps[] = {
+        {.23f, false, false}, {.27f, false, true}, {.24f, false, true},
+        {.21f, false, false}, {.24f, false, false}, {.27f, false, true},
+        {.31f, true, false}, {.27f, false, true},
+    };
+    for (unsigned i = 0; i < sizeof(steps)/sizeof(steps[0]); ++i) {
+        if (!draw_stereo(refdef)) return 3;
+        headset_y = starting_height - steps[i].drop;
+        lost_poses = steps[i].lost;
+        scope_time += 20;
+        vr_desktop_swap(window, swap);
+        TestMove command = {0};
+        move(.01f, &command, 1);
+        if (((command.buttons & SVENVR_IN_DUCK) != 0) != steps[i].crouched) {
+            fprintf(stderr, "Crouch ratio at %.2f m drop: buttons=%u expected crouch=%d\n",
+                steps[i].drop, (unsigned)command.buttons, steps[i].crouched);
+            return 4;
+        }
+    }
+    return 0;
+}
+
 static int test_room_scale_tracking_gap(void)
 {
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
@@ -2038,6 +2075,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--stock-head-flashlight")) return test_stock_flashlight(true, false);
     if (argc == 2 && !strcmp(argv[1], "--stock-reverse-flashlight")) return test_stock_flashlight(false, true);
     if (argc == 2 && !strcmp(argv[1], "--stereo-dropout")) return test_stereo_dropout();
+    if (argc == 2 && !strcmp(argv[1], "--crouch-height-ratio")) return test_crouch_height_ratio();
     if (argc == 2 && !strcmp(argv[1], "--first-tracked-crouch")) return test_first_tracked_crouch();
     if (argc == 2 && !strcmp(argv[1], "--room-scale-tracking-gap")) return test_room_scale_tracking_gap();
     if (argc == 2 && !strcmp(argv[1], "--pose-head-tracking-gap")) return test_pose_head_tracking_gap();

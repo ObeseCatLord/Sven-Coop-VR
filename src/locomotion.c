@@ -366,6 +366,16 @@ bool vr_head_crouch(bool crouched, bool tracked, float height_delta, float drop_
     return height_delta <= -threshold;
 }
 
+bool vr_head_crouch_ratio(bool crouched, bool tracked, float height_delta, float ratio)
+{
+    const float reference_height = 1.7f, release_margin = .02f;
+    if (!tracked || !isfinite(height_delta) || !(ratio > 0 && ratio < .98f)) return false;
+    /* Lambda1VR applies the ratio to a fixed reference height at the calibrated pose. */
+    float height = reference_height + height_delta;
+    return crouched ? height <= reference_height * (ratio + release_margin) :
+        height < reference_height * ratio;
+}
+
 /* The eye still follows movement below the stock duck view. Cancel at most
  * the tracked head drop so the game's hull movement remains intact. */
 float vr_crouch_view_compensation(float head_delta, float standing_height, float view_height)

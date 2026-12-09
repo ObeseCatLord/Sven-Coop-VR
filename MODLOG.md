@@ -1724,3 +1724,8 @@
 
 - The first tracked gameplay position now establishes the shared position origin for leaning, room-scale movement, physical crouch, and networked wrist offsets. The initial headset heading is preserved. Brief position loss keeps the calibrated origin.
 - The previous Linux archive falsely crouched when the first tracked position differed from the inferred startup pose. The regression verifies that the tracked view starts centered, a real head drop crouches, and the held crouch returns after position tracking recovers.
+
+## Add Lambda1VR’s percentage crouch mode
+
+- Set `SVENVR_CROUCH_HEIGHT_RATIO` with physical crouch enabled to use Lambda1VR-PC's 1.7 m reference and two-percentage-point release margin. The ratio applies to the recentered posture, including seated play. The existing metre threshold remains the default. [Lambda1VR-PC physical crouch](https://github.com/ObeseCatLord/xash3d-fwgs/blob/5ffb9ccd9228d5f10c44dae0f808c3793abc67f5/engine/client/vr/vr_client.c#L359-L383)
+- The Linux command regression checks entry, a partial rise, release, a second crouch, and tracking loss and recovery. The separate threshold tests cover both sides of the trigger and release points and invalid ratio or pose inputs.
