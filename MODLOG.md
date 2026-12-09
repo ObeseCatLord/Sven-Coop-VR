@@ -1633,3 +1633,8 @@
 
 - The Linux adapter generates movement commands from mocked headset and controller poses. The stock dedicated server applies those commands to a bot in the `svencoop2` water. A 30° upward look produces the same 30° travel slope with the weapon aimed up or down. Looking down reverses the slope, and controller crouch descends while looking up.
 - Sven's combined movement cap changes the resulting speed for some weapon angles. The check measures the direction of travel and confirms that the bot stays submerged. All 51 Linux CTests and the existing stock ladder test also passed inside the isolated runner.
+
+## Reject delayed avatar poses after repeated sign-ons
+
+- The Linux observer could reuse a subscription ID from two sign-ons ago if the performance counter repeated its low digits. A queued pose carrying that ID could animate a player after a same-map restart. The observer now seeds its ID once and advances it at every subscription.
+- The regression delivers a pose from the oldest of three subscriptions, then delivers the current pose. The previous client archive reproduced the failure, and the rebuilt archive rejected the old pose and applied the new one. All 51 Linux CTests passed. The stock dedicated-server fixture also verified same-map restart, plugin reload and fixed-length waves under queued, dropped and reordered UDP delivery.

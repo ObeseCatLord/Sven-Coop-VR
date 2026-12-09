@@ -1657,21 +1657,19 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
             !deliver_datagram(relay, &observer_address, observer, reset)) goto done;
         ticks += 300;
     }
-    performance_counter_override = 1900;
     vr_avatar_poll(true);
-    performance_counter_override = 0;
-    if (strcmp(last_command, ".svenvrwatch 8 11900") ||
+    if (strcmp(last_command, ".svenvrwatch 8 11801") ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock)) || !read_stock_payload(file, last_pose) ||
-        !stock_wave_sample(last_pose, 11900, remote.index, sender_generation, 1) ||
+        !stock_wave_sample(last_pose, 11801, remote.index, sender_generation, 1) ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     ticks += 85;
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - 26) >= .01f || fabsf(drawn[2].row[2][2] - .42261826f) >= .001f ||
         !read_stock_payload(file, reset) ||
         sscanf(reset, "\002SVIR %d %d %d", &nonce, &slot, &generation) != 3 ||
-        nonce != 11900 || slot != remote.index || generation != sender_generation ||
+        nonce != 11801 || slot != remote.index || generation != sender_generation ||
         !deliver_datagram(relay, &observer_address, observer, reset) ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     simulate_render(studio);
@@ -1681,7 +1679,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     char replacement[128];
     if (!read_stock_payload(file, replacement) ||
         sscanf(replacement, "\002SVIK5 %d %d %d %d", &nonce, &slot, &generation, &sequence) != 4 ||
-        nonce != 11900 || slot != remote.index || generation <= sender_generation || sequence != 1 ||
+        nonce != 11801 || slot != remote.index || generation <= sender_generation || sequence != 1 ||
         !deliver_datagram(relay, &observer_address, observer, replacement) ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     ticks += 85;
@@ -1689,9 +1687,9 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     if (fabsf(drawn[2].row[2][3] - 20) >= .01f || fabsf(drawn[2].row[2][2] + .25881905f) >= .001f ||
         !read_stock_payload(file, reset) ||
         sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &sender_generation, &sequence) != 4 ||
-        nonce != 11900 || slot != remote.index || sender_generation != generation || sequence != 2 ||
+        nonce != 11801 || slot != remote.index || sender_generation != generation || sequence != 2 ||
         !read_stock_payload(file, last_pose) ||
-        !stock_wave_sample(last_pose, 11900, remote.index, generation, 3) ||
+        !stock_wave_sample(last_pose, 11801, remote.index, generation, 3) ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     /* Replay the actual stock teleport packets with the reliable reset arriving last. */
     ticks += 10;
@@ -1705,7 +1703,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     /* Cover resets the observer immediately and fences off a delayed visible pose. */
     if (!read_stock_payload(file, reset) ||
         sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &sender_generation, &sequence) != 4 ||
-        nonce != 11900 || slot != remote.index || sender_generation != generation || sequence != 3 ||
+        nonce != 11801 || slot != remote.index || sender_generation != generation || sequence != 3 ||
         !deliver_datagram(relay, &observer_address, observer, reset) ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     simulate_render(studio);
@@ -1714,7 +1712,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
 
     /* A new pose after uncovering the window restores both arms. */
     if (!read_stock_payload(file, last_pose) ||
-        !stock_wave_sample(last_pose, 11900, remote.index, generation, 4) ||
+        !stock_wave_sample(last_pose, 11801, remote.index, generation, 4) ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     ticks += 85;
     simulate_render(studio);
@@ -1726,7 +1724,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     /* The viewer leaves range. Losing that reset must not let an old pose cross maps. */
     if (!read_stock_payload(file, reset) ||
         sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &sender_generation, &sequence) != 4 ||
-        nonce != 11900 || slot != remote.index || sender_generation != generation || sequence != 4)
+        nonce != 11801 || slot != remote.index || sender_generation != generation || sequence != 4)
         goto done;
 
     /* The game connection stays up. A delayed active pose must never cross into the next level. */
@@ -1746,18 +1744,16 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     if (commands != previous_commands) goto done;
     if (!same_map) level = "maps/svencoop2.bsp";
     ticks += 300;
-    performance_counter_override = 2000;
     vr_avatar_poll(true);
-    performance_counter_override = 0;
-    if (strcmp(last_command, ".svenvrwatch 8 12000") ||
-        !read_stock_payload(file, reset) || strcmp(reset, "\002SVIS 11900") ||
+    if (strcmp(last_command, ".svenvrwatch 8 11802") ||
+        !read_stock_payload(file, reset) || strcmp(reset, "\002SVIS 11801") ||
         !deliver_datagram(relay, &observer_address, observer, reset) ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock)) ||
         !read_stock_payload(file, replacement) ||
         sscanf(replacement, "\002SVIK5 %d %d %d %d", &nonce, &slot, &generation, &sequence) != 4 ||
-        nonce != 12000 || slot < 1 || slot > 64 || generation <= 0 || sequence != 1 ||
+        nonce != 11802 || slot < 1 || slot > 64 || generation <= 0 || sequence != 1 ||
         !deliver_datagram(relay, &observer_address, observer, replacement)) goto done;
     remote.index = slot;
     ticks += 85;
@@ -1776,7 +1772,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         if (!read_stock_payload(file, replacement) ||
             sscanf(replacement, "\002SVIK5 %d %d %d %d %d", &tracked_nonce, &tracked_slot,
                 &tracked_generation, &tracked_sequence, &mask) != 5 ||
-            tracked_nonce != 12000 || tracked_slot != remote.index || tracked_generation != generation ||
+            tracked_nonce != 11802 || tracked_slot != remote.index || tracked_generation != generation ||
             tracked_sequence != (int)i + 2 || mask != masks[i] ||
             !deliver_datagram(relay, &observer_address, observer, replacement)) goto done;
         simulate_render(studio);
@@ -1803,16 +1799,16 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     if (sscanf(replacement, "\002SVIK5 %*d %*d %*d %*d%n", &tail_at) != 0 || tail_at <= 0 ||
         !read_stock_payload(file, reset) ||
         sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &sender_generation, &sequence) != 4 ||
-        nonce != 12000 || slot != remote.index || sender_generation != generation || sequence != 6)
+        nonce != 11802 || slot != remote.index || sender_generation != generation || sequence != 6)
         goto done;
-    int length = snprintf(last_pose, sizeof(last_pose), "\002SVIK5 12000 %d %d 5%s",
+    int length = snprintf(last_pose, sizeof(last_pose), "\002SVIK5 11802 %d %d 5%s",
         remote.index, generation, replacement+tail_at);
     if (length < 0 || (size_t)length >= sizeof(last_pose) ||
         !deliver_datagram(relay, &observer_address, observer, reset) ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock)) || memcmp(attached_drawn, attached_stock, sizeof(attached_stock)) ||
-        !read_stock_payload(file, replacement) || !stock_wave_sample(replacement, 12000, remote.index, generation, 7) ||
+        !read_stock_payload(file, replacement) || !stock_wave_sample(replacement, 11802, remote.index, generation, 7) ||
         !deliver_datagram(relay, &observer_address, observer, replacement)) goto done;
     ticks += 85;
     simulate_render(studio);
@@ -1824,12 +1820,12 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
        Restore the stock rig and verify that the same player can resume. */
     if (!read_stock_payload(file, reset) ||
         sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &sender_generation, &sequence) != 4 ||
-        nonce != 12000 || slot != remote.index || sender_generation != generation || sequence != 8 ||
+        nonce != 11802 || slot != remote.index || sender_generation != generation || sequence != 8 ||
         !deliver_datagram(relay, &observer_address, observer, reset) ||
         !deliver_datagram(relay, &observer_address, observer, replacement)) goto done;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock)) || memcmp(attached_drawn, attached_stock, sizeof(attached_stock)) ||
-        !read_stock_payload(file, replacement) || !stock_wave_sample(replacement, 12000, remote.index, generation, 9) ||
+        !read_stock_payload(file, replacement) || !stock_wave_sample(replacement, 11802, remote.index, generation, 9) ||
         !deliver_datagram(relay, &observer_address, observer, replacement)) goto done;
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - 26) >= .01f || !attachment_restored) goto done;
@@ -1989,8 +1985,32 @@ static bool subscription_retry(void)
     configured_peer = true;
     toggle();
     if (unsubscribe_attempts != 5) return false;
+    /* Three same-map sign-ons with the same low performance-counter digits
+       used to alternate between two nonces, admitting poses from the first. */
+    performance_counter_override = 1800;
+    vr_avatar_request_viewing(true);
+    poll_avatar(true);
+    int oldest_nonce = confirmation_nonce;
+    snprintf(pose, sizeof(pose), "%d 2 7 1 2 0 0 0 0 8 8 26", oldest_nonce);
+    if (receive_init_hud("InitHUD", 0, NULL) != 29) return false;
+    poll_avatar(true);
+    int previous_nonce = confirmation_nonce;
+    if (receive_init_hud("InitHUD", 0, NULL) != 29) return false;
+    poll_avatar(true);
+    deliver_pose('2', pose);
+    vr_avatar_format_pose_status(status, sizeof(status));
+    if (confirmation_nonce == oldest_nonce || confirmation_nonce == previous_nonce ||
+        !strstr(status, "samples received 0")) {
+        fputs("A repeated sign-on reused a recent subscription or accepted its delayed pose.\n", stderr);
+        return false;
+    }
+    snprintf(pose, sizeof(pose), "%d 2 7 1 2 0 0 0 0 8 8 26", confirmation_nonce);
+    deliver_pose('2', pose);
+    vr_avatar_format_pose_status(status, sizeof(status));
+    if (!strstr(status, "samples received 1")) return false;
     puts("Avatar viewing recovered after queue rejection, same-map sign-on and a silent relay. "
-        "A refused opt-out retried only until queued, re-enabled, or disconnected.");
+        "A refused opt-out retried only until queued, re-enabled, or disconnected. "
+        "Repeated sign-ons rejected a pose from the oldest subscription.");
     return true;
 }
 
@@ -2163,18 +2183,21 @@ int main(int argc, char **argv)
     if (commands) return 3;
 
     configured_peer = true;
+    // The third subscription replays stock-server messages recorded as 11800.
+    performance_counter_override = 1798;
     toggle();
-    if (compact_commands != 1 || compact_nonce != 10000 ||
-        commands != 7 || strcmp(mode2_command, ".svenvrwatch 2 10000") ||
-        strcmp(earliest_command, ".svenvrwatch 3 10000") || strcmp(oldest_command, ".svenvrwatch 4 10000") ||
-        strcmp(first_command, ".svenvrwatch 5 10000") || strcmp(second_command, ".svenvrwatch 6 10000") ||
-        strcmp(previous_command, ".svenvrwatch 7 10000") || strcmp(last_command, ".svenvrwatch 8 10000")) return 4;
+    performance_counter_override = 0;
+    if (compact_commands != 1 || compact_nonce != 11798 ||
+        commands != 7 || strcmp(mode2_command, ".svenvrwatch 2 11798") ||
+        strcmp(earliest_command, ".svenvrwatch 3 11798") || strcmp(oldest_command, ".svenvrwatch 4 11798") ||
+        strcmp(first_command, ".svenvrwatch 5 11798") || strcmp(second_command, ".svenvrwatch 6 11798") ||
+        strcmp(previous_command, ".svenvrwatch 7 11798") || strcmp(last_command, ".svenvrwatch 8 11798")) return 4;
     vr_avatar_reset();
     poll_avatar(false);
     if (commands != 7) return 5;
     poll_avatar(true);
-    if (commands != 14 || strcmp(mode2_command, ".svenvrwatch 2 10600") ||
-        strcmp(last_command, ".svenvrwatch 8 10600")) return 6;
+    if (commands != 14 || strcmp(mode2_command, ".svenvrwatch 2 11799") ||
+        strcmp(last_command, ".svenvrwatch 8 11799")) return 6;
 
     configured_peer = false;
     poll_avatar(true);

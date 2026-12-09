@@ -67,8 +67,8 @@ void SvenVRLabReloaded()
         return;
     }
 
-    SvenVRSetModelViewer(viewer, 8, 11900);
-    SvenVRSetModelViewer(viewer, 9, 11900);
+    SvenVRSetModelViewer(viewer, 8, 11801);
+    SvenVRSetModelViewer(viewer, 9, 11801);
     if (g_reloadNotices != 1)
     {
         g_Game.AlertMessage(at_logged, "SvenVR live reload lab FAIL: replacement subscription was rejected\n");
@@ -338,8 +338,8 @@ void SvenVRLabCheckNextMap()
     g_reloadSender = EHandle(sender);
     g_reloadViewer = EHandle(viewer);
     g_unseenViewer = EHandle(unseen);
-    SvenVRSetModelViewer(viewer, 9, 11900);
-    SvenVRSetModelViewer(viewer, 8, 12000);
+    SvenVRSetModelViewer(viewer, 9, 11801);
+    SvenVRSetModelViewer(viewer, 8, 11802);
     SvenVRSetModelViewer(unseen, 8, 13000);
     g_PlayerFuncs.RespawnPlayer(sender, true, true);
     g_EntityFuncs.SetOrigin(viewer, sender.pev.origin + Vector(16, 0, 0));
@@ -496,26 +496,26 @@ void SvenVRLabCaptureReload(CBasePlayer@ recipient, const string& in payload, bo
         return;
     if (reliable && payload == "SVIS 11800")
         ++g_reloadNotices;
-    else if (reliable && payload == "SVIS 11900" && g_Engine.mapname == "svencoop2")
+    else if (reliable && payload == "SVIS 11801" && g_Engine.mapname == "svencoop2")
         ++g_nextMapNotices;
-    else if (payload.Find("SVIK5 12000 ") == 0 && g_Engine.mapname == "svencoop2")
+    else if (payload.Find("SVIK5 11802 ") == 0 && g_Engine.mapname == "svencoop2")
         ++g_nextMapPoses;
-    else if (reliable && payload.Find("SVIZ 12000 ") == 0 && g_Engine.mapname == "svencoop2")
+    else if (reliable && payload.Find("SVIZ 11802 ") == 0 && g_Engine.mapname == "svencoop2")
         ++g_teleportResets;
-    else if (reliable && payload.Find("SVIR 12000 ") == 0 && g_Engine.mapname == "svencoop2")
+    else if (reliable && payload.Find("SVIR 11802 ") == 0 && g_Engine.mapname == "svencoop2")
     {
         ++g_nextMapRetire;
         return;
     }
-    else if (reliable && payload == "SVIR 11900 " + g_retiredSlot + " " + g_retiredGeneration)
+    else if (reliable && payload == "SVIR 11801 " + g_retiredSlot + " " + g_retiredGeneration)
         ++g_retireNotices;
-    else if (reliable && g_testingVisibility && payload.Find("SVIZ 11900 ") == 0)
+    else if (reliable && g_testingVisibility && payload.Find("SVIZ 11801 ") == 0)
     {
         ++g_visibilityResets;
         g_Game.AlertMessage(at_logged, "SvenVR test TextMsg: %1\n", payload);
         return;
     }
-    else if (payload.Find("SVIK5 11900 ") == 0)
+    else if (payload.Find("SVIK5 11801 ") == 0)
     {
         if (g_testingVisibility) ++g_glassPoses;
         else ++g_reloadPoses;

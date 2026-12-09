@@ -314,9 +314,11 @@ void vr_avatar_report_pose_players(void (*print)(const char *))
 static void subscribe_avatar(uint32_t now)
 {
     if (!subscription) {
-        subscription = (int)(SDL_GetPerformanceCounter() % 90000) + 10000;
-        if (subscription == last_subscription)
-            subscription = subscription == 99999 ? 10000 : subscription + 1;
+        /* Seed once. Reusing a recent nonce after sign-on could admit an old pose. */
+        if (!last_subscription)
+            subscription = (int)(SDL_GetPerformanceCounter() % 90000) + 10000;
+        else
+            subscription = last_subscription == 99999 ? 10000 : last_subscription + 1;
         last_subscription = subscription;
     }
     char command[40];
