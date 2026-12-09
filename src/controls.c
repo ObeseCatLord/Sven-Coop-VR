@@ -335,9 +335,10 @@ static float analog_or_click(VrControls *controls, XrSession session, unsigned h
     bool use_analog = input_ok(xrGetActionStateFloat(session, &info, &analog), loss) && analog.isActive;
     uint32_t bit = 1u << analog_action;
     uint32_t source = use_analog ? bit : 0;
-    /* A held click or value can appear immediately after the other source drops out. */
-    if ((controls->sampled_analog[hand] & bit) && (controls->analog_sources[hand] & bit) != source)
-        controls->release_pending[hand] |= bit;
+    /* Neither a held reading nor a neutral one from the new source is
+       a physical edge on the old input. Invalidate the handoff sample. */
+    bool source_changed = (controls->sampled_analog[hand] & bit) &&
+        (controls->analog_sources[hand] & bit) != source;
     controls->sampled_analog[hand] |= bit;
     controls->analog_sources[hand] = (controls->analog_sources[hand] & ~bit) | source;
     float value = analog.currentState;
@@ -345,7 +346,7 @@ static float analog_or_click(VrControls *controls, XrSession session, unsigned h
         XrActionStateBoolean click = button_state(controls, session, hand, click_action, loss);
         value = click.isActive ? (float)click.currentState : NAN;
     }
-    return rearm_analog(controls, hand, analog_action, value);
+    return rearm_analog(controls, hand, analog_action, source_changed ? NAN : value);
 }
 
 static void clear_hand(VrControls *controls, unsigned hand)

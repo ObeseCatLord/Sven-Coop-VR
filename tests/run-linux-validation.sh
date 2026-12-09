@@ -62,7 +62,7 @@ run 'Linux CTest suite' -- bash -ceu '
     if (( $# == 2 )); then
         tar -xzf "$2" -- svenvr
         export LD_LIBRARY_PATH="$PWD/svenvr${1:+:$1}"
-        for test_binary in desktop_keyboard_test pose_console_test avatar_adapter_test; do
+        for test_binary in frame_bindings_test desktop_keyboard_test pose_console_test avatar_adapter_test; do
             ldd "$SVENVR_TEST_ROOT/build-linux/$test_binary" |
                 rg -F "libsvenvr.so => $PWD/svenvr/libsvenvr.so"
         done

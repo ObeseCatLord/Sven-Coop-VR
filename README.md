@@ -184,7 +184,7 @@ while its orientation is tracked. Set
 `SVENVR_TRACE=1` to see the profile OpenXR selected for each hand. After a
 controller disconnects, loses both its aim and grip poses, or an action becomes inactive, release the affected held
 buttons, trigger, or grip before using them again. The same release is required
-if OpenXR switches a trigger or grip between its analog value and click binding.
+if OpenXR switches a trigger or grip between its analog value and click binding. A source switch cancels any pending grip-tap action, including reload.
 Losing the flashlight button
 clears its pending toggle and stops push-to-talk if it was active. Center a
 held thumbstick or lift your thumb from a trackpad before its movement and

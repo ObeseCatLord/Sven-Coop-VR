@@ -1821,6 +1821,47 @@ int main(void)
     analog_value = .6f;
     if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
         hands[0].trigger != .6f || hands[0].squeeze != .6f) return 66;
+    /* A neutral value from a different input source does not prove the
+       held grip ended. Clear the weapon state before accepting that source. */
+    VrWeaponInput handoff = {0};
+    analog_value = .9f;
+    selected = squeeze_pressed = false;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        vr_controls_weapon(&handoff, &hands[0], false, 100, VR_RELOAD_WINDOW_MS).fire != VR_FIRE_PRIMARY ||
+        !handoff.grip_down) return 110;
+    inactive_analog_hand = 1;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return 111;
+    VrWeaponActions action = vr_controls_weapon(&handoff, &hands[0], false, 110, VR_RELOAD_WINDOW_MS);
+    if (action.reload || action.fire || !isnan(hands[0].trigger) || !isnan(hands[0].squeeze) ||
+        hands[1].trigger != .9f || hands[1].squeeze != .9f) {
+        fputs("A neutral click was accepted as the release of a held analog input.\n", stderr);
+        return 112;
+    }
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].squeeze || hands[0].trigger) return 113;
+    vr_controls_weapon(&handoff, &hands[0], false, 120, VR_RELOAD_WINDOW_MS);
+    selected = squeeze_pressed = true;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        vr_controls_weapon(&handoff, &hands[0], false, 130, VR_RELOAD_WINDOW_MS).fire != VR_FIRE_PRIMARY ||
+        !handoff.grip_down) return 114;
+    inactive_analog_hand = 0;
+    analog_value = 0;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands)) return 115;
+    action = vr_controls_weapon(&handoff, &hands[0], false, 140, VR_RELOAD_WINDOW_MS);
+    if (action.reload || action.fire || !isnan(hands[0].trigger) || !isnan(hands[0].squeeze)) {
+        fputs("A neutral analog value was accepted as the release of a held click.\n", stderr);
+        return 116;
+    }
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        hands[0].trigger || hands[0].squeeze) return 117;
+    vr_controls_weapon(&handoff, &hands[0], false, 150, VR_RELOAD_WINDOW_MS);
+    analog_value = .9f;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        vr_controls_weapon(&handoff, &hands[0], false, 160, VR_RELOAD_WINDOW_MS).fire != VR_FIRE_PRIMARY ||
+        !handoff.grip_down) return 118;
+    analog_value = 0;
+    if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||
+        !vr_controls_weapon(&handoff, &hands[0], false, 170, VR_RELOAD_WINDOW_MS).reload) return 119;
     analog_active = selected = squeeze_pressed = false;
 
     tracked_position = false;

@@ -1714,3 +1714,8 @@
 
 - The shared off-hand stick click remains assigned to the scope during a loss of weapon aim. After unzooming, the scoreboard waits for a release and a fresh hold. The off-hand poses and stick action must be available when rearming the shortcut.
 - The previous Linux archive opened the scoreboard over the centered fallback scope when the weapon controller lost its aim. The regression covers that transition, restoration of the tracked lens, and the scoreboard hold after the stick is released.
+
+## Cancel grip-tap actions when OpenXR switches input sources
+
+- A trigger or grip switching between its analog value and click binding now reports one unavailable sample. A neutral value from the replacement binding no longer completes a grip tap that started on the previous binding.
+- The controller test verifies both switch directions, continued input on the other hand, and normal firing and grip-tap reload after rearming. The Linux desktop test now links to the adapter so archive qualification checks the shipped controller code. The standalone Linux build still runs the same test.
