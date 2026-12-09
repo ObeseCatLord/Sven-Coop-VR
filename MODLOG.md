@@ -1744,3 +1744,8 @@
 
 - Read the mapped voice button each OpenXR frame so release and action loss stop recording even when Sven skips movement commands. One-controller mode checks the weapon hand and recognizes a centered shifted stick as the released state for its push-to-talk shortcut.
 - The previous Linux archive missed an off-hand stop and failed to start the single-controller stick shortcut. The regressions exercise both fixes, fresh presses after tracking loss, and stopping on grip release without a movement command. They capture Sven's voice commands in memory without transmitting audio. The package checks also exercise the PICO G3 reload chord, which uses the same stick position.
+
+## Add PICO G3 push-to-talk and scoreboard holds
+
+- Hold Menu and center the stick, then hold the upper-left diagonal for voice or the upper-right diagonal for the scoreboard. A selected diagonal stays assigned to that shortcut until the stick centers. Returning through left or right does not trigger reload, weapon cycling, or the flashlight.
+- The desktop regression checks both holds, stick and Menu release without a movement command, and rearming after stick input drops out. The previous Linux archive failed at the first voice hold. The packaged adapter passed all 71 Linux tests, including the existing PICO G3 weapon and keyboard shortcuts.

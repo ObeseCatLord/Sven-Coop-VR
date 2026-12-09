@@ -146,13 +146,16 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
 typedef struct { uint32_t started; bool held, pending; } VrWandShortcut;
 typedef enum { VR_WAND_NO_SHORTCUT, VR_WAND_MENU, VR_WAND_KEYBOARD } VrWandAction;
 VrWandAction vr_controls_wand_shortcut(VrWandShortcut *state, const VrHand *hand, uint32_t now);
+typedef enum { VR_GRIPLESS_STICK_NONE, VR_GRIPLESS_STICK_VOICE,
+    VR_GRIPLESS_STICK_SCOREBOARD, VR_GRIPLESS_STICK_CONSUMED } VrGriplessStick;
 typedef struct {
     uint32_t started;
-    bool armed, held, used;
+    bool armed, held, used, stick_centered;
+    VrGriplessStick stick;
 } VrGriplessMenu;
 typedef struct {
     VrWandAction shortcut;
-    bool shifted;
+    bool shifted, stick_consumed, voice, scoreboard;
 } VrGriplessActions;
 VrGriplessActions vr_controls_gripless_menu(VrGriplessMenu *state, const VrHand *hand, uint32_t now);
 VrHand vr_controls_one_hand_light(VrHand hand);

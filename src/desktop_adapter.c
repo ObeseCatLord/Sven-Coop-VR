@@ -327,11 +327,10 @@ static void request_flashlight(unsigned hand_index)
     flashlight_pending = !flashlight_pending;
 }
 
-static void update_support_button(const VrHand *hand, unsigned hand_index)
+static void update_support_action(bool available, bool pressed, float squeeze, unsigned hand_index)
 {
-    bool available = hand && hand->grip_valid && vr_hand_button_ready(hand, VR_SECONDARY);
     VrSupportAction action = vr_controls_support_button(&support_button, available,
-        available && hand->secondary, available && client_command ? hand->squeeze : 0);
+        pressed, client_command ? squeeze : 0);
     if (action == VR_SUPPORT_TOGGLE_LIGHT) request_flashlight(hand_index);
     if (client_command) {
         if (action == VR_SUPPORT_VOICE_START) client_command("+voicerecord");
@@ -339,11 +338,17 @@ static void update_support_button(const VrHand *hand, unsigned hand_index)
     }
 }
 
-static VrHand support_button_input(VrHand hand, VrOneHandActions solo, bool allow_stick_voice)
+static void update_support_button(const VrHand *hand, unsigned hand_index)
+{
+    bool available = hand && hand->grip_valid && vr_hand_button_ready(hand, VR_SECONDARY);
+    update_support_action(available, available && hand->secondary, available ? hand->squeeze : 0, hand_index);
+}
+
+static VrHand support_button_input(VrHand hand, VrOneHandActions solo)
 {
     if (one_hand) {
         hand = vr_controls_one_hand_light(hand);
-        if (allow_stick_voice && solo.voice_available) {
+        if (solo.voice_available) {
             hand.buttons_ready |= 1u << VR_SECONDARY;
             if (solo.voice) {
                 hand.secondary = true;
@@ -407,7 +412,7 @@ static bool scope_zoomed(void)
 
 static bool scoreboard_pressed(void)
 {
-    if (vr.hands[0].scoreboard || vr.hands[1].scoreboard) return true;
+    if (gripless_actions.scoreboard || vr.hands[0].scoreboard || vr.hands[1].scoreboard) return true;
     const VrHand *hand = &vr.hands[one_hand ? dominant_hand : 1-dominant_hand];
     if (control_layout == VR_LAYOUT_ALT2 && vr.hands[dominant_hand].secondary) return true;
     if (!one_hand) return scoreboard_stick_armed && hand->stick_click;
@@ -1331,8 +1336,12 @@ static void maintain_support_button(bool gameplay, uint32_t now)
 
     VrHand raw = vr.hands[hand_index];
     VrOneHandActions solo = {0};
-    bool stick_voice_supported = !gripless_controller();
-    if (one_hand && stick_voice_supported) {
+    if (gripless_controller()) {
+        bool available = raw.aim_valid && raw.stick_active && vr_hand_button_ready(&raw, VR_MENU);
+        update_support_action(available, gripless_actions.voice, 1.f, hand_index);
+        return;
+    }
+    if (one_hand) {
         /* Preview the stick chord without consuming movement or flashlight edges. */
         VrWeaponInput weapon = weapon_input;
         VrOneHandInput input = one_hand_input;
@@ -1342,7 +1351,7 @@ static void maintain_support_button(bool gameplay, uint32_t now)
         solo = vr_controls_one_hand(&input, &raw, shifted, now);
         if (!solo.voice_available) one_hand_input.extra_ready = one_hand_input.stick_voice = false;
     }
-    VrHand sample = support_button_input(raw, solo, stick_voice_supported);
+    VrHand sample = support_button_input(raw, solo);
     if (!sample.grip_valid || !vr_hand_button_ready(&sample, VR_SECONDARY) ||
         (client_command && !isfinite(sample.squeeze))) {
         update_support_button(NULL, hand_index);
@@ -1464,7 +1473,11 @@ static void move(float frametime, UserCmd *cmd, int active)
     bool gripless_shift = gripless_controller() && gripless_actions.shifted;
     bool shifted = weapon.shifted || gripless_shift;
     VrOneHandActions solo = {0};
-    if (one_hand) solo = vr_controls_one_hand(&one_hand_input, dominant, shifted, now);
+    if (one_hand) {
+        VrHand solo_hand = *dominant;
+        if (gripless_shift && gripless_actions.stick_consumed) solo_hand.stick_active = false;
+        solo = vr_controls_one_hand(&one_hand_input, &solo_hand, shifted, now);
+    }
     bool can_cycle = client_command && weapon_confirm == ConfirmIdle && !grab.consume_grip && !grab.command;
     const char *inventory = one_hand ? solo.inventory : control_layout == VR_LAYOUT_ALT ?
         select.inventory : vr_controls_inventory_step(&inventory_stick, can_cycle ? turn_hand : NULL,
@@ -1595,8 +1608,10 @@ static void move(float frametime, UserCmd *cmd, int active)
     cmd->side = desktop.side;
     unsigned voice_hand = one_hand ? dominant_hand : roles.light;
     if (solo.flashlight) request_flashlight(dominant_hand);
-    VrHand extra_button = support_button_input(button_hands[voice_hand], solo, !gripless_shift);
-    update_support_button(&extra_button, voice_hand);
+    if (!gripless_controller()) {
+        VrHand extra_button = support_button_input(button_hands[voice_hand], solo);
+        update_support_button(&extra_button, voice_hand);
+    }
     if (flashlight_pending && cmd->impulse == 0) {
         cmd->impulse = SVEN_FLASHLIGHT_IMPULSE;
         flashlight_pending = false;

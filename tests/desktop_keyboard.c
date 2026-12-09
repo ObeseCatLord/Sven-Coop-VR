@@ -2033,6 +2033,79 @@ static int voice_command(const char *command)
     return 1;
 }
 
+static int pico_g3_support_command(const char *command)
+{
+    pico_g3_command(command);
+    voice_command(command);
+    return scoreboard_command(command);
+}
+
+static int test_pico_g3_support(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_CONTROLS", "one-hand", 1) ||
+        setenv("SVENVR_HANDEDNESS", "right", 1)) return 1;
+    pico_g3_fixture = stereo_dropout = text_retry_fixture = true;
+    pico_g3_hand = (VrHand){.aim_valid = true, .aim.orientation.w = 1, .stick_active = true,
+        .buttons_ready = (1u << VR_MENU) | (1u << VR_STICK_CLICK)};
+    SDL_Window *window = (SDL_Window *)&first_window;
+    const void *symbols[134] = {[20] = (void *)pico_g3_support_command};
+    int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)chat_initialize);
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!initialize || !refdef || !move || !initialize(symbols, 7)) return 2;
+    const struct {
+        Uint32 time;
+        bool menu, stick_active, run_move;
+        XrVector2f stick;
+        unsigned starts, stops, shows, hides;
+    } steps[] = {
+        {  10, false, true,  true,  {0, 0},       0, 0, 0, 0},
+        {  20, true,  true,  true,  {-.8f, .8f},  0, 0, 0, 0},
+        {  30, true,  true,  true,  {0, 0},       0, 0, 0, 0},
+        {  40, true,  true,  true,  {-.8f, .8f},  1, 0, 0, 0},
+        {  50, true,  true,  false, {-1, 0},      1, 1, 0, 0},
+        {  60, true,  true,  true,  {-1, 0},      1, 1, 0, 0},
+        {  70, true,  true,  true,  {-.8f, .8f},  1, 1, 0, 0},
+        {  80, true,  true,  true,  {0, 0},       1, 1, 0, 0},
+        {  90, true,  true,  true,  {-.8f, .8f},  2, 1, 0, 0},
+        { 100, true,  false, false, {-.8f, .8f},  2, 2, 0, 0},
+        { 110, true,  true,  true,  {-.8f, .8f},  2, 2, 0, 0},
+        { 120, true,  true,  true,  {0, 0},       2, 2, 0, 0},
+        { 130, true,  true,  true,  {.8f, .8f},   2, 2, 0, 0},
+        { 289, true,  true,  true,  {.8f, .8f},   2, 2, 0, 0},
+        { 290, true,  true,  true,  {.8f, .8f},   2, 2, 1, 0},
+        { 600, true,  true,  true,  {.8f, .8f},   2, 2, 1, 0},
+        { 610, false, true,  true,  {.8f, .8f},   2, 2, 1, 1},
+        { 620, true,  true,  true,  {0, 0},       2, 2, 1, 1},
+        { 630, true,  true,  false, {-.8f, .8f},  3, 2, 1, 1},
+        { 640, false, true,  false, {-.8f, .8f},  3, 3, 1, 1},
+    };
+    vr_desktop_swap(window, swap);
+    for (size_t i = 0; i < sizeof(steps)/sizeof(steps[0]); ++i) {
+        scope_time = steps[i].time;
+        pico_g3_hand.menu = steps[i].menu;
+        pico_g3_hand.stick_active = steps[i].stick_active;
+        pico_g3_hand.stick = steps[i].stick;
+        if (scores_shown > scores_hidden) {
+            TestRefdef camera = {.max_clients = 4, .view_entity = 1};
+            refdef(&camera);
+        } else if (!draw_stereo(refdef)) return 3;
+        vr_desktop_swap(window, swap);
+        TestMove command = {0};
+        if (steps[i].run_move) move(.01f, &command, 1);
+        if (voice_starts != steps[i].starts || voice_stops != steps[i].stops ||
+            scores_shown != steps[i].shows || scores_hidden != steps[i].hides ||
+            command.buttons || command.impulse || pico_g3_inventory || chat_escapes || opens) {
+            fprintf(stderr, "PICO G3 at %u ms: voice=%u/%u scores=%u/%u buttons=%u impulse=%u inventory=%u escape=%u keyboard=%u\n",
+                scope_time, voice_starts, voice_stops, scores_shown, scores_hidden, (unsigned)command.buttons,
+                (unsigned)command.impulse, pico_g3_inventory, chat_escapes, opens);
+            return 4;
+        }
+    }
+    return 0;
+}
+
 static int test_voice_tracking(bool solo)
 {
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
@@ -2285,6 +2358,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--one-hand-voice")) return test_voice_tracking(true);
     if (argc == 2 && !strcmp(argv[1], "--controller-menu-retry")) return test_controller_menu_retry();
     if (argc == 2 && !strcmp(argv[1], "--pico-g3")) return test_pico_g3();
+    if (argc == 2 && !strcmp(argv[1], "--pico-g3-support")) return test_pico_g3_support();
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid")) return test_weapon_grid(false, false);
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid-left")) return test_weapon_grid(true, false);
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid-alt")) return test_weapon_grid(false, true);

@@ -1078,13 +1078,31 @@ VrGriplessActions vr_controls_gripless_menu(VrGriplessMenu *state, const VrHand 
         state->held = true;
         state->started = now;
     }
-    bool stick_moved = hand->stick_active && (fabsf(hand->stick.x) > .30f || fabsf(hand->stick.y) > .30f);
-    if (hand->stick_click || hand->trigger > .45f || stick_moved) state->used = true;
+    VrGriplessActions actions = {.shifted = true};
+    float x = hand->stick.x, y = hand->stick.y;
+    bool stick_valid = hand->stick_active && isfinite(x) && isfinite(y);
+    bool stick_moved = stick_valid && (fabsf(x) >= .30f || fabsf(y) >= .30f);
+    if (!stick_valid || !stick_moved) {
+        state->stick = VR_GRIPLESS_STICK_NONE;
+        state->stick_centered = stick_valid;
+    } else if (state->stick_centered && y > .55f && fabsf(x) > .55f) {
+        state->stick = x < 0 ? VR_GRIPLESS_STICK_VOICE : VR_GRIPLESS_STICK_SCOREBOARD;
+        state->stick_centered = false;
+    }
+    /* Once a diagonal is selected, keep it out of the weapon controls
+       until the stick returns to center, even if the hold has ended. */
+    actions.stick_consumed = state->stick != VR_GRIPLESS_STICK_NONE ||
+        (stick_valid && y > .55f && fabsf(x) > .55f);
+    actions.voice = state->stick == VR_GRIPLESS_STICK_VOICE && x < -.30f && y > .30f;
+    actions.scoreboard = state->stick == VR_GRIPLESS_STICK_SCOREBOARD && x > .30f && y > .30f;
+    if (actions.stick_consumed && !actions.voice && !actions.scoreboard)
+        state->stick = VR_GRIPLESS_STICK_CONSUMED;
+    if (stick_moved || hand->stick_click || hand->trigger > .45f) state->used = true;
     if (!state->used && now - state->started >= HoldForKeyboardMs) {
         state->used = true;
-        return (VrGriplessActions){.shortcut = VR_WAND_KEYBOARD, .shifted = true};
+        actions.shortcut = VR_WAND_KEYBOARD;
     }
-    return (VrGriplessActions){.shifted = true};
+    return actions;
 }
 
 VrHand vr_controls_one_hand_light(VrHand hand)

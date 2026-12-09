@@ -246,9 +246,11 @@ With one Vive wand, hold grip and tap the right side of the pad to toggle the me
 With a PICO G3, tap Menu to open or close the game menu. Hold Menu for 550 ms
 with the stick and trigger idle to toggle the keyboard. While holding Menu,
 move the stick up or down to cycle weapons, move it right for the flashlight,
-or hold it left to reload. Hold Menu and click the stick to Use, or press the
-trigger again for secondary fire, including weapon zoom. Without Menu, the
-trigger fires and the stick moves, jumps, or crouches.
+or hold it left to reload. Center the stick while holding Menu, then hold it
+diagonally up-left for push-to-talk or up-right for the scoreboard. Hold Menu
+and click the stick to Use, or press the trigger again for secondary fire,
+including weapon zoom. Without Menu, the trigger fires and the stick moves,
+jumps, or crouches.
 
 The two-hand mode remains the default. In one-controller mode, after cycling
 weapons, release the grip or Menu and return the stick to center to resume
