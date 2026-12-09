@@ -1082,7 +1082,7 @@ static bool check_input_session_loss(VrSession *vr)
 }
 
 #ifdef SVENVR_HAVE_WORLD
-static bool check_gl_hands(SDL_Window *window)
+static bool check_gl_hands(SDL_Window *window, bool flashlight)
 {
     VrSession vr = {0};
     VrStudioGl gl = {0};
@@ -1091,7 +1091,10 @@ static bool check_gl_hands(SDL_Window *window)
     VrBoneMatrix right = {{{1,0,0,12}, {0,0,-1,0}, {0,1,0,0}}};
     bool ok = false;
     int depth_bits;
-    if (!vr_studio_append_hand(&hands, true, &left) || !vr_studio_append_hand(&hands, false, &right) ||
+    float lens[3];
+    bool right_mesh = flashlight ? vr_studio_append_flashlight(&hands, (float[3]){10, 0, 0},
+        (float[3]){0, 0, 1}, (float[3]){0, 1, 0}, lens) : vr_studio_append_hand(&hands, false, &right);
+    if (!right_mesh || !vr_studio_append_hand(&hands, true, &left) ||
         SDL_GL_GetAttribute(SDL_GL_DEPTH_SIZE, &depth_bits) || !depth_bits ||
         setenv("SVENVR_GRAPHICS", "opengl", 1) || !vr_session_create(&vr) ||
         vr.vulkan.binding.device || !begin_drawable_frame(&vr)) goto finish;
@@ -1154,7 +1157,9 @@ finish:
     vr_studio_gl_destroy(&gl);
     vr_studio_frame_destroy(&hands);
     vr_session_destroy(&vr);
-    if (ok) puts("Submitted both OpenGL eyes with textured gloves, verified world depth occlusion and restored GL state.");
+    if (ok) puts(flashlight ?
+        "Submitted both OpenGL eyes with Sven's textured flashlight prop and verified world depth occlusion." :
+        "Submitted both OpenGL eyes with textured gloves, verified world depth occlusion and restored GL state.");
     return ok;
 }
 
@@ -1238,8 +1243,9 @@ int main(int argc, char **argv)
 #ifdef SVENVR_HAVE_WORLD
     if (setenv("SVENVR_VULKAN_WORLD", "1", 1) != 0) return 5;
     bool gl_hud = getenv("SVENVR_PROBE_GL_WRIST_HUD") != NULL;
-    if (gl_hud || getenv("SVENVR_PROBE_GL_HANDS")) {
-        bool ok = gl_hud ? check_gl_wrist_hud(window) : check_gl_hands(window);
+    bool gl_flashlight = getenv("SVENVR_PROBE_GL_FLASHLIGHT") != NULL;
+    if (gl_hud || gl_flashlight || getenv("SVENVR_PROBE_GL_HANDS")) {
+        bool ok = gl_hud ? check_gl_wrist_hud(window) : check_gl_hands(window, gl_flashlight);
         SDL_GL_DeleteContext(context);
         SDL_DestroyWindow(window);
         SDL_Quit();

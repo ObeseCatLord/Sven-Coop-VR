@@ -43,7 +43,7 @@ if(SVENVR_BUILD_DESKTOP)
   find_package(OpenGL REQUIRED)
   set(desktop_sources src/desktop_adapter.c src/aim_beam_gl.c src/scope_view.c src/locomotion.c src/external_keyboard.c src/avatar.c
     src/avatar_ik.c src/pose_net.c src/pose_tracking.c src/controls.c src/foveation.c src/xr_refresh.c
-    src/studio_gl.c ${session_sources} ${studio_mesh_sources} ${weapon_grid_sources})
+    src/studio_gl.c src/stock_flashlight.c src/world_camera.c ${session_sources} ${studio_mesh_sources} ${weapon_grid_sources})
   if(WIN32)
     add_library(svenvr_wgl STATIC src/controls.c src/foveation.c src/xr_refresh.c
       ${session_sources} ${weapon_grid_sources})
@@ -224,6 +224,9 @@ if(BUILD_TESTING AND NOT WIN32)
     add_test(NAME desktop_menu_drag COMMAND desktop_keyboard_test --menu-drag)
     add_test(NAME desktop_gl_hands COMMAND desktop_keyboard_test --gl-hands)
     add_test(NAME desktop_gl_wrist_hud COMMAND desktop_keyboard_test --gl-wrist-hud)
+    add_test(NAME desktop_stock_flashlight COMMAND desktop_keyboard_test --stock-flashlight)
+    add_test(NAME desktop_stock_head_flashlight COMMAND desktop_keyboard_test --stock-head-flashlight)
+    add_test(NAME desktop_stock_reverse_flashlight COMMAND desktop_keyboard_test --stock-reverse-flashlight)
     add_test(NAME desktop_walk_heading COMMAND desktop_keyboard_test --walk-heading)
     add_test(NAME desktop_alt2_walk_heading COMMAND desktop_keyboard_test --alt2-walk-heading)
     add_test(NAME desktop_stereo_dropout COMMAND desktop_keyboard_test --stereo-dropout)

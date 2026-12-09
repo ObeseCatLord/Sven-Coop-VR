@@ -696,6 +696,16 @@ bool vr_avatar_flashlight_on(void)
     return flashlight_on;
 }
 
+int vr_avatar_local_flashlight_player(void)
+{
+    const EntityPrefix *player = game_engine.local_player ? game_engine.local_player() : NULL;
+    if (!player || !player->player) return 0;
+    uint32_t effects;
+    /* The local client entity uses Sven 5.26's curstate.effects. */
+    memcpy(&effects, (const unsigned char *)player + 0x2ec, sizeof(effects));
+    return (effects & 12) == 8 ? player->index : 0;
+}
+
 void vr_avatar_reset_local_hud(void)
 {
     active_weapon = 0;

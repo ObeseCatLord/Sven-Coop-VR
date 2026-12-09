@@ -54,6 +54,7 @@ static int hands_weapon;
 static unsigned hands_built, hands_draws, hands_drawn, stock_triangles;
 static unsigned hud_layers, hud_captures, stock_hud_calls;
 static unsigned char hud_fixture_pixel;
+static bool flashlight_fixture, flashlight_local;
 
 bool vr_studio_append_hand(VrStudioFrame *frame, bool left, const VrBoneMatrix *pose)
 {
@@ -83,6 +84,8 @@ int vr_avatar_active_weapon(void)
     if (hands_fixture) return hands_weapon;
     return backpack_fixture ? backpack_active_weapon : scope_fixture ? 23 : grid_fixture ? 2 : 0;
 }
+bool vr_avatar_flashlight_on(void) { return flashlight_fixture; }
+int vr_avatar_local_flashlight_player(void) { return flashlight_local ? 1 : 0; }
 void vr_avatar_begin_scope_sample(bool enabled) { stock_lens_enabled = enabled; }
 bool vr_avatar_scope_sample(float center[3], float *diameter)
 {
@@ -519,6 +522,66 @@ static int test_stereo_dropout(void)
 }
 
 static int stock_client_data(void *data, float time) { (void)data; (void)time; return 1; }
+
+static int stock_initialize(const void *engine, int version) { return engine && version == 7; }
+
+static const void *trace_flashlight(float *start, float *end, int flags, int hull, int ignore)
+{
+    static struct { int flags[4]; float fraction; } trace;
+    if (flags != 0 || hull != 2 || ignore != -1) return NULL;
+    trace.fraction = fabsf(end[0] - start[0]) > 1000 ? .5f : 1;
+    return &trace;
+}
+
+static int test_stock_flashlight(bool head, bool reverse)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_HAND_MODEL", "0", 1) ||
+        setenv("SVENVR_FLASHLIGHT_MODEL", "0", 1) ||
+        setenv("SVENVR_HEAD_FLASHLIGHT", head ? "1" : "0", 1) ||
+        setenv("SVENVR_REVERSE_FLASHLIGHT", reverse ? "1" : "0", 1)) return 1;
+    stereo_dropout = scope_fixture = flashlight_fixture = flashlight_local = true;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)stock_initialize);
+    const void *engine[140] = {[59] = trace_flashlight};
+    if (!refdef || !initialize || !initialize(engine, 7)) return 2;
+
+    static VrEngineLight worlds[VrEngineLightCount], entities[VrEngineLightCount];
+    const VrEngineLight world = {.radius = 80, .expires = 1.2f, .key = 1};
+    const VrEngineLight entity = {.radius = 128, .expires = 1.2f, .key = 65};
+    VrEngineLight *world_slot = &worlds[3], *entity_slot = &entities[7];
+    double time = 1;
+    vr_desktop_set_stock_flashlight(&world_slot, &entity_slot, worlds, entities, &time);
+    *world_slot = world;
+    *entity_slot = entity;
+    vr_desktop_swap(window, swap);
+    float x = (head ? 0 : 16) + (reverse ? -1000 : 1000), y = head ? 0 : -10;
+    if (!draw_stereo(refdef) || fabsf(world_slot->origin[0] - x) > .01f ||
+        fabsf(world_slot->origin[1] - y) > .01f || world_slot->color[0] != 63 ||
+        fabsf(entity_slot->origin[0] - ((head ? 0 : 16) + (reverse ? -18 : 18))) > .01f) return 3;
+    vr_desktop_swap(window, swap);
+    if (memcmp(world_slot, &world, sizeof(world)) || memcmp(entity_slot, &entity, sizeof(entity))) return 4;
+
+    flashlight_local = false;
+    if (!draw_stereo(refdef) || memcmp(world_slot, &world, sizeof(world))) return 5;
+    vr_desktop_swap(window, swap);
+    flashlight_local = true;
+    world_slot = &entities[7];
+    if (!draw_stereo(refdef) || memcmp(entity_slot, &entity, sizeof(entity))) return 6;
+    vr_desktop_swap(window, swap);
+
+    world_slot = &worlds[3];
+    if (!draw_stereo(refdef)) return 7;
+    /* Sven can reuse a light after a view callback. Leave its newer data alone. */
+    world_slot->origin[0] = 56;
+    world_slot->key = 2;
+    vr_desktop_swap(window, swap);
+    if (world_slot->origin[0] != 56 || world_slot->key != 2 || memcmp(entity_slot, &entity, sizeof(entity))) return 8;
+    vr_desktop_set_stock_flashlight(NULL, NULL, NULL, NULL, NULL);
+    puts("The flashlight followed its selected VR pose and restored only the local stock lights it changed.");
+    return 0;
+}
 
 static int stock_hud(float time, int intermission)
 {
@@ -1006,6 +1069,9 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--menu-drag")) return test_menu_drag();
     if (argc == 2 && !strcmp(argv[1], "--gl-hands")) return test_gl_hands();
     if (argc == 2 && !strcmp(argv[1], "--gl-wrist-hud")) return test_gl_wrist_hud();
+    if (argc == 2 && !strcmp(argv[1], "--stock-flashlight")) return test_stock_flashlight(false, false);
+    if (argc == 2 && !strcmp(argv[1], "--stock-head-flashlight")) return test_stock_flashlight(true, false);
+    if (argc == 2 && !strcmp(argv[1], "--stock-reverse-flashlight")) return test_stock_flashlight(false, true);
     if (argc == 2 && !strcmp(argv[1], "--stereo-dropout")) return test_stereo_dropout();
     if (argc == 2 && !strcmp(argv[1], "--scope-release")) return test_scope_release();
     if (argc == 2 && !strcmp(argv[1], "--external-text-retry")) return test_external_text_retry();

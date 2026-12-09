@@ -12,6 +12,7 @@
 #include "avatar.h"
 #include "locomotion.h"
 #include "studio_gl.h"
+#include "stock_flashlight.h"
 #include "view_axes.h"
 #ifdef SVENVR_HAVE_WORLD
 #include "vulkan_scene.h"
@@ -115,6 +116,7 @@ static VrStudioFrame gl_hand_frame;
 static VrStudioGl gl_hands;
 static unsigned hands_drawn;
 static bool hand_model;
+static bool head_flashlight, reverse_flashlight, flashlight_model;
 static int (*real_hud_redraw)(float, int);
 static void (*real_transparent_triangles)(void);
 static bool scope_default_stable = true, scope_proximity_enabled = true;
@@ -137,8 +139,7 @@ static int (*real_add_entity)(int, void *, const char *);
 static VrBrushFrame brushes;
 static VrSpriteFrame sprites;
 static VrStudioFrame studio_frame;
-static bool enable_native_world, native_frame, native_scope, head_flashlight, reverse_flashlight;
-static bool flashlight_model;
+static bool enable_native_world, native_frame, native_scope;
 static bool scope_capture_attempted;
 static float native_matrices[2][16];
 static float native_scope_matrix[16];
@@ -182,6 +183,22 @@ void vr_desktop_set_particle_pool(const void *pool_pointer, const void *count_po
     engine_active_tracers = tracer_pointer;
 }
 #endif
+static VrStockFlashlight stock_flashlight;
+static VrEngineLight *const *stock_world_light, *const *stock_entity_light;
+static VrEngineLight *stock_world_pool, *stock_entity_pool;
+static const void *stock_light_time;
+
+void vr_desktop_set_stock_flashlight(VrEngineLight *const *world, VrEngineLight *const *entity,
+    VrEngineLight *world_pool, VrEngineLight *entity_pool, const void *time)
+{
+    vr_stock_flashlight_restore(&stock_flashlight);
+    stock_world_light = world;
+    stock_entity_light = entity;
+    stock_world_pool = world_pool;
+    stock_entity_pool = entity_pool;
+    stock_light_time = time;
+}
+
 static VrSession vr;
 static RefParams base;
 static SDL_Window *window;
@@ -505,14 +522,13 @@ static void prepare_eye_origins(void)
     }
 }
 
-#ifdef SVENVR_HAVE_WORLD
 static void world_axis(float out[3], XrVector3f vector, float body)
 {
     vr_tracking_offset(out, vector.x, vector.y, vector.z, body);
     for (unsigned i = 0; i < 3; ++i) out[i] /= 40;
 }
 
-static bool prepare_native_light(VrFlashlight *light, const XrVector3f *braced_direction)
+static bool prepare_flashlight(VrStudioFrame *frame, VrFlashlight *light, const XrVector3f *braced_direction)
 {
     if (!vr_avatar_flashlight_on() || !trace_line) return false;
     const VrHand *light_hand = &vr.hands[one_hand ? dominant_hand : 1-dominant_hand];
@@ -535,12 +551,36 @@ static bool prepare_native_light(VrFlashlight *light, const XrVector3f *braced_d
     if (held) {
         float up[3];
         world_axis(up, vr_tracking_rotate(light_hand->aim.orientation, (XrVector3f){0, 1, 0}), body);
-        held = vr_studio_append_flashlight(&studio_frame, hand, direction, up, hand);
+        held = vr_studio_append_flashlight(frame, hand, direction, up, hand);
     }
     vr_world_flashlight(light, eye, hand, direction, trace_head);
     return held;
 }
-#endif
+
+static VrEngineLight *stock_light_slot(VrEngineLight *const *slot, const VrEngineLight *pool)
+{
+    if (!slot || !*slot || !pool) return NULL;
+    uintptr_t offset = (uintptr_t)*slot - (uintptr_t)pool;
+    if (offset >= VrEngineLightCount * sizeof(*pool) || offset % sizeof(*pool)) return NULL;
+    return *slot;
+}
+
+static bool relocate_stock_flashlight(const XrVector3f *braced_direction)
+{
+    if (!stock_light_time || !vr_avatar_flashlight_on() || !trace_line) return false;
+    VrEngineLight *world = stock_light_slot(stock_world_light, stock_world_pool);
+    VrEngineLight *entity = stock_light_slot(stock_entity_light, stock_entity_pool);
+    if (!world || !entity) return false;
+    int player = vr_avatar_local_flashlight_player();
+    if (player <= 0) return false;
+    VrFlashlight beam = {0};
+    bool held = prepare_flashlight(&gl_hand_frame, &beam, braced_direction);
+    double time;
+    memcpy(&time, stock_light_time, sizeof(time));
+    if (vr_stock_flashlight_apply(&stock_flashlight, world, entity, player, time, &beam)) return held;
+    gl_hand_frame.count = 0;
+    return false;
+}
 
 static void prepare_free_hands(VrStudioFrame *frame, bool braced, bool holding_flashlight, bool weapon_visible)
 {
@@ -880,12 +920,13 @@ static void refdef(RefParams *params)
     }
 #endif
     gl_hand_frame.count = 0;
-    if (hand_model && vr.focused && vr.position_tracked) {
+    if (vr.focused && (hand_model || stock_light_time)) {
         VrAimBrace brace = aim_brace;
         XrVector3f direction;
         bool braced = !one_hand && vr_controls_brace_aim(&brace, &vr.hands[dominant_hand],
             &vr.hands[1-dominant_hand], &direction);
-        prepare_free_hands(&gl_hand_frame, braced, false, vr_avatar_active_weapon() > 0);
+        bool holding_flashlight = relocate_stock_flashlight(braced ? &direction : NULL);
+        prepare_free_hands(&gl_hand_frame, braced, holding_flashlight, vr_avatar_active_weapon() > 0);
     }
 }
 
@@ -1966,7 +2007,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
                 vr_controls_brace_aim(&brace, &vr.hands[dominant_hand], &vr.hands[1-dominant_hand],
                     &brace_direction);
             uint32_t captured_vertices = studio_frame.count;
-            bool holding_flashlight = prepare_native_light(&light, braced ? &brace_direction : NULL);
+            bool holding_flashlight = prepare_flashlight(&studio_frame, &light, braced ? &brace_direction : NULL);
             bool weapon_visible = vr_avatar_active_weapon() > 0;
             for (uint32_t i = 0; !weapon_visible && i < captured_vertices; i += 3)
                 weapon_visible = studio_frame.vertices[i].light_uv[VrStudioDrawGroup] < 0;
@@ -2081,6 +2122,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             seen_menu = true;
         }
     }
+    vr_stock_flashlight_restore(&stock_flashlight);
     vr_avatar_end_stereo_frame();
     eye = -1;
     gl_hand_frame.count = hands_drawn = 0;
@@ -2123,15 +2165,15 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         reload_window_ms = (uint32_t)float_setting("SVENVR_RELOAD_TIMEOUT_MS", VR_RELOAD_WINDOW_MS, 0, 1000);
         const char *hands = getenv("SVENVR_HAND_MODEL");
         hand_model = !hands || strcmp(hands, "0");
-#ifdef SVENVR_HAVE_WORLD
-        const char *native = getenv("SVENVR_VULKAN_WORLD");
-        enable_native_world = native && !strcmp(native, "1");
         const char *headlamp = getenv("SVENVR_HEAD_FLASHLIGHT");
         head_flashlight = headlamp && !strcmp(headlamp, "1");
         const char *torch = getenv("SVENVR_FLASHLIGHT_MODEL");
         flashlight_model = !torch || strcmp(torch, "0");
         const char *reversed = getenv("SVENVR_REVERSE_FLASHLIGHT");
         reverse_flashlight = reversed && !strcmp(reversed, "1");
+#ifdef SVENVR_HAVE_WORLD
+        const char *native = getenv("SVENVR_VULKAN_WORLD");
+        enable_native_world = native && !strcmp(native, "1");
 #endif
         const char *reach = getenv("SVENVR_GESTURE_USE");
         gesture_use = reach && !strcmp(reach, "1");

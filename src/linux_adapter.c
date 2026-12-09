@@ -42,26 +42,29 @@ static int bind_client_data(struct dl_phdr_info *module, size_t size, void *clie
     return 1;
 }
 
-#ifdef SVENVR_HAVE_WORLD
-static int find_renderer_lighting(struct dl_phdr_info *module, size_t size, void *unused)
+static int find_renderer_data(struct dl_phdr_info *module, size_t size, void *unused)
 {
     (void)size;
     (void)unused;
     const char *file = strrchr(module->dlpi_name, '/');
     if (strcmp(file ? file+1 : module->dlpi_name, "hw.so")) return 0;
 
-    /* Sven 5.26's stock Unix renderer evaluates 256 fixed-point scales here. */
-    enum { LightValues = 0x30f6920, LightValuesSize = 256*sizeof(int32_t) };
     const unsigned char build_note[] = {
         4, 0, 0, 0, 20, 0, 0, 0, 3, 0, 0, 0, 'G', 'N', 'U', 0,
         0x04, 0x55, 0x1e, 0x33, 0x8e, 0x7a, 0x40, 0x2f, 0xd1, 0x4c,
         0x51, 0x71, 0xf8, 0x53, 0x18, 0x5a, 0x66, 0xe0, 0x3d, 0x99,
     };
-    enum { DynamicLights = 0x15cd500, DynamicLightBytes = 256*40, LightTime = 0x181a4f4 };
+    enum { DynamicLights = 0x15cd500, EntityLights = 0x15cad00, LightTime = 0x181a4f4,
+        WorldFlashlight = 0x1bda63c, EntityFlashlight = 0x1bda640,
+        DynamicLightBytes = VrEngineLightCount * sizeof(VrEngineLight) };
+    bool known_build = false, time_readable = false, pools_writable = false, flashlight_readable = false;
+#ifdef SVENVR_HAVE_WORLD
+    /* Sven 5.26's stock Unix renderer evaluates 256 fixed-point scales here. */
+    enum { LightValues = 0x30f6920, LightValuesSize = 256*sizeof(int32_t) };
     enum { ActiveBeams = 0x79aae40, BeamPool = 0x79aae44 };
-    bool known_build = false, readable = false, dynamic_readable = false, time_readable = false;
     enum { ParticleCount = 0x79aae24, ParticlePool = 0x79aae28, ActiveTracers = 0x79aae2c, ActiveParticles = 0x79aae34 };
-    bool beams_readable = false, particles_readable = false;
+    bool readable = false, dynamic_readable = false, beams_readable = false, particles_readable = false;
+#endif
     for (unsigned i = 0; i < module->dlpi_phnum; ++i) {
         const ElfW(Phdr) *segment = &module->dlpi_phdr[i];
         if (segment->p_type == PT_NOTE && segment->p_memsz == sizeof(build_note) &&
@@ -69,13 +72,25 @@ static int find_renderer_lighting(struct dl_phdr_info *module, size_t size, void
             known_build = true;
         if (segment->p_type == PT_LOAD && (segment->p_flags & PF_R)) {
             uint64_t end = (uint64_t)segment->p_vaddr + segment->p_memsz;
+            time_readable |= LightTime >= segment->p_vaddr && LightTime + sizeof(double) <= end;
+            flashlight_readable |= WorldFlashlight >= segment->p_vaddr && EntityFlashlight + sizeof(void *) <= end;
+            pools_writable |= (segment->p_flags & PF_W) && EntityLights >= segment->p_vaddr &&
+                DynamicLights + DynamicLightBytes <= end;
+#ifdef SVENVR_HAVE_WORLD
             readable |= LightValues >= segment->p_vaddr && (uint64_t)LightValues + LightValuesSize <= end;
             dynamic_readable |= DynamicLights >= segment->p_vaddr && DynamicLights + DynamicLightBytes <= end;
-            time_readable |= LightTime >= segment->p_vaddr && LightTime + sizeof(double) <= end;
             beams_readable |= ActiveBeams >= segment->p_vaddr && BeamPool + sizeof(void *) <= end;
             particles_readable |= ParticleCount >= segment->p_vaddr && ActiveParticles + sizeof(void *) <= end;
+#endif
         }
     }
+    if (known_build && pools_writable && flashlight_readable && time_readable)
+        vr_desktop_set_stock_flashlight((VrEngineLight *const *)(module->dlpi_addr + WorldFlashlight),
+            (VrEngineLight *const *)(module->dlpi_addr + EntityFlashlight),
+            (VrEngineLight *)(module->dlpi_addr + DynamicLights),
+            (VrEngineLight *)(module->dlpi_addr + EntityLights),
+            (const void *)(module->dlpi_addr + LightTime));
+#ifdef SVENVR_HAVE_WORLD
     if (known_build && readable)
         vr_desktop_set_light_styles((const int32_t *)(module->dlpi_addr + LightValues));
     if (known_build && dynamic_readable && time_readable)
@@ -89,9 +104,9 @@ static int find_renderer_lighting(struct dl_phdr_info *module, size_t size, void
             (const void *)(module->dlpi_addr + ParticleCount),
             (const void *)(module->dlpi_addr + ActiveParticles),
             (const void *)(module->dlpi_addr + ActiveTracers));
+#endif
     return 1;
 }
-#endif
 
 /* Resolve the stock export first. Only wrap callbacks from Sven's own client. */
 void *dlsym(void *handle, const char *name)
@@ -101,9 +116,9 @@ void *dlsym(void *handle, const char *name)
     void *address = resolve(handle, name);
     if (!address || (strcmp(name, "V_CalcRefdef") && strcmp(name, "CL_CreateMove") && strcmp(name, "HUD_PlayerMove") &&
                      strcmp(name, "Initialize") && strcmp(name, "HUD_GetStudioModelInterface") &&
-                     strcmp(name, "HUD_UpdateClientData") && strcmp(name, "HUD_DrawTransparentTriangles") &&
+                     strcmp(name, "HUD_UpdateClientData") && strcmp(name, "HUD_DrawTransparentTriangles") && strcmp(name, "HUD_Redraw") &&
 #ifdef SVENVR_HAVE_WORLD
-                     strcmp(name, "HUD_AddEntity") && strcmp(name, "HUD_Redraw") &&
+                     strcmp(name, "HUD_AddEntity") &&
 #endif
                      strcmp(name, "HUD_Reset") && strcmp(name, "HUD_OnClientDisconnect")))
         return address;
@@ -115,9 +130,7 @@ void *dlsym(void *handle, const char *name)
         vr_desktop_set_weapon_slots(NULL);
         dl_iterate_phdr(bind_client_data, info.dli_fbase);
     }
-#ifdef SVENVR_HAVE_WORLD
-    if (!strcmp(name, "Initialize")) dl_iterate_phdr(find_renderer_lighting, NULL);
-#endif
+    if (!strcmp(name, "Initialize")) dl_iterate_phdr(find_renderer_data, NULL);
     return vr_desktop_client_export(name, address);
 }
 
