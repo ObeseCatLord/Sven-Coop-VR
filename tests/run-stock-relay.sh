@@ -15,9 +15,10 @@ wine_observer=
 monado_wave=
 metamod=
 metamod_sdk=
+pose_archive=
 ladder=false
 usage() {
-    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--same-map] [--full-roster] [--crowd | --monado-wave /absolute/path/to/capture | --ladder] [--engine-messages /path/to/metamod.so /path/to/Metamod-source] /absolute/path/to/sven [absolute/library/directories]\n' "$0" >&2
+    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--same-map] [--full-roster] [--crowd | --monado-wave /absolute/path/to/capture | --ladder] [--pose-server-archive /absolute/path/to/svenvr-pose-server.tar.gz] [--engine-messages /path/to/metamod.so /path/to/Metamod-source] /absolute/path/to/sven [absolute/library/directories]\n' "$0" >&2
     exit 2
 }
 while (( $# )); do
@@ -53,6 +54,12 @@ while (( $# )); do
             metamod_sdk=$3/include
             shift 2
             ;;
+        --pose-server-archive)
+            (( $# >= 2 )) || usage
+            [[ $2 == /* && -f $2 ]] || usage
+            pose_archive=$2
+            shift
+            ;;
         --same-map) same_map=true ;;
         --full-roster) full_roster=true ;;
         --crowd) crowd=true ;;
@@ -74,7 +81,7 @@ if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -d $1 ]] ||
    [[ -z $windows_depot && ! -x $1/$executable ]] || { $crowd && $full_roster; } ||
    { [[ -n $monado_wave ]] && $crowd; } ||
    { $same_map && { $crowd || [[ -n $monado_wave ]]; }; } ||
-   { $ladder && { $crowd || $full_roster || $same_map || [[ -n $monado_wave || -n $wine_observer ]]; }; } ||
+   { $ladder && { $crowd || $full_roster || $same_map || [[ -n $monado_wave || -n $wine_observer || -n $pose_archive ]]; }; } ||
    { [[ -n $metamod ]] && { $use_wine || [[ -z $monado_wave ]]; }; }; then
     usage
 fi
@@ -150,9 +157,36 @@ fi
 cd game
 plugin=svencoop/scripts/plugins/SvenVR/poses.as
 mkdir -p -- "$(dirname -- "$plugin")" svencoop/logs
+relay_source="$SVENVR_TEST_ROOT/server/poses.as"
+plugin_entry="$SVENVR_TEST_ROOT/server/svenvr_plugins.txt"
+if [[ -n $pose_archive ]]; then
+    # Stream just the files the fixture uses. The archive cannot create links or outside paths.
+    relay_source="$SVENVR_TEST_OUTPUT/archived-poses.as"
+    plugin_entry="$SVENVR_TEST_OUTPUT/archived-plugins.txt"
+    tar -xOzf "$pose_archive" "$plugin" > "$relay_source"
+    tar -xOzf "$pose_archive" svenvr_plugins.txt > "$plugin_entry"
+    # Insert the archive's plugin entry inside the stock list, retaining its other plugins.
+    python3 - svencoop/default_plugins.txt "$plugin_entry" ../fixture.default_plugins <<'PY'
+from pathlib import Path
+import re
+import sys
+
+stock, snippet, out = map(Path, sys.argv[1:])
+stock_text = stock.read_text(encoding="latin-1")
+snippet_text = snippet.read_text(encoding="latin-1")
+entry = re.fullmatch(r'\s*"plugins"\s*\{\s*(.*?)\s*\}\s*', snippet_text, re.S)
+closing = list(re.finditer(r'^\s*\}(?=\s*$)', stock_text, re.M))
+if not entry or not closing or stock_text[closing[-1].end():].strip():
+    sys.exit("Could not insert the SvenVR entry into the stock plugin list.")
+end = closing[-1].start()
+out.write_text(stock_text[:end] + "\n    " + entry[1] + "\n" + stock_text[end:], encoding="latin-1")
+PY
+    plugin_entry=../fixture.default_plugins
+    printf 'Staging the packaged pose relay with the existing Sven plugin entries.\n'
+fi
 rm -f -- "$plugin" svencoop/default_plugins.txt
-cp -- "$SVENVR_TEST_ROOT/server/poses.as" "$plugin"
-cp -- "$SVENVR_TEST_ROOT/server/svenvr_plugins.txt" svencoop/default_plugins.txt
+cp -- "$relay_source" "$plugin"
+cp -- "$plugin_entry" svencoop/default_plugins.txt
 if [[ -n $metamod ]]; then
     mkdir -p svencoop/addons/metamod/dlls
     c++ -m32 -fPIC -shared -I"$metamod_sdk" -I"$metamod_sdk/HLSDK/common" \
@@ -348,7 +382,7 @@ if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" "$log" &&
    rg 'SvenVR death reset lab PASS' "$log" &&
    rg 'SvenVR subscription check lab PASS' "$log" &&
    kill -0 "$server" 2>/dev/null; then
-    cat "$SVENVR_TEST_ROOT/server/poses.as" "$SVENVR_TEST_ROOT/tests/server_reload.as" > "$plugin.next"
+    cat "$relay_source" "$SVENVR_TEST_ROOT/tests/server_reload.as" > "$plugin.next"
     sed -i '/RegisterHook(Hooks::Player::PlayerSpawn/a\    g_Scheduler.SetTimeout("SvenVRLabReloaded", 0.5f);' "$plugin.next"
     sed -i '/g_svenVrSprite = g_Game.PrecacheModel/a\    if (g_Engine.mapname == "svencoop2") g_Scheduler.SetTimeout("SvenVRLabCheckNextMap", 1.0f);' "$plugin.next"
     sed -i '/^void SvenVRText(/,/^}/{/message.End();/a\    SvenVRLabCaptureReload(recipient, payload, reliable);

@@ -1587,3 +1587,8 @@
 
 - The Valve Sniper build stages the Linux i386 client, the bundled OpenXR loader, and the optional OpenVR keyboard loader. It also stages the AngelScript relay in a separate server archive with the plugin entry and setup instructions. Both archives include install notes and are listed in `SHA256SUMS`.
 - Both extracted archives passed a check against the stock game installation with no warnings. The installed Steam entry loaded the packaged adapter in the launcher fixture, then its packaged OpenXR probe submitted stereo, the scope, and a floating menu through simulated Monado and software Vulkan.
+
+## Exercise the packaged relay on the stock Linux server
+
+- The untouched AngelScript file from the archive loaded alongside Sven's stock PlayerManagement plugin on `svencoop1`. The archived-relay fixture retains the stock entries and uses the archived script as the base for its instrumentation and reloads.
+- Simulated Monado supplied the right-hand wave. The instrumented Sven server sent six pose messages and a reliable reset. Replaying them over UDP restored stock animation after the stop and verified fixed joint lengths across 101 player rigs and 37 attached models.

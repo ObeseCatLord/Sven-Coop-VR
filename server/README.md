@@ -134,6 +134,8 @@ The stock Sven 5.26 dedicated server ran a budget fixture with 31 synthetic send
 
 Pass `--same-map` to the isolated stock-relay script to restart the current map during the test. The UDP observer simulates the new sign-on with the same connection and map name, verifies old poses are rejected, and resumes tracking on a new subscription.
 
+Pass `--pose-server-archive /absolute/path/to/svenvr-pose-server.tar.gz` to test a packaged relay. The fixture stages its script and adds its plugin entry to the private copy of Sven’s plugin list, preserving the existing entries.
+
 After reload, the fixture kicks the sender through Sven’s server console while the replacement waits for the same player slot. The server sends a reliable retirement message and relays the replacement’s first full-wrist pose under a new user ID. The observer replay injects the former player’s last packet both before and after the replacement pose. It checks that the original animation returns at disconnect, the replacement moves only in response to their own packet, and the arm lengths stay fixed.
 
 After the map changes, the fixture uses the stock server’s command parser to send a complete pose, a left-hand-only pose, a head-only pose, and a complete pose again. The observer replays those messages and checks that only the missing hand fades when tracking is lost on one side, head tracking continues when both hands are absent, and both hands return without stretching their arms.
