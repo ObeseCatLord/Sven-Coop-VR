@@ -7,7 +7,7 @@ Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. The Linux laun
 | Linux i386 | Built and tested with simulated OpenXR in the real client. The game submitted the panel. Separate stereo eye passes ran in the stock game on a local LAN with simulated OpenXR and the PipeWire audio profile. Hardware controller behavior still needs validation. |
 | Windows x86 | The experimental adapter submitted stereo gameplay through OpenXR under GE-Proton and sent controller poses to a LAN server. Native Windows hardware validation is pending. |
 | Controllers | Native bindings cover Steam Frame, Index, Quest, Rift, Rift S, WMR, Reverb G2, Vive wands, Vive Cosmos and PICO Neo3, 4, 4 Ultra and G3. Physical validation is pending. |
-| Steam Frame standalone | An experimental Vulkan renderer requests OpenXR foveation. On-device boot and rendering still need validation. |
+| Steam Frame standalone | The ARM64 diagnostic submitted stereo, a scope inset, HUD and a floating menu through the device’s native SteamVR OpenXR runtime. Strict foveation failed its density-map format check. Gameplay still requires the i386 compatibility environment. |
 | Co-op | The adapter uses Sven’s standard movement commands. The optional server plugin relayed both simulated hand waves on the stock Linux dedicated server. Replaying those messages through the packaged observer preserved joint lengths. Earlier Linux builds also joined a local LAN and applied live poses to player models. Steam authentication for the current build remains unverified in the isolated runner. |
 
 ## Install from a release

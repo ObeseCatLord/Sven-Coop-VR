@@ -1754,3 +1754,9 @@
 
 - Read the Vulkan ICD manifest before launch and require its declared library to be Lavapipe. The runner still starts tests without GPU device nodes, with a private display and with Mesa software rendering.
 - The installed NVIDIA manifest was rejected before the command started. The default run kept Vulkan disabled. With the Lavapipe manifest, simulated Monado rendered the two eyes and doubled the scope target's pixel width without changing its width in either eye.
+
+## Add standalone installers and run the Steam Frame diagnostic
+
+- Preview 2 provides Windows x64, Linux x86-64 and Linux ARM64 installers. They find Sven Co-op through Steam, verify the stock binaries, and record which mod files they own. Updates and uninstall preserve unmanaged files. Windows uninstall restores the original SDL2 library.
+- The x86-64 Linux installer passed dry run, install, update and uninstall against a staged copy of the stock binaries. The Windows executable ran under isolated Wine and rejected a directory without Sven. The ARM64 executable installed the Linux client and native diagnostic on the physical Steam Frame.
+- SteamVR/OpenXR 2.19.4 submitted ordinary Vulkan stereo at 1728 × 1728 per eye, a scope inset, HUD and a floating menu. The headset exposed the foveation extensions and Turnip exposed Vulkan density maps, but its supported attachment formats differed from the probe’s R8G8_UNORM. The controller test received profiles without tracked aim and grip. The FEX launcher reported that FEX-Emu was absent, so the i386 game could not start.
