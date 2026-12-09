@@ -161,8 +161,7 @@ bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents
 {
     if (count < 3 || count > VR_STUDIO_BONES ||
         arm.upper < 0 || arm.upper >= count || arm.lower < 0 || arm.lower >= count ||
-        arm.hand < 0 || arm.hand >= count || parents[arm.lower] != arm.upper ||
-        parents[arm.hand] != arm.lower || !(blend > 0 && blend <= 1) || !isfinite(wrist_twist))
+        arm.hand < 0 || arm.hand >= count || !(blend > 0 && blend <= 1) || !isfinite(wrist_twist))
         return false;
 
     VrVec3 shoulder = position(&bones[arm.upper]), old_elbow = position(&bones[arm.lower]);
@@ -239,6 +238,11 @@ bool vr_arm_apply(VrBoneMatrix bones[], VrBoneMatrix lights[], const int parents
     int branches[VR_STUDIO_BONES];
     const int roots[] = {arm.upper, arm.lower, arm.hand};
     if (!classify_branches(branches, parents, count, roots, 3)) return false;
+    /* Helper bones can sit between the named joints. Each section still
+       gets one rigid transform, so its original links keep their lengths. */
+    int elbow_parent = parents[arm.lower], wrist_parent = parents[arm.hand];
+    if (elbow_parent < 0 || branches[elbow_parent] != 0 ||
+        wrist_parent < 0 || branches[wrist_parent] != 1) return false;
     for (int i = 0; i < count; ++i) {
         if (branches[i] == -1) continue;
         const Shift *change = &changes[branches[i] == 0 ? 0 : 1];

@@ -165,6 +165,36 @@ static int preserves_skeleton(void)
     return 0;
 }
 
+static bool arm_with_helper_bones(void)
+{
+    const int parents[] = {-1, 0, 1, 2, 3, 4, 5, 0};
+    const VrBoneMatrix stock[] = {at(0,0,0), at(0,0,6), at(3,1,5), at(8,0,6),
+        at(10,-1,5), at(14,0,6), at(15,1,6), at(0,0,12)};
+    VrBoneMatrix bones[8], lights[8];
+    const VrArmChain arm = {1, 3, 5};
+    for (unsigned step = 1; step <= 20; ++step) {
+        memcpy(bones, stock, sizeof(bones));
+        memcpy(lights, stock, sizeof(lights));
+        if (!vr_arm_apply(bones, lights, parents, 8, arm, (VrVec3){40, 13, 20},
+                (VrVec3){0, -1, -.8f}, step / 20.f, 1.2f) ||
+            memcmp(bones, lights, sizeof(bones)) ||
+            memcmp(&bones[7], &stock[7], sizeof(*bones)))
+            return false;
+        for (unsigned i = 1; i < 8; ++i)
+            if (!(fabsf(distance(&bones[i], &bones[parents[i]]) -
+                distance(&stock[i], &stock[parents[i]])) < .0005f)) return false;
+    }
+    if (distance(&bones[5], &stock[5]) < 4 || fabsf(distance(&bones[1], &bones[5]) - 13.98f) > .001f)
+        return false;
+
+    int unrelated[] = {-1, 0, 1, 2, 1, 4, 5, 0};
+    memcpy(bones, stock, sizeof(bones));
+    memcpy(lights, stock, sizeof(lights));
+    return !vr_arm_apply(bones, lights, unrelated, 8, arm, (VrVec3){5,8,11},
+        (VrVec3){0,-1,0}, 1, 0) &&
+        !memcmp(bones, stock, sizeof(bones)) && !memcmp(lights, stock, sizeof(lights));
+}
+
 static int head_heading(void)
 {
     const int parents[] = {-1, 0, 1, 0};
@@ -310,6 +340,7 @@ int main(void)
         fabsf(distance(&bones[3], &bones[4])-2) > .001f)
         return 12;
     int result = preserves_skeleton();
+    if (!result && !arm_with_helper_bones()) return 24;
     if (!result) result = head_heading();
     if (!result) result = articulated_attachment();
     return result ? result : wrist_orientation();

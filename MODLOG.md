@@ -1658,3 +1658,8 @@
 
 - Sven can move the rendered player before the reliable relay reset reaches the observer. The client now checks abrupt position changes between recent draws, within the relay's time-based allowance for normal movement. A large jump clears the current pose in both the stereo snapshot and live stream so a new pose can start from stock animation.
 - The previous Linux archive reproduced the stale pose after the model jumped. The rebuilt archive passed the same test, including a pose arriving between eye passes and fixed-length arms when tracking resumed. All 52 Linux CTests passed inside the isolated runner.
+
+## Animate arms with intermediate Studio bones
+
+- The client accepts helper bones between recognized shoulder, elbow, and wrist joints. Each section moves rigidly, preserving the original offsets, and a wrist under an unrelated branch remains in stock animation.
+- The unit test covers an arm with off-axis helpers in both sections, a target beyond its reach, and partial blends. The Studio regression moves a synthetic custom rig with decoded network poses. The previous Linux archive left that arm in stock animation, and the rebuilt archive moved it while preserving every link length. All 53 Linux CTests passed.

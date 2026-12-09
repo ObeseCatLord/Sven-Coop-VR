@@ -141,6 +141,7 @@ static const StudioModel model = {
     .commands = {3, 0,0,0,0, 1,0,0,0, 2,0,0,0, 0},
 };
 #undef MODEL_OFFSET
+static const StudioModel *player_model = &model;
 static VrStudioFrame captured;
 static StudioModel attached_model;
 static const char attached_name[] = "models/p_fixture.mdl";
@@ -528,7 +529,7 @@ static int draw_player(int flags, Player *state)
         }
         return 1;
     }
-    wrapped->set_header(&model);
+    wrapped->set_header(player_model);
     wrapped->setup_model(0, NULL, &submodel);
     wrapped->draw_points();
     if (state && state->weapon_model) {
@@ -630,6 +631,41 @@ static void deliver_pose(char version, const char *text)
     char message[112];
     int n = snprintf(message, sizeof(message), "%cSVIK%c %s", 2, version, text);
     receive_pose("TextMsg", n + 1, message);
+}
+
+static bool helper_arm_wave(const StudioInterface *studio)
+{
+    StudioModel custom = model;
+    snprintf(custom.bones[7].name, sizeof(custom.bones[7].name), "Right upper-arm twist");
+    custom.bones[7].parent = 0;
+    custom.bones[1].parent = 7;
+    custom.bones[6].parent = -1;
+    player_model = &custom;
+    stock[7].row[0][3] = 6;
+    stock[7].row[1][3] = -2;
+    stock[7].row[2][3] = 16;
+
+    deliver_pose('5', "11800 2 7 1 2 0 0 0 0 8 8 20 0 0 0 0 0 0 -20 35");
+    simulate_render(studio);
+    bool lowered = fabsf(drawn[2].row[2][3] - 20) < .01f;
+    ticks += 85;
+    deliver_pose('5', "11800 2 7 2 2 0 0 0 0 8 8 26 0 30 0 0 0 0 -25 50");
+    ticks += 85;
+    simulate_render(studio);
+    bool raised = fabsf(drawn[2].row[2][3] - 26) < .01f;
+    bool fixed = true;
+    for (unsigned bone = 0; bone < sizeof(stock) / sizeof(*stock); ++bone) {
+        int parent = custom.bones[bone].parent;
+        if (parent < 0) continue;
+        float rest = hypotf(hypotf(stock[bone].row[0][3] - stock[parent].row[0][3],
+            stock[bone].row[1][3] - stock[parent].row[1][3]), stock[bone].row[2][3] - stock[parent].row[2][3]);
+        fixed &= fabsf(length_between(bone, parent) - rest) < .01f;
+    }
+    player_model = &model;
+    if (!lowered || !raised || !fixed || memcmp(drawn, drawn_light, sizeof(drawn)) ||
+        memcmp(&drawn[3], &stock[3], 3 * sizeof(*stock))) return false;
+    puts("Network poses waved on a custom arm with an extra twist bone, preserving every joint length.");
+    return true;
 }
 
 static TestSocket bind_loopback(struct sockaddr_in *address)
@@ -2156,6 +2192,7 @@ int main(int argc, char **argv)
     bool steam = argc == 2 && !strcmp(argv[1], "--steam-peer");
     bool manual = argc == 2 && !strcmp(argv[1], "--manual-peer");
     bool retry = argc == 2 && !strcmp(argv[1], "--subscription-retry");
+    bool helper_arm = argc == 2 && !strcmp(argv[1], "--helper-arm");
     bool stock_relay = argc >= 3 && (argc - 3) % 2 == 0 && !strcmp(argv[1], "--stock-relay");
     bool engine_textmsg = argc == 5 && !strcmp(argv[1], "--stock-monado-textmsg");
     bool stock_monado = engine_textmsg || (argc == 5 && !strcmp(argv[1], "--stock-monado"));
@@ -2163,7 +2200,7 @@ int main(int argc, char **argv)
         (!strcmp(argv[2], "1") || !strcmp(argv[2], "2"));
     unsigned crowd_viewer = stock_crowd ? (unsigned)(argv[2][0] - '0') : 0;
     bool scope_models = argc == 4 && !strcmp(argv[1], "--scope-models");
-    if (argc != 1 && !loopback && !listen && !steam && !manual && !retry &&
+    if (argc != 1 && !loopback && !listen && !steam && !manual && !retry && !helper_arm &&
         !stock_relay && !stock_monado && !stock_crowd && !scope_models) return 1;
     struct {
         void (*init)(void);
@@ -2265,6 +2302,7 @@ int main(int argc, char **argv)
     vr_avatar_capture_studio(NULL, NULL);
     if (stock_top != 85 || stock_bottom != 170) return 55;
     const StudioInterface *studio = studio_interface;
+    if (helper_arm) return helper_arm_wave(studio) ? 0 : 104;
     if (scope_models) {
         if (!check_scope_model(studio, argv[2], "crossbow parent", (const float[3]){-.01f, .75f, 2.975f}, .88f) ||
             !check_scope_model(studio, argv[3], "Stock", (const float[3]){9.99f, 5.68f, -5.765f}, 2.2f))
