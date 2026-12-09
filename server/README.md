@@ -92,6 +92,8 @@ The observer normally interpolates new wrist and head poses over 85 ms. When two
 
 When a sender opens a menu, loses OpenXR focus, or becomes inactive or spectates in Sven, the client asks the plugin to clear the visible pose. While paused, the client can queue the stop twice to tolerate packet loss. If Sven refuses to queue a stop, the slot stays pending and the client retries after 125 ms while the last pose could still be visible. A fresh pose submitted to the engine replaces the pending stop and continues the same stream. A brief resume within the send interval leaves the retry pending if the sender pauses again. Older plugins and poses that miss both stop commands use the normal expiry.
 
+Turning off `svenvr_pose_share` sends a stop for a recent pose through Sven’s reliable server command queue before clearing the selected peer. If the reliable queue refuses it, the client makes one attempt through the unreliable queue. The normal expiry still clears any pose the relay cannot stop.
+
 Update the sender, server plugin, and observer to see full wrist rotation from both grip poses. Pitch, yaw and roll turn the hand and its attached bones around the solved wrist. The forearm and upper arm retain their lengths. Older versions continue to use their supported pose format, including the earlier wrist-twist format. While the current format is confirmed, the sender refreshes only that capability. An updated plugin replies reliably over the game connection. If replies expire, the client resumes probing the earlier formats so it can recover after the server changes plugin versions.
 
 Update the sender, plugin, and observer to see head pitch and roll as well as yaw. The observer limits the motion and rotates the head and its descendants around the stock neck pivot. The head can keep moving when both controllers lose tracking and blends back to the stock animation when headset poses stop. Older senders and servers continue to provide heading-only motion.
@@ -110,7 +112,7 @@ For a live two-player check, face each other on a server with the pose plugin an
 
 A smoke test on a stock Sven 5.26 LAN dedicated server forwarded a synthetic wave to a second game client. The observer logged application of the pose to the remote player’s Studio mesh.
 
-The `pose_console` test loads the built Linux adapter, checks command registration, and verifies that opting in enables pose packets and that a disconnect stops them even when the endpoint stays the same. It uses stand-ins for Sven’s engine callbacks.
+The `pose_console` test loads the built Linux adapter and uses stand-ins for Sven’s engine callbacks. It checks command registration, opt-in, disconnect and explicit opt-out. It verifies that opt-out uses the reliable command queue, falls back to the unreliable queue when refused, and prevents further pose packets.
 
 The `avatar_loopback` test runs the current client sender and observer over real UDP loopback with a test relay and synthetic Studio skeleton. It verifies wrist motion, head pitch, fixed arm lengths, restoration of stock animation after a timeout, and rejection of late packets even after the pose has expired. It also checks gradual recovery, a second tracking loss during recovery, a death and respawn, sequence wraparound, and reuse of a disconnected player’s slot. Run it through the repository’s GPU-isolated test runner.
 

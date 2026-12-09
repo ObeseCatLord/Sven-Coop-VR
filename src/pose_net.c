@@ -72,6 +72,7 @@ static bool use_cue_opt_in, use_cue_requested;
 static uint32_t last_use_cue;
 static enum { PoseIdle, PoseLive, PoseStopPending, PoseStopRetry } pose_state;
 enum { PoseCapabilityMs = 2500, PoseVisibleMs = 650, PoseSendIntervalMs = 85, PoseStopRetryMs = 125 };
+static const char stop_command[] = ".svenvrpose stop";
 
 void vr_pose_net_reset(void)
 {
@@ -341,21 +342,37 @@ VrPoseNetStatus vr_pose_net_status(uint32_t now)
         .recent_pose = pose_state == PoseLive && now - last_pose < PoseVisibleMs};
 }
 
+static bool recent_stop_supported(uint32_t now_ms)
+{
+    /* The relay can queue for 300 ms before the viewer's 350 ms expiry. */
+    return confirmed[2] && now_ms - confirmed_at[2] < PoseCapabilityMs &&
+        now_ms - last_pose < PoseVisibleMs;
+}
+
+void vr_pose_net_stop_sharing(uint32_t now_ms, int (*send_reliable)(const char *))
+{
+    if (vr_pose_net_connection() && pose_state != PoseIdle && recent_stop_supported(now_ms)) {
+        /* Explicit opt-out clears the peer immediately, so suspend's retry
+           cannot run on a later frame. Let the engine deliver this stop. */
+        if (!send_reliable || send_reliable(stop_command) <= 0)
+            api.send_unreliable(stop_command);
+    }
+    vr_pose_net_unselect();
+}
+
 void vr_pose_net_suspend(uint32_t now_ms)
 {
     if (pose_state == PoseIdle || !vr_pose_net_connection()) return;
     /* Finding a different matching peer can reset the sender state. */
     if (pose_state == PoseIdle) return;
-    /* The relay can queue for 300 ms before the viewer's 350 ms expiry. */
-    if (!confirmed[2] || now_ms - confirmed_at[2] >= PoseCapabilityMs ||
-        now_ms - last_pose >= PoseVisibleMs) {
+    if (!recent_stop_supported(now_ms)) {
         pose_state = PoseIdle;
         return;
     }
     if (pose_state != PoseLive && now_ms - last_stop < PoseStopRetryMs) return;
     last_send = last_stop = now_ms;
     /* Only a queued stop spends one of the two network attempts. */
-    if (api.send_unreliable(".svenvrpose stop") > 0)
+    if (api.send_unreliable(stop_command) > 0)
         pose_state = pose_state == PoseStopRetry ? PoseIdle : PoseStopRetry;
     else if (pose_state == PoseLive)
         pose_state = PoseStopPending;

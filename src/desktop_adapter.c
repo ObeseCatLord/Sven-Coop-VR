@@ -902,8 +902,7 @@ static void toggle_pose_share(void)
     const char *message;
     if (vr_pose_net_connection()) {
         vr_avatar_request_viewing(false);
-        vr_pose_net_suspend(SDL_GetTicks());
-        vr_pose_net_unselect();
+        vr_pose_net_stop_sharing(SDL_GetTicks(), server_command);
         message = "SvenVR: pose sharing disabled\n";
     } else if (vr_pose_net_select_current()) {
         vr_avatar_request_viewing(true);

@@ -311,6 +311,8 @@ SVENVR_LAVAPIPE_ICD=/path/to/lvp_icd.json ./scripts/run-isolated-test.sh --x11 -
 
 `--full-roster` replays the same Monado capture against every installed base-game player rig and held model. Omit it for the Gordon and Egon smoke test. Run `export SVENVR_TEST_WAVE_HAND=left` before both commands inside the isolated shell to verify a left-hand wave. The default is a right-hand wave.
 
+Set `SVENVR_PROBE_POSE_OPT_OUT=1` alongside `SVENVR_PROBE_POSE_WAVE` to capture the explicit opt-out command with the reliable engine callback stand-in. The regular Linux suite uses this path for the left hand and uses the temporary tracking pause and retry for the right hand. Both stops go through the stock relay parser and must restore stock animation on the UDP observer.
+
 Run the desktop comfort-mask pixel check under the private software display.
 
 ```sh

@@ -28,6 +28,8 @@ static char printed[384];
 static Status current;
 static unsigned sends, stock_disconnects;
 static unsigned viewer_subscriptions, pose_stops, pose_stops_at_swap, stock_moves;
+static unsigned reliable_stops;
+static bool reject_reliable_stop;
 static Uint32 ticks = 1000;
 static const char *level = "";
 
@@ -73,6 +75,15 @@ static int send_command(const char *command)
     return command != NULL;
 }
 
+static int send_reliable_command(const char *command)
+{
+    if (command && !strcmp(command, ".svenvrpose stop")) {
+        ++reliable_stops;
+        return !reject_reliable_stop;
+    }
+    return send_command(command);
+}
+
 int main(void)
 {
     if (unsetenv("SVENVR_POSE_SERVER") || unsetenv("SVENVR_SERVER_THROWS")) return 1;
@@ -80,7 +91,7 @@ int main(void)
         void (*init)(void);
         void (*status)(Status *);
     } net = {.status = get_status};
-    const void *symbols[134] = {[17] = (void *)add, [19] = (void *)send_command, [30] = (void *)print,
+    const void *symbols[134] = {[17] = (void *)add, [19] = (void *)send_reliable_command, [30] = (void *)print,
         [74] = (void *)level_name, [86] = &net, [97] = (void *)send_command};
     int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)stock_initialize);
     void (*disconnect)(void) = vr_desktop_client_export("HUD_OnClientDisconnect", (void *)stock_disconnect);
@@ -184,5 +195,31 @@ int main(void)
     if (pose_stops_at_swap != 3 || viewer_subscriptions != 2 ||
         vr_pose_net_status(ticks).recent_pose) return 26;
     puts("The spectator view stops sending before the swap even with no movement callback.");
+
+    ticks += 250;
+    vr_pose_net_send(ticks, 3, 0, hands, twist, head, wrist);
+    if (!vr_pose_net_status(ticks).recent_pose) return 27;
+    share();
+    if (reliable_stops != 1 || pose_stops != 3 || vr_pose_net_configured()) return 28;
+
+    share();
+    vr_pose_net_accept_capability(ticks, 4);
+    vr_pose_net_send(ticks, 3, 0, hands, twist, head, wrist);
+    reject_reliable_stop = true;
+    share();
+    if (reliable_stops != 2 || pose_stops != 4 || vr_pose_net_configured()) return 29;
+    unsigned opted_out = sends;
+    ticks += 250;
+    move(.01f, command, 0);
+    vr_pose_net_send(ticks, 3, 0, hands, twist, head, wrist);
+    if (sends != opted_out || pose_stops != 4) return 30;
+
+    share();
+    vr_pose_net_accept_capability(ticks, 4);
+    vr_pose_net_send(ticks, 3, 0, hands, twist, head, wrist);
+    ticks += 650;
+    share();
+    if (reliable_stops != 2 || pose_stops != 4 || vr_pose_net_configured()) return 31;
+    puts("Explicit opt-out uses a reliable stop, falls back when the queue refuses it, and sends no further poses.");
     return 0;
 }

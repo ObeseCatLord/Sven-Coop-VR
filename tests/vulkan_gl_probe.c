@@ -532,6 +532,7 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, V
 static FILE *pose_wave_output;
 static uint32_t pose_wave_time;
 static unsigned pose_wave_attempts, pose_wave_samples;
+static unsigned reliable_wave_stops;
 static bool pose_wave_probed, reject_wave_stop;
 
 static void monado_connection_status(TestStatus *out)
@@ -551,6 +552,14 @@ static int capture_pose_command(const char *command)
         (strncmp(command, ".svenvrpose 4 ", 14) && strcmp(command, ".svenvrpose stop"))) return 1;
     if (fprintf(pose_wave_output, "%s\n", command) < 0) return 0;
     ++pose_wave_samples;
+    return 1;
+}
+
+static int capture_reliable_wave_stop(const char *command)
+{
+    if (strcmp(command, ".svenvrpose stop") || !pose_wave_output ||
+        fprintf(pose_wave_output, "%s\n", command) < 0) return 0;
+    ++reliable_wave_stops;
     return 1;
 }
 
@@ -603,14 +612,22 @@ static bool record_remote_pose(const VrSession *vr, const char *path, unsigned s
         unsigned prior = pose_wave_samples;
         uint32_t paused_at = pose_wave_time + 150;
         pose_wave_output = file;
-        reject_wave_stop = true;
-        vr_pose_net_suspend(paused_at);
-        written = !reject_wave_stop && pose_wave_samples == prior &&
-            !vr_pose_net_status(paused_at).recent_pose;
-        vr_pose_net_suspend(paused_at + 125);
+        if (getenv("SVENVR_PROBE_POSE_OPT_OUT")) {
+            unsigned attempts = pose_wave_attempts;
+            vr_pose_net_stop_sharing(paused_at, capture_reliable_wave_stop);
+            written = reliable_wave_stops == 1 && pose_wave_attempts == attempts &&
+                !vr_pose_net_configured();
+            if (written) puts("OpenXR remote input: captured the wave and the reliable opt-out stop");
+        } else {
+            reject_wave_stop = true;
+            vr_pose_net_suspend(paused_at);
+            written = !reject_wave_stop && pose_wave_samples == prior &&
+                !vr_pose_net_status(paused_at).recent_pose;
+            vr_pose_net_suspend(paused_at + 125);
+            written = written && pose_wave_samples == prior + 1;
+            if (written) puts("OpenXR remote input: captured the wave and a stop retried after queue refusal");
+        }
         pose_wave_output = NULL;
-        written = written && pose_wave_samples == prior + 1;
-        if (written) puts("OpenXR remote input: captured the wave and a stop retried after queue refusal");
     }
     return fclose(file) == 0 && written;
 }

@@ -11,6 +11,7 @@ bool vr_pose_net_select_current(void);
 void vr_pose_net_unselect(void);
 bool vr_pose_net_configured(void);
 void vr_pose_net_suspend(uint32_t now_ms);
+void vr_pose_net_stop_sharing(uint32_t now_ms, int (*send_reliable)(const char *));
 /* Zero unless connected to the configured endpoint. Changes when the peer changes. */
 uint32_t vr_pose_net_connection(void);
 typedef struct {
