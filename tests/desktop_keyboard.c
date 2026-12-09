@@ -36,7 +36,8 @@ static unsigned walk_fixture_hand;
 static bool swim_fixture, swim_duck;
 static float swim_head_pitch, swim_weapon_pitch;
 static bool headset_turned, ladder_pose_active;
-static bool room_scale_fixture;
+static bool room_scale_fixture, reach_fixture, reach_support_tracked;
+static float reach_weapon_z, reach_support_z, reach_squeeze;
 static bool digital_movement_fixture, movement_jump_ready, movement_jump, movement_support;
 static unsigned movement_jump_poses, movement_support_poses;
 static bool head_orientation_lost, frame_unavailable, frame_hidden;
@@ -292,6 +293,13 @@ bool vr_begin_frame(VrSession *vr)
     if (room_scale_fixture) {
         vr->position_tracked = !lost_poses;
         vr->time = (XrTime)scope_time * 1000000;
+    }
+    if (reach_fixture) {
+        vr->position_tracked = true;
+        vr->hands[1].grip.position = (XrVector3f){.10f, 0, reach_weapon_z};
+        vr->hands[0].grip.position = (XrVector3f){-.10f, 0, reach_support_z};
+        vr->hands[0].grip_valid = reach_support_tracked;
+        vr->hands[0].squeeze = reach_squeeze;
     }
     if (digital_movement_fixture) {
         VrHand *jump = &vr->hands[1], *support = &vr->hands[0];
@@ -671,6 +679,65 @@ static int test_crouch_height_ratio(void)
         if (((command.buttons & SVENVR_IN_DUCK) != 0) != steps[i].crouched) {
             fprintf(stderr, "Crouch ratio at %.2f m drop: buttons=%u expected crouch=%d\n",
                 steps[i].drop, (unsigned)command.buttons, steps[i].crouched);
+            return 4;
+        }
+    }
+    return 0;
+}
+
+static int test_reach_tracking_gap(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_CONTROLS", "default", 1) ||
+        setenv("SVENVR_HANDEDNESS", "right", 1) || setenv("SVENVR_GESTURE_USE", "1", 1) ||
+        setenv("SVENVR_GESTURE_USE_DISTANCE", ".35", 1)) return 1;
+    reach_fixture = stereo_dropout = true;
+    reach_support_tracked = true;
+    reach_weapon_z = reach_support_z = -.10f;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!refdef || !move) return 2;
+
+    const struct {
+        float weapon_z, support_z, squeeze;
+        bool support_tracked, command, use, braced;
+    } steps[] = {
+        {-.10f, -.10f, 0, true,  true,  false, false},
+        {-.10f, -.43f, 0, true,  true,  true,  false},
+        {-.10f, -.43f, 0, false, false, false, false},
+        {-.10f, -.43f, 0, true,  true,  false, false},
+        {-.10f, -.10f, 0, true,  true,  false, false},
+        {-.10f, -.43f, 0, true,  true,  true,  false},
+        {-.10f, -.10f, 0, true,  true,  false, false},
+        {-.42f, -.10f, 0, true,  true,  true,  false},
+        {-.42f, -.10f, 0, false, false, false, false},
+        {-.42f, -.10f, 0, true,  true,  true,  false},
+        {-.42f, -.10f, 1, true,  false, false, false},
+        {-.42f, -.10f, 0, true,  true,  false, false},
+        {-.10f, -.10f, 0, true,  true,  false, false},
+        {-.42f, -.10f, 0, true,  true,  true,  false},
+        {-.42f, -.10f, 1, true,  true,  false, true},
+        {-.42f, -.10f, 1, false, false, false, false},
+        {-.42f, -.10f, 1, true,  true,  false, false},
+    };
+    vr_desktop_swap(window, swap);
+    for (unsigned i = 0; i < sizeof(steps)/sizeof(steps[0]); ++i) {
+        if (!draw_stereo(refdef)) return 3;
+        reach_weapon_z = steps[i].weapon_z;
+        reach_support_z = steps[i].support_z;
+        reach_squeeze = steps[i].squeeze;
+        reach_support_tracked = steps[i].support_tracked;
+        scope_time += 20;
+        vr_desktop_swap(window, swap);
+        if (!steps[i].command) continue;
+        TestMove command = {0};
+        move(.01f, &command, 1);
+        const unsigned use = 1u << 5;
+        if (((command.buttons & use) != 0) != steps[i].use ||
+            (fabsf(command.angles[1]) > .1f) != steps[i].braced) {
+            fprintf(stderr, "Reach step %u: buttons=%u expected Use=%d, aim yaw=%.1f expected brace=%d\n",
+                i, (unsigned)command.buttons, steps[i].use, command.angles[1], steps[i].braced);
             return 4;
         }
     }
@@ -2077,6 +2144,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--stereo-dropout")) return test_stereo_dropout();
     if (argc == 2 && !strcmp(argv[1], "--crouch-height-ratio")) return test_crouch_height_ratio();
     if (argc == 2 && !strcmp(argv[1], "--first-tracked-crouch")) return test_first_tracked_crouch();
+    if (argc == 2 && !strcmp(argv[1], "--reach-tracking-gap")) return test_reach_tracking_gap();
     if (argc == 2 && !strcmp(argv[1], "--room-scale-tracking-gap")) return test_room_scale_tracking_gap();
     if (argc == 2 && !strcmp(argv[1], "--pose-head-tracking-gap")) return test_pose_head_tracking_gap();
     if (argc == 2 && !strcmp(argv[1], "--digital-movement-tracking")) return test_digital_movement_tracking();

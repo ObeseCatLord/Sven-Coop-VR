@@ -1282,6 +1282,21 @@ static void update_weapon_grid(bool available)
     }
 }
 
+static void update_brace_and_reach(bool gameplay)
+{
+    const VrHand *dominant = &vr.hands[dominant_hand];
+    XrVector3f direction;
+    if (!gameplay) aim_brace = (VrAimBrace){.grip_down = true};
+    bool braced = gameplay && vr_controls_brace_aim(&aim_brace, dominant,
+        &vr.hands[1-dominant_hand], &direction);
+    if (!gesture_use) return;
+
+    /* An OpenXR sample can interrupt a gesture without a Sven movement command. */
+    bool can_reach = gameplay && vr.position_tracked && dominant->aim_valid && !braced;
+    for (unsigned hand = 0; hand < 2; ++hand)
+        if (!can_reach || !vr.hands[hand].grip_valid) reach_use[hand] = (VrUseReach){0};
+}
+
 static bool jump_input_available(void)
 {
     const VrHand *hand = &vr.hands[roles.jump];
@@ -2448,6 +2463,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             offhand_stick, support->stick_click, scope_default_stable);
         update_scoreboard(shortcuts);
         shortcuts &= !scoreboard.visible;
+        update_brace_and_reach(shortcuts);
         if (one_hand) {
             uint32_t pressed = vr_controls_one_hand_offhand(&one_hand_offhand_armed, shortcuts ? support : NULL);
             if (pressed & (1u << VR_STICK_CLICK)) cycle_aim_sight();

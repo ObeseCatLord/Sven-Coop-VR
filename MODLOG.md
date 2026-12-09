@@ -1729,3 +1729,8 @@
 
 - Set `SVENVR_CROUCH_HEIGHT_RATIO` with physical crouch enabled to use Lambda1VR-PC's 1.7 m reference and two-percentage-point release margin. The ratio applies to the recentered posture, including seated play. The existing metre threshold remains the default. [Lambda1VR-PC physical crouch](https://github.com/ObeseCatLord/xash3d-fwgs/blob/5ffb9ccd9228d5f10c44dae0f808c3793abc67f5/engine/client/vr/vr_client.c#L359-L383)
 - The Linux command regression checks entry, a partial rise, release, a second crouch, and tracking loss and recovery. The separate threshold tests cover both sides of the trigger and release points and invalid ratio or pose inputs.
+
+## Rearm reach-to-use after missed movement commands
+
+- Update the brace state and invalidate interrupted reach gestures when the adapter reads an OpenXR frame. Sven can skip movement commands during a brief tracking loss or brace, so waiting for its next command could preserve a stale Use input or a held brace.
+- The previous Linux archive reissued Use when the off hand returned while still extended. The regression covers independent hand tracking, a brace that begins and ends between movement commands, and a fresh squeeze after brace tracking returns.

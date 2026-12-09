@@ -126,7 +126,7 @@ While unzoomed, hold the off-hand grip and press that hand’s first face button
 
 Tap the dominant grip and release within 200 ms to reload. Hold it for 200 ms before pulling the trigger to use secondary fire. Each trigger pull keeps its fire mode until released. Set `SVENVR_RELOAD_TIMEOUT_MS` to change that shared threshold from 0 to 1,000 ms. At 0, grip shifts the trigger immediately and the grip-tap reload is disabled. The dominant bumper and second face button also give direct reload and secondary fire where available.
 
-Click the dominant stick to Use. Set `SVENVR_GESTURE_USE=1` to also Use by reaching either controller more than 35 cm horizontally from the headset. Retract the controller to release. `SVENVR_GESTURE_USE_DISTANCE` sets the reach in metres. Bracing with both hands suspends reach gestures. Sven applies its usual interaction targeting and range.
+Click the dominant stick to Use. Set `SVENVR_GESTURE_USE=1` to also Use by reaching either controller more than 35 cm horizontally from the headset. Retract the controller to release. `SVENVR_GESTURE_USE_DISTANCE` sets the reach in metres. Bracing with both hands suspends reach gestures. After bracing or losing tracking, retract the interrupted hand and reach again. Sven applies its usual interaction targeting and range.
 
 Set `SVENVR_USE_CUE=1` on the client and enable pose sharing on a server running the updated SvenVR pose plugin. Aim at a nearby usable surface while unzoomed to see a small cyan marker. The server checks the first visible surface within 64 game units and sends the cue only to you. Use still follows Sven’s existing targeting and controls. [Sven’s entity capability API](https://sven-coop.github.io/CBaseEntity)
 
