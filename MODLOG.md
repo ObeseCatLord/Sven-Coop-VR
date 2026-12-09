@@ -1628,3 +1628,8 @@
 
 - If the SDL event queue refuses Escape while dismissing a VR chat keyboard, the adapter retries for the original window once focus returns. A window change or disconnect discards the queued cancel. Controller gameplay and keyboard shortcuts stay paused while the cancel is pending.
 - The Linux regression covers a refused Escape after SteamVR cancellation, focus loss, retry, and discarding the cancel on disconnect or a window switch. It also checks that the retry sends neither chat text nor an Enter event.
+
+## Verify look-directed swimming on the stock Linux server
+
+- The Linux adapter generates movement commands from mocked headset and controller poses. The stock dedicated server applies those commands to a bot in the `svencoop2` water. A 30° upward look produces the same 30° travel slope with the weapon aimed up or down. Looking down reverses the slope, and controller crouch descends while looking up.
+- Sven's combined movement cap changes the resulting speed for some weapon angles. The check measures the direction of travel and confirms that the bot stays submerged. All 51 Linux CTests and the existing stock ladder test also passed inside the isolated runner.

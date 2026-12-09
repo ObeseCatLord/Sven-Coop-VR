@@ -149,6 +149,8 @@ run 'Stock Linux relay with 32 players' -- \
     bash "$tests/run-stock-relay.sh" --crowd "${relay_archive[@]}" "$game" ${libraries:+"$libraries"} || failed=1
 run 'Stock Linux ladder movement' -- \
     bash "$tests/run-stock-relay.sh" --ladder "$game" ${libraries:+"$libraries"} || failed=1
+run 'Stock Linux look-directed swimming' -- \
+    bash "$tests/run-stock-relay.sh" --swim "$game" ${libraries:+"$libraries"} || failed=1
 if (( ${#engine_messages[@]} )); then
     run 'Stock Linux physical grenade launch' -- \
         bash "$tests/run-stock-throw.sh" "$game" "$5" "$6" ${libraries:+"$libraries"} || failed=1

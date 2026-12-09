@@ -2,6 +2,7 @@
 #include "desktop_adapter.h"
 #include "avatar.h"
 #include "external_keyboard.h"
+#include "locomotion.h"
 #include "session.h"
 #include "studio_gl.h"
 #include "weapon_inventory.h"
@@ -29,6 +30,8 @@ static bool offhand_secondary, origin_changed;
 static float headset_x, first_eye_y;
 static bool walk_fixture, walk_aim = true, walk_grip = true;
 static unsigned walk_fixture_hand;
+static bool swim_fixture, swim_duck;
+static float swim_head_pitch, swim_weapon_pitch;
 static bool headset_turned;
 static bool room_scale_fixture;
 static bool scope_fixture, lost_poses, scope_captured;
@@ -247,6 +250,15 @@ bool vr_begin_frame(VrSession *vr)
         walk->stick_active = true;
         walk->stick = (XrVector2f){.y = 1};
     }
+    if (swim_fixture) {
+        for (unsigned eye = 0; eye < 2; ++eye)
+            vr->views[eye].pose.orientation = (XrQuaternionf){
+                .x = .258819045f * swim_head_pitch, .w = swim_head_pitch ? .965925826f : 1};
+        vr->hands[1].aim.orientation = (XrQuaternionf){
+            .x = -.258819045f * swim_weapon_pitch, .w = .965925826f};
+        vr->hands[0].buttons_ready |= 1u << VR_PRIMARY;
+        vr->hands[0].primary = swim_duck;
+    }
     if (room_scale_fixture) {
         vr->position_tracked = !lost_poses;
         vr->time = (XrTime)scope_time * 1000000;
@@ -396,7 +408,9 @@ static void show_keyboard(SDL_Window *window)
 
 typedef struct {
     float origin[3];
-    unsigned char camera[0xac - sizeof(float)*3];
+    unsigned char camera[0x54 - sizeof(float)*3];
+    int water_level;
+    unsigned char view[0xac - 0x58];
     int max_clients, view_entity;
     unsigned char remaining[0xe0 - 0xb4];
     int next_view, only_client_draw;
@@ -467,7 +481,7 @@ static int test_gl_hands(void)
 
 static bool draw_stereo(void (*refdef)(void *))
 {
-    TestRefdef camera = {.max_clients = 4, .view_entity = 1};
+    TestRefdef camera = {.max_clients = 4, .view_entity = 1, .water_level = swim_fixture ? 3 : 0};
     double left, right, down, up;
     refdef(&camera);
     if (camera.next_view != 1) return false;
@@ -796,6 +810,49 @@ static int test_walk_heading(bool alt2)
     if (fabsf(command.forward - 240) > .01f || fabsf(command.side) > .01f ||
         (command.buttons & 1u)) return 10;
     puts("Hand-relative walking followed the head during aim loss and stopped when the movement hand lost both poses.");
+    return 0;
+}
+
+static int print_swim_commands(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_HANDEDNESS", "right", 1) ||
+        setenv("SVENVR_MOVE_DIRECTION", "head", 1) || setenv("SVENVR_ROOM_SCALE", "0", 1) ||
+        setenv("SVENVR_CONTROLS", "default", 1) || setenv("SVENVR_SWIM_LOOK", "1", 1)) return 1;
+    swim_fixture = walk_fixture = stereo_dropout = true;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!refdef || !move) return 2;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 3;
+
+    const float head_pitch[] = {1, 1, -1, 1};
+    const float weapon_pitch[] = {1, -1, -1, 1};
+    puts("void RunSwimCommand(CBasePlayer@ bot, uint trial) {");
+    for (unsigned i = 0; i < sizeof(head_pitch) / sizeof(head_pitch[0]); ++i) {
+        swim_head_pitch = head_pitch[i];
+        swim_weapon_pitch = weapon_pitch[i];
+        swim_duck = i == 3;
+        vr_desktop_swap(window, swap);
+        if (!draw_stereo(refdef)) return 4;
+        TestMove cmd = {0};
+        move(.05f, &cmd, 1);
+        if (!(fabsf(cmd.angles[0] - 30 * weapon_pitch[i]) < .01f) ||
+            ((cmd.buttons & SVENVR_IN_DUCK) != 0) != swim_duck ||
+            !isfinite(cmd.angles[1]) || !isfinite(cmd.angles[2]) || !isfinite(cmd.forward) ||
+            !isfinite(cmd.side) || !isfinite(cmd.up)) {
+            fprintf(stderr, "Swim command %u had angles %.2f %.2f %.2f, movement %.2f %.2f %.2f, buttons %u\n",
+                i, cmd.angles[0], cmd.angles[1], cmd.angles[2],
+                cmd.forward, cmd.side, cmd.up, (unsigned)cmd.buttons);
+            return 5;
+        }
+        printf("    if (trial == %u) g_EngineFuncs.RunPlayerMove(bot.edict(), "
+            "Vector(%.6ff, %.6ff, %.6ff), %.6ff, %.6ff, %.6ff, %u, 0, 50);\n",
+            i, cmd.angles[0], cmd.angles[1], cmd.angles[2],
+            cmd.forward, cmd.side, cmd.up, (unsigned)cmd.buttons);
+    }
+    puts("}");
     return 0;
 }
 
@@ -1343,6 +1400,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--scope-stock-mount")) return test_scope_mount(true);
     if (argc == 2 && !strcmp(argv[1], "--walk-heading")) return test_walk_heading(false);
     if (argc == 2 && !strcmp(argv[1], "--alt2-walk-heading")) return test_walk_heading(true);
+    if (argc == 2 && !strcmp(argv[1], "--swim-commands")) return print_swim_commands();
     if (argc == 2 && !strcmp(argv[1], "--menu-drag")) return test_menu_drag();
     if (argc == 2 && !strcmp(argv[1], "--stock-modal")) return test_stock_modal();
     if (argc == 2 && !strcmp(argv[1], "--gl-hands")) return test_gl_hands();

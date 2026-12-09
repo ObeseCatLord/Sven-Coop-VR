@@ -17,9 +17,9 @@ metamod=
 metamod_sdk=
 pose_archive=
 client_archive=
-ladder=false
+movement_test=
 usage() {
-    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--same-map] [--full-roster] [--crowd | --monado-wave /absolute/path/to/capture | --ladder] [--pose-server-archive /absolute/path/to/svenvr-pose-server.tar.gz] [--client-archive /absolute/path/to/svenvr-linux-i386.tar.gz] [--engine-messages /path/to/metamod.so /path/to/Metamod-source] /absolute/path/to/sven [absolute/library/directories]\n' "$0" >&2
+    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--same-map] [--full-roster] [--crowd | --monado-wave /absolute/path/to/capture | --ladder | --swim] [--pose-server-archive /absolute/path/to/svenvr-pose-server.tar.gz] [--client-archive /absolute/path/to/svenvr-linux-i386.tar.gz] [--engine-messages /path/to/metamod.so /path/to/Metamod-source] /absolute/path/to/sven [absolute/library/directories]\n' "$0" >&2
     exit 2
 }
 while (( $# )); do
@@ -70,7 +70,10 @@ while (( $# )); do
         --same-map) same_map=true ;;
         --full-roster) full_roster=true ;;
         --crowd) crowd=true ;;
-        --ladder) ladder=true ;;
+        --ladder|--swim)
+            [[ -z $movement_test ]] || usage
+            movement_test=${1#--}
+            ;;
         *) break ;;
     esac
     shift
@@ -88,8 +91,9 @@ if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -d $1 ]] ||
    [[ -z $windows_depot && ! -x $1/$executable ]] || { $crowd && $full_roster; } ||
    { [[ -n $monado_wave ]] && $crowd; } ||
    { $same_map && { $crowd || [[ -n $monado_wave ]]; }; } ||
-   { [[ -n $client_archive ]] && { $ladder || [[ -n $wine_observer ]]; }; } ||
-   { $ladder && { $crowd || $full_roster || $same_map || [[ -n $monado_wave || -n $wine_observer || -n $pose_archive ]]; }; } ||
+   { [[ -n $client_archive && -n $wine_observer ]]; } ||
+   { [[ -n $movement_test ]] && { $crowd || $full_roster || $same_map || [[ -n $monado_wave || -n $wine_observer || -n $pose_archive || -n $client_archive ]]; }; } ||
+   { [[ $movement_test == swim ]] && $use_wine; } ||
    { [[ -n $metamod ]] && { $use_wine || [[ -z $monado_wave ]]; }; }; then
     usage
 fi
@@ -121,7 +125,7 @@ elif [[ -n $client_archive ]]; then
     payload="$PWD/observer-payload/svenvr"
     observer_libraries="$payload:$PWD/game${2:+:$2}"
     observer=(env "LD_LIBRARY_PATH=$observer_libraries" "$adapter_test")
-elif ! $ladder && [[ ! -x ${observer[0]} ]]; then
+elif [[ -z $movement_test && ! -x ${observer[0]} ]]; then
     printf 'Build the Linux avatar_subscription_test target before running the relay fixture.\n' >&2
     exit 2
 fi
@@ -231,7 +235,16 @@ if [[ -n $metamod ]]; then
 fi
 capacity=4
 map=svencoop1
-if $ladder; then
+if [[ $movement_test == swim ]]; then
+    map=svencoop2
+    probe="$SVENVR_TEST_ROOT/build-linux/desktop_keyboard_test"
+    if [[ ! -x $probe ]]; then
+        printf 'Build the Linux desktop_keyboard_test target before running the swim fixture.\n' >&2
+        exit 2
+    fi
+    LC_ALL=C "$probe" --swim-commands > "$plugin"
+    cat -- "$SVENVR_TEST_ROOT/tests/server_swim.as" >> "$plugin"
+elif [[ $movement_test == ladder ]]; then
     map=svencoop2
     cp -- "$SVENVR_TEST_ROOT/tests/server_ladder.as" "$plugin"
 elif [[ -n $monado_wave ]]; then
@@ -300,17 +313,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if $ladder; then
+if [[ -n $movement_test ]]; then
     for ((attempt = 1; attempt <= 300; ++attempt)); do
-        if rg -q 'SvenVR ladder (PASS|FAIL)|Failed to compile|Failed to load plugin' "$log"; then break; fi
+        if rg -q "SvenVR $movement_test (PASS|FAIL)|Plugin script compilation failed|Failed to compile|Failed to load plugin" "$log"; then break; fi
         kill -0 "$server" 2>/dev/null || break
         sleep .2
     done
-    if ! rg -q 'SvenVR ladder PASS' "$log"; then
+    if ! rg -q "SvenVR $movement_test PASS" "$log"; then
         tail -n 80 "$log" >&2
         exit 1
     fi
-    rg 'SvenVR ladder (displacement|PASS)' "$log"
+    rg "SvenVR $movement_test (displacement|velocity|PASS)" "$log"
     exit
 fi
 
