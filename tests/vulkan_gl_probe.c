@@ -461,7 +461,8 @@ static bool check_native_capture_fallback(VrSession *vr, int width, int height)
 
 enum { RemoteAwaitNeutral, RemoteAwaitCrouch, RemoteAwaitRise, RemoteAwaitStand,
     RemoteAwaitSoloPress, RemoteAwaitSoloRelease, RemoteAwaitPress,
-    RemoteAwaitDropout, RemoteAwaitRecovery, RemoteAwaitRelease, RemoteAwaitStickReuse, RemoteInputComplete };
+    RemoteAwaitReachLimit, RemoteAwaitDropout, RemoteAwaitRecovery, RemoteAwaitRelease,
+    RemoteAwaitStickReuse, RemoteInputComplete };
 
 static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, VrOneHandInput *solo,
     unsigned stage, float *neutral_height, unsigned wave_hand)
@@ -483,6 +484,12 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, V
         return RemoteAwaitRecovery;
     }
     if (!right->aim_valid || !right->grip_valid) return stage;
+    if (stage == RemoteAwaitReachLimit) {
+        if (right->grip.position.x < 1.2f || right->grip.position.z > -1.7f) return stage;
+        puts("OpenXR remote input: located the tracked right hand just beyond the relay reach limit");
+        fflush(stdout);
+        return RemoteAwaitDropout;
+    }
     float head_height = (vr->views[0].pose.position.y + vr->views[1].pose.position.y) * .5f;
     /* The first sync can queue a profile-change event for the next frame. Wait
        for the adapter to process both profiles before sending a held input. */
@@ -562,7 +569,7 @@ static unsigned check_remote_input(const VrSession *vr, VrWeaponInput *weapon, V
         puts("OpenXR remote input: located both controller pointers in headset-relative space");
         puts("OpenXR remote input: mapped Index A to jump and to crouch in the swapped layout");
         fflush(stdout);
-        return RemoteAwaitDropout;
+        return getenv("SVENVR_PROBE_POSE_WAVE") ? RemoteAwaitReachLimit : RemoteAwaitDropout;
     }
     if (stage == RemoteAwaitRecovery && !right->stick_active && left->stick.y > .6f &&
         (right->trigger > .8f || isnan(right->trigger)) && (right->squeeze > .8f || isnan(right->squeeze))) {
@@ -666,7 +673,7 @@ static bool record_remote_pose(const VrSession *vr, const char *path, unsigned s
     bool first = stage == RemoteAwaitPress;
     FILE *file = fopen(path, first ? "w" : "a");
     if (!file) return false;
-    bool written = write_remote_pose(file, vr, &head, stage == RemoteAwaitRecovery ? 1 : 3, first);
+    bool written = write_remote_pose(file, vr, &head, stage == RemoteAwaitDropout ? 1 : 3, first);
     /* After actual controller recovery, replay the tracked head without a positional reference. */
     if (written && stage == RemoteAwaitRelease) written = write_remote_pose(file, vr, NULL, 0, false);
     if (written && stage == RemoteInputComplete) {
@@ -1327,7 +1334,7 @@ int main(int argc, char **argv)
 #ifdef SVENVR_HAVE_WORLD
             const char *pose_wave = getenv("SVENVR_PROBE_POSE_WAVE");
             if (pose_wave && input_stage != next_stage && (next_stage == RemoteAwaitPress ||
-                    next_stage == RemoteAwaitDropout || next_stage == RemoteAwaitRecovery ||
+                    next_stage == RemoteAwaitReachLimit || next_stage == RemoteAwaitDropout ||
                     next_stage == RemoteAwaitRelease || next_stage == RemoteInputComplete) &&
                 !record_remote_pose(&vr, pose_wave, next_stage)) {
                 fputs("Could not record tracked grip pose for the stock relay.\n", stderr);

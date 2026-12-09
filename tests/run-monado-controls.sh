@@ -62,6 +62,20 @@ lower_wave_hand() {
     fi
 }
 
+move_past_reach_limit() {
+    if [[ -z ${SVENVR_PROBE_POSE_WAVE:-} ]]; then return 0; fi
+    # 68.49, -50.49, 0 in game units. It lies outside the radius of 85
+    # but rounds to a point within it.
+    printf '%s\n' '{"right":{"pose":[0,0,0,1,1.26225,0.95,-1.71225]}}' >&7 &&
+        wait_for_input 'located the tracked right hand just beyond the relay reach limit'
+}
+
+restore_right_tracking() {
+    local height=1.65
+    if [[ $wave_hand == left ]]; then height=1.3; fi
+    printf '{"right":{"active":true,"pose":[0,0,0,1,0.2,%s,-0.5]}}\n' "$height" >&7
+}
+
 if ! { wait_for_input 'initial controls released' && check_crouch &&
     printf '%s\n' '{"right":{"a_click":true}}' >&7 &&
     wait_for_input 'one-hand crouch stayed off on press' &&
@@ -69,9 +83,10 @@ if ! { wait_for_input 'initial controls released' && check_crouch &&
     wait_for_input 'one-hand crouch toggled on release' &&
     raise_wave_hand &&
     wait_for_input 'detected a raised hand' &&
+    move_past_reach_limit &&
     printf '%s\n' '{"right":{"active":false}}' >&7 &&
     wait_for_input 'detected inactive right hand' &&
-    printf '%s\n' '{"right":{"active":true}}' >&7 &&
+    restore_right_tracking &&
     wait_for_input 'recovered tracking with held inputs still blocked' &&
     printf '%s\n' '{"left":{"thumbstick":[0,0]},"right":{"thumbstick":[0,0],"trigger_value":0,"squeeze_value":0,"a_click":false}}' >&7 &&
     wait_for_input 'detected trigger, grip and stick release' &&

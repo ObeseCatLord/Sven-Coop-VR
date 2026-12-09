@@ -182,6 +182,9 @@ int main(int argc, char **argv)
         return 29;
     const float outside[] = {69, -50, 0};
     if (vr_pose_hand_offset(outside, offset)) return 30;
+    /* Rounding an out-of-range measurement inward must not revive tracking. */
+    const float outside_rounded_in[] = {68.49f, -50.49f, 0};
+    if (vr_pose_hand_offset(outside_rounded_in, offset)) return 31;
 
     setenv("SVENVR_POSE_SERVER", "localhost:27015", 1);
     vr_pose_net_bind(&engine);

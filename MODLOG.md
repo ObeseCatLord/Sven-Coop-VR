@@ -1552,3 +1552,8 @@
 
 - The viewer preserves the unwrapped legacy roll while blending it with a full wrist orientation. While that blend is partial, subtracting a whole turn from the source angle can rotate the displayed wrist as soon as another sample arrives.
 - The new regression crosses the roll boundary while upgrading from SVIK4 to SVIK5, interrupts the transition with a fresh sample, and checks that the wrist matrix and both arm lengths are continuous on the arrival frame. It reproduced the flip on the previous code. All 49 isolated Linux CTests passed with the fix.
+
+## Check controller reach before encoding network poses
+
+- The sender checks the measured hand position against the relay's 85-unit radius before rounding. A measurement just outside the sphere can round to a valid packet position, which previously kept that hand active on the observer. A measurement inside the sphere can still round toward the origin when needed to stay within the wire limit.
+- The simulated Monado wave checks that an out-of-range right hand drops from the pose while the left hand stays tracked. It then replays recovery through the stock server's pose messages and the UDP observer, checking that the right arm and attachment blend back at their original lengths.
