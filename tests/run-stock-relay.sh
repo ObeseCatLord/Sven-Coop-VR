@@ -13,9 +13,11 @@ executable=svends_i686
 windows_depot=
 wine_observer=
 monado_wave=
+metamod=
+metamod_sdk=
 ladder=false
 usage() {
-    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--same-map] [--full-roster] [--crowd | --monado-wave /absolute/path/to/capture | --ladder] /absolute/path/to/sven [absolute/library/directory]\n' "$0" >&2
+    printf 'Usage: %s [--windows | --windows-depot /absolute/path/to/depot] [--wine-observer /absolute/path/to/avatar_subscription_test.exe] [--same-map] [--full-roster] [--crowd | --monado-wave /absolute/path/to/capture | --ladder] [--engine-messages /path/to/metamod.so /path/to/Metamod-source] /absolute/path/to/sven [absolute/library/directories]\n' "$0" >&2
     exit 2
 }
 while (( $# )); do
@@ -44,6 +46,13 @@ while (( $# )); do
             monado_wave=$2
             shift
             ;;
+        --engine-messages)
+            (( $# >= 3 )) || usage
+            [[ $2 == /* && -r $2 && $3 == /* && -r $3/include/meta_api.h ]] || usage
+            metamod=$2
+            metamod_sdk=$3/include
+            shift 2
+            ;;
         --same-map) same_map=true ;;
         --full-roster) full_roster=true ;;
         --crowd) crowd=true ;;
@@ -65,7 +74,8 @@ if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -d $1 ]] ||
    [[ -z $windows_depot && ! -x $1/$executable ]] || { $crowd && $full_roster; } ||
    { [[ -n $monado_wave ]] && $crowd; } ||
    { $same_map && { $crowd || [[ -n $monado_wave ]]; }; } ||
-   { $ladder && { $crowd || $full_roster || $same_map || [[ -n $monado_wave || -n $wine_observer ]]; }; }; then
+   { $ladder && { $crowd || $full_roster || $same_map || [[ -n $monado_wave || -n $wine_observer ]]; }; } ||
+   { [[ -n $metamod ]] && { $use_wine || [[ -z $monado_wave ]]; }; }; then
     usage
 fi
 if [[ $# == 2 ]]; then
@@ -143,6 +153,20 @@ mkdir -p -- "$(dirname -- "$plugin")" svencoop/logs
 rm -f -- "$plugin" svencoop/default_plugins.txt
 cp -- "$SVENVR_TEST_ROOT/server/poses.as" "$plugin"
 cp -- "$SVENVR_TEST_ROOT/server/svenvr_plugins.txt" svencoop/default_plugins.txt
+if [[ -n $metamod ]]; then
+    mkdir -p svencoop/addons/metamod/dlls
+    c++ -m32 -fPIC -shared -I"$metamod_sdk" -I"$metamod_sdk/HLSDK/common" \
+        -I"$metamod_sdk/HLSDK/dlls" -I"$metamod_sdk/HLSDK/engine" -I"$metamod_sdk/HLSDK/pm_shared" \
+        "$SVENVR_TEST_ROOT/tests/server_pose_messages.cpp" -o ../pose_messages.so
+    sed 's@gamedll_linux .*@gamedll_linux "addons/metamod/dlls/metamod.so"@' svencoop/liblist.gam > ../fixture.liblist
+    mv -- ../fixture.liblist svencoop/liblist.gam
+    cp --remove-destination -- "$metamod" svencoop/addons/metamod/dlls/metamod.so
+    cp --remove-destination -- ../pose_messages.so svencoop/addons/metamod/dlls/pose_messages.so
+    printf 'linux addons/metamod/dlls/pose_messages.so\n' > ../fixture.plugins
+    printf 'gamedll dlls/server.so\n' > ../fixture.config
+    mv -- ../fixture.plugins svencoop/addons/metamod/plugins.ini
+    mv -- ../fixture.config svencoop/addons/metamod/config.ini
+fi
 capacity=4
 map=svencoop1
 if $ladder; then
@@ -237,8 +261,38 @@ if [[ -n $monado_wave ]]; then
         exit 1
     fi
     sed -n -e 's/\r$//' -e 's/^.* SvenVR Monado TextMsg: //p' "$log" > ../monado-pose-messages.txt
+    replay_mode=--stock-monado
+    recording=../monado-pose-messages.txt
+    if [[ -n $metamod ]]; then
+        replay_mode=--stock-monado-textmsg
+        recording=../engine-textmsg.bin
+        python3 - "$log" ../monado-pose-messages.txt "$recording" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+log = Path(sys.argv[1]).read_bytes()
+wave = Path(sys.argv[2]).read_bytes().splitlines()
+captured = re.findall(rb"SvenVR engine TextMsg: (\d+) (\d+) ([0-9a-f]+)\r?$", log, re.MULTILINE)
+if b"SvenVR engine TextMsg FAIL" in log or len(wave) != 7 or len(captured) != 9:
+    raise SystemExit("Expected engine capability and subscription replies, six poses and one reset")
+
+expected = [(b"1", b"1", b"SVCP4"), (b"2", b"8", b"SVIA 11800")]
+expected.extend((b"2", b"1" if index == 6 else b"8", payload) for index, payload in enumerate(wave))
+recording = bytearray()
+for index, ((recipient, delivery, hex_payload), (slot, kind, script_payload)) in enumerate(zip(captured, expected)):
+    payload = bytes.fromhex(hex_payload.decode("ascii"))
+    if recipient != slot or delivery != kind or payload != b"\x02" + script_payload + b"\0" or len(payload) > 128:
+        raise SystemExit(f"Wrong destination, framing, or content in engine TextMsg {index + 1}")
+    if slot == b"2":
+        recording.append(len(payload))
+        recording.extend(payload)
+Path(sys.argv[3]).write_bytes(recording)
+print("Verified capability and subscription replies, six unreliable poses and one reliable reset at Sven's engine send API.")
+PY
+    fi
     export LD_LIBRARY_PATH="$PWD${2:+:$2}"
-    replay=("${observer[@]}" --stock-monado ../monado-pose-messages.txt)
+    replay=("${observer[@]}" "$replay_mode" "$recording")
     "${replay[@]}" svencoop/models/player/gordon/gordon.mdl svencoop/models/p_egon.mdl
     if $full_roster; then
         shopt -s nullglob

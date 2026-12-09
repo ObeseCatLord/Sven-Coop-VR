@@ -96,6 +96,7 @@ void SvenVRMonadoStart()
     g_EntityFuncs.SetOrigin(viewer, sender.pev.origin);
     g_monadoSender = EHandle(sender);
     g_monadoViewer = EHandle(viewer);
+    g_ConCommandSystem.ServerCommand(".svenvrmonadopose 0 4");
     if (!SvenVRMonadoCheckCue(sender))
     {
         g_Game.AlertMessage(at_logged, "SvenVR Monado relay FAIL: use cue visibility, privacy, or rate limit\n");

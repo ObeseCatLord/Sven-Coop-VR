@@ -158,6 +158,17 @@ The initial wave is also replayed against Gordon with the Egon, Barney with dual
 
 Pass `--full-roster` to replay the wave against every installed base-game player rig and every arm- or head-attached `p_*.mdl`. Each player is paired with the crowbar, and each held model is paired with Gordon. The test checks each rig’s joint lengths, vertex motion and stock-pose restoration. The two headcrab models also follow the head during a head-only sample while both arms retain their stock poses.
 
+To verify the engine message fields on Linux, capture a simulated Monado wave using the README’s `SVENVR_PROBE_POSE_WAVE` command and pass `--engine-messages` to the relay step. Use a matching Sven Metamod i386 library and its source checkout.
+
+```sh
+bash "$SVENVR_TEST_ROOT/tests/run-stock-relay.sh" --full-roster \
+  --monado-wave "$PWD/wave.txt" \
+  --engine-messages /path/to/metamod.so /path/to/metamod-source \
+  "/path/to/Sven Co-op" /path/to/32-bit-libraries
+```
+
+The temporary Metamod hook observes the stock engine’s `TextMsg` calls. It checks that the sender receives a reliable capability reply, the observer receives its subscription acknowledgement and six unreliable poses, and the final reset uses reliable delivery. The UDP observer replays each captured `TextMsg` payload, including its leading type byte and terminator, through the client’s message handler and Studio renderer. The hook runs on a LAN server with fixture bots. Steam-authenticated game-client delivery remains a separate check.
+
 Pass `--crowd` to run the stock server with 32 bots in the same visible area. Each bot submits 20 compact poses and subscribes to the other 31. The fixture checks all 992 sender-viewer pairs, measures the longest gap between relayed updates to a viewer, and checks the 896-byte budget for each viewer on each tick. It captures the messages at Sven’s server send API and replays one viewer’s 31 teammates over UDP loopback through the Studio hook, interleaving their waves to verify separate tracking and fixed bone lengths.
 
 ```sh

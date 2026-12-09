@@ -674,6 +674,13 @@ static bool read_stock_payload(FILE *file, char payload[128])
     return true;
 }
 
+static bool read_engine_textmsg(FILE *file, char payload[128])
+{
+    int length = fgetc(file);
+    return length >= 3 && length <= 128 && fread(payload, 1, (size_t)length, file) == (size_t)length &&
+        payload[0] == '\002' && memchr(payload, '\0', (size_t)length) == payload + length - 1;
+}
+
 /* Verify the production relay envelope before applying simulated transport delays. */
 static bool stock_wave_sample(const char *payload, int nonce, int slot, int generation, int sequence)
 {
@@ -1356,9 +1363,9 @@ static bool observe_model(const StudioInterface *studio, WaveModel *probe, WaveS
 }
 
 static bool stock_relay_wave(const StudioInterface *studio, const char *recording,
-    unsigned model_count, char *const paths[], bool monado)
+    unsigned model_count, char *const paths[], bool monado, bool engine_textmsg)
 {
-    FILE *file = fopen(recording, "r");
+    FILE *file = fopen(recording, engine_textmsg ? "rb" : "r");
     if (!file) return false;
     struct sockaddr_in relay_address, observer_address;
     TestSocket relay = bind_loopback(&relay_address), observer = bind_loopback(&observer_address);
@@ -1366,9 +1373,17 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     bool ok = false;
     const char *wave_side = getenv("SVENVR_TEST_WAVE_HAND");
     bool left_wave = monado && wave_side && !strcmp(wave_side, "left");
+    bool (*read_wave)(FILE *, char *) = engine_textmsg ? read_engine_textmsg : read_stock_payload;
     const unsigned waving_bone = left_wave ? 5 : 2, stationary_bone = left_wave ? 2 : 5;
     WaveModel *models = model_count ? calloc(model_count, sizeof(*models)) : NULL;
     if (relay == TestInvalidSocket || observer == TestInvalidSocket || (model_count && !models)) goto done;
+    if (engine_textmsg) {
+        char status[384];
+        if (!read_wave(file, last_pose) || strcmp(last_pose, "\002SVIA 11800") ||
+            !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
+        vr_avatar_format_pose_status(status, sizeof(status));
+        if (!strstr(status, "Viewer confirmed")) goto done;
+    }
     /* The player entity is centered in the standing hull. The model's reference origin is at its feet. */
     const float feet[] = {remote.origin[0], remote.origin[1], remote.origin[2] - 36};
     for (unsigned m = 0; m < model_count; ++m) {
@@ -1418,7 +1433,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
     unsigned wave_samples = monado ? MonadoSamples : sizeof(right_heights) / sizeof(*right_heights);
     for (unsigned i = 0; i < wave_samples; ++i) {
         int fields[20];
-        if (!read_stock_payload(file, last_pose) ||
+        if (!read_wave(file, last_pose) ||
             !vr_pose_unpack(last_pose, strlen(last_pose) + 1, fields) ||
             fields[0] != 11800 || fields[1] < 1 || fields[1] > 64 || fields[2] <= 0 ||
             fields[3] != (int)i + 1 || (i && (fields[1] != remote.index || fields[2] != sender_generation)))
@@ -1583,7 +1598,7 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
 
     if (monado) {
         int nonce, slot, generation, sequence;
-        if (!read_stock_payload(file, reset) ||
+        if (!read_wave(file, reset) ||
             sscanf(reset, "\002SVIZ %d %d %d %d", &nonce, &slot, &generation, &sequence) != 4 ||
             nonce != 11800 || slot != remote.index || generation != sender_generation ||
             sequence != MonadoSamples + 1 ||
@@ -1989,7 +2004,8 @@ int main(int argc, char **argv)
     bool manual = argc == 2 && !strcmp(argv[1], "--manual-peer");
     bool retry = argc == 2 && !strcmp(argv[1], "--subscription-retry");
     bool stock_relay = argc >= 3 && (argc - 3) % 2 == 0 && !strcmp(argv[1], "--stock-relay");
-    bool stock_monado = argc == 5 && !strcmp(argv[1], "--stock-monado");
+    bool engine_textmsg = argc == 5 && !strcmp(argv[1], "--stock-monado-textmsg");
+    bool stock_monado = engine_textmsg || (argc == 5 && !strcmp(argv[1], "--stock-monado"));
     bool stock_crowd = argc == 3 && !strcmp(argv[1], "--stock-crowd");
     bool scope_models = argc == 4 && !strcmp(argv[1], "--scope-models");
     if (argc != 1 && !loopback && !listen && !steam && !manual && !retry &&
@@ -2103,7 +2119,7 @@ int main(int argc, char **argv)
         return loopback_wave(studio, &api, peer) ? 0 : 40;
     }
     if (stock_relay || stock_monado)
-        return stock_relay_wave(studio, argv[2], (unsigned)(argc - 3) / 2, argv + 3, stock_monado) ? 0 : 54;
+        return stock_relay_wave(studio, argv[2], (unsigned)(argc - 3) / 2, argv + 3, stock_monado, engine_textmsg) ? 0 : 54;
     if (stock_crowd) return stock_crowd_wave(studio, argv[2]) ? 0 : 101;
     vr_avatar_capture_studio(&captured, NULL);
     remote.render_mode = 2;
