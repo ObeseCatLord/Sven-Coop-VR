@@ -15,7 +15,7 @@ keep_payload=0
 cleanup() {
     local status=$?
     if (( keep_payload )); then
-        rm -rf -- "$out/openxr" "$out/build" "$out/loader" || status=1
+        rm -rf -- "$out/openxr" "$out/build" "$out/loader" "$out/pose-server" || status=1
     else
         rm -rf -- "$out" || status=1
     fi
@@ -71,6 +71,7 @@ docker run --pull never --rm --network none --cap-drop ALL --security-opt no-new
         "${openvr[@]}"
     cmake --build /out/build --parallel 4
     cmake --install /out/build --component linux-steam --prefix /out/payload
+    cmake --install /out/build --component pose-server --prefix /out/pose-server
 
     payload=/out/payload/svenvr
     install -m 644 /out/loader/lib/libopenxr_loader.so.1 "$payload/"
@@ -95,6 +96,12 @@ docker run --pull never --rm --network none --cap-drop ALL --security-opt no-new
         printf "%s requires up to " "${file##*/}"
         readelf --version-info "$file" | grep -oE "GLIBC_[0-9.]+" | sort -Vu | tail -1
     done
+
+    tar -czf /out/svenvr-linux-i386.tar.gz -C /out/payload svenvr
+    tar -czf /out/svenvr-pose-server.tar.gz -C /out/pose-server README.md svenvr_plugins.txt svencoop
+    cd /out
+    sha256sum svenvr-linux-i386.tar.gz svenvr-pose-server.tar.gz > SHA256SUMS
 '
 keep_payload=1
 printf 'Steam payload: %s/payload/svenvr\n' "$out"
+printf 'Client and pose-server archives with checksums: %s\n' "$out"

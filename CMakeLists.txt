@@ -86,8 +86,12 @@ if(TARGET svenvr)
   install(TARGETS svenvr_xr_info RUNTIME DESTINATION svenvr COMPONENT linux-steam)
   install(PROGRAMS scripts/launch-linux.sh scripts/steam-entry-linux.sh
     DESTINATION svenvr COMPONENT linux-steam)
-  install(FILES scripts/alsa-pipewire.conf DESTINATION svenvr COMPONENT linux-steam)
+  install(FILES scripts/alsa-pipewire.conf README.md DESTINATION svenvr COMPONENT linux-steam)
 endif()
+
+install(FILES server/poses.as DESTINATION svencoop/scripts/plugins/SvenVR COMPONENT pose-server)
+install(FILES server/svenvr_plugins.txt DESTINATION . COMPONENT pose-server)
+install(FILES server/README.md DESTINATION . RENAME README.md COMPONENT pose-server)
 
 if(TARGET svenvr_win)
   install(TARGETS svenvr_win svenvr_xr_info RUNTIME DESTINATION . COMPONENT windows-steam)

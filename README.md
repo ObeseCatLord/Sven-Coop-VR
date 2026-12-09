@@ -12,6 +12,8 @@ Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. The Linux laun
 
 ## Build and launch the Linux prototype
 
+For a packaged Linux build, extract `svenvr-linux-i386.tar.gz` into your Steam installation of Sven Co-op 5.26. It creates a `svenvr` folder beside `svencoop_linux`. Use the Steam launch option below. To uninstall, clear the launch option and remove the `svenvr` folder. For the optional co-op relay, use the separate `svenvr-pose-server.tar.gz` and its server README.
+
 Use a 32-bit C toolchain and matching OpenXR loader, OpenGL/GLX, SDL2 and X11 development libraries. Use a runtime that can service a 32-bit OpenXR application with OpenGL. With multilib packages installed, set the CMake and pkg-config paths to select your distribution’s 32-bit libraries.
 
 ```sh
@@ -382,7 +384,7 @@ To build the Linux i386 payload against Valve’s Sniper SDK, install Docker and
 ./scripts/build-steam-linux.sh "/path/to/OpenXR-SDK" "$PWD/build-steam-linux"
 ```
 
-The script keeps the finished payload and removes its build intermediates. It also removes an SDK image it downloaded for the build. Set `SVENVR_KEEP_STEAM_SDK=1` to cache that image for repeat builds. Existing Docker images are reused.
+The script keeps the finished Steam payload, the Linux client and pose-server archives, and their `SHA256SUMS` file. It removes the build intermediates. It also removes an SDK image it downloaded for the build. Set `SVENVR_KEEP_STEAM_SDK=1` to cache that image for repeat builds. Existing Docker images are reused.
 
 Copy the `svenvr` directory printed by the build into the Steam-installed Linux Sven Co-op 5.26 directory on the headset. A build made outside the SDK may require a newer glibc than the target provides. If you already build in a compatible i386 SDK, you can stage the adapter with `cmake --install build-linux --component linux-steam --prefix "/path/to/staging"`. For that manual build, add the matching i386 `libopenxr_loader.so.1` if the target lacks one.
 

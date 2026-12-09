@@ -1582,3 +1582,8 @@
 
 - A weapon change can arrive between the reduced FOV and the end of the reset. The Linux adapter keeps both eyes wide while the departing weapon's FOV widens, then accepts a new zoom for the new weapon. Disconnect clears the previous scope and tracking state.
 - The desktop fixture checks that two successive residual FOV samples leave stereo active without a lens, then reconnects with the same reported FOV and verifies that a fresh scope renders.
+
+## Package the Linux client and optional pose server
+
+- The Valve Sniper build stages the Linux i386 client, the bundled OpenXR loader, and the optional OpenVR keyboard loader. It also stages the AngelScript relay in a separate server archive with the plugin entry and setup instructions. Both archives include install notes and are listed in `SHA256SUMS`.
+- Both extracted archives passed a check against the stock game installation with no warnings. The installed Steam entry loaded the packaged adapter in the launcher fixture, then its packaged OpenXR probe submitted stereo, the scope, and a floating menu through simulated Monado and software Vulkan.
