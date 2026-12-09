@@ -1562,3 +1562,8 @@
 
 - The isolated Linux suite now launches the i386 probe through the installed Steam entry. The probe uses simulated Monado and software Vulkan to submit stereo views, the scope, and a floating menu.
 - A failed log write previously returned a launcher error even though the preflight is designed to give Sven a successful launcher return. The console now retains the probe's own status when saving the log fails. The regression forces a log write failure and checks the OpenXR error, reported status, and launcher return.
+
+## Reject unsupported Linux client callbacks
+
+- The preload adapter checks the loaded client's ELF build ID before wrapping callbacks that use Sven 5.26 structures. A matching path and export name previously sufficed when the adapter was preloaded directly. The launcher still checks both library hashes before starting the game and identifies which library failed verification.
+- The isolated fixture uses harmless 32-bit libraries with and without the installed client's build ID to exercise callback selection. It also checks each launcher hash rejection and verifies that a game path containing a backslash works with both launchers.

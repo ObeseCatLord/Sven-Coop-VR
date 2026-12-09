@@ -29,13 +29,15 @@ if [[ ! -r $mod || ! -x $game/svencoop_linux ]]; then
     printf 'Expected a built i386 adapter and svencoop_linux in the game copy.\n' >&2
     exit 1
 fi
-client_hash=$(sha256sum "$game/svencoop/cl_dlls/client.so")
-engine_hash=$(sha256sum "$game/hw.so")
-if [[ ${client_hash%% *} != 50580344e1c59b3c77e8e4e52ed9f185fcec7da2da936873ec122f12c735a022 ||
-      ${engine_hash%% *} != 8cead76a51204a4ba1036c85cc2099b7c3542950d924846a9aa2ccf619df7dfd ]]; then
-    printf 'The Linux client or renderer does not match the verified Sven Co-op 5.26 build.\n' >&2
-    exit 1
-fi
+verify_game_library() {
+    local library=$1 expected=$2 hash
+    if ! hash=$(sha256sum < "$game/$library") || [[ ${hash%% *} != "$expected" ]]; then
+        printf '%s does not match the verified Sven Co-op 5.26 build.\n' "$library" >&2
+        exit 1
+    fi
+}
+verify_game_library svencoop/cl_dlls/client.so 50580344e1c59b3c77e8e4e52ed9f185fcec7da2da936873ec122f12c735a022
+verify_game_library hw.so 8cead76a51204a4ba1036c85cc2099b7c3542950d924846a9aa2ccf619df7dfd
 cd "$game"
 export SteamAppId=225840
 if [[ $binaries == "$script_dir" ]]; then

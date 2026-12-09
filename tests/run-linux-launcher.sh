@@ -8,7 +8,7 @@ if [[ -z ${SVENVR_TEST_ROOT:-} || $PWD != "${SVENVR_TEST_OUTPUT:-}" || -z ${DISP
     exit 2
 fi
 
-game="$PWD/Sven test copy"
+game="$PWD/Sven test \\ copy"
 mkdir -p -- "$game/svencoop/cl_dlls"
 ln -s -- "$1/hw.so" "$1/libSDL2-2.0.so.0" "$game/"
 ln -s -- "$1/svencoop/cl_dlls/client.so" "$game/svencoop/cl_dlls/client.so"
@@ -86,3 +86,40 @@ if ! XR_RUNTIME_JSON="$PWD/missing-monado.json" "$entry" > preflight-no-log.txt 
     exit 1
 fi
 printf 'The installed Steam entry submitted stereo and scope with Monado and reported probe failures even without a writable log.\n'
+
+cc -m32 -Wall -Wextra "$SVENVR_TEST_ROOT/tests/linux_client_abi.c" -o check-client-abi -ldl
+cat > client-callbacks.c <<'C'
+void Initialize(void) {}
+void CL_CreateMove(void) {}
+void V_CalcRefdef(void) {}
+C
+# Use harmless exports with and without the verified ELF ID. Loading the stock
+# client directly would run its VGUI constructors outside the game engine.
+readelf -n "$1/svencoop/cl_dlls/client.so" > client-notes.txt
+build_id=$(awk '/Build ID:/ { print $3; exit }' client-notes.txt)
+[[ -n $build_id ]]
+for build in verified unknown; do
+    fixture="$PWD/$build/svencoop/cl_dlls"
+    mkdir -p -- "$fixture"
+    client="$fixture/client.so"
+    note=none
+    if [[ $build == verified ]]; then note="0x$build_id"; fi
+    cc -m32 -shared -Wl,--build-id="$note" client-callbacks.c -o "$client"
+    LD_LIBRARY_PATH="$game/svenvr:$LD_LIBRARY_PATH" LD_PRELOAD=libsvenvr.so \
+        ./check-client-abi "$client" "$build"
+done
+printf 'The i386 adapter wrapped callbacks with the verified client build ID and passed through a client without it.\n'
+
+for library in svencoop/cl_dlls/client.so hw.so; do
+    mv -- "$game/$library" "$game/$library.stock"
+    printf 'unrecognized library\n' > "$game/$library"
+    status=0
+    "$game/svenvr/launch-linux.sh" "$game" > unsupported-build.txt 2>&1 || status=$?
+    if [[ $status != 1 ]] ||
+       ! rg -Fxq "$library does not match the verified Sven Co-op 5.26 build." unsupported-build.txt; then
+        cat unsupported-build.txt >&2
+        exit 1
+    fi
+    mv -f -- "$game/$library.stock" "$game/$library"
+done
+printf 'The launcher refused each unsupported game library before starting the game.\n'

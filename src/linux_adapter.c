@@ -12,10 +12,17 @@ typedef void (*Frustum)(double, double, double, double, double, double);
 typedef void (*SwapWindow)(SDL_Window *);
 typedef void *(*Dlsym)(void *, const char *);
 
-static int bind_client_data(struct dl_phdr_info *module, size_t size, void *client_base)
+typedef struct {
+    uintptr_t base;
+    bool bind_view_data;
+    bool verified;
+} ClientLookup;
+
+static int find_client_build(struct dl_phdr_info *module, size_t size, void *lookup)
 {
     (void)size;
-    if (module->dlpi_addr != (uintptr_t)client_base) return 0;
+    ClientLookup *client = lookup;
+    if (module->dlpi_addr != client->base) return 0;
 
     /* Sven 5.26's normal view adds this event punch before decaying it. */
     enum { EventPunch = 0xaa3bdc, EventPunchSize = 3*sizeof(float), WeaponSlots = 0x6552c0 };
@@ -24,21 +31,23 @@ static int bind_client_data(struct dl_phdr_info *module, size_t size, void *clie
         0xa9, 0x1d, 0x69, 0xe9, 0x35, 0x3e, 0x2f, 0x01, 0x0d, 0x07,
         0x3f, 0xd7, 0x3e, 0x48, 0x56, 0xa2, 0xf8, 0x40, 0xd1, 0xd7,
     };
-    bool known_build = false, readable = false, weapons_readable = false;
+    bool readable = false, weapons_readable = false;
     for (unsigned i = 0; i < module->dlpi_phnum; ++i) {
         const ElfW(Phdr) *segment = &module->dlpi_phdr[i];
         if (segment->p_type == PT_NOTE && segment->p_memsz == sizeof(build_note) &&
             !memcmp((const void *)(module->dlpi_addr + segment->p_vaddr), build_note, sizeof(build_note)))
-            known_build = true;
-        if (segment->p_type == PT_LOAD && (segment->p_flags & PF_R)) {
+            client->verified = true;
+        if (client->bind_view_data && segment->p_type == PT_LOAD && (segment->p_flags & PF_R)) {
             uint64_t end = (uint64_t)segment->p_vaddr + segment->p_memsz;
             readable |= EventPunch >= segment->p_vaddr && EventPunch + EventPunchSize <= end;
             weapons_readable |= WeaponSlots - SvenWeaponRecordSize * SvenWeaponRecords >= segment->p_vaddr &&
                 WeaponSlots + 4 * SvenWeaponSlots * SvenWeaponPositions <= end;
         }
     }
-    vr_desktop_set_event_punch(known_build && readable ? (const void *)(module->dlpi_addr + EventPunch) : NULL);
-    vr_desktop_set_weapon_slots(known_build && weapons_readable ? (const void *)(module->dlpi_addr + WeaponSlots) : NULL);
+    if (client->verified && client->bind_view_data) {
+        vr_desktop_set_event_punch(readable ? (const void *)(module->dlpi_addr + EventPunch) : NULL);
+        vr_desktop_set_weapon_slots(weapons_readable ? (const void *)(module->dlpi_addr + WeaponSlots) : NULL);
+    }
     return 1;
 }
 
@@ -108,7 +117,7 @@ static int find_renderer_data(struct dl_phdr_info *module, size_t size, void *un
     return 1;
 }
 
-/* Resolve the stock export first. Only wrap callbacks from Sven's own client. */
+/* The wrappers interpret Sven 5.26 structures with a fixed client layout. */
 void *dlsym(void *handle, const char *name)
 {
     static Dlsym resolve;
@@ -125,11 +134,9 @@ void *dlsym(void *handle, const char *name)
     Dl_info info;
     if (!dladdr(address, &info) || !strstr(info.dli_fname, "/svencoop/cl_dlls/client.so"))
         return address;
-    if (!strcmp(name, "V_CalcRefdef")) {
-        vr_desktop_set_event_punch(NULL);
-        vr_desktop_set_weapon_slots(NULL);
-        dl_iterate_phdr(bind_client_data, info.dli_fbase);
-    }
+    ClientLookup client = {.base = (uintptr_t)info.dli_fbase, .bind_view_data = !strcmp(name, "V_CalcRefdef")};
+    dl_iterate_phdr(find_client_build, &client);
+    if (!client.verified) return address;
     if (!strcmp(name, "Initialize")) dl_iterate_phdr(find_renderer_data, NULL);
     return vr_desktop_client_export(name, address);
 }
