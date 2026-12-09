@@ -668,6 +668,62 @@ static bool helper_arm_wave(const StudioInterface *studio)
     return true;
 }
 
+static bool stereo_pose_lifecycle(const StudioInterface *studio)
+{
+    deliver_pose('2', "11800 2 7 1 2 0 0 0 0 8 8 26");
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 26) > .01f) return false;
+
+    vr_avatar_begin_stereo_frame();
+    simulate_render(studio);
+    char reset[] = "\002SVIZ 11800 2 7 2";
+    ++ticks;
+    receive_pose("TextMsg", sizeof(reset), reset);
+    deliver_pose('2', "11800 2 7 3 2 0 0 0 0 8 8 24");
+    remote.origin[0] = 500;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 15) > .01f) {
+        fputs("A stale stereo pose survived the teleport reset.\n", stderr);
+        return false;
+    }
+    vr_avatar_end_stereo_frame();
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 24) > .01f ||
+        fabsf(length_between(0, 1) - 12) > .01f || fabsf(length_between(1, 2) - 10) > .01f) {
+        fputs("Drawing the previous stereo pose discarded the fresh post-teleport sample.\n", stderr);
+        return false;
+    }
+
+    vr_avatar_begin_stereo_frame();
+    simulate_render(studio);
+    char retire[] = "\002SVIR 11800 2 7";
+    receive_pose("TextMsg", sizeof(retire), retire);
+    StudioModel replacement = model;
+    /* The replacement player spawns at the same position with a shorter custom rig. */
+    strcpy(replacement.name, "replacement.mdl");
+    player_model = &replacement;
+    stock[1].row[0][3] = 9;
+    stock[2].row[0][3] = 17;
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[0][3] - 517) > .01f || fabsf(drawn[2].row[2][3] - 15) > .01f) {
+        fputs("The new player inherited a retired player's stereo pose.\n", stderr);
+        return false;
+    }
+    deliver_pose('2', "11800 2 7 4 2 0 0 0 0 8 8 26");
+    deliver_pose('2', "11800 2 8 1 2 0 0 0 0 8 8 24");
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[0][3] - 517) > .01f || fabsf(drawn[2].row[2][3] - 15) > .01f)
+        return false;
+    vr_avatar_end_stereo_frame();
+    simulate_render(studio);
+    if (fabsf(drawn[2].row[2][3] - 24) > .01f ||
+        fabsf(length_between(0, 1) - 9) > .01f || fabsf(length_between(1, 2) - 8) > .01f ||
+        memcmp(drawn, drawn_light, sizeof(drawn))) return false;
+
+    puts("Stereo resets preserved the new stream, and a reused player slot kept the replacement rig's joint lengths.");
+    return true;
+}
+
 static TestSocket bind_loopback(struct sockaddr_in *address)
 {
     *address = (struct sockaddr_in){.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
@@ -2192,6 +2248,7 @@ int main(int argc, char **argv)
     bool steam = argc == 2 && !strcmp(argv[1], "--steam-peer");
     bool manual = argc == 2 && !strcmp(argv[1], "--manual-peer");
     bool retry = argc == 2 && !strcmp(argv[1], "--subscription-retry");
+    bool stereo_lifecycle = argc == 2 && !strcmp(argv[1], "--stereo-lifecycle");
     bool helper_arm = argc == 2 && !strcmp(argv[1], "--helper-arm");
     bool stock_relay = argc >= 3 && (argc - 3) % 2 == 0 && !strcmp(argv[1], "--stock-relay");
     bool engine_textmsg = argc == 5 && !strcmp(argv[1], "--stock-monado-textmsg");
@@ -2200,7 +2257,7 @@ int main(int argc, char **argv)
         (!strcmp(argv[2], "1") || !strcmp(argv[2], "2"));
     unsigned crowd_viewer = stock_crowd ? (unsigned)(argv[2][0] - '0') : 0;
     bool scope_models = argc == 4 && !strcmp(argv[1], "--scope-models");
-    if (argc != 1 && !loopback && !listen && !steam && !manual && !retry && !helper_arm &&
+    if (argc != 1 && !loopback && !listen && !steam && !manual && !retry && !helper_arm && !stereo_lifecycle &&
         !stock_relay && !stock_monado && !stock_crowd && !scope_models) return 1;
     struct {
         void (*init)(void);
@@ -2303,6 +2360,7 @@ int main(int argc, char **argv)
     if (stock_top != 85 || stock_bottom != 170) return 55;
     const StudioInterface *studio = studio_interface;
     if (helper_arm) return helper_arm_wave(studio) ? 0 : 104;
+    if (stereo_lifecycle) return stereo_pose_lifecycle(studio) ? 0 : 117;
     if (scope_models) {
         if (!check_scope_model(studio, argv[2], "crossbow parent", (const float[3]){-.01f, .75f, 2.975f}, .88f) ||
             !check_scope_model(studio, argv[3], "Stock", (const float[3]){9.99f, 5.68f, -5.765f}, 2.2f))

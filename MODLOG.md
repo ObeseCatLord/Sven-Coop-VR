@@ -1694,3 +1694,8 @@
 
 - When the runtime loses headset orientation, headset-directed ladder steering leaves the command on Sven’s ordinary path. The previous Linux archive reproduced the stale climb command with the marker still set after tracking loss.
 - The Linux suite now creates head- and off-hand-directed commands through the packaged client adapter and verifies that prediction restores the weapon angle. The stock `svencoop2` fixture replays the client’s impact fields at Sven’s server movement callback. The replay climbed 7.5 units and preserved the original weapon yaw. All 59 Linux CTests passed.
+
+## Protect new avatar poses from stale stereo passes
+
+- An old eye or scope snapshot now yields to a relay reset, retirement, or replacement generation. The remaining draws use stock animation until the next frame takes a fresh snapshot. Ordinary pose packets still stay queued for the next frame so both eyes use the same sample.
+- The previous archive reproduced a lost post-teleport wrist pose when the reset and replacement sample arrived between eye passes. The regression also retires the old slot, switches to a shorter custom rig at the same position, and checks that the new pose preserves its 9- and 8-unit arm segments.

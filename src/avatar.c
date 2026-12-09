@@ -1345,6 +1345,16 @@ static void record_wrist_draw(RemotePose *pose, uint32_t now, unsigned hand, VrA
     ++stats->applied[hand];
 }
 
+static bool pose_snapshot_current(const RemotePose *snapshot, const RemotePose *live)
+{
+    /* Ordinary packets can wait until the next stereo frame. A reset or slot
+       reuse invalidates the old snapshot before it can draw or change the stream. */
+    return snapshot == live || (!live->retired && snapshot->generation == live->generation &&
+        snapshot->reset_seen == live->reset_seen &&
+        (!live->reset_seen || (snapshot->reset_sequence == live->reset_sequence &&
+            snapshot->reset_received == live->reset_received)));
+}
+
 static bool track_pose_render_position(RemotePose *pose, RemotePose *live, VrVec3 origin, uint32_t now)
 {
     if (!pose->relative) return true;
@@ -1386,7 +1396,8 @@ static void draw_points(void)
     RemotePose *pose = stereo_poses_valid ? &stereo_poses[player->slot] : live_pose;
     uint32_t now = stereo_poses_valid ? stereo_pose_time : SDL_GetTicks();
     /* The first draw after a peer change can precede both the poll and the next message. */
-    if (!pose->active || now-pose->received >= PoseTimeoutMs || !avatar_peer() || !subscription) {
+    if (!pose->active || now-pose->received >= PoseTimeoutMs || !avatar_peer() || !subscription ||
+        !pose_snapshot_current(pose, live_pose)) {
         render_studio_points();
         return;
     }
