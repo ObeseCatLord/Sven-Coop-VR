@@ -12,6 +12,12 @@ uint g_teleportResets = 0;
 uint g_unseenNotices = 0, g_nextMapRetire = 0;
 
 CConCommand g_reloadPoseCommand("svenvrlabpose", "Exercise the pose command parser after reload", @SvenVRLabReloadPose);
+CConCommand g_reloadWatchCommand("svenvrlabwatch", "Exercise the stock viewer command after reload", @SvenVRLabReloadWatch);
+
+void SvenVRLabReloadWatch(const CCommand@ args)
+{
+    SvenVRWatchFor(g_PlayerFuncs.FindPlayerByName("SvenVR Lab Legacy"), args);
+}
 
 void SvenVRLabReloadPose(const CCommand@ args)
 {
@@ -26,6 +32,31 @@ void SvenVRLabReloaded()
         g_svenVrSprite != 0 || g_svenVrViewers.length() != 0)
     {
         g_Game.AlertMessage(at_logged, "SvenVR live reload lab FAIL: expected the same bots and fresh plugin state\n");
+        return;
+    }
+    CBasePlayer@ legacy = g_PlayerFuncs.FindPlayerByName("SvenVR Lab Legacy");
+    CBaseEntity@ cache = g_EntityFuncs.FindEntityByTargetname(null, g_svenVrBeamCache);
+    if (cache is null || cache.pev.modelindex <= 0 || cache.pev.solid != SOLID_NOT ||
+        (cache.pev.effects & EF_NODRAW) == 0)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR live reload lab FAIL: missing hidden map sprite cache\n");
+        return;
+    }
+    // A plugin first installed during this map would have no cache to recover.
+    cache.pev.targetname = "svenvr_fixture_hidden_cache";
+    g_ConCommandSystem.ServerCommand(".svenvrlabwatch 1");
+    cache.pev.targetname = g_svenVrBeamCache;
+    if (g_svenVrSprite != 0 || g_svenVrViewers.length() != 0)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR live reload lab FAIL: accepted stock watching without a cached sprite\n");
+        return;
+    }
+    g_ConCommandSystem.ServerCommand(".svenvrlabwatch 1");
+    if (legacy is null || g_svenVrViewers.length() == 0 ||
+        g_svenVrViewers[legacy.entindex()].GetEntity() !is legacy || g_svenVrMode[legacy.entindex()] != 1 ||
+        g_svenVrSprite != cache.pev.modelindex)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR live reload lab FAIL: first stock viewer command did not subscribe\n");
         return;
     }
     g_reloadViewer = EHandle(viewer);
@@ -50,6 +81,7 @@ void SvenVRLabReloaded()
         return;
     }
     g_EntityFuncs.SetOrigin(viewer, sender.pev.origin + Vector(16, 0, 0));
+    g_EntityFuncs.SetOrigin(legacy, sender.pev.origin + Vector(-16, 0, 0));
 
     g_reloadSender = EHandle(sender);
     g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 26 0 30 30 0 0 0 -25 50");
@@ -64,6 +96,20 @@ void SvenVRLabCheckReloaded()
         g_Game.AlertMessage(at_logged, "SvenVR live reload lab FAIL: expected one relayed pose after reload\n");
         return;
     }
+    CBasePlayer@ legacy = g_PlayerFuncs.FindPlayerByName("SvenVR Lab Legacy");
+    if (legacy is null ||
+        g_svenVrDelivered[legacy.entindex() * g_svenVrViewers.length() + sender.entindex()] != g_svenVrSerial)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR live reload lab FAIL: stock viewer did not receive the beam overlay\n");
+        return;
+    }
+    g_ConCommandSystem.ServerCommand(".svenvrlabwatch 0");
+    if (g_svenVrViewers[legacy.entindex()].GetEntity() !is null)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR live reload lab FAIL: stock viewer could not stop watching\n");
+        return;
+    }
+    g_Game.AlertMessage(at_logged, "SvenVR live reload lab PASS: stock viewer received the beam overlay and opted out\n");
     g_Game.AlertMessage(at_logged, "SvenVR live reload lab PASS: first full wrist pose relayed to the original viewer\n");
     // Fill the four-slot fixture before dropping the sender so the replacement
     // has to reuse its slot even if the engine prefers untouched slots.

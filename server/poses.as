@@ -1,4 +1,5 @@
 const string g_svenVrBeam = "sprites/laserbeam.spr";
+const string g_svenVrBeamCache = "svenvr_internal_beam_cache";
 array<EHandle> g_svenVrViewers;
 array<int> g_svenVrNonce;
 array<int> g_svenVrMode;
@@ -67,6 +68,26 @@ void MapInit()
     @g_svenVrRelayTimer = null;
     SvenVRInitializeRelay();
     g_svenVrSprite = g_Game.PrecacheModel(g_svenVrBeam);
+    // A stock entity outlives an AngelScript reload and keeps the model handle
+    // scoped to this map. Looking up an unprecached model by name is fatal.
+    CBaseEntity@ cache = g_EntityFuncs.CreateEntity("info_target", null, false);
+    if (cache !is null)
+    {
+        cache.pev.targetname = g_svenVrBeamCache;
+        cache.pev.effects |= EF_NODRAW;
+        g_EntityFuncs.SetModel(cache, g_svenVrBeam);
+    }
+}
+
+bool SvenVRHasBeamSprite()
+{
+    if (g_svenVrSprite > 0)
+        return true;
+    CBaseEntity@ cache = g_EntityFuncs.FindEntityByTargetname(null, g_svenVrBeamCache);
+    if (cache !is null && cache.pev.classname == "info_target" && cache.pev.model == g_svenVrBeam &&
+        (cache.pev.effects & EF_NODRAW) != 0)
+        g_svenVrSprite = cache.pev.modelindex;
+    return g_svenVrSprite > 0;
 }
 
 void SvenVRInitializeRelay()
@@ -165,18 +186,27 @@ void SvenVRWatchFor(CBasePlayer@ player, const CCommand@ args)
         SvenVRSetModelViewer(player, mode, nonce);
         return;
     }
-    int slot = player.entindex();
-    if (slot <= 0 || uint(slot) >= g_svenVrViewers.length())
+    if (args.ArgC() != 2)
         return;
-    if (args.ArgC() == 2 && args[1] == "1")
+    int slot = player.entindex();
+    if (slot <= 0 || slot > g_Engine.maxClients)
+        return;
+    if (args[1] == "1")
     {
+        if (!SvenVRHasBeamSprite())
+        {
+            g_EngineFuncs.ClientPrintf(player, print_console, "SvenVR hand overlays require a map change after installing the plugin\n");
+            return;
+        }
+        if (g_svenVrViewers.length() == 0)
+            SvenVRInitializeRelay();
         SvenVRResetViewer(slot);
         g_svenVrViewers[slot] = EHandle(player);
         g_svenVrNonce[slot] = 0;
         g_svenVrMode[slot] = 1;
         g_EngineFuncs.ClientPrintf(player, print_console, "SvenVR watching enabled\n");
     }
-    else if (args[1] == "0")
+    else if (args[1] == "0" && uint(slot) < g_svenVrViewers.length())
         g_svenVrViewers[slot] = EHandle();
 }
 
@@ -214,7 +244,7 @@ void SvenVRBeam(CBasePlayer@ viewer, const Vector& in from, const Vector& in to,
 
 void SvenVRUseCue(CBasePlayer@ player, int slot)
 {
-    if (g_svenVrSprite == 0 || g_Engine.time < g_svenVrNextUseCue[slot])
+    if (g_Engine.time < g_svenVrNextUseCue[slot] || !SvenVRHasBeamSprite())
         return;
     g_svenVrNextUseCue[slot] = g_Engine.time + 0.15f;
     Vector start = player.EyePosition();
