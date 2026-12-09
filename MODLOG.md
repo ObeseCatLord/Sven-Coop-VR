@@ -1704,3 +1704,8 @@
 
 - The Linux sender now suspends the current pose if OpenXR returns no frame or marks the frame as non-renderable. A pending stop can retry after rendering resumes, even if Sven has not queued a replacement movement command. A fresh queued pose cancels the retry.
 - The previous client archive reproduced a live pose after an OpenXR frame failure. The new regression checks missing and non-renderable frames and recovery without a movement callback. The UDP loopback test drops the first stop and rejects a replacement pose, then verifies that the retry restores stock animation in the observer.
+
+## Retry controller Menu taps when SDL rejects the event
+
+- A controller Menu press now retries Escape after a temporary SDL queue error. The pending shortcut stays with its original window and clears on focus loss, disconnect, or an OpenXR interruption. Trigger clicks stay blocked during the menu handoff.
+- The previous Linux archive lost a short PICO G3 tap when SDL rejected the first event. The regression checks that the retry queues one Escape, holds back gameplay fire, and discards a pending shortcut on window replacement.

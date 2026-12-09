@@ -1707,6 +1707,64 @@ static int test_pico_g3(void)
     return open ? 0 : 5;
 }
 
+static int test_controller_menu_retry(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_CONTROLS", "one-hand", 1) ||
+        setenv("SVENVR_HANDEDNESS", "right", 1)) return 1;
+    pico_g3_fixture = stereo_dropout = text_retry_fixture = true;
+    pico_g3_hand = (VrHand){.aim_valid = true, .aim.orientation.w = 1, .buttons_ready = 1u << VR_MENU};
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!refdef || !move) return 2;
+
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 3;
+    pico_g3_hand.menu = true;
+    scope_time = 20;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 4;
+    pico_g3_hand.menu = false;
+    scope_time = 80;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 5;
+    chat_escape_blocked = true;
+    pico_g3_hand.trigger = 1;
+    vr_desktop_swap(window, swap);
+    if (chat_escape_refusals != 1 || chat_escapes) return 6;
+    TestMove command = {0};
+    move(.01f, &command, 1);
+    if (command.buttons & 1u) return 7;
+
+    chat_escape_blocked = false;
+    pico_g3_hand.trigger = 0;
+    if (!draw_stereo(refdef)) return 8;
+    vr_desktop_swap(window, swap);
+    if (chat_escapes != 1) {
+        fputs("A one-frame controller menu tap was lost when the SDL queue recovered.\n", stderr);
+        return 9;
+    }
+    vr_desktop_swap(window, swap);
+    if (chat_escapes != 1) return 10;
+
+    /* A pending menu tap belongs to the original SDL window. */
+    pico_g3_hand.menu = true;
+    scope_time = 120;
+    vr_desktop_swap(window, swap);
+    pico_g3_hand.menu = false;
+    scope_time = 180;
+    vr_desktop_swap(window, swap);
+    chat_escape_blocked = true;
+    vr_desktop_swap(window, swap);
+    if (chat_escape_refusals != 2 || chat_escapes != 1) return 11;
+    chat_escape_blocked = false;
+    vr_desktop_swap((SDL_Window *)&second_window, swap);
+    vr_desktop_swap(window, swap);
+    if (chat_escapes != 1) return 12;
+    return 0;
+}
+
 static int test_external_text_retry(void)
 {
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_KEYBOARD", "steamvr", 1) ||
@@ -1828,6 +1886,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--ladder-hand")) return test_ladder_command(true);
     if (argc == 2 && !strcmp(argv[1], "--lean-resume")) return test_lean_resume(true);
     if (argc == 2 && !strcmp(argv[1], "--lean-keep-center")) return test_lean_resume(false);
+    if (argc == 2 && !strcmp(argv[1], "--controller-menu-retry")) return test_controller_menu_retry();
     if (argc == 2 && !strcmp(argv[1], "--pico-g3")) return test_pico_g3();
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid")) return test_weapon_grid(false, false);
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid-left")) return test_weapon_grid(true, false);

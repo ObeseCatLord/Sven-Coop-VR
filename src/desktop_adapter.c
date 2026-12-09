@@ -210,6 +210,7 @@ static bool scripted_camera, saw_refdef;
 static VrCinema cinema;
 static float cinema_fade = .2f;
 static bool menu_screen, relative_play, menu_released_mouse;
+static uint32_t pending_menu_window;
 static VrPanelInput menu_input;
 static int panel_hand = -1;
 static struct {
@@ -467,6 +468,7 @@ static void recenter(void)
     cancel_weapon_grid();
     vr_avatar_set_viewmodel(NULL, NULL, false);
     centered = lean_paused = false;
+    pending_menu_window = 0;
     if (vr.panel_anchor.active) reset_panel_pointer_input();
     vr.panel_anchor.active = false;
     scope_aim.valid = false;
@@ -1150,6 +1152,7 @@ static void reset_hud(void)
 
 static void client_disconnect(void)
 {
+    pending_menu_window = 0;
     vr_stock_flashlight_restore(&stock_flashlight);
     gl_hand_frame.count = 0;
     vr_avatar_reset_local_hud();
@@ -1272,7 +1275,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     /* Sven can open a VGUI modal after the last refdef and before building this command. */
     bool cursor_menu = enable_stereo && vr.running &&
         stock_cursor_menu(SDL_GetRelativeMouseMode() == SDL_TRUE);
-    bool ui = cursor_menu || menu_screen || menu_down || controller_menu_pressed() ||
+    bool ui = cursor_menu || menu_screen || menu_down || pending_menu_window || controller_menu_pressed() ||
         scoreboard.visible || vr.keyboard.visible || keyboard_cancel_window || keyboard_pressed() || wand_panel;
     if (enable_stereo && vr.running) update_trigger_ownership(ui || menu_click.window_id);
     bool gameplay = active && vr.focused && world_input && vr.running && vr.render && !vr.local_origin_changed &&
@@ -1944,18 +1947,24 @@ static void menu_events(SDL_Window *win, bool panel)
         menu_input = (VrPanelInput){0};
     bool down = vr.focused && controller_menu_pressed();
     bool keyboard = vr.keyboard.visible || keyboard_cancel_window;
+    if (!vr.focused || keyboard || pending_menu_window != window_id) pending_menu_window = 0;
     if (down && !menu_down) {
         if (vr.keyboard.visible) close_keyboard(win, true);
-        else if (!keyboard_cancel_window && push_key(win, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE) &&
-            (menu_screen || world_input || scripted_camera || cinema.panel_light)) {
+        else if (!keyboard_cancel_window) pending_menu_window = window_id;
+    }
+    menu_down = down;
+    bool menu_action = down || pending_menu_window;
+    if (pending_menu_window) {
+        InputQueueResult result = queue_key(win, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+        if (result != InputRetry) pending_menu_window = 0;
+        if (result == InputQueued && (menu_screen || world_input || scripted_camera || cinema.panel_light)) {
             menu_screen = !menu_screen;
             menu_released_mouse = false;
             if (enable_trace) vr_log("SvenVR: controller menu %s\n", menu_screen ? "opened" : "closed");
         }
     }
-    menu_down = down;
 
-    update_trigger_ownership(panel || !world_input || menu_screen || down || keyboard || scoreboard.visible);
+    update_trigger_ownership(panel || !world_input || menu_screen || menu_action || keyboard || scoreboard.visible);
 
     if (!menu_input.pressed && menu_click.window_id) {
         release_menu_click();
@@ -1969,7 +1978,7 @@ static void menu_events(SDL_Window *win, bool panel)
     if (vr.keyboard.visible && !vr.keyboard.external) keyboard_action(win,
         vr_keyboard_press(&vr.keyboard, vr_keyboard_hit(hit), panel && vr.focused ? trigger : NAN, now));
     VrPanelEvents events = vr_panel_input(&menu_input,
-        panel && vr.focused && !scoreboard.visible && !keyboard, hit,
+        panel && vr.focused && !scoreboard.visible && !keyboard && !menu_action, hit,
         trigger, scroll_hand->stick.y, now);
     int x = 0, y = 0;
     if (events.move) {
@@ -2042,6 +2051,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
 {
     window = win;
     uint32_t window_id = win ? SDL_GetWindowID(win) : 0;
+    if (pending_menu_window != window_id) pending_menu_window = 0;
     release_keyboard_key();
     if (vr.keyboard.visible && window_id != keyboard_window)
         close_keyboard(NULL, false);
@@ -2178,7 +2188,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         vr_controls_update_haptics(&vr.controls, vr.session, vr.hands,
             vr.focused && !vr.stopping, haptic_play, haptic_time);
         menu_events(win, panel);
-        if (!vr.focused || scripted_camera || menu_screen || menu_down || scoreboard.visible || vr.keyboard.visible)
+        if (!vr.focused || scripted_camera || menu_screen || menu_down || pending_menu_window ||
+            scoreboard.visible || vr.keyboard.visible)
             vr_pose_net_suspend(haptic_time);
         if (!gameplay_view || !vr.focused || menu_down) {
             cancel_weapon_grid();
@@ -2368,6 +2379,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         /* Sven may issue no movement commands while positional tracking is unavailable. */
         if (!frame || !vr.render || !vr.focused || !vr.position_tracked) room_motion.valid = false;
         if (!vr.focused) lean_paused = true;
+        if (!frame || !vr.render || !vr.focused) pending_menu_window = 0;
         if (!one_hand && quick_crouch_jump && (!frame || !vr.render || !vr.focused || !jump_input_available()))
             vr_quick_jump(&jump, false, false, 0);
         if (vr.local_origin_changed) {
@@ -2395,7 +2407,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         }
         gripless_actions = next_gripless;
         bool active = frame && enable_stereo && vr.render && vr.focused && world_input &&
-            !menu_screen && !menu_down && !controller_menu_pressed() &&
+            !menu_screen && !menu_down && !pending_menu_window && !controller_menu_pressed() &&
             !stock_cursor_menu(SDL_GetRelativeMouseMode() == SDL_TRUE);
         bool keyboard_held = keyboard_pressed();
         bool zoomed = scope_zoomed();
@@ -2420,7 +2432,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         bool keyboard_available = window_id && frame && vr.render && vr.focused && !scoreboard.visible &&
             !keyboard_cancel_window &&
             ((!scripted_camera && !cinema.panel_light) || menu_screen || vr.keyboard.visible) &&
-            !menu_down && !controller_menu_pressed();
+            !menu_down && !pending_menu_window && !controller_menu_pressed();
         if (vr_keyboard_toggle(&vr.keyboard, keyboard_available, keyboard_held)) {
             if (!vr.keyboard.visible) close_keyboard(win, true);
             else {
