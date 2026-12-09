@@ -34,18 +34,19 @@ endif()
 
 set(weapon_grid_sources src/weapon_grid.c src/weapon_inventory.c)
 set(studio_mesh_sources src/studio_mesh.c src/studio_materials.c src/game_files.c)
+set(session_sources src/session.c src/eye_mask.c src/hud_wrist.c src/menu_panel.c src/menu_keyboard.c)
 
 if(SVENVR_BUILD_DESKTOP)
   if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     message(FATAL_ERROR "The stock Sven Co-op 5.26 client needs a 32-bit build")
   endif()
   find_package(OpenGL REQUIRED)
-  set(desktop_sources src/desktop_adapter.c src/aim_beam_gl.c src/scope_view.c src/locomotion.c src/menu_panel.c src/menu_keyboard.c src/external_keyboard.c src/avatar.c
-    src/avatar_ik.c src/pose_net.c src/pose_tracking.c src/session.c src/controls.c src/foveation.c src/xr_refresh.c src/eye_mask.c
-    src/studio_gl.c ${studio_mesh_sources} ${weapon_grid_sources})
+  set(desktop_sources src/desktop_adapter.c src/aim_beam_gl.c src/scope_view.c src/locomotion.c src/external_keyboard.c src/avatar.c
+    src/avatar_ik.c src/pose_net.c src/pose_tracking.c src/controls.c src/foveation.c src/xr_refresh.c
+    src/studio_gl.c ${session_sources} ${studio_mesh_sources} ${weapon_grid_sources})
   if(WIN32)
-    add_library(svenvr_wgl STATIC src/session.c src/controls.c src/foveation.c src/xr_refresh.c
-      src/eye_mask.c src/menu_panel.c src/menu_keyboard.c ${weapon_grid_sources})
+    add_library(svenvr_wgl STATIC src/controls.c src/foveation.c src/xr_refresh.c
+      ${session_sources} ${weapon_grid_sources})
     target_link_libraries(svenvr_wgl PUBLIC svenvr_openxr OpenGL::GL d3d11 dxgi dxguid)
     if(SVENVR_STOCK_SDL_DLL)
       if(NOT MINGW)
@@ -222,6 +223,7 @@ if(BUILD_TESTING AND NOT WIN32)
     add_test(NAME desktop_external_text_retry COMMAND desktop_keyboard_test --external-text-retry)
     add_test(NAME desktop_menu_drag COMMAND desktop_keyboard_test --menu-drag)
     add_test(NAME desktop_gl_hands COMMAND desktop_keyboard_test --gl-hands)
+    add_test(NAME desktop_gl_wrist_hud COMMAND desktop_keyboard_test --gl-wrist-hud)
     add_test(NAME desktop_walk_heading COMMAND desktop_keyboard_test --walk-heading)
     add_test(NAME desktop_alt2_walk_heading COMMAND desktop_keyboard_test --alt2-walk-heading)
     add_test(NAME desktop_stereo_dropout COMMAND desktop_keyboard_test --stereo-dropout)
@@ -302,7 +304,7 @@ if(Vulkan_FOUND)
       list(APPEND world_shaders "${shader_header}")
     endforeach()
     target_sources(svenvr_vulkan_foveation PRIVATE src/vulkan_world.c src/vulkan_atlas.c src/bsp_world.c src/bsp_wad.c src/bsp_visibility.c src/game_files.c
-      src/world_camera.c src/world_brush.c src/world_sprite.c src/world_sky.c ${studio_mesh_sources} src/hud_wrist.c ${world_shaders})
+      src/world_camera.c src/world_brush.c src/world_sprite.c src/world_sky.c ${studio_mesh_sources} ${world_shaders})
     target_include_directories(svenvr_vulkan_foveation PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   endif()
   foreach(target svenvr svenvr_win)
@@ -331,8 +333,8 @@ if(Vulkan_FOUND)
     if(PkgConfig_FOUND AND TARGET OpenGL::GLX AND X11_FOUND)
       pkg_check_modules(SDL_PROBE QUIET IMPORTED_TARGET sdl2)
       if(SDL_PROBE_FOUND)
-        add_executable(vulkan_gl_probe tests/vulkan_gl_probe.c src/session.c src/controls.c src/xr_refresh.c
-          src/eye_mask.c src/menu_panel.c src/menu_keyboard.c ${weapon_grid_sources})
+        add_executable(vulkan_gl_probe tests/vulkan_gl_probe.c src/controls.c src/xr_refresh.c
+          ${session_sources} ${weapon_grid_sources})
         target_compile_definitions(vulkan_gl_probe PRIVATE SVENVR_HAVE_VULKAN)
         target_link_options(vulkan_gl_probe PRIVATE "-Wl,--wrap=xrCreateSession" "-Wl,--wrap=xrCreateSwapchain" "-Wl,--wrap=xrSyncActions" "-Wl,--wrap=xrEndFrame"
           "-Wl,--wrap=vkBeginCommandBuffer" "-Wl,--wrap=xrGetCurrentInteractionProfile"
@@ -345,8 +347,8 @@ if(Vulkan_FOUND)
             src/vulkan_scene.c src/studio_gl.c src/scope_view.c src/locomotion.c src/pose_tracking.c src/pose_net.c)
           target_compile_definitions(vulkan_gl_probe PRIVATE SVENVR_HAVE_WORLD)
 
-          add_executable(vulkan_projection_test tests/vulkan_projection.c src/session.c src/controls.c src/xr_refresh.c
-            src/eye_mask.c src/menu_panel.c src/menu_keyboard.c src/vulkan_scene.c ${weapon_grid_sources})
+          add_executable(vulkan_projection_test tests/vulkan_projection.c src/controls.c src/xr_refresh.c
+            src/vulkan_scene.c ${session_sources} ${weapon_grid_sources})
           target_compile_definitions(vulkan_projection_test PRIVATE SVENVR_HAVE_VULKAN SVENVR_HAVE_WORLD)
           target_link_libraries(vulkan_projection_test PRIVATE svenvr_vulkan_foveation
             PkgConfig::SDL_PROBE OpenGL::GL OpenGL::GLX X11::X11 m)

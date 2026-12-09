@@ -1520,3 +1520,8 @@
 
 - The default Linux path now draws Gordon's glove meshes at the tracked grip poses. Both eyes share the same rigid mesh placement, and each eye samples chrome from its own viewpoint. The dominant glove clears while carrying a weapon, and the off-hand glove clears while bracing. Menus and the separate scope pass keep their existing content.
 - The adapter regression verified drawing once per eye, hiding an occupied or untracked hand, and resuming after tracking recovers. The same regression passed in a build configured without Vulkan. With simulated Monado and software graphics, the OpenGL test submitted both eyes, verified glove pixels and depth occlusion, and recovered the original texture and render state. The native Vulkan glove test on `svencoop1` and all 44 Linux CTests passed.
+
+## Mount the gameplay HUD on OpenGL wrists
+
+- The existing `SVENVR_HUD=wrist` option works in OpenGL stereo, including builds without Vulkan. It uses the same health, suit and ammo regions as the native Vulkan renderer. OpenGL submits the cropped rectangles using the binding’s bottom-left image origin. [OpenXR OpenGL swapchain coordinates](https://github.com/KhronosGroup/OpenXR-Docs/blob/main/specification/sources/chapters/extensions/khr/khr_opengl_enable.adoc#swapchain-images)
+- Simulated Monado verified that the uploaded HUD kept transparent pixels outside the stock sprites. It accepted both wrist panels, skipped a busy HUD image without delaying stereo, and used a single head-relative HUD when only one extra layer was available. The scope kept that layer when zoomed. The adapter regression also checked that stock menus received their normal redraw. All 45 Linux CTests passed.

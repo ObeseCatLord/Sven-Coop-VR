@@ -73,6 +73,8 @@ run 'Simulated Monado rendering matrix' --x11 -- bash -ceu '
         env SVENVR_PROBE_GRAPHICS_FALLBACK=1 "$probe"
     check "Tracked gloves in OpenGL stereo" "Submitted both OpenGL eyes with textured gloves" \
         env SVENVR_PROBE_GL_HANDS=1 "$probe"
+    check "OpenGL wrist HUD, head-relative fallback and scope priority" "OpenGL stereo submitted both wrist HUDs" \
+        env SVENVR_PROBE_GL_WRIST_HUD=1 "$probe"
     check "CPU transfer from a multisampled sRGB framebuffer" "OpenGL capture source uses 4 samples" \
         env SVENVR_PROBE_MSAA=srgb "$probe"
     check "Wide monitor view beside the VR scope" "window retained its wide view" \

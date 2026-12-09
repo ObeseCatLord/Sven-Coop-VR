@@ -115,6 +115,7 @@ static VrStudioFrame gl_hand_frame;
 static VrStudioGl gl_hands;
 static unsigned hands_drawn;
 static bool hand_model;
+static int (*real_hud_redraw)(float, int);
 static void (*real_transparent_triangles)(void);
 static bool scope_default_stable = true, scope_proximity_enabled = true;
 static VrScopeProximity scope_proximity;
@@ -133,7 +134,6 @@ static char native_level[VrLevelNameSize], native_map_path[VrGamePathSize];
 static uint32_t native_map_checked_at;
 static void *(*entity_by_index)(int);
 static int (*real_add_entity)(int, void *, const char *);
-static int (*real_hud_redraw)(float, int);
 static VrBrushFrame brushes;
 static VrSpriteFrame sprites;
 static VrStudioFrame studio_frame;
@@ -1532,21 +1532,30 @@ static void capture_scope_for_native_eyes(int width, int height)
     scope_capture_attempted = true;
     vr.scope_ready = vr_capture(&vr, &vr.scope, 0, width, height);
 }
+#endif
 
 static int hud_redraw(float time, int intermission)
 {
-    if (!native_frame)
-        return real_hud_redraw(time, intermission);
+    if (!vr.hud.swapchain) return real_hud_redraw(time, intermission);
     int width, height;
     drawable(&width, &height);
-    capture_scope_for_native_eyes(width, height);
-    if ((native_scope || vr.scope_ready) && vr.max_layers < 3)
-        return real_hud_redraw(time, intermission);
+#ifdef SVENVR_HAVE_WORLD
+    if (native_frame) {
+        capture_scope_for_native_eyes(width, height);
+        if ((native_scope || vr.scope_ready) && vr.max_layers < 3)
+            return real_hud_redraw(time, intermission);
+    } else
+#endif
+    {
+        unsigned overlays = (scope_tangent > 0) + weapon_grid.open;
+        if (!vr.gl_hud_pixels || eye < 0 || projection_pending || !world_input ||
+            vr.max_layers < 2u + overlays)
+            return real_hud_redraw(time, intermission);
+    }
     vr.hud_weapon_hand = dominant_hand;
     vr.hud_docked = one_hand || aim_brace.engaged;
     return vr_capture_hud(&vr, width, height, real_hud_redraw, time, intermission);
 }
-#endif
 
 static int update_client_data(void *data, float time)
 {
@@ -1589,11 +1598,11 @@ void vr_desktop_set_weapon_slots(const void *slots)
 void *vr_desktop_client_export(const char *name, void *address)
 {
     if (!address) return NULL;
-#ifdef SVENVR_HAVE_WORLD
     if (!strcmp(name, "HUD_Redraw")) {
         real_hud_redraw = (int (*)(float, int))address;
         return (void *)hud_redraw;
     }
+#ifdef SVENVR_HAVE_WORLD
     if (!strcmp(name, "HUD_AddEntity")) {
         real_add_entity = (int (*)(int, void *, const char *))address;
         return (void *)add_entity;

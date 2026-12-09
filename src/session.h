@@ -2,6 +2,7 @@
 #define SVEN_VR_SESSION_H
 #include "aim_beam.h"
 #include "controls.h"
+#include "hud_wrist.h"
 #include "menu_keyboard.h"
 #include "scope_view.h"
 #include "weapon_grid.h"
@@ -11,7 +12,6 @@
 #endif
 #ifdef SVENVR_HAVE_WORLD
 #include "vulkan_foveation.h"
-#include "hud_wrist.h"
 typedef enum { VrFoveatedNone, VrFoveatedFixed, VrFoveatedEyeTracked } VrFoveatedFrame;
 #endif
 
@@ -73,13 +73,14 @@ typedef struct {
     float depth_near, depth_far;
     bool depth_composition, reported_depth;
     struct VrVulkanScene *native_scene;
+#endif
     VrImage hud;
+    unsigned char *gl_hud_pixels;
     unsigned hud_fbo, hud_texture;
     int hud_width, hud_height;
     bool hud_ready, hud_wrist, hud_docked, reported_wrist_hud;
     unsigned hud_weapon_hand;
     XrRect2Di hud_regions[VrHudRegions];
-#endif
 #ifdef _WIN32
     struct ID3D11Device *d3d_device;
     struct ID3D11DeviceContext *d3d_context;
@@ -108,10 +109,8 @@ void vr_session_release_foveation(VrSession *vr);
 bool vr_begin_frame(VrSession *vr);
 bool vr_capture(VrSession *vr, VrImage *image, unsigned source, int width, int height);
 bool vr_capture_weapon_grid(VrSession *vr, const VrWeaponGrid *grid, XrPosef pose);
-#ifdef SVENVR_HAVE_WORLD
 int vr_capture_hud(VrSession *vr, int width, int height, int (*redraw)(float, int),
     float time, int intermission);
-#endif
 bool vr_end_frame(VrSession *vr, bool stereo, bool panel);
 bool vr_capture_cinema(VrSession *vr, bool camera, int width, int height, float light);
 void vr_save_desktop_view(VrSession *vr, int width, int height);

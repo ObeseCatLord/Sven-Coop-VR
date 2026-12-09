@@ -381,7 +381,7 @@ int main(void)
     pixels[(13*20+2)*4+3] = 255;
     pixels[(15*20+4)*4+3] = 1;
     pixels[(14*20+16)*4+3] = 255;
-    vr_hud_split_rects(vr.hud_regions, pixels, 20, 16);
+    vr_hud_split_rects(vr.hud_regions, pixels, 20, 16, false);
     if (vr.hud_regions[VrHudStatus].extent.height != 3 || vr.hud_regions[VrHudCenter].extent.width)
         return 12;
     vr.hud.width = 20;

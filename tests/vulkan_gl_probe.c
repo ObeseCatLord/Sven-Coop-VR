@@ -29,8 +29,46 @@ static XrSwapchain monitored_hud, expected_scope;
 static unsigned hud_waits, hud_acquires;
 static uint64_t hud_timeout;
 static bool check_hud_layers, expect_hud;
+static const VrSession *gl_hud_session;
+static bool gl_hud_pixels_ok, gl_hud_verify_layout, gl_hud_wait_busy;
+static unsigned gl_hud_acquires;
+enum { GlHudWrist, GlHudBusy, GlHudHead, GlHudScope };
+static unsigned gl_hud_frame;
 unsigned probe_depth_submissions;
 static unsigned probe_depth_creates;
+
+static bool check_gl_hud_layers(const XrFrameEndInfo *info)
+{
+    const VrSession *vr = gl_hud_session;
+    unsigned count = gl_hud_frame == GlHudWrist ? 4 : gl_hud_frame == GlHudBusy ? 1 : 2;
+    if (info->layerCount != count ||
+        info->layers[0]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) return false;
+    if (gl_hud_frame == GlHudBusy) return true;
+    unsigned seen = 0;
+    for (unsigned i = 1; i < info->layerCount; ++i) {
+        const XrCompositionLayerQuad *quad = (const void *)info->layers[i];
+        if (quad->type != XR_TYPE_COMPOSITION_LAYER_QUAD) return false;
+        if (gl_hud_frame == GlHudScope) return quad->subImage.swapchain == vr->scope.swapchain;
+        if (quad->subImage.swapchain != vr->hud.swapchain ||
+            !(quad->layerFlags & XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT)) return false;
+        XrRect2Di rect = quad->subImage.imageRect;
+        if (gl_hud_frame == GlHudHead)
+            return quad->space == vr->head && rect.offset.x == 0 && rect.offset.y == 0 &&
+                rect.extent.width == vr->hud.width && rect.extent.height == vr->hud.height;
+        for (unsigned region = 0; region < VrHudRegions; ++region) {
+            XrRect2Di expected = vr->hud_regions[region];
+            if (rect.offset.x != expected.offset.x || rect.extent.width != expected.extent.width ||
+                rect.extent.height != expected.extent.height ||
+                rect.offset.y != vr->hud.height - expected.offset.y - expected.extent.height) continue;
+            if (region == VrHudStatus || region == VrHudAmmo) {
+                if (quad->space != vr->local || rect.offset.y >= vr->hud.height/4 ||
+                    (quad->pose.position.x < 0) != (region == VrHudStatus)) return false;
+            } else if (quad->space != vr->head) return false;
+            seen |= 1u << region;
+        }
+    }
+    return seen == ((1u << VrHudUpper) | (1u << VrHudStatus) | (1u << VrHudAmmo));
+}
 #endif
 
 XrResult XRAPI_CALL __real_xrSyncActions(XrSession, const XrActionsSyncInfo *);
@@ -67,6 +105,10 @@ XrResult XRAPI_CALL __wrap_xrEndFrame(XrSession session, const XrFrameEndInfo *i
         if (grid != expect_grid || scope != expect_grid_scope) return XR_ERROR_VALIDATION_FAILURE;
     }
 #ifdef SVENVR_HAVE_WORLD
+    if (gl_hud_verify_layout && !check_gl_hud_layers(info)) {
+        fprintf(stderr, "Unexpected OpenGL HUD layout in frame %u\n", gl_hud_frame);
+        return XR_ERROR_VALIDATION_FAILURE;
+    }
     if (check_hud_layers) {
         bool hud = false, scope = false;
         if (!info->layerCount || info->layers[0]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION)
@@ -182,6 +224,17 @@ XrResult XRAPI_CALL __wrap_xrReleaseSwapchainImage(XrSwapchain swapchain, const 
 {
 #ifdef SVENVR_HAVE_WORLD
     probe_scope_release(swapchain);
+    if (gl_hud_session && swapchain == gl_hud_session->hud.swapchain) {
+        const VrSession *vr = gl_hud_session;
+        GLint read;
+        unsigned char status[4], top[4];
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, vr->blit_fbo);
+        glReadPixels(vr->hud.width/8, vr->hud.height/10, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, status);
+        glReadPixels(vr->hud.width/8, vr->hud.height*9/10, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, top);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+        gl_hud_pixels_ok = status[0] == 255 && status[3] == 255 && top[0] == 0 && top[3] == 0;
+    }
 #endif
     if (swapchain == probe_late_eye) ++probe_late_eye_releases;
     XrResult result = __real_xrReleaseSwapchainImage(swapchain, info);
@@ -239,6 +292,7 @@ XrResult XRAPI_CALL __wrap_xrAcquireSwapchainImage(XrSwapchain swapchain,
     }
 #ifdef SVENVR_HAVE_WORLD
     if (swapchain == monitored_hud) ++hud_acquires;
+    if (gl_hud_session && swapchain == gl_hud_session->hud.swapchain) ++gl_hud_acquires;
     if (swapchain == probe_monitored_eyes[0] || swapchain == probe_monitored_eyes[1])
         ++probe_eye_acquires;
 #endif
@@ -255,6 +309,12 @@ XrResult XRAPI_CALL __real_xrWaitSwapchainImage(XrSwapchain, const XrSwapchainIm
 
 XrResult XRAPI_CALL __wrap_xrWaitSwapchainImage(XrSwapchain swapchain, const XrSwapchainImageWaitInfo *info)
 {
+#ifdef SVENVR_HAVE_WORLD
+    if (gl_hud_wait_busy && swapchain == gl_hud_session->hud.swapchain) {
+        gl_hud_wait_busy = false;
+        return info->timeout == 0 ? XR_TIMEOUT_EXPIRED : XR_ERROR_VALIDATION_FAILURE;
+    }
+#endif
     if (swapchain == probe_late_eye && ++probe_late_eye_waits == 1) return XR_TIMEOUT_EXPIRED;
     return __real_xrWaitSwapchainImage(swapchain, info);
 }
@@ -356,7 +416,7 @@ static bool capture_hud_sample(VrSession *vr, int width, int height)
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &next_read);
     if (!result || redraw_calls != before+1 || !vr->hud_ready ||
         prior_draw != next_draw || prior_read != next_read) return false;
-    const unsigned char *pixels = vr->hud.vk_upload.pixels;
+    const unsigned char *pixels = vr->gl_hud_pixels ? vr->gl_hud_pixels : vr->hud.vk_upload.pixels;
     const unsigned char *center = pixels + ((size_t)(vr->hud.height/2)*vr->hud.width + vr->hud.width/2)*4;
     return pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0 &&
         center[vr->hud.staging_read_format == GL_BGRA ? 2 : 0] == 255 && center[3] == 255;
@@ -1097,6 +1157,55 @@ finish:
     if (ok) puts("Submitted both OpenGL eyes with textured gloves, verified world depth occlusion and restored GL state.");
     return ok;
 }
+
+static bool check_gl_wrist_hud(SDL_Window *window)
+{
+    VrSession vr = {0};
+    bool ok = false;
+    if (setenv("SVENVR_GRAPHICS", "opengl", 1) || setenv("SVENVR_HUD", "wrist", 1) ||
+        !vr_session_create(&vr) || !vr.gl_hud_pixels || !vr.hud_wrist || vr.max_layers < 4) goto finish;
+    int width, height;
+    SDL_GL_GetDrawableSize(window, &width, &height);
+    wrist_fixture = true;
+    gl_hud_session = &vr;
+    for (gl_hud_frame = GlHudWrist; gl_hud_frame <= GlHudScope; ++gl_hud_frame) {
+        if (!begin_drawable_frame(&vr)) goto finish;
+        vr.hud_weapon_hand = 1;
+        vr.focused = vr.position_tracked = true;
+        vr.max_layers = gl_hud_frame == GlHudWrist ? 4 : 2;
+        for (unsigned hand = 0; hand < 2; ++hand) {
+            vr.hands[hand] = (VrHand){.grip_valid = true, .aim_valid = true, .aim.orientation.w = 1,
+                .grip.position = {hand ? .25f : -.25f, 1.25f, -.5f}};
+        }
+        paint(width, height);
+        if (!vr_capture(&vr, &vr.eyes[0], 0, width, height) ||
+            !vr_capture(&vr, &vr.eyes[1], 0, width, height)) goto finish;
+        gl_hud_pixels_ok = false;
+        if (gl_hud_frame == GlHudBusy) {
+            gl_hud_wait_busy = true;
+            if (capture_hud_sample(&vr, width, height) || gl_hud_wait_busy ||
+                !vr.hud.image_wait.pending || vr.stopping || gl_hud_acquires != 2) goto finish;
+        } else {
+            if (!capture_hud_sample(&vr, width, height) || !gl_hud_pixels_ok) goto finish;
+            if (gl_hud_frame == GlHudHead && gl_hud_acquires != 2) goto finish;
+        }
+        if (gl_hud_frame == GlHudScope) {
+            vr.scope_ready = vr_capture(&vr, &vr.scope, 0, width, height);
+            if (!vr.scope_ready) goto finish;
+        }
+        gl_hud_verify_layout = true;
+        bool submitted = vr_end_frame(&vr, true, false);
+        gl_hud_verify_layout = false;
+        if (!submitted) goto finish;
+    }
+    ok = glGetError() == GL_NO_ERROR;
+finish:
+    gl_hud_wait_busy = false;
+    gl_hud_session = NULL;
+    vr_session_destroy(&vr);
+    if (ok) puts("OpenGL stereo submitted both wrist HUDs with bottom-left image rectangles, fell back to a head-relative HUD, and gave the scope priority.");
+    return ok;
+}
 #endif
 
 int main(int argc, char **argv)
@@ -1128,8 +1237,9 @@ int main(int argc, char **argv)
     if (setenv("SVENVR_GRAPHICS", "vulkan", 1) != 0 || setenv("SVENVR_STEREO", "1", 1) != 0) return 5;
 #ifdef SVENVR_HAVE_WORLD
     if (setenv("SVENVR_VULKAN_WORLD", "1", 1) != 0) return 5;
-    if (getenv("SVENVR_PROBE_GL_HANDS")) {
-        bool ok = check_gl_hands(window);
+    bool gl_hud = getenv("SVENVR_PROBE_GL_WRIST_HUD") != NULL;
+    if (gl_hud || getenv("SVENVR_PROBE_GL_HANDS")) {
+        bool ok = gl_hud ? check_gl_wrist_hud(window) : check_gl_hands(window);
         SDL_GL_DeleteContext(context);
         SDL_DestroyWindow(window);
         SDL_Quit();

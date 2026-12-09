@@ -2,7 +2,8 @@
 #include <math.h>
 #include <stddef.h>
 
-void vr_hud_split_rects(XrRect2Di rects[VrHudRegions], const unsigned char *pixels, int width, int height)
+void vr_hud_split_rects(XrRect2Di rects[VrHudRegions], const unsigned char *pixels,
+    int width, int height, bool bottom_up)
 {
     /* Partition the stock HUD into two lower corners and two head-relative
      * regions. Every source pixel belongs to exactly one region. */
@@ -16,7 +17,8 @@ void vr_hud_split_rects(XrRect2Di rects[VrHudRegions], const unsigned char *pixe
         const int *box = bounds[i];
         int x_min = box[2], y_min = box[3], x_max = -1, y_max = -1;
         for (int y = box[1]; y < box[3]; ++y) {
-            const unsigned char *alpha = pixels + ((size_t)y * width + box[0])*4 + 3;
+            unsigned row = bottom_up ? height - 1 - y : y;
+            const unsigned char *alpha = pixels + ((size_t)row * width + box[0])*4 + 3;
             for (int x = box[0]; x < box[2]; ++x, alpha += 4) {
                 if (!*alpha) continue;
                 if (x < x_min) x_min = x;

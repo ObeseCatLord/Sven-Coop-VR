@@ -52,6 +52,8 @@ static const char grid_last_weapon[] = "weapon_grid_54";
 static bool hands_fixture, right_grip_lost;
 static int hands_weapon;
 static unsigned hands_built, hands_draws, hands_drawn, stock_triangles;
+static unsigned hud_layers, hud_captures, stock_hud_calls;
+static unsigned char hud_fixture_pixel;
 
 bool vr_studio_append_hand(VrStudioFrame *frame, bool left, const VrBoneMatrix *pose)
 {
@@ -224,6 +226,11 @@ bool vr_begin_frame(VrSession *vr)
         vr->hands[0].grip.position = (XrVector3f){-.2f, 0, -.4f};
         vr->hands[1].grip.position = (XrVector3f){.2f, 0, -.4f};
         vr->hands[1].grip_valid = !right_grip_lost;
+    }
+    if (hud_layers) {
+        vr->hud.swapchain = (XrSwapchain)(uintptr_t)9;
+        vr->gl_hud_pixels = &hud_fixture_pixel;
+        vr->max_layers = hud_layers;
     }
     if (grid_fixture) {
         vr->position_tracked = true;
@@ -512,6 +519,54 @@ static int test_stereo_dropout(void)
 }
 
 static int stock_client_data(void *data, float time) { (void)data; (void)time; return 1; }
+
+static int stock_hud(float time, int intermission)
+{
+    (void)time;
+    (void)intermission;
+    ++stock_hud_calls;
+    return 1;
+}
+
+int vr_capture_hud(VrSession *vr, int width, int height, int (*redraw)(float, int),
+    float time, int intermission)
+{
+    if (width != 640 || height != 480 || !vr->gl_hud_pixels) return 0;
+    ++hud_captures;
+    return redraw(time, intermission);
+}
+
+static int test_gl_wrist_hud(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1)) return 1;
+    stereo_dropout = scope_fixture = true;
+    hud_layers = 2;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    int (*hud)(float, int) = vr_desktop_client_export("HUD_Redraw", (void *)stock_hud);
+    int (*update)(void *, float) = vr_desktop_client_export("HUD_UpdateClientData", (void *)stock_client_data);
+    if (!refdef || !hud || !update) return 2;
+
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef) || !hud(0, 0) || hud_captures != 1 || stock_hud_calls != 1) return 3;
+    vr_desktop_swap(window, swap);
+    float client_data[8] = {[7] = 40};
+    if (!update(client_data, .01f) || !draw_stereo(refdef) || !hud(0, 0) ||
+        hud_captures != 1 || stock_hud_calls != 2) return 4;
+    vr_desktop_swap(window, swap);
+    if (!scope_captured || !submitted_stereo) return 5;
+
+    hud_layers = 3;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef) || !hud(0, 0) || hud_captures != 2 || stock_hud_calls != 3) return 6;
+    vr_desktop_swap(window, swap);
+    TestRefdef menu = {.only_client_draw = 1};
+    refdef(&menu);
+    if (!hud(0, 0) || hud_captures != 2 || stock_hud_calls != 4) return 7;
+    puts("OpenGL HUD capture left stock menus alone and reserved the last available layer for the scope.");
+    return 0;
+}
 
 static int test_walk_heading(bool alt2)
 {
@@ -950,6 +1005,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--alt2-walk-heading")) return test_walk_heading(true);
     if (argc == 2 && !strcmp(argv[1], "--menu-drag")) return test_menu_drag();
     if (argc == 2 && !strcmp(argv[1], "--gl-hands")) return test_gl_hands();
+    if (argc == 2 && !strcmp(argv[1], "--gl-wrist-hud")) return test_gl_wrist_hud();
     if (argc == 2 && !strcmp(argv[1], "--stereo-dropout")) return test_stereo_dropout();
     if (argc == 2 && !strcmp(argv[1], "--scope-release")) return test_scope_release();
     if (argc == 2 && !strcmp(argv[1], "--external-text-retry")) return test_external_text_retry();
