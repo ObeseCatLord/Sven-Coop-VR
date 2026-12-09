@@ -618,9 +618,10 @@ static int text_message(const char *name, int length, void *message)
             VrVec3 previous = continuous ? hand_target(hand, now) : target;
             float twist = (float)v[12+i];
             float previous_twist = continuous ? hand_twist(hand, now) : twist;
-            /* Whole turns are interchangeable only while the arm is fully posed.
-               Keep the same unwrapped branch across partial loss and recovery. */
-            if (continuous && hand_weight(hand, now) == 1)
+            float old_weight = continuous ? wrist_orientation_weight(hand, now) : (float)wrists;
+            /* Whole turns are interchangeable only when legacy twist contributes
+               fully or not at all. A partial wrist orientation scales that turn. */
+            if (continuous && (old_weight == 1 || (old_weight == 0 && hand_weight(hand, now) == 1)))
                 previous_twist = remainderf(previous_twist, 360);
             twist = previous_twist + remainderf(twist - previous_twist, 360);
             float recovery_from = hand->recovery_from;
@@ -636,7 +637,6 @@ static int text_message(const char *name, int length, void *message)
                 regained = now;
             }
             const float radians = .01745329252f;
-            float old_weight = continuous ? wrist_orientation_weight(hand, now) : (float)wrists;
             VrWristRotation rotation = {.w = 1};
             if (wrists)
                 rotation = vr_wrist_rotation(i == 0, v[16+i*2]*radians, v[17+i*2]*radians, twist*radians);

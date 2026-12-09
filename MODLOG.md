@@ -1547,3 +1547,8 @@
 
 - The ordinary-server check and the simulated-wave relay now verify a stock LAN ping and a `getchallenge steam` reply from the running Sven 5.26 dedicated server over private loopback UDP. Failure to reach the server is a test failure, distinct from the clients stopping during Steam initialization.
 - The ordinary server and the VRIK relay both answered. The simulated left-hand wave reached the production pose handler through the recorded engine messages and UDP observer. It kept the joint lengths of all 101 installed player rigs and 37 attached models. Both real clients stopped during Steam initialization, so the ordinary-server test returned 77 after the UDP check.
+
+## Prevent a wrist flip while upgrading the pose format
+
+- The viewer preserves the unwrapped legacy roll while blending it with a full wrist orientation. While that blend is partial, subtracting a whole turn from the source angle can rotate the displayed wrist as soon as another sample arrives.
+- The new regression crosses the roll boundary while upgrading from SVIK4 to SVIK5, interrupts the transition with a fresh sample, and checks that the wrist matrix and both arm lengths are continuous on the arrival frame. It reproduced the flip on the previous code. All 49 isolated Linux CTests passed with the fix.

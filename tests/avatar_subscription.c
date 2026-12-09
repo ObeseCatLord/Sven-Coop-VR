@@ -2417,6 +2417,23 @@ int main(int argc, char **argv)
     simulate_render(studio);
     if (memcmp(drawn, stock, 6*sizeof(*stock))) return 124;
 
+    /* Replacing legacy roll with a full orientation can expose a wrapped
+       roll again if a second sample arrives before the transition ends. */
+    deliver_pose('4', "11800 2 15 1 2 0 0 0 0 8 8 26 0 175 0 0");
+    ticks += 85;
+    deliver_pose('5', "11800 2 15 2 2 0 0 0 0 8 8 26 0 -155 0 0 0 0 30 60");
+    ticks += 42;
+    simulate_render(studio);
+    VrBoneMatrix transitioning_wrist = drawn[2];
+    deliver_pose('5', "11800 2 15 3 2 0 0 0 0 8 8 26 0 -155 0 0 0 0 30 60");
+    simulate_render(studio);
+    if (!same_transform(&transitioning_wrist, &drawn[2])) {
+        fputs("A fresh sample flipped the wrist during the legacy-to-full roll transition.\n", stderr);
+        return 125;
+    }
+    if (fabsf(length_between(0, 1) - 12) > .01f || fabsf(length_between(1, 2) - 10) > .01f)
+        return 126;
+
     toggle();
     vr_avatar_reset();
     poll_avatar(true);
