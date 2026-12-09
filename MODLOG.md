@@ -1623,3 +1623,8 @@
 
 - A runtime can report active buttons and axes while a controller has lost its aim and grip poses. The adapter now suspends that hand's input and waits for release or stick center as applicable. A remaining pose keeps input available, and the other hand retains its own input state.
 - The regression removes only one hand's poses while keeping its actions active. It checks that held inputs stay blocked when tracking returns, that the other hand keeps working, and that the affected hand responds after returning to neutral.
+
+## Retry canceling chat from a VR keyboard
+
+- If the SDL event queue refuses Escape while dismissing a VR chat keyboard, the adapter retries for the original window once focus returns. A window change or disconnect discards the queued cancel. Controller gameplay and keyboard shortcuts stay paused while the cancel is pending.
+- The Linux regression covers a refused Escape after SteamVR cancellation, focus loss, retry, and discarding the cancel on disconnect or a window switch. It also checks that the retry sends neither chat text nor an Enter event.

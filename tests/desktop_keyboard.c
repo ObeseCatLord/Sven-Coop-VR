@@ -19,6 +19,8 @@ static const char *keyboard_answer = "foo";
 static bool text_retry_fixture, text_queue_blocked;
 static unsigned text_refusals, chat_commands, chat_enters, chat_enter_refusals;
 static bool chat_enter_blocked;
+static bool chat_escape_blocked;
+static unsigned chat_escapes, chat_escape_refusals;
 static char queued_text[128];
 static bool stereo_dropout, fail_right, submitted_stereo, submitted_panel;
 static unsigned panel_captures;
@@ -171,6 +173,17 @@ int SDLCALL SDL_PushEvent(SDL_Event *event)
         }
         ++chat_enters;
         return 1;
+    }
+    if (text_retry_fixture && event->key.keysym.sym == SDLK_ESCAPE) {
+        if (event->type == SDL_KEYUP) return 1;
+        if (event->type == SDL_KEYDOWN) {
+            if (chat_escape_blocked) {
+                ++chat_escape_refusals;
+                return -1;
+            }
+            ++chat_escapes;
+            return 1;
+        }
     }
     if (event->type == SDL_TEXTINPUT && !strcmp(event->text.text, "foo")) {
         ++text_events;
@@ -1265,6 +1278,58 @@ static int test_external_text_retry(void)
     vr_desktop_swap(first, swap);
     if (text_events != 1 || chat_enters != 1 || strcmp(queued_text, "foo")) return 13;
     puts("Chat retried Enter without resending the accepted text.");
+
+    if (!draw_stereo(refdef)) return 14;
+    shortcut = true;
+    vr_desktop_swap(first, swap);
+    shortcut = false;
+    if (!open || chat_commands != 2) return 15;
+    chat_escape_blocked = true;
+    provider_result = VR_EXTERNAL_CANCELED;
+    vr_desktop_swap(first, swap);
+    if (open || chat_escape_refusals != 1 || chat_escapes) return 16;
+    focused = false;
+    chat_escape_blocked = false;
+    vr_desktop_swap(first, swap);
+    if (chat_escapes) return 17;
+    focused = true;
+    vr_desktop_swap(first, swap);
+    vr_desktop_swap(first, swap);
+    if (chat_escapes != 1 || text_events != 1 || chat_enters != 1) {
+        fputs("Chat cancel failed to retry exactly one Escape.\n", stderr);
+        return 18;
+    }
+
+    if (!draw_stereo(refdef)) return 19;
+    shortcut = true;
+    vr_desktop_swap(first, swap);
+    shortcut = false;
+    if (!open || chat_commands != 3) return 20;
+    chat_escape_blocked = true;
+    provider_result = VR_EXTERNAL_CANCELED;
+    vr_desktop_swap(first, swap);
+    if (chat_escape_refusals != 2 || chat_escapes != 1) return 21;
+    void (*disconnect)(void) = vr_desktop_client_export("HUD_OnClientDisconnect", (void *)stock_disconnect);
+    if (!disconnect) return 22;
+    disconnect();
+    chat_escape_blocked = false;
+    vr_desktop_swap(first, swap);
+    if (chat_escapes != 1 || stock_disconnects != 1) return 23;
+
+    if (!draw_stereo(refdef)) return 24;
+    shortcut = true;
+    vr_desktop_swap(first, swap);
+    shortcut = false;
+    if (!open || chat_commands != 4) return 25;
+    chat_escape_blocked = true;
+    provider_result = VR_EXTERNAL_CANCELED;
+    vr_desktop_swap(first, swap);
+    if (chat_escape_refusals != 3) return 26;
+    chat_escape_blocked = false;
+    vr_desktop_swap(second, swap);
+    vr_desktop_swap(first, swap);
+    if (chat_escapes != 1) return 27;
+    puts("Chat cancel retried after focus returned and discarded pending Escape on disconnect or window change.");
     return 0;
 }
 

@@ -217,7 +217,7 @@ static struct {
     int x, y;
 } menu_click;
 static SDL_Event keyboard_release;
-static uint32_t keyboard_window;
+static uint32_t keyboard_window, keyboard_cancel_window;
 static struct {
     VrExternalKeyboardResult result;
     char text[1024];
@@ -437,8 +437,10 @@ static bool push_key(SDL_Window *win, SDL_Keycode key, SDL_Scancode scan)
 
 static void close_keyboard(SDL_Window *win, bool cancel_chat)
 {
-    if (vr.keyboard.chat && cancel_chat && win && SDL_GetWindowID(win) == keyboard_window)
-        push_key(win, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+    uint32_t window_id = win ? SDL_GetWindowID(win) : 0;
+    if (!cancel_chat || keyboard_cancel_window != window_id) keyboard_cancel_window = 0;
+    if (vr.keyboard.chat && cancel_chat && window_id && window_id == keyboard_window)
+        keyboard_cancel_window = queue_key(win, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE) == InputRetry ? window_id : 0;
     if (vr.keyboard.external) vr_external_keyboard_close();
     vr.keyboard.visible = vr.keyboard.chat = vr.keyboard.ready = vr.keyboard.external = false;
     keyboard_window = 0;
@@ -1244,7 +1246,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     bool cursor_menu = enable_stereo && vr.running &&
         stock_cursor_menu(SDL_GetRelativeMouseMode() == SDL_TRUE);
     bool ui = cursor_menu || menu_screen || menu_down || controller_menu_pressed() ||
-        scoreboard.visible || vr.keyboard.visible || keyboard_pressed() || wand_panel;
+        scoreboard.visible || vr.keyboard.visible || keyboard_cancel_window || keyboard_pressed() || wand_panel;
     if (enable_stereo && vr.running) update_trigger_ownership(ui || menu_click.window_id);
     bool gameplay = active && vr.focused && world_input && vr.running && vr.render && !vr.local_origin_changed &&
         !ui && !(one_hand && scoreboard_pressed());
@@ -1835,6 +1837,13 @@ static InputQueueResult queue_text(SDL_Window *win, const char *text, size_t *se
 
 static void poll_keyboard(SDL_Window *win, bool focused)
 {
+    if (keyboard_cancel_window) {
+        if (!win || SDL_GetWindowID(win) != keyboard_cancel_window)
+            keyboard_cancel_window = 0;
+        else if ((focused || (!vr.session && SDL_GetKeyboardFocus() == win)) &&
+                 queue_key(win, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE) != InputRetry)
+            keyboard_cancel_window = 0;
+    }
     /* Provider events and helper cleanup continue while an overlay owns focus. */
     if (!vr.keyboard.external) {
         vr_external_keyboard_poll(NULL, 0);
@@ -1908,10 +1917,10 @@ static void menu_events(SDL_Window *win, bool panel)
     if (menu_click.window_id && menu_click.window_id != window_id)
         menu_input = (VrPanelInput){0};
     bool down = vr.focused && controller_menu_pressed();
-    bool keyboard = vr.keyboard.visible;
+    bool keyboard = vr.keyboard.visible || keyboard_cancel_window;
     if (down && !menu_down) {
-        if (keyboard) close_keyboard(win, true);
-        else if (push_key(win, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE) &&
+        if (vr.keyboard.visible) close_keyboard(win, true);
+        else if (!keyboard_cancel_window && push_key(win, SDLK_ESCAPE, SDL_SCANCODE_ESCAPE) &&
             (menu_screen || world_input || scripted_camera || cinema.panel_light)) {
             menu_screen = !menu_screen;
             menu_released_mouse = false;
@@ -2349,7 +2358,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const VrHand *support = &vr.hands[offhand];
         bool offhand_stick = !one_hand && (support->grip_valid || support->aim_valid) &&
             vr_hand_button_ready(support, VR_STICK_CLICK);
-        bool shortcuts = active && !keyboard_held && !vr.keyboard.visible;
+        bool shortcuts = active && !keyboard_held && !vr.keyboard.visible && !keyboard_cancel_window;
         vr_scope_select(&scope_aim, zoomed, shortcuts && !scoreboard.visible && vr.hands[dominant_hand].aim_valid,
             offhand_stick, support->stick_click, scope_default_stable);
         update_scoreboard(shortcuts);
@@ -2364,6 +2373,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
                 support->stick_click, SDL_GetTicks()))
             cycle_aim_sight();
         bool keyboard_available = window_id && frame && vr.render && vr.focused && !scoreboard.visible &&
+            !keyboard_cancel_window &&
             ((!scripted_camera && !cinema.panel_light) || menu_screen || vr.keyboard.visible) &&
             !menu_down && !controller_menu_pressed();
         if (vr_keyboard_toggle(&vr.keyboard, keyboard_available, keyboard_held)) {
