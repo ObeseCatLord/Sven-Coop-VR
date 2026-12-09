@@ -1592,3 +1592,8 @@
 
 - The untouched AngelScript file from the archive loaded alongside Sven's stock PlayerManagement plugin on `svencoop1`. The archived-relay fixture retains the stock entries and uses the archived script as the base for its instrumentation and reloads.
 - Simulated Monado supplied the right-hand wave. The instrumented Sven server sent six pose messages and a reliable reset. Replaying them over UDP restored stock animation after the stop and verified fixed joint lengths across 101 player rigs and 37 attached models.
+
+## Use the OpenGL-first default for ordinary Linux Steam launches
+
+- The installed Steam entry uses the same renderer order as the direct Linux launcher. The explicit `SVENVR_FRAME_MODE=play` preset prefers native Vulkan for Steam Frame and continues to honor renderer overrides.
+- The launcher tests check both modes. Simulated Monado opened OpenGL first with the ordinary defaults and submitted OpenGL stereo, scope, and menu after an injected Vulkan setup failure. The rebuilt archive also passed the installed-entry check and ordinary Vulkan preflight.

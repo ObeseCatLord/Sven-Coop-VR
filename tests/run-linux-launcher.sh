@@ -63,7 +63,12 @@ done
 printf 'Source and installed Linux launchers loaded the i386 adapter, enabled stereo, and honored overrides.\n'
 
 entry="$game/svenvr/steam-entry-linux.sh"
+EXPECT_OPENXR=1 EXPECT_STEREO=1 EXPECT_GRAPHICS= EXPECT_WORLD= \
+    "$entry" -windowed +name "SvenVR test player"
 EXPECT_OPENXR=1 EXPECT_STEREO=1 EXPECT_GRAPHICS=prefer-vulkan EXPECT_WORLD=1 \
+    SVENVR_FRAME_MODE=play "$entry" -windowed +name "SvenVR test player"
+EXPECT_OPENXR=1 EXPECT_STEREO=1 EXPECT_GRAPHICS=vulkan EXPECT_WORLD=0 \
+    SVENVR_FRAME_MODE=play SVENVR_GRAPHICS=vulkan SVENVR_VULKAN_WORLD=0 \
     "$entry" -windowed +name "SvenVR test player"
 
 export XR_RUNTIME_JSON="$3" XRT_COMPOSITOR_NULL=1 SIMULATED_ENABLE=1 SVENVR_FOVEATION_LEVEL=0

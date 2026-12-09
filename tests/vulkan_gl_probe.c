@@ -975,6 +975,15 @@ static bool scope_upload_recovery(VrSession *vr, GLuint source, int width, int h
 static bool check_graphics_fallback(SDL_Window *window)
 {
     VrSession vr = {0};
+    if (unsetenv("SVENVR_GRAPHICS") != 0 || unsetenv("SVENVR_VULKAN_WORLD") != 0) return false;
+    bool opened_default = vr_session_create(&vr) && !vr.vulkan.binding.device &&
+        !vulkan_attempts && other_attempts == 1;
+    vr_session_destroy(&vr);
+    if (!opened_default) return false;
+    puts("The default OpenXR session opened OpenGL on its first attempt");
+
+    vulkan_attempts = other_attempts = 0;
+    if (setenv("SVENVR_GRAPHICS", "vulkan", 1) != 0) return false;
     reject_vulkan = XR_ERROR_GRAPHICS_DEVICE_INVALID;
     bool created = vr_session_create(&vr);
     bool strict = !created && !vr.stopping && vulkan_attempts == 1 && !other_attempts;

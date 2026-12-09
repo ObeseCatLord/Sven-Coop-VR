@@ -30,7 +30,7 @@ With Steam and an OpenXR runtime running, launch from a separate local copy of y
 
 The launcher checks the hashes of the game client and renderer before loading the adapter. It tries OpenGL first. If the runtime does not provide a working OpenGL session, the Vulkan-enabled build can try Vulkan. Set `SVENVR_STEREO=0` to keep gameplay on a floating VR panel or `SVENVR_OPENXR=0` to play on a monitor with the adapter loaded.
 
-To launch from Steam, build the i386 payload and copy its `svenvr` directory into the installed Sven Co-op 5.26 directory. Use this Steam launch option. That entry point prefers native Vulkan and can fall back to OpenGL. The same panel and monitor overrides apply. Clear the launch option to run Sven normally. [Build the Steam Linux payload](#steam-frame-engineering-notes)
+To launch from Steam, build the i386 payload and copy its `svenvr` directory into the installed Sven Co-op 5.26 directory. Use this Steam launch option. It tries OpenGL first, and the same panel and monitor overrides apply. Clear the launch option to run Sven normally. [Build the Steam Linux payload](#steam-frame-engineering-notes)
 
 ```sh
 GAMEEXE=svenvr/steam-entry-linux.sh %command%
@@ -391,10 +391,10 @@ Copy the `svenvr` directory printed by the build into the Steam-installed Linux 
 Set the Linux Sven Co-op title’s Steam launch options to the following. Sven’s launcher runs the adapter inside the same Steam session with stereo enabled and native Vulkan preferred. If the runtime rejects Vulkan setup and offers OpenGL, the adapter falls back to ordinary OpenGL stereo. Clearing the launch options restores the ordinary Steam launch. [Valve’s Steam launch options](https://partner.steamgames.com/doc/steamhardware/steamframe/loadgames)
 
 ```sh
-GAMEEXE=svenvr/steam-entry-linux.sh %command%
+SVENVR_FRAME_MODE=play GAMEEXE=svenvr/steam-entry-linux.sh %command%
 ```
 
-To preflight in that same compatibility environment, prefix the launch options with `SVENVR_FRAME_MODE=preflight`. Use `SVENVR_FRAME_MODE=controllers` to also check both controller poses and profiles, `SVENVR_FRAME_MODE=eye-tracking` to require a frame with valid gaze, or `SVENVR_FRAME_MODE=vulkan` to diagnose ordinary Vulkan submission. The result and probe exit status appear on the console and are saved to `svenvr/frame-check.log` when the file is writable. Remove `SVENVR_FRAME_MODE` for gameplay. You can also use `scripts/launch-linux.sh --check-frame` with the path to an isolated Linux game copy when you already have a shell in the target runtime.
+To preflight in that same compatibility environment, replace `play` with `preflight`. Use `controllers` to also check both controller poses and profiles, `eye-tracking` to require a frame with valid gaze, or `vulkan` to diagnose ordinary Vulkan submission. The result and probe exit status appear on the console and are saved to `svenvr/frame-check.log` when the file is writable. Restore `SVENVR_FRAME_MODE=play` for Frame gameplay. You can also use `scripts/launch-linux.sh --check-frame` with the path to an isolated Linux game copy when you already have a shell in the target runtime.
 
 The preflight checks the game build, the i386 loader, Valve’s native controller profile, the foveation extensions, and the compositor’s layer limit. It checks the Vulkan density-map format and verifies that every runtime density image covers its eye framebuffer before creating the foveated targets. While the headset is awake, it submits stereo and a scope quad, then displays a separate floating panel using the same Vulkan image transfer as the in-game menu. The controller check requires both native Frame controllers to have simultaneous tracked aim and grip poses, with active triggers, grips, thumbstick axes and clicks, face controls, bumpers, and dedicated keyboard and scoreboard buttons on both hands. Gameplay and physical controller behavior still need an on-device test.
 

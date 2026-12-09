@@ -4,7 +4,8 @@ set -euo pipefail
 payload=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 game=$(dirname -- "$payload")
 
-case "${SVENVR_FRAME_MODE:-play}" in
+case "${SVENVR_FRAME_MODE:-}" in
+    "") exec "$payload/launch-linux.sh" "$game" "$@" ;;
     play) exec "$payload/launch-linux.sh" --steam-frame "$game" "$@" ;;
     preflight) check=--check-frame ;;
     controllers) check=--check-frame-controllers ;;
