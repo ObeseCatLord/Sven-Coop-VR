@@ -293,6 +293,22 @@ void SvenVRLabCheckRangeExpiry()
         g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: leaving range must reset once and discard the expired pose\n");
         return;
     }
+    CBasePlayer@ sender = cast<CBasePlayer@>(g_reloadSender.GetEntity());
+    if (sender is null || g_Engine.time - g_svenVrSamples[sender.entindex()].received <= g_svenVrVisibleLifetime)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: expected an expired pose before the stop test\n");
+        return;
+    }
+    const int slot = sender.entindex(), sequence = g_svenVrSequence[slot];
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose stop");
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 26 0 30 30 0 -20 35 -25 50");
+    SvenVRRelay();
+    if (g_svenVrSequence[slot] != sequence || g_glassPoses != 2 || g_visibilityResets != 2)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR visibility lab FAIL: stop after expiry admitted a stale pose or sent another reset\n");
+        return;
+    }
+    g_Game.AlertMessage(at_logged, "SvenVR expired stop lab PASS: queued stale sample discarded without another reset\n");
     g_Game.AlertMessage(at_logged, "SvenVR visibility lab PASS: cover and range exit each reset tracking without a new pose; fresh visible tracking resumed\n");
     g_EngineFuncs.ServerCommand("changelevel svencoop2\n");
 }

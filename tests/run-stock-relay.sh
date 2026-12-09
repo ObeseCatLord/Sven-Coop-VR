@@ -337,6 +337,7 @@ if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" "$log" &&
    rg 'SvenVR budget test PASS: 31 decimal senders' "$log" &&
    rg 'SvenVR budget test PASS: 31 compact senders' "$log" &&
    rg 'SvenVR capability lab PASS' "$log" &&
+   rg 'SvenVR early stop lab PASS' "$log" &&
    rg 'SvenVR submission lab PASS' "$log" &&
    rg 'SvenVR server relay lab PASS' "$log" &&
    rg 'SvenVR death reset lab PASS' "$log" &&
@@ -360,7 +361,8 @@ if rg -q "Registering hook: module 'SvenVR', hook 'ClientDisconnect'" "$log" &&
         sleep .2
     done
     if rg 'SvenVR live reload lab PASS' "$log" && rg 'SvenVR slot reuse lab PASS' "$log" &&
-       rg 'SvenVR visibility lab PASS' "$log" && rg 'SvenVR lifecycle lab PASS' "$log" &&
+       rg 'SvenVR visibility lab PASS' "$log" && rg 'SvenVR expired stop lab PASS' "$log" &&
+       rg 'SvenVR lifecycle lab PASS' "$log" &&
        rg 'SvenVR map transition lab PASS' "$log" &&
        kill -0 "$server" 2>/dev/null; then
         sed -n -e 's/\r$//' -e 's/^.* SvenVR test TextMsg: //p' "$log" > ../server-pose-messages.txt

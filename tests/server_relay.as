@@ -123,7 +123,25 @@ void SvenVRTestRelayBots()
         return;
     }
     g_Game.AlertMessage(at_logged, "SvenVR capability lab PASS: reliable wrist response and distinct probe rate limits\n");
-    g_Scheduler.SetTimeout("SvenVRLabRejectInvalid", 0.5f);
+    g_Scheduler.SetTimeout("SvenVRLabStopBeforeFirstPose", 0.35f);
+}
+
+void SvenVRLabStopBeforeFirstPose()
+{
+    CBasePlayer@ sender = cast<CBasePlayer@>(g_labSender.GetEntity());
+    if (sender is null || !sender.IsAlive())
+        return;
+    const uint slot = sender.entindex();
+    // Model the reliable stop reaching the parser ahead of an already queued pose.
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose stop");
+    g_ConCommandSystem.ServerCommand(".svenvrlabpose 4 3 0 8 -8 24 8 8 20 0 30 30 0 -20 35 0 -45");
+    if (g_svenVrSamples[slot].serial != 0 || g_svenVrSequence[slot] != 0)
+    {
+        g_Game.AlertMessage(at_logged, "SvenVR submission lab FAIL: stale first sample accepted after stop\n");
+        return;
+    }
+    g_Game.AlertMessage(at_logged, "SvenVR early stop lab PASS: stale first sample discarded\n");
+    g_Scheduler.SetTimeout("SvenVRLabRejectInvalid", 0.15f);
 }
 
 void SvenVRLabRejectInvalid()

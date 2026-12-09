@@ -14,6 +14,7 @@ array<bool> g_svenVrAccepted;
 int g_svenVrSprite = 0;
 const float g_svenVrRelayInterval = 0.05f;
 const float g_svenVrQueuedLifetime = 0.30f;
+const float g_svenVrPoseInterval = 0.075f;
 const float g_svenVrVisibilityInterval = 0.125f;
 const float g_svenVrViewerResetInterval = 0.75f;
 const float g_svenVrVisibleLifetime = 0.65f; // queued lifetime plus the viewer's 350 ms timeout
@@ -621,13 +622,14 @@ void SvenVRReceivePose(CBasePlayer@ sender, const CCommand@ args)
     if (argc == 2 && args[1] == "stop")
     {
         SvenVRPoseSample@ sample = g_svenVrSamples[slot];
-        if (sample.serial != 0 && sample.sender.GetEntity() is sender &&
-            g_Engine.time - sample.received <= g_svenVrVisibleLifetime)
-        {
+        bool hasSample = sample.serial != 0 && sample.sender.GetEntity() is sender;
+        if (hasSample && g_Engine.time - sample.received <= g_svenVrVisibleLifetime)
             SvenVRClearPose(slot);
-            // A stop must never bypass the per-sender update limit.
-            g_svenVrNextPose[slot] = g_Engine.time + 0.075f;
-        }
+        // The reliable stop can reach the server ahead of a queued pose.
+        // Fence the current packet even if the first pose has yet to arrive
+        // or the last pose has expired. A retry after clearing does not rearm it.
+        if (hasSample || g_svenVrGeneration[slot] == 0)
+            g_svenVrNextPose[slot] = g_Engine.time + g_svenVrPoseInterval;
         return;
     }
     if (argc == 2 && args[1] == "cue")
@@ -640,7 +642,7 @@ void SvenVRReceivePose(CBasePlayer@ sender, const CCommand@ args)
     bool extended = fullHead || (argc == 12 && args[1] == "2");
     if ((!extended && (argc != 10 || args[1] != "1")) || g_Engine.time < g_svenVrNextPose[slot])
         return;
-    g_svenVrNextPose[slot] = g_Engine.time + 0.075f;
+    g_svenVrNextPose[slot] = g_Engine.time + g_svenVrPoseInterval;
 
     int mask, yaw, leftTwist = 0, rightTwist = 0, pitch = 0, roll = 0;
     if (!SvenVRInt(args[2], fullHead ? 0 : 1, 3, mask) || !SvenVRInt(args[3], -180, 180, yaw))
@@ -671,7 +673,7 @@ void SvenVRReceivePose(CBasePlayer@ sender, const CCommand@ args)
     if (generation <= 0)
         return;
     if (g_svenVrGeneration[slot] == generation) SvenVRCheckPosition(sender, slot);
-    g_svenVrNextPose[slot] = g_Engine.time + 0.075f;
+    g_svenVrNextPose[slot] = g_Engine.time + g_svenVrPoseInterval;
     if (!g_svenVrAccepted[slot])
     {
         g_Game.AlertMessage(at_logged, "SvenVR accepted pose from slot %1\n", slot);
