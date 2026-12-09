@@ -48,6 +48,9 @@ static bool stock_lens_enabled, stock_lens_sample;
 static VrScopePlacement submitted_lens;
 static float support_squeeze, dominant_depth = -.4f;
 static Uint32 scope_time;
+static bool pico_g3_fixture;
+static VrHand pico_g3_hand;
+static unsigned pico_g3_inventory;
 static bool menu_drag_fixture;
 static float menu_x[2] = {-.5f, 3}, menu_trigger[2];
 static SDL_MouseButtonEvent menu_buttons[4];
@@ -319,6 +322,12 @@ bool vr_begin_frame(VrSession *vr)
             mount.position.z + offset.z};
         dominant->stick_active = true;
         dominant->stick = (XrVector2f){.y = grid_axis};
+    }
+    if (pico_g3_fixture) {
+        vr->controls.pico_g3_profile = 83;
+        vr->controls.profiles[1] = vr->controls.pico_g3_profile;
+        vr->hands[0] = (VrHand){0};
+        vr->hands[1] = pico_g3_hand;
     }
     return true;
 }
@@ -1424,6 +1433,78 @@ static int chat_command(const char *command)
     return 1;
 }
 
+static int pico_g3_command(const char *command)
+{
+    if (!strcmp(command, "invprev") || !strcmp(command, "invnext")) ++pico_g3_inventory;
+    return 1;
+}
+
+static int test_pico_g3(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_CONTROLS", "one-hand", 1) ||
+        setenv("SVENVR_HANDEDNESS", "right", 1) || setenv("SVENVR_KEYBOARD", "steamvr", 1) ||
+        setenv("SVENVR_FLASHLIGHT_REQUIRES_HEAD", "0", 1)) return 1;
+    pico_g3_fixture = stereo_dropout = text_retry_fixture = true;
+    pico_g3_hand = (VrHand){.aim_valid = true, .aim.orientation.w = 1, .stick_active = true,
+        .buttons_ready = (1u << VR_MENU) | (1u << VR_STICK_CLICK)};
+    SDL_Window *window = (SDL_Window *)&first_window;
+    const void *symbols[134] = {[20] = (void *)pico_g3_command};
+    int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)chat_initialize);
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!initialize || !refdef || !move || !initialize(symbols, 7)) return 2;
+
+    enum { Attack = 1, Use = 1 << 5, Attack2 = 1 << 11, Reload = 1 << 13 };
+    const struct {
+        Uint32 time;
+        bool menu, click;
+        float trigger;
+        XrVector2f stick;
+        unsigned buttons, impulse, inventory;
+    } steps[] = {
+        {10, false, false, 0, {0, 0}, 0, 0, 0},
+        {20, false, false, 1, {0, 0}, Attack, 0, 0},
+        {30, true, false, 1, {0, 0}, 0, 0, 0},
+        {40, true, false, 0, {0, 0}, 0, 0, 0},
+        {50, true, false, 1, {0, 0}, Attack2, 0, 0},
+        {60, false, false, 1, {0, 0}, 0, 0, 0},
+        {70, false, false, 0, {0, 0}, 0, 0, 0},
+        {80, true, false, 0, {0, 0}, 0, 0, 0},
+        {90, true, false, 0, {-1, 0}, Reload, 0, 0},
+        {100, true, false, 0, {0, 0}, 0, 0, 0},
+        {110, true, false, 0, {1, 0}, 0, 100, 0},
+        {120, true, false, 0, {0, 0}, 0, 0, 0},
+        {130, true, false, 0, {0, 1}, 0, 0, 1},
+        {140, true, true, 0, {0, 0}, Use, 0, 1},
+        {150, false, false, 0, {0, 0}, 0, 0, 1},
+        {160, true, false, 0, {0, 0}, 0, 0, 1},
+        {709, true, false, 0, {0, 0}, 0, 0, 1},
+        {710, true, false, 0, {0, 0}, 0, 0, 1},
+    };
+    vr_desktop_swap(window, swap);
+    for (size_t i = 0; i < sizeof(steps)/sizeof(steps[0]); ++i) {
+        scope_time = steps[i].time;
+        pico_g3_hand.menu = steps[i].menu;
+        pico_g3_hand.stick_click = steps[i].click;
+        pico_g3_hand.trigger = steps[i].trigger;
+        pico_g3_hand.stick = steps[i].stick;
+        if (!draw_stereo(refdef)) return 3;
+        vr_desktop_swap(window, swap);
+        TestMove command = {0};
+        move(.01f, &command, 1);
+        if ((command.buttons & (Attack | Attack2 | Use | Reload)) != steps[i].buttons ||
+            command.impulse != steps[i].impulse || pico_g3_inventory != steps[i].inventory ||
+            chat_escapes || opens != (unsigned)(scope_time == 710)) {
+            fprintf(stderr, "PICO G3 at %u ms: buttons=%u impulse=%u inventory=%u escape=%u keyboard=%u\n",
+                scope_time, (unsigned)command.buttons, (unsigned)command.impulse, pico_g3_inventory,
+                chat_escapes, opens);
+            return 4;
+        }
+    }
+    return open ? 0 : 5;
+}
+
 static int test_external_text_retry(void)
 {
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_KEYBOARD", "steamvr", 1) ||
@@ -1541,6 +1622,7 @@ static int test_external_text_retry(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--pico-g3")) return test_pico_g3();
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid")) return test_weapon_grid(false, false);
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid-left")) return test_weapon_grid(true, false);
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid-alt")) return test_weapon_grid(false, true);

@@ -919,6 +919,44 @@ static bool one_hand_support(void)
     return vr_controls_one_hand(&input, &hand, true, 160).inventory != NULL;
 }
 
+static bool pico_g3_menu(void)
+{
+    VrGriplessMenu state = {0};
+    VrHand hand = {.aim_valid = true, .stick_active = true, .buttons_ready = 1u << VR_MENU};
+    vr_controls_gripless_menu(&state, &hand, 0);
+    hand.menu = true;
+    VrGriplessActions press = vr_controls_gripless_menu(&state, &hand, 10);
+    hand.menu = false;
+    VrGriplessActions tap = vr_controls_gripless_menu(&state, &hand, 200);
+    if (!press.shifted || press.shortcut || tap.shifted || tap.shortcut != VR_WAND_MENU) return false;
+
+    hand.menu = true;
+    vr_controls_gripless_menu(&state, &hand, 300);
+    if (vr_controls_gripless_menu(&state, &hand, 849).shortcut ||
+        vr_controls_gripless_menu(&state, &hand, 850).shortcut != VR_WAND_KEYBOARD ||
+        vr_controls_gripless_menu(&state, &hand, 851).shortcut) return false;
+    hand.menu = false;
+    if (vr_controls_gripless_menu(&state, &hand, 900).shortcut) return false;
+
+    hand.menu = true;
+    vr_controls_gripless_menu(&state, &hand, 1000);
+    hand.stick.x = 1;
+    if (!vr_controls_gripless_menu(&state, &hand, 1100).shifted) return false;
+    hand.stick.x = 0;
+    hand.menu = false;
+    if (vr_controls_gripless_menu(&state, &hand, 1600).shortcut) return false;
+
+    hand.menu = true;
+    vr_controls_gripless_menu(&state, &hand, 1700);
+    hand.aim_valid = false;
+    if (vr_controls_gripless_menu(&state, &hand, 1800).shifted) return false;
+    hand.aim_valid = true;
+    if (vr_controls_gripless_menu(&state, &hand, 2300).shifted) return false;
+    hand.menu = false;
+    VrGriplessActions recovered = vr_controls_gripless_menu(&state, &hand, 2400);
+    return !recovered.shifted && !recovered.shortcut;
+}
+
 static bool wand_shortcuts(void)
 {
     VrWandShortcut state = {0};
@@ -1703,7 +1741,7 @@ int main(void)
     if (!one_hand_crouch_release()) return 71;
     if (!one_hand_support() || !one_hand_offhand()) return 49;
     if (!alternate_layouts()) return 29;
-    if (!wand_shortcuts()) return 30;
+    if (!wand_shortcuts() || !pico_g3_menu() || !controls.pico_g3_profile) return 30;
 
     if (!head_relative_pointer(&controls)) return 60;
     if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||

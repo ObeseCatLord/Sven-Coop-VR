@@ -245,6 +245,8 @@ static uint32_t one_hand_offhand_armed;
 static VrOneHandStick one_hand_stick;
 static VrWandShortcut wand_shortcut;
 static VrWandAction wand_action;
+static VrGriplessMenu gripless_menu;
+static VrGriplessActions gripless_actions;
 static bool one_hand;
 static VrControlLayout control_layout;
 static VrHandRoles roles;
@@ -1111,6 +1113,8 @@ static void reset_hud(void)
     vr_stock_flashlight_restore(&stock_flashlight);
     gl_hand_frame.count = 0;
     wand_action = vr_controls_wand_shortcut(&wand_shortcut, NULL, 0);
+    gripless_menu = (VrGriplessMenu){0};
+    gripless_actions = (VrGriplessActions){0};
     update_scoreboard(false);
     sight_shortcut = (VrSightShortcut){0};
     close_keyboard(window, false);
@@ -1177,6 +1181,12 @@ static void transmit_pose(void)
     else vr_pose_net_suspend(now);
 }
 
+static bool gripless_controller(void)
+{
+    return one_hand && vr.controls.pico_g3_profile &&
+        vr.controls.profiles[dominant_hand] == vr.controls.pico_g3_profile;
+}
+
 static bool one_hand_menu_keyboard(void)
 {
     const VrHand *hand = &vr.hands[dominant_hand];
@@ -1186,7 +1196,8 @@ static bool one_hand_menu_keyboard(void)
 static bool controller_menu_pressed(void)
 {
     const VrHand *hand = &vr.hands[dominant_hand];
-    return wand_action == VR_WAND_MENU || (hand->menu && !one_hand_menu_keyboard()) || vr.hands[1-dominant_hand].menu ||
+    return wand_action == VR_WAND_MENU || gripless_actions.shortcut == VR_WAND_MENU ||
+        (hand->menu && !gripless_controller() && !one_hand_menu_keyboard()) || vr.hands[1-dominant_hand].menu ||
         (vr.hands[0].stick_click && vr.hands[1].stick_click) ||
         (one_hand && hand->grip_valid && hand->squeeze > .75f && hand->primary && hand->secondary);
 }
@@ -1195,7 +1206,8 @@ static bool keyboard_pressed(void)
 {
     if (vr.hands[0].keyboard || vr.hands[1].keyboard) return true;
     const VrHand *hand = &vr.hands[one_hand ? dominant_hand : 1-dominant_hand];
-    return wand_action == VR_WAND_KEYBOARD || one_hand_menu_keyboard() ||
+    return wand_action == VR_WAND_KEYBOARD || gripless_actions.shortcut == VR_WAND_KEYBOARD ||
+        one_hand_menu_keyboard() ||
         (hand->grip_valid && hand->squeeze > .75f && hand->stick_click &&
             (!one_hand || hand->primary));
 }
@@ -1352,8 +1364,10 @@ static void move(float frametime, UserCmd *cmd, int active)
     if (selection_active) cmd->buttons &= ~1u;
     VrWeaponActions weapon = vr_controls_weapon(&weapon_input, &weapon_hand,
         trigger_consumed || selection_active || inventory_selection.pending, now, reload_window_ms);
+    bool gripless_shift = gripless_controller() && gripless_actions.shifted;
+    bool shifted = weapon.shifted || gripless_shift;
     VrOneHandActions solo = {0};
-    if (one_hand) solo = vr_controls_one_hand(&one_hand_input, dominant, weapon.shifted, now);
+    if (one_hand) solo = vr_controls_one_hand(&one_hand_input, dominant, shifted, now);
     bool can_cycle = client_command && weapon_confirm == ConfirmIdle && !grab.consume_grip && !grab.command;
     const char *inventory = one_hand ? solo.inventory : control_layout == VR_LAYOUT_ALT ?
         select.inventory : vr_controls_inventory_step(&inventory_stick, can_cycle ? turn_hand : NULL,
@@ -1403,13 +1417,15 @@ static void move(float frametime, UserCmd *cmd, int active)
                 command_yaw = angles[1] * pi/180;
             }
         }
-        primary = weapon.fire == VR_FIRE_PRIMARY || (one_hand && weapon.fire != VR_FIRE_NONE);
-        bool secondary = one_hand ? solo.secondary : weapon.fire == VR_FIRE_SECONDARY ||
+        primary = !gripless_shift && (weapon.fire == VR_FIRE_PRIMARY || (one_hand && weapon.fire != VR_FIRE_NONE));
+        bool secondary = one_hand ? solo.secondary || (gripless_shift && weapon.fire != VR_FIRE_NONE) :
+            weapon.fire == VR_FIRE_SECONDARY ||
             (control_layout == VR_LAYOUT_DEFAULT && dominant->secondary);
         if (aim_valid && primary) cmd->buttons |= 1u; /* attack */
         if (aim_valid && secondary && !inventory_selection.pending && !selection_active)
             cmd->buttons |= 1u << 11; /* attack2 */
-        if (weapon.reload || (!one_hand && dominant->bumper)) cmd->buttons |= 1u << 13; /* reload */
+        if (weapon.reload || (gripless_shift && solo.voice) || (!one_hand && dominant->bumper))
+            cmd->buttons |= 1u << 13; /* reload */
         if (one_hand ? solo.use : dominant->stick_click) cmd->buttons |= SVEN_USE_BUTTON;
     } else {
         scope_aim.valid = false;
@@ -1417,7 +1433,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     bool can_throw = physical_grenade && weapon_id == SVEN_GRENADE_WEAPON && aim_valid &&
         vr.position_tracked && dominant->grip_valid && isfinite(dominant->trigger) &&
         !selection_active && !inventory_selection.pending && !inventory && !grab.command &&
-        !grab.consume_grip && !trigger_consumed && !weapon.shifted && !desktop_attack &&
+        !grab.consume_grip && !trigger_consumed && !shifted && !desktop_attack &&
         !(cmd->buttons & (1u << 11)) && (primary || dominant->trigger <= .45f);
     XrVector3f throw_velocity;
     const XrVector3f *tracked_velocity = dominant->grip_velocity_valid ? &dominant->grip_velocity : NULL;
@@ -1449,7 +1465,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     bool swing_ready = physical_melee && aim_valid && vr.position_tracked && dominant->grip_valid &&
         !selection_active && !inventory_selection.pending && !inventory &&
         !grab.command && (!grab.consume_grip || backpack_melee) && !over_shoulder &&
-        !trigger_consumed && !weapon.shifted && !(cmd->buttons & (1u | (1u << 11)));
+        !trigger_consumed && !shifted && !(cmd->buttons & (1u | (1u << 11)));
     if (vr_controls_melee(&melee_swing, swing_ready ? weapon_id : 0, head, dominant->grip.position, vr.time))
         cmd->buttons |= 1u;
     if (scope_proximity_enabled && !one_hand && vr_session_has_scope(&vr)) {
@@ -1484,7 +1500,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     if (one_hand) {
         extra_button = vr_controls_one_hand_light(*dominant);
         if (solo.flashlight) request_flashlight(dominant_hand);
-        if (solo.voice) {
+        if (solo.voice && !gripless_shift) {
             extra_button.secondary = true;
             extra_button.squeeze = 1;
             extra_button.buttons_ready |= 1u << VR_SECONDARY;
@@ -1503,7 +1519,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     VrMoveAxes walk_axes = walk_tracked ? (VrMoveAxes){walk_hand->stick.y, walk_hand->stick.x} :
         (VrMoveAxes){NAN, NAN};
     bool walk_allowed = vr_scope_stick(&scope_stick, weapon_id, scope_zoomed(),
-        aim_valid && !selection_active && !inventory && !(one_hand && weapon.shifted), walk_axes);
+        aim_valid && !selection_active && !inventory && !(one_hand && shifted), walk_axes);
     VrMoveAxes solo_walk = {0};
     if (one_hand)
         solo_walk = vr_move_one_hand(&one_hand_stick, walk_allowed ? walk_axes : (VrMoveAxes){NAN, NAN});
@@ -2005,6 +2021,8 @@ static void stop_openxr_input(SDL_Window *win)
     vr_pose_net_suspend(SDL_GetTicks());
     vr.focused = false;
     wand_action = vr_controls_wand_shortcut(&wand_shortcut, NULL, 0);
+    gripless_menu = (VrGriplessMenu){0};
+    gripless_actions = (VrGriplessActions){0};
     update_scoreboard(false);
     close_keyboard(win, true);
     recenter();
@@ -2362,6 +2380,14 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
                 vr.focused && !vr.stopping, false, SDL_GetTicks());
         wand_action = vr_controls_wand_shortcut(&wand_shortcut,
             one_hand && frame && vr.render && vr.focused ? &vr.hands[dominant_hand] : NULL, SDL_GetTicks());
+        VrGriplessActions next_gripless = vr_controls_gripless_menu(&gripless_menu,
+            gripless_controller() && frame && vr.render && vr.focused ? &vr.hands[dominant_hand] : NULL,
+            SDL_GetTicks());
+        if (next_gripless.shifted != gripless_actions.shifted) {
+            weapon_input.fire = VR_FIRE_NONE;
+            weapon_input.trigger_blocked = true;
+        }
+        gripless_actions = next_gripless;
         bool active = frame && enable_stereo && vr.render && vr.focused && world_input &&
             !menu_screen && !menu_down && !controller_menu_pressed() &&
             !stock_cursor_menu(SDL_GetRelativeMouseMode() == SDL_TRUE);

@@ -1679,3 +1679,8 @@
 - On game client commit `43da845`, the full isolated Linux suite passed all 54 CTests, the installed launcher, the software OpenGL and Vulkan matrix, and the stock-server swimming, ladder and physical grenade checks. The stock server emitted both simulated hand waves, and the packaged observer preserved joint lengths across 101 player rigs and 37 attachments. Same-map restart, map transition, impaired UDP delivery and the 32-player relay also passed.
 - The stock server answered a LAN ping and Steam sign-on challenge. Both current clients stopped at Steam initialization before joining, so the suite returned 77. Earlier LAN runs reached the game and displayed networked poses. Those runs used LAN identities and predated this isolated qualification.
 - The CTest step now verifies that the desktop, pose console and avatar adapter test executables resolve the library from the archive when a package is supplied. Both archive and local-build CTest paths passed all 54 tests.
+
+## Add a one-controller layout for PICO G3
+
+- In one-controller mode, PICO G3 uses a short Menu tap for the game menu and a neutral hold for the keyboard. Holding Menu also enables weapon cycling, flashlight, reload, Use, and secondary fire. A trigger held across a modifier change must return to neutral before it can attack.
+- The input tests cover Menu timing, canceled shortcuts after tracking loss, and gameplay inputs with aim tracking alone. All 55 Linux CTests passed with the rebuilt client archive. Simulated Monado drove both hands through the stock relay, and the archived observer preserved joint lengths across 101 player rigs and 37 attached models.

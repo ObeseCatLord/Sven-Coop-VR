@@ -158,6 +158,7 @@ static XrResult suggest(VrControls *controls, XrInstance instance, const Profile
     XrResult result = xrStringToPath(instance, profile->path, &info.interactionProfile);
     if (XR_FAILED(result)) return result;
     if (profile->left == vive_bindings) controls->vive_profile = info.interactionProfile;
+    if (profile->left == pico_g3_bindings) controls->pico_g3_profile = info.interactionProfile;
     for (unsigned action = 0; action < VR_ACTION_COUNT; ++action) {
         for (unsigned hand = 0; hand < 2; ++hand) {
             const char *const *paths = hand == 0 ? profile->left : profile->right;
@@ -988,7 +989,7 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
         else input->inventory = (VrInventoryStick){0};
         /* Horizontal shifted stick gestures provide the support controls on
            controllers without a bumper. Leave Vive pad clicks authoritative. */
-        bool extra = !buttons && hand->grip_valid && hand->stick_active && !hand->stick_is_trackpad &&
+        bool extra = !buttons && hand->stick_active && !hand->stick_is_trackpad &&
             !hand->bumper && hand->trigger <= .45f && isfinite(hand->stick.x) && fabsf(hand->stick.y) < .40f;
         if (!extra || action.inventory) input->extra_ready = false;
         else if (fabsf(hand->stick.x) < .30f && fabsf(hand->stick.y) < .30f) input->extra_ready = true;
@@ -1054,6 +1055,34 @@ VrWandAction vr_controls_wand_shortcut(VrWandShortcut *state, const VrHand *hand
         return VR_WAND_KEYBOARD;
     }
     return VR_WAND_NO_SHORTCUT;
+}
+
+VrGriplessActions vr_controls_gripless_menu(VrGriplessMenu *state, const VrHand *hand, uint32_t now)
+{
+    enum { HoldForKeyboardMs = 550 };
+    if (!hand || !hand->aim_valid || !vr_hand_button_ready(hand, VR_MENU)) {
+        *state = (VrGriplessMenu){0};
+        return (VrGriplessActions){0};
+    }
+    if (!hand->menu) {
+        VrWandAction shortcut = VR_WAND_NO_SHORTCUT;
+        if (state->held && !state->used)
+            shortcut = now - state->started >= HoldForKeyboardMs ? VR_WAND_KEYBOARD : VR_WAND_MENU;
+        *state = (VrGriplessMenu){.armed = true};
+        return (VrGriplessActions){.shortcut = shortcut};
+    }
+    if (!state->armed) return (VrGriplessActions){0};
+    if (!state->held) {
+        state->held = true;
+        state->started = now;
+    }
+    bool stick_moved = hand->stick_active && (fabsf(hand->stick.x) > .30f || fabsf(hand->stick.y) > .30f);
+    if (hand->stick_click || hand->trigger > .45f || stick_moved) state->used = true;
+    if (!state->used && now - state->started >= HoldForKeyboardMs) {
+        state->used = true;
+        return (VrGriplessActions){.shortcut = VR_WAND_KEYBOARD, .shifted = true};
+    }
+    return (VrGriplessActions){.shifted = true};
 }
 
 VrHand vr_controls_one_hand_light(VrHand hand)

@@ -39,6 +39,7 @@ typedef struct {
     XrPath hands[2];
     XrPath profiles[2];
     XrPath vive_profile;
+    XrPath pico_g3_profile;
     unsigned profile_pending;
     XrSpace grip[2], aim[2];
     VrPadButton pad_button[2];
@@ -145,6 +146,15 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
 typedef struct { uint32_t started; bool held, pending; } VrWandShortcut;
 typedef enum { VR_WAND_NO_SHORTCUT, VR_WAND_MENU, VR_WAND_KEYBOARD } VrWandAction;
 VrWandAction vr_controls_wand_shortcut(VrWandShortcut *state, const VrHand *hand, uint32_t now);
+typedef struct {
+    uint32_t started;
+    bool armed, held, used;
+} VrGriplessMenu;
+typedef struct {
+    VrWandAction shortcut;
+    bool shifted;
+} VrGriplessActions;
+VrGriplessActions vr_controls_gripless_menu(VrGriplessMenu *state, const VrHand *hand, uint32_t now);
 VrHand vr_controls_one_hand_light(VrHand hand);
 uint32_t vr_controls_one_hand_offhand(uint32_t *armed, const VrHand *hand);
 
