@@ -2,6 +2,7 @@
 #define SVENVR_AVATAR_H
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "gameplay_haptics.h"
 
 typedef int (*VrStudioInit)(int version, void **interface, const void *engine);
@@ -18,7 +19,8 @@ void vr_avatar_reset(void);
 void vr_avatar_poll(bool in_world);
 void vr_avatar_begin_stereo_frame(void);
 void vr_avatar_end_stereo_frame(void);
-void vr_avatar_request_viewing(bool viewing);
+/* Returns the connection of any pending unsubscribe, or zero. */
+uint32_t vr_avatar_request_viewing(bool viewing);
 void vr_avatar_format_pose_status(char *out, size_t size);
 void vr_avatar_report_pose_players(void (*print)(const char *));
 int vr_avatar_studio_interface(VrStudioInit original, int version, void **interface,

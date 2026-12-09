@@ -14,6 +14,7 @@ static char last_command[112];
 static bool reject_pose, reject_stop;
 static unsigned rejected_poses, rejected_stops;
 static unsigned use_cues;
+static unsigned opt_out_attempts;
 
 static void status(TestStatus *out)
 {
@@ -98,6 +99,39 @@ static bool check_stop_queue_pressure(void)
     reject_stop = false;
     vr_pose_net_suspend(8751);
     return rejected_stops == 4 && suspends == queued + 2;
+}
+
+static int refuse_opt_out(const char *command)
+{
+    if (!strcmp(command, ".svenvrwatch 0") || !strcmp(command, ".svenvrpose stop"))
+        ++opt_out_attempts;
+    return 0;
+}
+
+static bool check_opt_out_connection(void)
+{
+    uint32_t connection = vr_pose_net_connection();
+    if (!connection) return false;
+    vr_pose_net_stop_sharing(21000, refuse_opt_out, connection);
+    vr_pose_net_poll_opt_out(21250);
+    if (opt_out_attempts != 1 || vr_pose_net_configured()) return false;
+
+    uint16_t port = current.remote.port;
+    current.remote.port = htons(27016);
+    vr_pose_net_poll_opt_out(21300);
+    current.remote.port = port;
+    vr_pose_net_poll_opt_out(21500);
+    if (opt_out_attempts != 1 || !vr_pose_net_select_current()) return false;
+
+    /* A viewer stop from an earlier connection cannot transfer to this one. */
+    vr_pose_net_stop_sharing(22000, refuse_opt_out, connection);
+    vr_pose_net_poll_opt_out(22250);
+    if (opt_out_attempts != 1 || !vr_pose_net_select_current()) return false;
+
+    vr_pose_net_stop_sharing(23000, refuse_opt_out, vr_pose_net_connection());
+    vr_pose_net_disconnect();
+    vr_pose_net_poll_opt_out(23250);
+    return opt_out_attempts == 1;
 }
 
 int main(int argc, char **argv)
@@ -486,5 +520,6 @@ int main(int argc, char **argv)
     current.remote.port = htons(27015);
     vr_pose_net_request_use_cue(20525);
     if (use_cues != 2) return 81;
+    if (!check_opt_out_connection()) return 82;
     return 0;
 }

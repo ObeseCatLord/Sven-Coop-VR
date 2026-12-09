@@ -1572,3 +1572,8 @@
 
 - Turning model viewing off clears the local pose immediately. A refused reliable unsubscribe now retries every 250 ms on the connection where viewing was enabled. A reconnect or a new viewing request cancels the retry.
 - The regression refuses the command twice, checks that the next accepted attempt ends the retry, and covers re-enrollment and reconnecting to the same endpoint before a stop can be sent.
+
+## Finish combined pose opt-out after queue refusal
+
+- `svenvr_pose_share` clears the selected endpoint immediately. It retains only the pending stop and unsubscribe for the original connection if Sven's queues refuse them. Pose-stop retries end at the pose's normal expiry. Peer changes, disconnect, sign-on, and a new sharing selection clear the pending commands.
+- The console regression rejects both stops and checks that a later frame queues them while pose sharing stays disabled. The simulated Monado opt-out fixture also rejects both queues before retrying the reliable pose stop and passing it through the stock relay.

@@ -71,8 +71,15 @@ static uint32_t ladder_probe_at, ladder_confirmed_at;
 static bool use_cue_opt_in, use_cue_requested;
 static uint32_t last_use_cue;
 static enum { PoseIdle, PoseLive, PoseStopPending, PoseStopRetry } pose_state;
-enum { PoseCapabilityMs = 2500, PoseVisibleMs = 650, PoseSendIntervalMs = 85, PoseStopRetryMs = 125 };
+enum { PoseCapabilityMs = 2500, PoseVisibleMs = 650, PoseSendIntervalMs = 85,
+    PoseStopRetryMs = 125, OptOutRetryMs = 250 };
 static const char stop_command[] = ".svenvrpose stop";
+static struct {
+    NetAddress peer;
+    uint32_t last_attempt, pose_sent_at;
+    int (*send_reliable)(const char *);
+    bool stop_pose, stop_viewing;
+} opt_out;
 
 void vr_pose_net_reset(void)
 {
@@ -84,6 +91,7 @@ void vr_pose_net_reset(void)
     throw_probed = throw_confirmed = false;
     ladder_probed = ladder_confirmed = false;
     use_cue_requested = false;
+    opt_out.stop_pose = opt_out.stop_viewing = false;
 }
 
 /* Resolve only during client initialization. Pose sends use the engine's existing connection. */
@@ -228,12 +236,12 @@ bool vr_pose_net_select_current(void)
     return true;
 }
 
-static bool matches_selected_peer(NetAddress address)
+static bool same_peer(NetAddress address, NetAddress peer)
 {
-    if (address.type != selected_peer.type) return false;
+    if (address.type != peer.type) return false;
     if (address.type == LoopbackAddress) return true;
-    if (address.type == SteamAddress) return steam_id(address) == steam_id(selected_peer);
-    return address.port == selected_peer.port && !memcmp(address.ip, selected_peer.ip, sizeof(address.ip));
+    if (address.type == SteamAddress) return steam_id(address) == steam_id(peer);
+    return address.port == peer.port && !memcmp(address.ip, peer.ip, sizeof(address.ip));
 }
 
 bool vr_pose_net_configured(void)
@@ -241,13 +249,14 @@ bool vr_pose_net_configured(void)
     return selected_peer.type || loopback_only || host_count || steam_peer;
 }
 
-uint32_t vr_pose_net_connection(void)
+static uint32_t pose_connection(NetAddress *address)
 {
     if (!vr_pose_net_configured()) return 0;
     NetStatus status = {0};
     api.net->status(&status);
+    if (address) *address = status.remote;
     if (selected_peer.type) {
-        if (status.connected && matches_selected_peer(status.remote)) return accept_peer(0);
+        if (status.connected && same_peer(status.remote, selected_peer)) return accept_peer(0);
         vr_pose_net_disconnect();
         return 0;
     }
@@ -265,6 +274,11 @@ uint32_t vr_pose_net_connection(void)
     }
     if (connected) vr_pose_net_reset();
     return 0;
+}
+
+uint32_t vr_pose_net_connection(void)
+{
+    return pose_connection(NULL);
 }
 
 void vr_pose_net_accept_capability(uint32_t now_ms, unsigned version)
@@ -349,15 +363,46 @@ static bool recent_stop_supported(uint32_t now_ms)
         now_ms - last_pose < PoseVisibleMs;
 }
 
-void vr_pose_net_stop_sharing(uint32_t now_ms, int (*send_reliable)(const char *))
+static bool queue_pose_stop(int (*send_reliable)(const char *))
 {
-    if (vr_pose_net_connection() && pose_state != PoseIdle && recent_stop_supported(now_ms)) {
-        /* Explicit opt-out clears the peer immediately, so suspend's retry
-           cannot run on a later frame. Let the engine deliver this stop. */
-        if (!send_reliable || send_reliable(stop_command) <= 0)
-            api.send_unreliable(stop_command);
-    }
+    return (send_reliable && send_reliable(stop_command) > 0) ||
+        api.send_unreliable(stop_command) > 0;
+}
+
+void vr_pose_net_stop_sharing(uint32_t now_ms, int (*send_reliable)(const char *), uint32_t viewer_connection)
+{
+    NetAddress peer = {0};
+    uint32_t matched = pose_connection(&peer);
+    bool stop_pose = matched && pose_state != PoseIdle && recent_stop_supported(now_ms) &&
+        !queue_pose_stop(send_reliable);
+    uint32_t pose_sent_at = last_pose;
     vr_pose_net_unselect();
+    /* Retain just enough information to finish the stop after sharing is off. */
+    opt_out.peer = peer;
+    opt_out.last_attempt = now_ms;
+    opt_out.pose_sent_at = pose_sent_at;
+    opt_out.send_reliable = send_reliable;
+    opt_out.stop_pose = stop_pose;
+    opt_out.stop_viewing = matched && matched == viewer_connection && send_reliable;
+}
+
+void vr_pose_net_poll_opt_out(uint32_t now_ms)
+{
+    if (!opt_out.stop_pose && !opt_out.stop_viewing) return;
+    /* Selection is already cleared. Disconnect and sign-on also clear these retries. */
+    NetStatus status = {0};
+    api.net->status(&status);
+    if (!status.connected || !same_peer(status.remote, opt_out.peer)) {
+        opt_out.stop_pose = opt_out.stop_viewing = false;
+        return;
+    }
+    if (now_ms - opt_out.last_attempt < OptOutRetryMs) return;
+    opt_out.last_attempt = now_ms;
+    if (opt_out.stop_pose &&
+        (now_ms - opt_out.pose_sent_at >= PoseVisibleMs || queue_pose_stop(opt_out.send_reliable)))
+        opt_out.stop_pose = false;
+    if (opt_out.stop_viewing && opt_out.send_reliable(".svenvrwatch 0") > 0)
+        opt_out.stop_viewing = false;
 }
 
 void vr_pose_net_suspend(uint32_t now_ms)

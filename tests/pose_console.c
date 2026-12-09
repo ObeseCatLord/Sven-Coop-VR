@@ -29,7 +29,8 @@ static Status current;
 static unsigned sends, stock_disconnects;
 static unsigned viewer_subscriptions, pose_stops, pose_stops_at_swap, stock_moves;
 static unsigned reliable_stops;
-static bool reject_reliable_stop;
+static unsigned viewer_stops, viewer_stop_attempts;
+static bool reject_reliable_stop, reject_unreliable_stop, reject_viewer_stop;
 static Uint32 ticks = 1000;
 static const char *level = "";
 
@@ -71,7 +72,10 @@ static int send_command(const char *command)
 {
     ++sends;
     if (command && !strncmp(command, ".svenvrwatch 11 ", 16)) ++viewer_subscriptions;
-    if (command && !strcmp(command, ".svenvrpose stop")) ++pose_stops;
+    if (command && !strcmp(command, ".svenvrpose stop")) {
+        if (reject_unreliable_stop) return 0;
+        ++pose_stops;
+    }
     return command != NULL;
 }
 
@@ -80,6 +84,11 @@ static int send_reliable_command(const char *command)
     if (command && !strcmp(command, ".svenvrpose stop")) {
         ++reliable_stops;
         return !reject_reliable_stop;
+    }
+    if (command && !strcmp(command, ".svenvrwatch 0")) {
+        ++viewer_stop_attempts;
+        if (reject_viewer_stop) return 0;
+        ++viewer_stops;
     }
     return send_command(command);
 }
@@ -221,5 +230,32 @@ int main(void)
     share();
     if (reliable_stops != 2 || pose_stops != 4 || vr_pose_net_configured()) return 31;
     puts("Explicit opt-out uses a reliable stop, falls back when the queue refuses it, and sends no further poses.");
+
+    share();
+    refdef(&camera);
+    ticks += 300;
+    vr_desktop_swap(NULL, stock_swap);
+    vr_pose_net_accept_capability(ticks, 4);
+    vr_pose_net_send(ticks, 3, 0, hands, twist, head, wrist);
+    if (viewer_subscriptions != 3 || !vr_pose_net_status(ticks).recent_pose) return 32;
+    reject_unreliable_stop = reject_viewer_stop = true;
+    unsigned prior_viewer_stops = viewer_stops, prior_viewer_attempts = viewer_stop_attempts;
+    share();
+    if (reliable_stops != 3 || pose_stops != 4 || viewer_stops != prior_viewer_stops ||
+        viewer_stop_attempts != prior_viewer_attempts + 1 || vr_pose_net_configured()) return 33;
+    reject_reliable_stop = reject_unreliable_stop = reject_viewer_stop = false;
+    ticks += 249;
+    vr_desktop_swap(NULL, stock_swap);
+    if (reliable_stops != 3 || viewer_stop_attempts != prior_viewer_attempts + 1) return 34;
+    ++ticks;
+    vr_desktop_swap(NULL, stock_swap);
+    if (reliable_stops != 4 || pose_stops != 4 || viewer_stops != prior_viewer_stops + 1 ||
+        viewer_stop_attempts != prior_viewer_attempts + 2 || vr_pose_net_configured()) return 35;
+    opted_out = sends;
+    ticks += 250;
+    vr_pose_net_send(ticks, 3, 0, hands, twist, head, wrist);
+    vr_desktop_swap(NULL, stock_swap);
+    if (sends != opted_out || reliable_stops != 4) return 36;
+    puts("Combined opt-out retries both refused stops without resuming pose sharing.");
     return 0;
 }

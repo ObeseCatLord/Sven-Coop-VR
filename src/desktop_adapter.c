@@ -1000,8 +1000,8 @@ static void toggle_pose_share(void)
 {
     const char *message;
     if (vr_pose_net_connection()) {
-        vr_avatar_request_viewing(false);
-        vr_pose_net_stop_sharing(SDL_GetTicks(), server_command);
+        uint32_t viewer_connection = vr_avatar_request_viewing(false);
+        vr_pose_net_stop_sharing(SDL_GetTicks(), server_command, viewer_connection);
         message = "SvenVR: pose sharing disabled\n";
     } else if (vr_pose_net_select_current()) {
         vr_avatar_request_viewing(true);
@@ -2002,6 +2002,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     if (vr.keyboard.visible && window_id != keyboard_window)
         close_keyboard(NULL, false);
     /* Spectators and scripted cameras can draw teammates without gameplay input. */
+    vr_pose_net_poll_opt_out(SDL_GetTicks());
     vr_avatar_poll(saw_refdef);
     if (saw_refdef && !world_input) vr_pose_net_suspend(SDL_GetTicks());
     VrGameplayFeedback feedback = vr_avatar_take_feedback();

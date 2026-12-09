@@ -601,7 +601,7 @@ static FILE *pose_wave_output;
 static uint32_t pose_wave_time;
 static unsigned pose_wave_attempts, pose_wave_samples;
 static unsigned reliable_wave_stops;
-static bool pose_wave_probed, reject_wave_stop;
+static bool pose_wave_probed, reject_wave_stop, reject_reliable_wave_stop;
 
 static void monado_connection_status(TestStatus *out)
 {
@@ -625,6 +625,10 @@ static int capture_pose_command(const char *command)
 
 static int capture_reliable_wave_stop(const char *command)
 {
+    if (reject_reliable_wave_stop) {
+        reject_reliable_wave_stop = false;
+        return 0;
+    }
     if (strcmp(command, ".svenvrpose stop") || !pose_wave_output ||
         fprintf(pose_wave_output, "%s\n", command) < 0) return 0;
     ++reliable_wave_stops;
@@ -682,10 +686,14 @@ static bool record_remote_pose(const VrSession *vr, const char *path, unsigned s
         pose_wave_output = file;
         if (getenv("SVENVR_PROBE_POSE_OPT_OUT")) {
             unsigned attempts = pose_wave_attempts;
-            vr_pose_net_stop_sharing(paused_at, capture_reliable_wave_stop);
-            written = reliable_wave_stops == 1 && pose_wave_attempts == attempts &&
-                !vr_pose_net_configured();
-            if (written) puts("OpenXR remote input: captured the wave and the reliable opt-out stop");
+            reject_reliable_wave_stop = reject_wave_stop = true;
+            vr_pose_net_stop_sharing(paused_at, capture_reliable_wave_stop, 0);
+            vr_pose_net_poll_opt_out(paused_at + 249);
+            written = !reject_reliable_wave_stop && !reject_wave_stop && !reliable_wave_stops &&
+                pose_wave_attempts == attempts + 1 && pose_wave_samples == prior && !vr_pose_net_configured();
+            vr_pose_net_poll_opt_out(paused_at + 250);
+            written = written && reliable_wave_stops == 1 && pose_wave_attempts == attempts + 1;
+            if (written) puts("OpenXR remote input: captured the wave and the reliable opt-out stop after queue refusal");
         } else {
             reject_wave_stop = true;
             vr_pose_net_suspend(paused_at);

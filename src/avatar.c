@@ -927,7 +927,7 @@ const void *vr_avatar_prepare_engine(const void *engine, int version, bool monit
     return &wrapped;
 }
 
-void vr_avatar_request_viewing(bool viewing)
+uint32_t vr_avatar_request_viewing(bool viewing)
 {
     if (viewing) unsubscribe_connection = 0;
     else if (viewing_requested && avatar_peer() && subscription && game_engine.server_command) {
@@ -936,6 +936,7 @@ void vr_avatar_request_viewing(bool viewing)
     }
     viewing_requested = viewing && enabled && game_engine.server_command;
     vr_avatar_reset();
+    return unsubscribe_connection;
 }
 
 static void toggle_avatar(void)
