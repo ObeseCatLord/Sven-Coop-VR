@@ -37,6 +37,9 @@ static bool swim_fixture, swim_duck;
 static float swim_head_pitch, swim_weapon_pitch;
 static bool headset_turned, ladder_pose_active;
 static bool room_scale_fixture, reach_fixture, reach_support_tracked;
+static bool voice_fixture;
+static unsigned voice_hand;
+static VrHand voice_sample;
 static float reach_weapon_z, reach_support_z, reach_squeeze;
 static int motion_weapon;
 static bool motion_grip = true;
@@ -297,6 +300,11 @@ bool vr_begin_frame(VrSession *vr)
     if (room_scale_fixture) {
         vr->position_tracked = !lost_poses;
         vr->time = (XrTime)scope_time * 1000000;
+    }
+    if (voice_fixture) {
+        vr->hands[0] = (VrHand){0};
+        vr->hands[1] = (VrHand){.aim_valid = true, .aim.orientation.w = 1};
+        vr->hands[voice_hand] = voice_sample;
     }
     if (motion_weapon) {
         vr->hands[1].grip_valid = motion_grip;
@@ -2016,6 +2024,84 @@ static int test_pico_g3(void)
     return open ? 0 : 5;
 }
 
+static unsigned voice_starts, voice_stops;
+
+static int voice_command(const char *command)
+{
+    if (!strcmp(command, "+voicerecord")) ++voice_starts;
+    else if (!strcmp(command, "-voicerecord")) ++voice_stops;
+    return 1;
+}
+
+static int test_voice_tracking(bool solo)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_HANDEDNESS", "right", 1) ||
+        setenv("SVENVR_CONTROLS", solo ? "one-hand" : "default", 1) ||
+        setenv("SVENVR_RELOAD_TIMEOUT_MS", "200", 1)) return 1;
+    voice_fixture = stereo_dropout = true;
+    voice_hand = solo ? 1 : 0;
+    voice_sample = (VrHand){.grip_valid = true, .aim_valid = true, .aim.orientation.w = 1};
+    const void *symbols[134] = {[20] = (void *)voice_command};
+    SDL_Window *window = (SDL_Window *)&first_window;
+    int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)chat_initialize);
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!initialize || !refdef || !move || !initialize(symbols, 7)) return 2;
+
+    struct VoiceStep {
+        Uint32 time;
+        float squeeze, stick_x;
+        bool active, face, command;
+        unsigned starts, stops;
+    };
+    const struct VoiceStep two_hands[] = {
+        { 20, 0, 0, true,  false, true,  0, 0},
+        { 40, 1, 0, true,  true,  true,  1, 0},
+        { 50, 1, 0, false, false, false, 1, 1},
+        { 60, 1, 0, true,  true,  true,  1, 1},
+        { 70, 1, 0, true,  false, true,  1, 1},
+        { 80, 1, 0, true,  true,  true,  2, 1},
+        { 90, 1, 0, true,  false, false, 2, 2},
+    };
+    const struct VoiceStep one_controller[] = {
+        { 20, 0,  0,   true, false, true,  0, 0},
+        { 40, 1,  0,   true, false, true,  0, 0},
+        {240, 1,  0,   true, false, true,  0, 0},
+        {260, 1, -.8f, true, false, true,  1, 0},
+        {270, 1, -.8f, true, false, false, 1, 0},
+        {280, 1, -.8f, false,false, false, 1, 1},
+        {300, 1, -.8f, true, false, true,  1, 1},
+        {320, 1,  0,   true, false, true,  1, 1},
+        {340, 1, -.8f, true, false, true,  2, 1},
+        {360, 0, -.8f, true, false, false, 2, 2},
+    };
+    const struct VoiceStep *steps = solo ? one_controller : two_hands;
+    size_t count = solo ? sizeof(one_controller)/sizeof(*one_controller) : sizeof(two_hands)/sizeof(*two_hands);
+    vr_desktop_swap(window, swap);
+    for (size_t i = 0; i < count; ++i) {
+        if (!draw_stereo(refdef)) return 3;
+        scope_time = steps[i].time;
+        voice_sample.squeeze = steps[i].squeeze;
+        voice_sample.stick.x = steps[i].stick_x;
+        voice_sample.stick_active = solo && steps[i].active;
+        voice_sample.buttons_ready = !solo && steps[i].active ? 1u << VR_SECONDARY : 0;
+        voice_sample.secondary = steps[i].face;
+        vr_desktop_swap(window, swap);
+        if (steps[i].command) {
+            TestMove command = {0};
+            move(.01f, &command, 1);
+        }
+        if (voice_starts != steps[i].starts || voice_stops != steps[i].stops) {
+            fprintf(stderr, "%s voice at %u ms: %u starts, %u stops (expected %u, %u)\n",
+                solo ? "One-controller" : "Off-hand", scope_time, voice_starts, voice_stops,
+                steps[i].starts, steps[i].stops);
+            return 4;
+        }
+    }
+    return 0;
+}
+
 static int test_controller_menu_retry(void)
 {
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
@@ -2195,6 +2281,8 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--ladder-hand")) return test_ladder_command(true);
     if (argc == 2 && !strcmp(argv[1], "--lean-resume")) return test_lean_resume(true);
     if (argc == 2 && !strcmp(argv[1], "--lean-keep-center")) return test_lean_resume(false);
+    if (argc == 2 && !strcmp(argv[1], "--offhand-voice")) return test_voice_tracking(false);
+    if (argc == 2 && !strcmp(argv[1], "--one-hand-voice")) return test_voice_tracking(true);
     if (argc == 2 && !strcmp(argv[1], "--controller-menu-retry")) return test_controller_menu_retry();
     if (argc == 2 && !strcmp(argv[1], "--pico-g3")) return test_pico_g3();
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid")) return test_weapon_grid(false, false);

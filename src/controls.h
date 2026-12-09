@@ -138,7 +138,7 @@ typedef struct {
 typedef struct {
     const char *inventory;
     float speed;
-    bool jump, duck, use, secondary, flashlight, voice;
+    bool jump, duck, use, secondary, flashlight, voice, voice_available;
 } VrOneHandActions;
 VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
     bool shifted, uint32_t now);

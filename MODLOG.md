@@ -1739,3 +1739,8 @@
 
 - Clear melee motion and grenade swing history when OpenXR loses the weapon pose or headset position, including frames where Sven builds no movement command. Losing the trigger input also clears the grenade gesture. Ordinary weapon input stays on Sven's existing command path.
 - The previous Linux archive fired a melee attack from a controller reacquisition and aimed a grenade using the earlier swing. The new regressions verify both interruptions, ordinary grenade release after the gap, and fresh tracked actions.
+
+## Stop and rearm controller push-to-talk on input changes
+
+- Read the mapped voice button each OpenXR frame so release and action loss stop recording even when Sven skips movement commands. One-controller mode checks the weapon hand and recognizes a centered shifted stick as the released state for its push-to-talk shortcut.
+- The previous Linux archive missed an off-hand stop and failed to start the single-controller stick shortcut. The regressions exercise both fixes, fresh presses after tracking loss, and stopping on grip release without a movement command. They capture Sven's voice commands in memory without transmitting audio. The package checks also exercise the PICO G3 reload chord, which uses the same stick position.

@@ -339,6 +339,25 @@ static void update_support_button(const VrHand *hand, unsigned hand_index)
     }
 }
 
+static VrHand support_button_input(VrHand hand, VrOneHandActions solo, bool allow_stick_voice)
+{
+    if (one_hand) {
+        hand = vr_controls_one_hand_light(hand);
+        if (allow_stick_voice && solo.voice_available) {
+            hand.buttons_ready |= 1u << VR_SECONDARY;
+            if (solo.voice) {
+                hand.secondary = true;
+                hand.squeeze = 1;
+            }
+        }
+    } else if (roles.light_first) {
+        hand.secondary = hand.primary;
+        hand.buttons_ready &= ~(1u << VR_SECONDARY);
+        if (vr_hand_button_ready(&hand, VR_PRIMARY)) hand.buttons_ready |= 1u << VR_SECONDARY;
+    }
+    return hand;
+}
+
 /* Give the stock HUD a short input pulse to select its highlighted weapon.
  * The command adapter strips the pulse from server-bound usercmds. */
 static void update_weapon_confirm(uint32_t now, bool gameplay)
@@ -1175,6 +1194,7 @@ static void reset_hud(void)
 static void client_disconnect(void)
 {
     pending_menu_window = 0;
+    update_support_button(NULL, 0);
     vr_stock_flashlight_restore(&stock_flashlight);
     gl_hand_frame.count = 0;
     vr_avatar_reset_local_hud();
@@ -1299,6 +1319,37 @@ static void update_tracked_gestures(bool gameplay)
     bool can_reach = position_available && !braced;
     for (unsigned hand = 0; hand < 2; ++hand)
         if (!can_reach || !vr.hands[hand].grip_valid) reach_use[hand] = (VrUseReach){0};
+}
+
+static void maintain_support_button(bool gameplay, uint32_t now)
+{
+    unsigned hand_index = one_hand ? dominant_hand : roles.light;
+    if (!gameplay) {
+        update_support_button(NULL, hand_index);
+        return;
+    }
+
+    VrHand raw = vr.hands[hand_index];
+    VrOneHandActions solo = {0};
+    bool stick_voice_supported = !gripless_controller();
+    if (one_hand && stick_voice_supported) {
+        /* Preview the stick chord without consuming movement or flashlight edges. */
+        VrWeaponInput weapon = weapon_input;
+        VrOneHandInput input = one_hand_input;
+        VrHand grip = raw;
+        if (raw.bumper || backpack.held) grip.grip_valid = false;
+        bool shifted = vr_controls_weapon(&weapon, &grip, true, now, reload_window_ms).shifted;
+        solo = vr_controls_one_hand(&input, &raw, shifted, now);
+        if (!solo.voice_available) one_hand_input.extra_ready = one_hand_input.stick_voice = false;
+    }
+    VrHand sample = support_button_input(raw, solo, stick_voice_supported);
+    if (!sample.grip_valid || !vr_hand_button_ready(&sample, VR_SECONDARY) ||
+        (client_command && !isfinite(sample.squeeze))) {
+        update_support_button(NULL, hand_index);
+    } else if (support_button == VR_SUPPORT_RECORDING) {
+        /* Sven can skip CL_CreateMove, so stop a released voice chord at the sample. */
+        update_support_button(&sample, hand_index);
+    }
 }
 
 static bool jump_input_available(void)
@@ -1542,21 +1593,10 @@ static void move(float frametime, UserCmd *cmd, int active)
     }
     cmd->forward = desktop.forward;
     cmd->side = desktop.side;
-    VrHand extra_button = button_hands[roles.light];
-    if (one_hand) {
-        extra_button = vr_controls_one_hand_light(*dominant);
-        if (solo.flashlight) request_flashlight(dominant_hand);
-        if (solo.voice && !gripless_shift) {
-            extra_button.secondary = true;
-            extra_button.squeeze = 1;
-            extra_button.buttons_ready |= 1u << VR_SECONDARY;
-        }
-    } else if (roles.light_first) {
-        extra_button.secondary = extra_button.primary;
-        extra_button.buttons_ready &= ~(1u << VR_SECONDARY);
-        if (vr_hand_button_ready(&extra_button, VR_PRIMARY)) extra_button.buttons_ready |= 1u << VR_SECONDARY;
-    }
-    update_support_button(&extra_button, one_hand ? dominant_hand : roles.light);
+    unsigned voice_hand = one_hand ? dominant_hand : roles.light;
+    if (solo.flashlight) request_flashlight(dominant_hand);
+    VrHand extra_button = support_button_input(button_hands[voice_hand], solo, !gripless_shift);
+    update_support_button(&extra_button, voice_hand);
     if (flashlight_pending && cmd->impulse == 0) {
         cmd->impulse = SVEN_FLASHLIGHT_IMPULSE;
         flashlight_pending = false;
@@ -2491,7 +2531,6 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
             }
         }
         update_weapon_grid(shortcuts && !vr.keyboard.visible && !zoomed && !vr.local_origin_changed);
-        if (!active || scoreboard.visible || vr.keyboard.visible || keyboard_held ||
-            !vr.hands[roles.light].grip_valid) update_support_button(NULL, 0);
+        maintain_support_button(shortcuts && !vr.keyboard.visible, SDL_GetTicks());
     }
 }

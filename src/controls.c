@@ -1002,6 +1002,7 @@ VrOneHandActions vr_controls_one_hand(VrOneHandInput *input, const VrHand *hand,
             action.flashlight = !input->stick_voice;
         }
         action.voice = input->stick_voice;
+        action.voice_available = extra;
         return action;
     }
     input->extra_ready = input->stick_voice = false;
