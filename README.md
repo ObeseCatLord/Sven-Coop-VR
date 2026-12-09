@@ -1,6 +1,6 @@
 # Sven Co-op VR
 
-Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. Its floating OpenXR panel supports tracked aim and grip actions for both controllers and a dominant-hand pointer. The gameplay stereo path is experimental and opt-in.
+Experimental OpenXR adapter for the stock Sven Co-op 5.26 client. The Linux launcher starts stereo gameplay by default. Floating menus support tracked aim and grip actions from both controllers, with priority given to the dominant hand.
 
 | Target | Status |
 | --- | --- |
@@ -26,7 +26,15 @@ With Steam and an OpenXR runtime running, launch from a separate local copy of y
 ./scripts/launch-linux.sh "/path/to/Sven Co-op copy" -windowed -w 1280 -h 720
 ```
 
-The launcher checks the hashes of the game client and renderer before loading the adapter. Point either controller at the panel and pull its trigger to click or drag. The weapon hand takes priority when both point at the panel. The clicking hand receives the haptic pulse and owns the drag through release, even at the panel edge. If that hand loses tracking, Sven VR releases the mouse button at the last pointer position. Release the next controller’s trigger before clicking again. The off-hand thumbstick scrolls where you point. Press both thumbsticks together, or use Steam Frame’s left View or right Menu button, to open or close Sven’s menu. Selecting **Resume game** returns to stereo gameplay. The controller mappings still need testing on physical hardware.
+The launcher checks the hashes of the game client and renderer before loading the adapter. It tries OpenGL first. If the runtime does not provide a working OpenGL session, the Vulkan-enabled build can try Vulkan. Set `SVENVR_STEREO=0` to keep gameplay on a floating VR panel or `SVENVR_OPENXR=0` to play on a monitor with the adapter loaded.
+
+To launch from Steam, build the i386 payload and copy its `svenvr` directory into the installed Sven Co-op 5.26 directory. Use this Steam launch option. That entry point prefers native Vulkan and can fall back to OpenGL. The same panel and monitor overrides apply. Clear the launch option to run Sven normally. [Build the Steam Linux payload](#steam-frame-engineering-notes)
+
+```sh
+GAMEEXE=svenvr/steam-entry-linux.sh %command%
+```
+
+Point either controller at the panel and pull its trigger to click or drag. The weapon hand takes priority when both point at the panel. The clicking hand receives the haptic pulse and owns the drag through release, even at the panel edge. If that hand loses tracking, Sven VR releases the mouse button at the last pointer position. Release the next controller’s trigger before clicking again. The off-hand thumbstick scrolls where you point. Press both thumbsticks together, or use Steam Frame’s left View or right Menu button, to open or close Sven’s menu. Selecting **Resume game** returns to stereo gameplay. The controller mappings still need testing on physical hardware.
 
 Scripted map cameras play on a floating screen using their original framing. The screen fades in at the start. When the map returns the view to a player, the last camera image fades to black and stereo fades back in. Each step takes 0.2 seconds by default. Set `SVENVR_CINEMA_FADE=0` for immediate transitions, or set a duration of up to 2 seconds. The controller menu remains available during the sequence.
 
@@ -177,7 +185,7 @@ touch input returns. The other hand can continue tracking and accepting input.
 
 On PipeWire systems where FMOD crashes while enumerating audio devices, install the 32-bit PipeWire ALSA module and launch with `SVENVR_AUDIO=pipewire`. This selects the PipeWire PCM for Sven and keeps normal audio mixing.
 
-Set `SVENVR_TRACE=1` for renderer diagnostics. Set `SVENVR_STEREO=1` only when testing the experimental two-view path locally. If the game does not complete both passes, the adapter uses the panel.
+Set `SVENVR_TRACE=1` for renderer diagnostics. If the game does not complete both eye passes, the adapter uses the panel.
 
 ### Alternate layouts
 
@@ -339,7 +347,7 @@ python scripts/package-windows.py build-win32 path/to/x86/openxr_loader.dll path
 
 Extract the ZIP and run `python SvenVR/install-windows.py "C:\Games\Sven VR Test"`. The installer finds the packaged adapter, loader, and probe alongside the script.
 
-Start the 32-bit OpenXR runtime and keep Steam running. Launch from the game copy and enable stereo with the same environment setting as on Linux.
+Start the 32-bit OpenXR runtime and keep Steam running. Launch from the game copy with `SVENVR_STEREO=1` to enable stereo.
 
 ```powershell
 Set-Location "C:\Games\Sven VR Test"

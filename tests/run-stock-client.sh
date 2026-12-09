@@ -64,7 +64,7 @@ run_client() {
         command=(./svencoop_linux)
         if [[ $slot == modded ]]; then
             export XR_RUNTIME_JSON="$monado" XRT_COMPOSITOR_NULL=1 SIMULATED_ENABLE=1
-            export SVENVR_STEREO=1 SVENVR_FOVEATION_LEVEL=0
+            export SVENVR_FOVEATION_LEVEL=0
             command=("$SVENVR_TEST_ROOT/scripts/launch-linux.sh" "$PWD")
         fi
         exec "${command[@]}" -nobreakpad -windowed -w 800 -h 600 -novid -console \

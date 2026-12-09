@@ -6,10 +6,10 @@ Copy `poses.as` into `svencoop/scripts/plugins/SvenVR/` on the server. Add the i
 
 Join a server that has the pose plugin installed, then enter `svenvr_pose_share` in the game console. This enables pose sending in stereo VR and player-model viewing in VR or on a monitor. Run it again to disable both. This console choice replaces any startup selection for the running game. It expires on disconnect or when the peer changes, so opt in again after reconnecting. A map change that keeps the connection open keeps the selection. By default the client sends no pose or subscription messages to ordinary servers. Sven handles all text messages normally on connections that do not match the selected endpoint.
 
-To select a recurring server at launch, run the VR client with experimental stereo and set `SVENVR_POSE_SERVER` to the server’s hostname or IPv4 address followed by its game port. The client resolves hostnames when it starts. It sends pose messages only while connected to one of the resolved IPv4 addresses on that exact port. Restart the game to pick up changes to the hostname’s addresses. For a local test server, use the following launch command.
+To select a recurring server at launch, run the VR client in stereo and set `SVENVR_POSE_SERVER` to the server’s hostname or IPv4 address followed by its game port. The client resolves hostnames when it starts. It sends pose messages only while connected to one of the resolved IPv4 addresses on that exact port. Restart the game to pick up changes to the hostname’s addresses. For a local test server, use the following launch command.
 
 ```sh
-SVENVR_STEREO=1 SVENVR_POSE_SERVER=127.0.0.1:27037 \
+SVENVR_POSE_SERVER=127.0.0.1:27037 \
   ./scripts/launch-linux.sh "/path/to/Sven Co-op copy" +connect 127.0.0.1:27037
 ```
 

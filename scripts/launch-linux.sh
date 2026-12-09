@@ -60,9 +60,9 @@ if [[ $mode == --check-* ]]; then
     fi
     exec "$probe" --require-frame
 fi
+export SVENVR_OPENXR="${SVENVR_OPENXR:-1}"
+export SVENVR_STEREO="${SVENVR_STEREO:-1}"
 if [[ $mode == --steam-frame ]]; then
-    export SVENVR_OPENXR="${SVENVR_OPENXR:-1}"
-    export SVENVR_STEREO="${SVENVR_STEREO:-1}"
     export SVENVR_GRAPHICS="${SVENVR_GRAPHICS:-prefer-vulkan}"
     export SVENVR_VULKAN_WORLD="${SVENVR_VULKAN_WORLD:-1}"
 fi

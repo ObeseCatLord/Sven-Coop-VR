@@ -1487,3 +1487,9 @@
 
 - The Linux Monado wave fixture can now load a temporary Metamod module that observes the stock dedicated server’s `TextMsg` writes. It verifies the capability reply, subscription acknowledgement, six unreliable poses and one reliable reset. It checks each message’s recipient, delivery type, leading byte and NUL terminator against the expected wave.
 - For both simulated Index hands, the observer confirmed its subscription using the captured acknowledgement, then replayed the pose bytes over UDP through the client message handler and Studio renderer. All 101 player rigs and 37 attached models kept their original joint lengths and returned to stock animation after the reset. All 43 Linux CTests passed. The engine capture uses stock server bots and the observer is a fixture, so authenticated client transport remains open.
+
+## Enable stereo on ordinary Linux launch
+
+- The documented regular launch command now enables OpenXR and stereo by default. `SVENVR_STEREO=0` still selects the floating gameplay panel, and `SVENVR_OPENXR=0` still selects monitor play. The normal graphics preference is OpenGL first and the existing Steam entry point still prefers Vulkan.
+- An isolated launcher regression loads the real i386 adapter with the original Sven 5.26 fingerprints and a small executable in place of the game. It confirms that the source launcher and an installed layout both forward game arguments, enable stereo, and honor the panel, monitor and explicit Vulkan settings. The real-client LAN comparison now uses the regular launcher defaults.
+- All 43 Linux CTests, the simulated Monado rendering checks and both full-roster waves passed. The crowded relay delivered 20 updates to every one of the 992 sender–viewer pairs, and the impaired UDP replay reached the Studio draw in 125 ms. The ordinary LAN comparison again stopped at Steam initialization in both clients. The validation command returned 77 and removed every isolated run directory.

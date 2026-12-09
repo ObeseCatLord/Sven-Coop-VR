@@ -39,6 +39,8 @@ run 'Linux CTest suite' -- bash -ceu '
     cp "$SVENVR_TEST_ROOT/build-linux/CTestTestfile.cmake" .
     ctest --output-on-failure -E "^windows_"
 ' || failed=1
+run 'Regular Linux launcher defaults and overrides' -- \
+    bash "$tests/run-linux-launcher.sh" "$game" "$libraries" || failed=1
 run 'Software OpenGL comfort mask and aim beam' --x11 -- "$build/eye_mask_gl_probe" || failed=1
 
 run 'Simulated Monado rendering matrix' --x11 -- bash -ceu '
