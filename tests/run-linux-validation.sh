@@ -165,8 +165,10 @@ run 'Stock Linux look-directed swimming' -- \
 if (( ${#engine_messages[@]} )); then
     run 'Stock Linux physical grenade launch' -- \
         bash "$tests/run-stock-throw.sh" "$game" "$5" "$6" ${libraries:+"$libraries"} || failed=1
+    ladder_archive=()
+    if (( ${#client_archive[@]} )); then ladder_archive=(--client-archive "${client_archive[0]}"); fi
     run 'Stock Linux VR ladder steering with independent weapon aim' -- \
-        bash "$tests/run-stock-throw.sh" --ladder "$game" "$5" "$6" ${libraries:+"$libraries"} || failed=1
+        bash "$tests/run-stock-throw.sh" --ladder "${ladder_archive[@]}" "$game" "$5" "$6" ${libraries:+"$libraries"} || failed=1
 fi
 
 sign_on=0

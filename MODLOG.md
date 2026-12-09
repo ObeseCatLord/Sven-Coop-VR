@@ -1689,3 +1689,8 @@
 
 - A swap without a game view callback now pauses gameplay input and sends the avatar stop even when Sven also skips building movement commands. The next tracked gameplay view restores the horizontal lean center while preserving height and heading. `SVENVR_LEAN_RESUME_CENTER=0` keeps the ordinary lean limit on return. [Lambda1VR-PC’s resume centering](https://github.com/ObeseCatLord/xash3d-fwgs/blob/5ffb9ccd9228d5f10c44dae0f808c3793abc67f5/engine/client/vr/vr_client.c#L843-L860)
 - The previous archive reproduced both the leftover camera offset and the missing pose stop. The rebuilt Linux adapter passed the regressions for losing and restoring tracking, retaining the lean center on request, and resuming the pose stream.
+
+## Drop stale ladder steering on headset tracking loss
+
+- When the runtime loses headset orientation, headset-directed ladder steering leaves the command on Sven’s ordinary path. The previous Linux archive reproduced the stale climb command with the marker still set after tracking loss.
+- The Linux suite now creates head- and off-hand-directed commands through the packaged client adapter and verifies that prediction restores the weapon angle. The stock `svencoop2` fixture replays the client’s impact fields at Sven’s server movement callback. The replay climbed 7.5 units and preserved the original weapon yaw. All 59 Linux CTests passed.

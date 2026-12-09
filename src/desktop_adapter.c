@@ -1555,17 +1555,15 @@ static void move(float frametime, UserCmd *cmd, int active)
             speed *= scale > 0 && scale <= 1 ? scale : .3f;
         }
         if (speed > 0) cmd->buttons = vr_move_buttons(cmd->buttons, stick);
-        if (sizeof(void *) == 4 && real_player_move && centered &&
+        bool climb_with_hand = ladder_hand_aim && !one_hand;
+        bool climb_tracked = climb_with_hand ? support->aim_valid : !vr.head_orientation_lost;
+        if (sizeof(void *) == 4 && real_player_move && centered && climb_tracked &&
             !(desktop_buttons & SVENVR_LADDER_DIRECTION_BUTTONS) &&
             (cmd->buttons & SVENVR_LADDER_DIRECTION_BUTTONS) && !(cmd->buttons & SVENVR_IN_JUMP) &&
             !cmd->impact_index && !cmd->impact_position[0] && !cmd->impact_position[1] &&
             !cmd->impact_position[2] && vr_pose_net_ladder_ready(now)) {
-            XrVector3f climb = forward;
-            if (ladder_hand_aim && !one_hand) {
-                climb = support->aim_valid ?
-                    vr_tracking_rotate(support->aim.orientation, (XrVector3f){0, 0, -1}) :
-                    (XrVector3f){NAN, NAN, NAN};
-            }
+            XrVector3f climb = climb_with_hand ?
+                vr_tracking_rotate(support->aim.orientation, (XrVector3f){0, 0, -1}) : forward;
             if (isfinite(climb.y) && isfinite(climb.x) && isfinite(climb.z)) {
                 float pitch = atan2f(-climb.y, hypotf(climb.x, climb.z)) * 180.f/pi;
                 if (vr_ladder_pack(fminf(89.f, fmaxf(-89.f, pitch)),

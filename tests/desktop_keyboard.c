@@ -2,6 +2,7 @@
 #include "desktop_adapter.h"
 #include "avatar.h"
 #include "external_keyboard.h"
+#include "ladder_move.h"
 #include "locomotion.h"
 #include "pose_net.h"
 #include "pose_net_fixture.h"
@@ -34,7 +35,7 @@ static bool walk_fixture, walk_aim = true, walk_grip = true;
 static unsigned walk_fixture_hand;
 static bool swim_fixture, swim_duck;
 static float swim_head_pitch, swim_weapon_pitch;
-static bool headset_turned;
+static bool headset_turned, ladder_pose_active;
 static bool room_scale_fixture;
 static bool digital_movement_fixture, movement_jump_ready, movement_jump, movement_support;
 static unsigned movement_jump_poses, movement_support_poses;
@@ -265,6 +266,11 @@ bool vr_begin_frame(VrSession *vr)
         walk->stick_active = true;
         walk->stick = (XrVector2f){.y = 1};
     }
+    if (ladder_pose_active) {
+        for (unsigned eye = 0; eye < 2; ++eye)
+            vr->views[eye].pose.orientation = (XrQuaternionf){.y = 1};
+        vr->hands[0].aim.orientation = (XrQuaternionf){.x = .258819045f, .w = .965925826f};
+    }
     if (swim_fixture) {
         for (unsigned eye = 0; eye < 2; ++eye)
             vr->views[eye].pose.orientation = (XrQuaternionf){
@@ -454,11 +460,13 @@ typedef struct {
     float angles[3], forward, side, up;
     unsigned char light, pad;
     uint16_t buttons;
-    unsigned char impulse, weapon, remaining[18];
+    unsigned char impulse, weapon, impact_pad[2];
+    int32_t impact_index;
+    float impact_position[3];
 } TestMove;
 
 _Static_assert(sizeof(TestRefdef) == 0xe8, "Sven test refdef ABI");
-_Static_assert(sizeof(TestMove) == 52, "Sven test movement ABI");
+_Static_assert(offsetof(TestMove, impact_position) == 40 && sizeof(TestMove) == 52, "Sven test movement ABI");
 
 static void stock_refdef(void *camera) { (void)camera; }
 static void stock_move(float time, void *cmd, int active) { (void)time; (void)cmd; (void)active; }
@@ -1209,6 +1217,113 @@ static int pose_command(const char *command)
     return 1;
 }
 
+static unsigned ladder_probes;
+
+static int ladder_command(const char *command)
+{
+    if (!strcmp(command, SVENVR_LADDER_PROBE)) ++ladder_probes;
+    return 1;
+}
+
+static float predicted_climb[3];
+
+static float ladder_model_trace(void *entity, float *start, float *end, void *trace)
+{
+    (void)entity;
+    (void)start;
+    (void)end;
+    float fraction = .5f;
+    memcpy((unsigned char *)trace + LadderTraceFraction, &fraction, sizeof(fraction));
+    return fraction;
+}
+
+static void stock_player_move(void *movement, int server)
+{
+    (void)server;
+    unsigned char *data = movement;
+    VrLadderTrace trace_model;
+    memcpy(&trace_model, data + LadderModelTrace, sizeof(trace_model));
+    float end[3] = {0};
+    unsigned char trace[LadderTraceFraction + sizeof(float)] = {0};
+    trace_model(data + LadderEntities, (float *)(data + LadderOrigin), end, trace);
+    memcpy(predicted_climb, data + LadderAngles, sizeof(predicted_climb));
+}
+
+static bool test_ladder_prediction(void (*predict)(void *, int), const TestMove *command, const float climb[3])
+{
+    static _Alignas(float) unsigned char movement[LadderModelTrace + sizeof(VrLadderTrace)];
+    const uint32_t count = 1;
+    const int32_t type = LadderMovementFly, skin = LadderBrushContents;
+    VrLadderTrace trace_model = ladder_model_trace, restored;
+    memcpy(movement + LadderEntityCount, &count, sizeof(count));
+    memcpy(movement + LadderMoveType, &type, sizeof(type));
+    memcpy(movement + LadderEntities + LadderEntitySkin, &skin, sizeof(skin));
+    memcpy(movement + LadderModelTrace, &trace_model, sizeof(trace_model));
+    memcpy(movement + LadderAngles, command->angles, sizeof(command->angles));
+    memcpy(movement + LadderCmdButtons, &command->buttons, sizeof(command->buttons));
+    memcpy(movement + LadderCmdMarker, &command->impact_index, sizeof(command->impact_index));
+    memcpy(movement + LadderCmdData, command->impact_position, sizeof(command->impact_position));
+    predict(movement, 0);
+    memcpy(&restored, movement + LadderModelTrace, sizeof(restored));
+    return !memcmp(predicted_climb, climb, sizeof(predicted_climb)) &&
+        !memcmp(movement + LadderAngles, command->angles, sizeof(command->angles)) && restored == trace_model;
+}
+
+static int test_ladder_command(bool hand)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_HANDEDNESS", "right", 1) ||
+        setenv("SVENVR_CONTROLS", "default", 1) || setenv("SVENVR_MOVE_DIRECTION", "head", 1) ||
+        setenv("SVENVR_LADDER_AIM", hand ? "hand" : "head", 1) ||
+        setenv("SVENVR_POSE_SERVER", "loopback", 1)) return 1;
+    walk_fixture = stereo_dropout = true;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    static const TestNetApi network = {.status = pose_status};
+    const void *engine[134] = {[86] = &network, [97] = (void *)ladder_command};
+    int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)chat_initialize);
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    void (*predict)(void *, int) = vr_desktop_client_export("HUD_PlayerMove", (void *)stock_player_move);
+    if (!initialize || !refdef || !move || predict == stock_player_move || !initialize(engine, 7)) return 2;
+    vr_pose_net_accept_capability(scope_time, 4);
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 3;
+    ladder_pose_active = true;
+    vr_desktop_swap(window, swap);
+
+    TestMove command = {0};
+    move(.01f, &command, 1);
+    if (ladder_probes != 1 || command.impact_index || !(command.buttons & (1 << 3))) return 4;
+    vr_pose_net_accept_ladder(scope_time);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    float climb[3];
+    if (command.impact_index != SVENVR_LADDER_MARKER ||
+        !vr_ladder_unpack(command.impact_position, climb) ||
+        fabsf(climb[0] - (hand ? -30.f : 0.f)) > .01f || fabsf(climb[1] - 180) > .01f ||
+        fabsf(command.angles[0]) > .01f || fabsf(command.angles[1]) > .01f) {
+        fprintf(stderr, "Ladder sample: marker %d, packed %.3f %.3f, weapon %.3f %.3f\n",
+            command.impact_index, command.impact_position[0], command.impact_position[1],
+            command.angles[0], command.angles[1]);
+        return 5;
+    }
+    if (!test_ladder_prediction(predict, &command, climb)) return 8;
+    printf("SVENVR_LADDER_COMMAND %d %.3f %.3f %.3f\n", command.impact_index,
+        command.impact_position[0], command.impact_position[1], command.impact_position[2]);
+
+    head_orientation_lost = !hand;
+    walk_aim = !hand;
+    if (!draw_stereo(refdef)) return 6;
+    vr_desktop_swap(window, swap);
+    command = (TestMove){0};
+    move(.01f, &command, 1);
+    if (command.impact_index || !(command.buttons & (1 << 3))) {
+        fprintf(stderr, "Ladder command during steering-tracking loss: %d\n", command.impact_index);
+        return 7;
+    }
+    return 0;
+}
+
 static int test_pose_head_tracking_gap(void)
 {
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
@@ -1671,6 +1786,8 @@ static int test_external_text_retry(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--ladder-head")) return test_ladder_command(false);
+    if (argc == 2 && !strcmp(argv[1], "--ladder-hand")) return test_ladder_command(true);
     if (argc == 2 && !strcmp(argv[1], "--lean-resume")) return test_lean_resume(true);
     if (argc == 2 && !strcmp(argv[1], "--lean-keep-center")) return test_lean_resume(false);
     if (argc == 2 && !strcmp(argv[1], "--pico-g3")) return test_pico_g3();

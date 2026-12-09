@@ -2,10 +2,15 @@
 #include "../server/grenade.cpp"
 #undef Meta_Attach
 
+#include <cstdio>
+#include <cstdlib>
+
 namespace {
 playermove_10152_t *trial;
 float original_angles[3];
 VrLadderTrace original_trace;
+int ladder_marker;
+float ladder_sample[3];
 
 const char *ladder_argument(int arg) { return arg == 0 ? ".svenvrladder" : "1"; }
 int ladder_argument_count() { return 2; }
@@ -24,9 +29,9 @@ void check_before_movement(playermove_t *base, qboolean server)
         client_command(player);
         engine.pfnCmd_Argv = argv;
         engine.pfnCmd_Argc = argc;
-        /* RunPlayerMove provides no impact fields. Inject them into its movement command. */
-        if (vr_ladder_pack(0, 180, candidate->cmd.impact_position))
-            candidate->cmd.impact_index = SVENVR_LADDER_MARKER;
+        // RunPlayerMove has no impact arguments. Replay the client fields at its movement callback.
+        candidate->cmd.impact_index = ladder_marker;
+        memcpy(candidate->cmd.impact_position, ladder_sample, sizeof(ladder_sample));
         trial = candidate;
         memcpy(original_angles, candidate->cmd.viewangles, sizeof(original_angles));
         memcpy(&original_trace, &candidate->PM_TraceModel, sizeof(original_trace));
@@ -67,6 +72,15 @@ int ladder_post_api(DLL_FUNCTIONS *api, int *version)
 
 C_DLLEXPORT int Meta_Attach(PLUG_LOADTIME now, META_FUNCTIONS *callbacks, meta_globals_t *state, gamedll_funcs_t *game)
 {
+    const char *sample = std::getenv("SVENVR_TEST_LADDER_COMMAND");
+#ifdef _WIN32
+    if (!sample) sample = "60 89.000 180.000 0.000";
+#endif
+    float climb[3];
+    if (!sample || std::sscanf(sample, "%d %f %f %f", &ladder_marker,
+            &ladder_sample[0], &ladder_sample[1], &ladder_sample[2]) != 4 ||
+        ladder_marker != SVENVR_LADDER_MARKER || !vr_ladder_unpack(ladder_sample, climb))
+        return 0;
     if (!AttachThrowPlugin(now, callbacks, state, game)) return 0;
     callbacks->pfnGetEntityAPI2 = ladder_pre_api;
     callbacks->pfnGetEntityAPI2_Post = ladder_post_api;

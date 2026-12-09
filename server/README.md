@@ -74,7 +74,7 @@ The throw fixture runs the stock Linux or Windows 5.26 dedicated server with an 
 
 Use version 2 of the native module from the [Metamod setup above](#experimental-physical-grenades) alongside the pose relay. Select the server for pose sharing and launch the client with `SVENVR_LADDER_AIM=head` or `SVENVR_LADDER_AIM=hand`. Move the stick and check `svenvr_pose_status` for `Independent ladder server support confirmed`. Stock servers, keyboard movement, and jump-offs keep Sven’s ordinary controls.
 
-The stock Linux and Windows dedicated-server fixtures verify the native ladder motion and preservation of the weapon angle. They inject the climb sample at the movement callback. The full headset-to-server path still needs verification.
+The Linux fixture generates the steering data in the client adapter using simulated controller poses, checks client prediction, and replays the same data at the stock server’s movement callback. Both hooks restore the weapon angle after climbing. The Windows server fixture uses a fixed sample. Delivery through a live game client still needs verification.
 
 ## Player-model IK
 

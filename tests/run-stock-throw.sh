@@ -35,22 +35,61 @@ fi
 fixture=server_throw
 map=svencoop1
 result='THROW PROBE'
+client_archive=
 if [[ ${1:-} == --ladder ]]; then
     shift
     fixture=server_ladder_hook
     map=svencoop2
     result='SvenVR ladder'
+    if [[ ${1:-} == --client-archive ]]; then
+        if [[ ${2:-} != /* || ! -r $2 || $windows == true ]]; then
+            printf 'Pass the absolute path to the Linux client archive.\n' >&2
+            exit 2
+        fi
+        client_archive=$2
+        shift 2
+    fi
 fi
 if [[ $# -lt 3 || $# -gt 4 || $1 != /* || $2 != /* || $3 != /* ||
       ! -d $1 || ! -r $2 || ! -r $3/include/meta_api.h ]] ||
     [[ ! -r ${windows_depot:-$1}/$executable ]] ||
     { ! $windows && [[ ! -x $1/$executable ]]; }; then
-    printf 'Usage: %s [--windows | --windows-depot /path/to/depot] [--ladder] /path/to/Sven /path/to/metamod-library /path/to/Metamod-source [library-path]\n' "$0" >&2
+    printf 'Usage: %s [--windows | --windows-depot /path/to/depot] [--ladder [--client-archive /path/to/client.tar.gz]] /path/to/Sven /path/to/metamod-library /path/to/Metamod-source [library-path]\n' "$0" >&2
     exit 2
 fi
 stock=$1
 metamod=$2
 sdk=$3/include
+
+if [[ $fixture == server_ladder_hook && $windows == false ]]; then
+    # Sven's stock command delta stores the marker in six bits and the angles in eighths.
+    for field in impact_index 'impact_position[0]' 'impact_position[1]' 'impact_position[2]'; do
+        if [[ $field == impact_index ]]; then
+            encoding='DT_INTEGER, 6, 1.0'
+        else
+            encoding='DT_SIGNED | DT_FLOAT, 16, 8.0'
+        fi
+        if ! rg -q -F "DEFINE_DELTA( $field, $encoding )" "$stock/svencoop/delta.lst"; then
+            printf 'Stock Sven command delta changed for %s.\n' "$field" >&2
+            exit 1
+        fi
+    done
+    client_libraries=${4:-}
+    if [[ -n $client_archive ]]; then
+        tar -xzf "$client_archive" -- svenvr
+        client_libraries="$PWD/svenvr${client_libraries:+:$client_libraries}"
+        LD_LIBRARY_PATH="$client_libraries" ldd "$SVENVR_TEST_ROOT/build-linux/desktop_keyboard_test" |
+            rg -F "libsvenvr.so => $PWD/svenvr/libsvenvr.so"
+    fi
+    LD_LIBRARY_PATH="$client_libraries" "$SVENVR_TEST_ROOT/build-linux/desktop_keyboard_test" --ladder-head > ladder-client.log
+    sample=$(sed -n 's/^SVENVR_LADDER_COMMAND //p' ladder-client.log)
+    if [[ -z $sample ]]; then
+        cat ladder-client.log >&2
+        exit 1
+    fi
+    export SVENVR_TEST_LADDER_COMMAND="$sample"
+    printf 'Replaying the Linux client ladder command on the stock server.\n'
+fi
 
 compiler=(c++ -m32 -fPIC)
 if $windows; then
