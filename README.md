@@ -239,6 +239,18 @@ Run automated graphics and game tests on a Linux host inside the software-only t
 
 This requires Bubblewrap, Xvfb, xauth, and Mesa software GL. Vulkan is disabled by default. To test software Vulkan, set `SVENVR_LAVAPIPE_ICD` to an installed Lavapipe manifest. A sandbox or software runtime failure ends the test. Ordinary CTest runs use CPU code and mocked graphics calls.
 
+### Regular Linux validation
+
+Build the Linux targets with Vulkan and `glslangValidator` available, then run the Linux suite with the in-process i386 Monado runtime and its simulated and remote drivers enabled. Use a colon-separated list of absolute library directories, or pass an empty third argument when the loader can find every dependency. The suite uses a private display, CPU rendering, and private loopback networking. The runner removes its staged game trees and logs after each check.
+
+```sh
+SVENVR_LAVAPIPE_ICD=/path/to/lvp_icd.json ./tests/run-linux-validation.sh \
+  "/path/to/Sven Co-op" /path/to/monado32/openxr_monado-dev.json \
+  /path/to/32-bit-libraries "$HOME/.steam/sdk32"
+```
+
+The suite runs Linux CTests, checks both graphics paths, exercises floating panels and the scope on the installed `svencoop1` map, and verifies that either simulated hand can wave through the stock dedicated server relay and UDP observer without stretching any installed player or held model. It also checks reconnects, crowded relays, and stock ladder movement. Exit status 77 means the fixtures passed and the two real clients both stopped at Steam initialization before ordinary LAN sign-on. Exit status 1 indicates a failed check.
+
 To run CTest through the sandbox, copy its test manifest into the writable scratch directory. The built test binaries are executed from the read-only build directory.
 
 ```sh
@@ -258,7 +270,7 @@ SVENVR_LAVAPIPE_ICD=/path/to/lvp_icd.json ./scripts/run-isolated-test.sh --x11 -
   /path/to/monado32/openxr_monado-dev.json /path/to/32-bit-libraries "$HOME/.steam/sdk32"
 ```
 
-Use the dedicated-server test to exercise the AngelScript scheduler and relay in the stock Linux Sven 5.26 server. It queues a wave for a synthetic sender, checks both current and legacy viewers, and records the current viewer’s messages. The test replays the full-wrist messages over UDP loopback through the client’s Studio IK path. It verifies wrist rotation, fixed arm and held-model lengths, recovery under simulated delay, jitter, loss and reordering, and rejection of a delayed pose after death. It also checks the relay’s bandwidth and update interval with 31 senders. Build the Linux tests first. Supply an optional second path if your server needs extra 32-bit libraries. Pass `--keep-output` if you need the server log or the temporary game tree after the run.
+Use the dedicated-server test to exercise the AngelScript scheduler and relay in the stock Linux Sven 5.26 server. It queues a wave for a synthetic sender, checks both current and legacy viewers, and records the current viewer’s messages. The test replays the full-wrist messages over UDP loopback through the client’s Studio IK path. It verifies wrist rotation, fixed arm and held-model lengths, recovery under simulated delay, jitter, loss and reordering, and rejection of a delayed pose after death. It also checks the relay’s bandwidth and update interval with 31 senders. Build the Linux tests first. Supply an optional colon-separated list of absolute library directories if your server or observer needs extra 32-bit libraries. Pass `--keep-output` if you need the server log or the temporary game tree after the run.
 
 ```sh
 ./scripts/run-isolated-test.sh -- bash "$PWD/tests/run-stock-relay.sh" "/path/to/Sven Co-op"

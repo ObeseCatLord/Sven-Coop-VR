@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Exercise the regular i386 Linux adapter with simulated Monado and software graphics.
+set -euo pipefail
+
+if [[ $# != 4 || $1 != /* || ! -r $1/svencoop/maps/svencoop1.bsp ||
+      $2 != /* || ! -r $2 || ( -n $3 && $3 != /* ) ||
+      $4 != /* || ! -r $4/steamclient.so || ! -r ${SVENVR_LAVAPIPE_ICD:-} ]]; then
+    printf 'Set SVENVR_LAVAPIPE_ICD and supply absolute paths to Sven, the i386 Monado manifest, the library search path (or ""), and the Steam sdk32 directory.\n' >&2
+    exit 2
+fi
+project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+build="$project/build-linux"
+runner="$project/scripts/run-isolated-test.sh"
+tests="$project/tests"
+for required in CTestTestfile.cmake libsvenvr.so eye_mask_gl_probe vulkan_gl_probe avatar_subscription_test; do
+    if [[ ! -r $build/$required ]]; then
+        printf 'Build the Linux adapter and Vulkan test targets first. Missing %s.\n' "$build/$required" >&2
+        exit 2
+    fi
+done
+
+game=$1
+runtime=$2
+libraries=$3
+steam_sdk=$4
+failed=0
+run() {
+    local label=$1 result=0
+    shift
+    printf '\n%s\n' "$label"
+    "$runner" "$@" || result=$?
+    if (( result )); then
+        printf '%s exited with %d.\n' "$label" "$result" >&2
+    fi
+    return "$result"
+}
+
+run 'Linux CTest suite' -- bash -ceu '
+    cp "$SVENVR_TEST_ROOT/build-linux/CTestTestfile.cmake" .
+    ctest --output-on-failure -E "^windows_"
+' || failed=1
+run 'Software OpenGL comfort mask and aim beam' --x11 -- "$build/eye_mask_gl_probe" || failed=1
+
+run 'Simulated Monado rendering matrix' --x11 -- bash -ceu '
+    export XR_RUNTIME_JSON="$1" LD_LIBRARY_PATH="$2" XRT_COMPOSITOR_NULL=1 SIMULATED_ENABLE=1
+    export SVENVR_FOVEATION_LEVEL=0 SVENVR_PROBE_CAMERA="-2504 776 -247 180"
+    map="$3/svencoop/maps/svencoop1.bsp"
+    probe="$SVENVR_TEST_ROOT/build-linux/vulkan_gl_probe"
+    # Resolve installed sprites, models and skies from the same location as Sven.
+    cd "$3"
+    check() {
+        local label=$1 evidence=$2 log="$SVENVR_TEST_OUTPUT/render.log"
+        shift 2
+        printf "  %s\n" "$label"
+        if ! "$@" > "$log" 2>&1 || ! rg "$evidence" "$log"; then
+            tail -n 55 "$log" >&2
+            return 1
+        fi
+    }
+    check "Floating menu, keyboard, aim dot, HUD and captured scope" \
+        "Submitted 2 Vulkan stereo frames|transparent gameplay HUD" \
+        env SVENVR_PROBE_WEAPON_GRID=1 "$probe"
+    check "Scripted camera fades and retained view" "Verified cinema fade" \
+        env SVENVR_PROBE_CINEMA=1 "$probe"
+    check "OpenGL XR fallback from Vulkan rejection" "Vulkan rejection fell back to OpenGL stereo" \
+        env SVENVR_PROBE_GRAPHICS_FALLBACK=1 "$probe"
+    check "CPU transfer from a multisampled sRGB framebuffer" "OpenGL capture source uses 4 samples" \
+        env SVENVR_PROBE_MSAA=srgb "$probe"
+    check "OpenXR session restart" "Recreated the OpenXR session" \
+        env SVENVR_PROBE_RESTART=1 "$probe"
+    check "Controller-poll session loss" "ended an empty frame without acquiring" \
+        env SVENVR_PROBE_INPUT_SESSION_LOSS=1 "$probe"
+    check "Native stereo, wrist weapon grid, depth and scope" \
+        "Submitted the weapon grid with native|accepted paired native color and depth" \
+        env SVENVR_DEPTH_COMPOSITION=1 SVENVR_PROBE_DEPTH=1 SVENVR_PROBE_NATIVE_SCOPE=1 \
+        SVENVR_PROBE_NATIVE_GRID=1 "$probe" "$map"
+    check "Depth refusal and color-only recovery" "Recovered color-only stereo" \
+        env SVENVR_DEPTH_COMPOSITION=1 SVENVR_PROBE_DEPTH=1 SVENVR_PROBE_REJECT_DEPTH=1 \
+        SVENVR_PROBE_NATIVE_SCOPE=1 "$probe" "$map"
+    check "Picture-in-picture pixel magnification" "Scope marker spans" \
+        env SVENVR_PROBE_NATIVE_SCOPE=1 SVENVR_PROBE_SCOPE_MAGNIFICATION=1 "$probe" "$map"
+    check "Native eye and scope submission recovery" "Released both eyes|Released the failed scope image" \
+        env SVENVR_PROBE_NATIVE_SCOPE=1 SVENVR_PROBE_NATIVE_SUBMIT_RECOVERY=1 "$probe" "$map"
+    check "HUD and lens upload recovery" "A busy (scope|HUD) upload|Released the failed scope upload" \
+        env SVENVR_PROBE_SCOPE_FENCE_DEFERRAL=1 SVENVR_PROBE_HUD_FENCE_DEFERRAL=1 \
+        SVENVR_PROBE_SCOPE_UPLOAD_RECOVERY=1 "$probe"
+    check "Textured model, hands, flashlight, dynamic light, and effects" \
+        "Submitted both rigid textured hand models|Submitted frames before and after dynamic light expiry|Sven.s flashlight model" \
+        env SVENVR_PROBE_NATIVE_SCOPE=1 SVENVR_PROBE_STUDIO=svencoop/models/player/gordon/gordon.mdl \
+        SVENVR_PROBE_STUDIO_COLORS="20 170" SVENVR_PROBE_HAND_MODELS=1 SVENVR_PROBE_HELD_FLASHLIGHT=1 \
+        SVENVR_PROBE_DYNAMIC_LIGHT="-2480 776 -250 110 255 95 30" SVENVR_PROBE_TEMP_SPRITE=sprites/muzzleflash1.spr \
+        SVENVR_PROBE_BEAM=sprites/laserbeam.spr SVENVR_PROBE_PARTICLES=1 SVENVR_PROBE_TRACERS=1 "$probe" "$map"
+' -- "$runtime" "$libraries" "$game" || failed=1
+
+for hand in left right; do
+    run "Simulated Index $hand-hand wave through the stock Linux relay" --x11 -- bash -ceu '
+        export SVENVR_TEST_WAVE_HAND="$1"
+        SVENVR_PROBE_POSE_WAVE="$PWD/wave.txt" SVENVR_PROBE_CROUCH_TEST=1 \
+            SVENVR_PROBE_PROFILE_RETRY=1 bash "$SVENVR_TEST_ROOT/tests/run-monado-controls.sh" "$2" "$3"
+        bash "$SVENVR_TEST_ROOT/tests/run-stock-relay.sh" --full-roster --monado-wave "$PWD/wave.txt" "$4" ${3:+"$3"}
+    ' -- "$hand" "$runtime" "$libraries" "$game" || failed=1
+done
+run 'Stock Linux relay reconnect and impaired UDP replay' -- \
+    bash "$tests/run-stock-relay.sh" --same-map "$game" ${libraries:+"$libraries"} || failed=1
+run 'Stock Linux relay with 32 players' -- \
+    bash "$tests/run-stock-relay.sh" --crowd "$game" ${libraries:+"$libraries"} || failed=1
+run 'Stock Linux ladder movement' -- \
+    bash "$tests/run-stock-relay.sh" --ladder "$game" ${libraries:+"$libraries"} || failed=1
+
+sign_on=0
+run 'Steam-authenticated ordinary LAN sign-on' --x11 -- \
+    bash "$tests/run-stock-client.sh" "$game" "$runtime" "$libraries" "$steam_sdk" || sign_on=$?
+if (( sign_on != 0 && sign_on != 77 )); then failed=1; fi
+
+if (( failed )); then
+    printf '\nLinux validation failed. See the failed checks above.\n' >&2
+    exit 1
+fi
+if (( sign_on == 77 )); then
+    printf '\nLinux fixtures passed. Steam initialization blocked ordinary LAN sign-on.\n' >&2
+    exit 77
+fi
+printf '\nLinux fixtures and ordinary LAN sign-on passed.\n'

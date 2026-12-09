@@ -68,9 +68,18 @@ if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -d $1 ]] ||
    { $ladder && { $crowd || $full_roster || $same_map || [[ -n $monado_wave || -n $wine_observer ]]; }; }; then
     usage
 fi
-if [[ $# == 2 && ( $2 != /* || ! -d $2 ) ]]; then
-    printf 'The extra library directory must be an existing absolute path.\n' >&2
-    exit 2
+if [[ $# == 2 ]]; then
+    IFS=: read -r -a library_dirs <<< "$2"
+    if [[ $2 == *: || $2 == *$'\n'* ]] || (( ! ${#library_dirs[@]} )); then
+        printf 'The library path must contain existing absolute directories separated by colons.\n' >&2
+        exit 2
+    fi
+    for directory in "${library_dirs[@]}"; do
+        if [[ $directory != /* || ! -d $directory ]]; then
+            printf 'Invalid library directory: %s\n' "$directory" >&2
+            exit 2
+        fi
+    done
 fi
 
 observer=("$SVENVR_TEST_ROOT/build-linux/avatar_subscription_test")

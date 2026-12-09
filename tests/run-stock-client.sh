@@ -5,7 +5,7 @@ set -euo pipefail
 if [[ -z ${SVENVR_TEST_ROOT:-} || $PWD != "${SVENVR_TEST_OUTPUT:-}" || -z ${DISPLAY:-} ||
       -e /dev/dri || -e /dev/nvidiactl || -z ${VK_DRIVER_FILES:-} || $VK_DRIVER_FILES == /dev/null ||
       $# != 4 || $1 != /* || ! -x $1/svencoop_linux || ! -x $1/svends_i686 ||
-      $2 != /* || ! -r $2 || $3 != /* || $4 != /* || ! -r $4/steamclient.so ]]; then
+      $2 != /* || ! -r $2 || ( -n $3 && $3 != /* ) || $4 != /* || ! -r $4/steamclient.so ]]; then
     printf 'Use the isolated X11 runner with Lavapipe. Supply the Sven install, Monado manifest, library path and Steam sdk32 directory.\n' >&2
     exit 2
 fi
@@ -36,7 +36,7 @@ mkfifo server.stdin
 exec 7<>server.stdin
 (
     cd server
-    export LD_LIBRARY_PATH="$PWD:$libraries"
+    export LD_LIBRARY_PATH="$PWD${libraries:+:$libraries}"
     exec ./svends_i686 -nobreakpad -nomaster -port "$port" -maxplayers 4 +sv_lan 1 +log on +map "$map" <&7
 ) > server.log 2>&1 &
 server_pid=$!
@@ -60,11 +60,12 @@ run_client() {
         mkdir -p -- "$HOME/.steam" || exit 1
         ln -s -- "$steam_sdk" "$HOME/.steam/sdk32" || exit 1
         export SteamAppId=225840 SteamGameId=225840 SteamNoOverlay=1 SDL_AUDIODRIVER=dummy
-        export LD_LIBRARY_PATH="$PWD:$libraries"
+        export LD_LIBRARY_PATH="$PWD${libraries:+:$libraries}"
         command=(./svencoop_linux)
         if [[ $slot == modded ]]; then
             export XR_RUNTIME_JSON="$monado" XRT_COMPOSITOR_NULL=1 SIMULATED_ENABLE=1
-            command=("$SVENVR_TEST_ROOT/scripts/launch-linux.sh" --steam-frame "$PWD")
+            export SVENVR_STEREO=1 SVENVR_FOVEATION_LEVEL=0
+            command=("$SVENVR_TEST_ROOT/scripts/launch-linux.sh" "$PWD")
         fi
         exec "${command[@]}" -nobreakpad -windowed -w 800 -h 600 -novid -console \
             +name "$name" +connect "127.0.0.1:$port" 7>&-
