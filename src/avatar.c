@@ -139,6 +139,12 @@ typedef struct {
 } PoseDrawStats;
 
 typedef struct {
+    VrVec3 origin;
+    uint32_t at;
+    bool known;
+} PoseRenderPosition;
+
+typedef struct {
     int generation, sequence, reset_sequence;
     float previous_yaw, yaw;
     VrHeadTilt previous_tilt, tilt;
@@ -148,6 +154,7 @@ typedef struct {
     unsigned applied_hands;
     PoseDrawStats draw_stats;
     RemoteHand hands[2];
+    PoseRenderPosition render_position;
 } RemotePose;
 
 enum { ArmJoints = 3, HeadJoint = 2*ArmJoints };
@@ -495,6 +502,7 @@ static void pose_reset(RemotePose *pose, uint32_t now, int generation, int seque
         pose->previous_tilt_weight = pose->tilt_weight;
         pose->head_recovery_from = 1;
         pose->last_gap = 0;
+        pose->render_position.known = false;
     }
     pose->reset_seen = true;
     pose->reset_sequence = sequence;
@@ -604,7 +612,10 @@ static int text_message(const char *name, int length, void *message)
             interval = shorter < MaxPoseIntervalMs ? shorter : MaxPoseIntervalMs;
         }
         if (!same_generation) *pose = (RemotePose){0};
-        else if (pose->relative != relative) memset(pose->hands, 0, sizeof(pose->hands));
+        else if (pose->relative != relative) {
+            memset(pose->hands, 0, sizeof(pose->hands));
+            pose->render_position.known = false;
+        }
         for (unsigned i = 0; i < 2; ++i) {
             RemoteHand *hand = &pose->hands[i];
             if (!(v[4] & (1 << i))) {
@@ -1334,6 +1345,31 @@ static void record_wrist_draw(RemotePose *pose, uint32_t now, unsigned hand, VrA
     ++stats->applied[hand];
 }
 
+static bool track_pose_render_position(RemotePose *pose, RemotePose *live, VrVec3 origin, uint32_t now)
+{
+    if (!pose->relative) return true;
+    PoseRenderPosition previous = pose->render_position;
+    uint32_t elapsed = now - previous.at;
+    if (previous.known && elapsed < PoseTimeoutMs) {
+        float dx = origin.x - previous.origin.x;
+        float dy = origin.y - previous.origin.y;
+        float dz = origin.z - previous.origin.z;
+        float limit = 128.f + 2.f * elapsed; /* Same movement allowance as the relay. */
+        if (dx*dx + dy*dy + dz*dz > limit*limit) {
+            /* The stock entity can jump before the relay's reliable reset arrives.
+               Discard the current sample from this stereo frame and the live stream. */
+            if (live->active && live->generation == pose->generation)
+                pose_reset(live, SDL_GetTicks(), live->generation, live->sequence);
+            if (pose != live) pose_reset(pose, now, pose->generation, pose->sequence);
+            return false;
+        }
+    }
+    pose->render_position = (PoseRenderPosition){.origin = origin, .at = now, .known = true};
+    if (live != pose && live->active && live->generation == pose->generation)
+        live->render_position = pose->render_position;
+    return true;
+}
+
 static void draw_points(void)
 {
     const StudioHeader *header = active_header;
@@ -1347,7 +1383,7 @@ static void draw_points(void)
     }
 
     RemotePose *live_pose = &poses[player->slot];
-    const RemotePose *pose = stereo_poses_valid ? &stereo_poses[player->slot] : live_pose;
+    RemotePose *pose = stereo_poses_valid ? &stereo_poses[player->slot] : live_pose;
     uint32_t now = stereo_poses_valid ? stereo_pose_time : SDL_GetTicks();
     /* The first draw after a peer change can precede both the poll and the next message. */
     if (!pose->active || now-pose->received >= PoseTimeoutMs || !avatar_peer() || !subscription) {
@@ -1360,6 +1396,13 @@ static void draw_points(void)
     if (!world || !light) { render_studio_points(); return; }
     if (header == player->weapon_header) {
         draw_held_weapon(header, bones, world, light, player);
+        return;
+    }
+    VrVec3 render_origin;
+    memcpy(&render_origin, (const unsigned char *)entity + offsetof(ViewEntity, render.origin),
+           sizeof(render_origin));
+    if (!track_pose_render_position(pose, live_pose, render_origin, now)) {
+        render_studio_points();
         return;
     }
     int parents[VR_STUDIO_BONES], indices[VR_ATTACHMENT_JOINTS];
@@ -1377,9 +1420,6 @@ static void draw_points(void)
     body_yaw *= radians;
     /* The stock torso supplies the elbow direction. The tracked yaw only turns the head. */
     VrVec3 right = shoulder_axis(original, indices, body_yaw);
-    VrVec3 render_origin = {0};
-    memcpy(&render_origin, (const unsigned char *)entity + offsetof(ViewEntity, render.origin),
-           sizeof(render_origin));
     bool solved = false;
     for (unsigned i = 0; i < 2; ++i) {
         const RemoteHand *hand = &pose->hands[i];

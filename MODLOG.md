@@ -1653,3 +1653,8 @@
 
 - When the runtime rejects a scoped frame with additional overlays, the next scoped frame reserves the overlay slot for the scope. An invalid layer error with projection depth first uses the existing color-only retry. If the standalone scope still fails, stereo continues with the inset disabled for the session and the desktop retains its stock weapon FOV.
 - The isolated Monado software probe injected a layer-limit rejection and then submitted both eyes with the scope. It also verified scope priority at a two-layer limit. All 52 Linux CTests passed, and the rebuilt Linux archive passed the adapter's scope placement and fallback checks.
+
+## Clear cached avatar poses when the stock player teleports
+
+- Sven can move the rendered player before the reliable relay reset reaches the observer. The client now checks abrupt position changes between recent draws, within the relay's time-based allowance for normal movement. A large jump clears the current pose in both the stereo snapshot and live stream so a new pose can start from stock animation.
+- The previous Linux archive reproduced the stale pose after the model jumped. The rebuilt archive passed the same test, including a pose arriving between eye passes and fixed-length arms when tracking resumed. All 52 Linux CTests passed inside the isolated runner.

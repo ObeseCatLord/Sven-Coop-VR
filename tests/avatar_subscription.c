@@ -1803,8 +1803,23 @@ static bool stock_relay_wave(const StudioInterface *studio, const char *recordin
         goto done;
     int length = snprintf(last_pose, sizeof(last_pose), "\002SVIK5 11802 %d %d 5%s",
         remote.index, generation, replacement+tail_at);
-    if (length < 0 || (size_t)length >= sizeof(last_pose) ||
-        !deliver_datagram(relay, &observer_address, observer, reset) ||
+    if (length < 0 || (size_t)length >= sizeof(last_pose)) goto done;
+    // The entity's new position is visible before the reliable reset packet.
+    remote.origin[2] += 512;
+    VrBoneMatrix teleported_stock[sizeof(stock) / sizeof(*stock)];
+    memcpy(teleported_stock, stock, sizeof(stock));
+    for (unsigned bone = 0; bone < sizeof(stock) / sizeof(*stock); ++bone)
+        for (unsigned axis = 0; axis < 3; ++axis)
+            teleported_stock[bone].row[axis][3] += remote.origin[axis];
+    simulate_render(studio);
+    bool used_stock = !memcmp(drawn, teleported_stock, sizeof(drawn)) &&
+        !memcmp(attached_drawn, attached_stock, sizeof(attached_drawn));
+    remote.origin[2] -= 512;
+    if (!used_stock) {
+        fputs("A cached pose survived the stock entity teleport before the relay reset.\n", stderr);
+        goto done;
+    }
+    if (!deliver_datagram(relay, &observer_address, observer, reset) ||
         !deliver_datagram(relay, &observer_address, observer, last_pose)) goto done;
     simulate_render(studio);
     if (memcmp(drawn, stock, sizeof(stock)) || memcmp(attached_drawn, attached_stock, sizeof(attached_stock)) ||
@@ -1852,7 +1867,7 @@ done:
             "A same-map restart rejected the old stream and restored fixed-length IK on the same connection." :
             "A level change rejected the old stream and restored fixed-length IK on the same connection.");
         puts("The stock relay preserved one-hand loss, head-only tracking, and both hands recovering with fixed arm lengths.");
-        puts("The teleport reset rejected a delayed pose and the next fresh sample restored fixed-length IK.");
+        puts("Stock animation covered the teleport before the reset, and a fresh sample restored fixed-length IK.");
         puts("Explicit pose suspension reset the model and held weapon, then resumed on the same connection.");
         if (model_count)
             printf("Stock server wrist messages moved %u installed player and weapon pairs, preserved every joint length, and reset on death.\n",
@@ -2342,15 +2357,22 @@ int main(int argc, char **argv)
         fabsf(length_between(1, 2) - 10) > .01f ||
         memcmp(drawn, drawn_light, sizeof(drawn))) return 21;
     remote.origin[0] = remote.origin[1] = 0;
+    // A stock position update can arrive before the server's teleport reset.
+    vr_avatar_begin_stereo_frame();
     deliver_pose('2', "11800 2 7 3 3 0 8 -8 26 8 8 26");
     simulate_render(studio);
-    if (memcmp(&drawn[3], &stock[3], 3 * sizeof(*stock))) return 22;
+    if (memcmp(drawn, stock, sizeof(stock))) return 22;
     ticks += 85;
-    deliver_pose('2', "11800 2 7 4 2 0 0 0 0 8 8 26");
+    deliver_pose('2', "11800 2 7 4 3 0 8 -8 26 8 8 26");
     simulate_render(studio);
-    if (fabsf(drawn[5].row[2][3] - 26) > .01f) return 23;
-    ticks += 55;
+    if (memcmp(drawn, stock, sizeof(stock))) return 23;
+    vr_avatar_end_stereo_frame();
+    simulate_render(studio);
+    if (fabsf(drawn[5].row[2][3] - 26) > .01f ||
+        fabsf(length_between(3, 4) - 12) > .01f || fabsf(length_between(4, 5) - 10) > .01f)
+        return 23;
     deliver_pose('2', "11800 2 7 5 2 0 0 0 0 8 8 26");
+    ticks += 55;
     simulate_render(studio);
     if (fabsf(drawn[5].row[2][3] - 20.5f) > .01f ||
         fabsf(drawn[2].row[2][3] - 26) > .01f ||
