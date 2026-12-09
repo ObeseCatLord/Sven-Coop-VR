@@ -146,7 +146,7 @@ run 'Stock Linux relay restart on the same map and impaired UDP replay' -- \
 run 'Stock Linux relay transition from svencoop1 to svencoop2' -- \
     bash "$tests/run-stock-relay.sh" --full-roster "${relay_archive[@]}" "$game" ${libraries:+"$libraries"} || failed=1
 run 'Stock Linux relay with 32 players' -- \
-    bash "$tests/run-stock-relay.sh" --crowd "${relay_archive[@]}" "$game" ${libraries:+"$libraries"} || failed=1
+    bash "$tests/run-stock-relay.sh" --crowd "${engine_messages[@]}" "${relay_archive[@]}" "$game" ${libraries:+"$libraries"} || failed=1
 run 'Stock Linux ladder movement' -- \
     bash "$tests/run-stock-relay.sh" --ladder "$game" ${libraries:+"$libraries"} || failed=1
 run 'Stock Linux look-directed swimming' -- \

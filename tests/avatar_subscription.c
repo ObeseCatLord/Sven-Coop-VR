@@ -2031,21 +2031,24 @@ static bool packed_pose_boundaries(void)
     return !vr_pose_unpack(packet, sizeof(packet), values);
 }
 
-static bool stock_crowd_wave(const StudioInterface *studio, const char *recording)
+static bool stock_crowd_wave(const StudioInterface *studio, const char *recording,
+                            const char *other_recording, unsigned viewer)
 {
-    enum { FirstSender = 2, LastSender = 32, Poses = 2 * (LastSender - FirstSender + 1) };
+    enum { LastSender = 32, Poses = 2 * (LastSender - 1) };
     FILE *file = fopen(recording, "r");
     if (!file) return false;
+    FILE *other = fopen(other_recording, "r");
     char samples[2][LastSender + 1][128] = {0};
     struct sockaddr_in relay_address, observer_address;
     TestSocket relay = bind_loopback(&relay_address), observer = bind_loopback(&observer_address);
     bool ok = false;
-    if (relay == TestInvalidSocket || observer == TestInvalidSocket) goto finish;
+    if (!other || relay == TestInvalidSocket || observer == TestInvalidSocket) goto finish;
     for (unsigned i = 0; i < Poses; ++i) {
         char packet[128];
         int fields[20];
         if (!read_stock_payload(file, packet) || !vr_pose_unpack(packet, strlen(packet) + 1, fields) ||
-            fields[0] != 11800 || fields[1] < FirstSender || fields[1] > LastSender ||
+            fields[0] != confirmation_nonce || fields[1] == (int)viewer ||
+            fields[1] < 1 || fields[1] > LastSender ||
             fields[2] <= 0 || fields[4] != 3)
             goto finish;
         bool wave_left = fields[1] % 2 != 0;
@@ -2058,13 +2061,32 @@ static bool stock_crowd_wave(const StudioInterface *studio, const char *recordin
         strcpy(saved, packet);
     }
     if (fgetc(file) != EOF || ferror(file)) goto finish;
+
+    // Deliver the other recipient's genuine datagrams while our stream is empty.
+    // Packets from a player common to both rosters must still be rejected.
+    const int other_nonce = viewer == 1 ? 11801 : 11800;
+    bool shared_sender = false;
+    for (unsigned i = 0; i < Poses; ++i) {
+        char packet[128];
+        int fields[20];
+        if (!read_stock_payload(other, packet) || !vr_pose_unpack(packet, strlen(packet) + 1, fields) ||
+            fields[0] != other_nonce ||
+            !deliver_datagram(relay, &observer_address, observer, packet)) goto finish;
+        if (fields[1] >= 3) shared_sender = true;
+    }
+    char status[512];
+    vr_avatar_format_pose_status(status, sizeof(status));
+    if (!shared_sender || fgetc(other) != EOF || ferror(other) ||
+        !strstr(status, "samples received 0")) goto finish;
+
     for (unsigned stage = 0; stage < 3; ++stage) {
-        for (unsigned slot = FirstSender; slot <= LastSender; ++slot) {
-            if (stage && slot % 2 != stage - 1) continue;
+        for (unsigned slot = 1; slot <= LastSender; ++slot) {
+            if (slot == viewer || (stage && slot % 2 != stage - 1)) continue;
             if (!deliver_datagram(relay, &observer_address, observer, samples[stage != 0][slot])) goto finish;
         }
         ticks += 85;
-        for (unsigned slot = FirstSender; slot <= LastSender; ++slot) {
+        for (unsigned slot = 1; slot <= LastSender; ++slot) {
+            if (slot == viewer) continue;
             remote.index = slot;
             simulate_render(studio);
             bool wave_left = slot % 2 != 0;
@@ -2079,7 +2101,7 @@ static bool stock_crowd_wave(const StudioInterface *studio, const char *recordin
         }
     }
     ticks += 350;
-    for (unsigned slot = FirstSender; slot <= LastSender; ++slot) {
+    for (unsigned slot = 1; slot <= LastSender; ++slot) {
         remote.index = slot;
         simulate_render(studio);
         if (memcmp(drawn, stock, sizeof(stock))) goto finish;
@@ -2088,9 +2110,12 @@ static bool stock_crowd_wave(const StudioInterface *studio, const char *recordin
 finish:
     if (relay != TestInvalidSocket) close_socket(relay);
     if (observer != TestInvalidSocket) close_socket(observer);
+    if (other) fclose(other);
     fclose(file);
-    if (ok) puts("All 31 captured teammates waved with their assigned hand, kept both arm lengths fixed, and restored stock animation after expiry.");
-    else fputs("Crowd recording did not produce 31 independent fixed-length waves.\n", stderr);
+    if (ok)
+        printf("Viewer %u rejected the other subscription and saw all 31 teammates wave at fixed arm lengths before returning to stock animation.\n",
+            viewer);
+    else fprintf(stderr, "Crowd recording failed for viewer %u.\n", viewer);
     return ok;
 }
 
@@ -2119,7 +2144,9 @@ int main(int argc, char **argv)
     bool stock_relay = argc >= 3 && (argc - 3) % 2 == 0 && !strcmp(argv[1], "--stock-relay");
     bool engine_textmsg = argc == 5 && !strcmp(argv[1], "--stock-monado-textmsg");
     bool stock_monado = engine_textmsg || (argc == 5 && !strcmp(argv[1], "--stock-monado"));
-    bool stock_crowd = argc == 3 && !strcmp(argv[1], "--stock-crowd");
+    bool stock_crowd = argc == 5 && !strcmp(argv[1], "--stock-crowd") &&
+        (!strcmp(argv[2], "1") || !strcmp(argv[2], "2"));
+    unsigned crowd_viewer = stock_crowd ? (unsigned)(argv[2][0] - '0') : 0;
     bool scope_models = argc == 4 && !strcmp(argv[1], "--scope-models");
     if (argc != 1 && !loopback && !listen && !steam && !manual && !retry &&
         !stock_relay && !stock_monado && !stock_crowd && !scope_models) return 1;
@@ -2236,7 +2263,13 @@ int main(int argc, char **argv)
     }
     if (stock_relay || stock_monado)
         return stock_relay_wave(studio, argv[2], (unsigned)(argc - 3) / 2, argv + 3, stock_monado, engine_textmsg) ? 0 : 54;
-    if (stock_crowd) return stock_crowd_wave(studio, argv[2]) ? 0 : 101;
+    if (stock_crowd) {
+        if (crowd_viewer == 2) {
+            vr_avatar_reset();
+            poll_avatar(true);
+        }
+        return stock_crowd_wave(studio, argv[3], argv[4], crowd_viewer) ? 0 : 101;
+    }
     vr_avatar_capture_studio(&captured, NULL);
     remote.render_mode = 2;
     remote.render_amount = 128;

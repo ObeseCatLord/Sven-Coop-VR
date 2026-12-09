@@ -94,7 +94,7 @@ if [[ $# -lt 1 || $# -gt 2 || $1 != /* || ! -d $1 ]] ||
    { [[ -n $client_archive && -n $wine_observer ]]; } ||
    { [[ -n $movement_test ]] && { $crowd || $full_roster || $same_map || [[ -n $monado_wave || -n $wine_observer || -n $pose_archive || -n $client_archive ]]; }; } ||
    { [[ $movement_test == swim ]] && $use_wine; } ||
-   { [[ -n $metamod ]] && { $use_wine || [[ -z $monado_wave ]]; }; }; then
+   { [[ -n $metamod ]] && { $use_wine || { [[ -z $monado_wave ]] && ! $crowd; }; }; }; then
     usage
 fi
 if [[ $# == 2 ]]; then
@@ -383,7 +383,7 @@ fi
 
 if $crowd; then
     for ((attempt = 1; attempt <= 300; ++attempt)); do
-        if rg -q 'SvenVR crowd lab (PASS|FAIL)|Failed to compile|Failed to load plugin' "$log"; then break; fi
+        if rg -q 'SvenVR crowd lab (PASS|FAIL)|Plugin script compilation failed|Failed to compile|Failed to load plugin' "$log"; then break; fi
         kill -0 "$server" 2>/dev/null || break
         sleep .2
     done
@@ -391,9 +391,33 @@ if $crowd; then
         tail -n 80 "$log" >&2
         exit 1
     fi
-    sed -n -e 's/\r$//' -e 's/^.* SvenVR crowd TextMsg: //p' "$log" > ../crowd-pose-messages.txt
+    for viewer in 1 2; do
+        sed -n -e 's/\r$//' -e "s/^.* SvenVR crowd TextMsg $viewer: //p" "$log" > "../crowd-$viewer.txt"
+    done
+    if [[ -n $metamod ]]; then
+        python3 - "$log" ../crowd-1.txt ../crowd-2.txt <<'PY'
+import re
+import sys
+from pathlib import Path
+
+log = Path(sys.argv[1]).read_bytes()
+if b"SvenVR engine TextMsg FAIL" in log:
+    raise SystemExit("Crowd relay sent an incorrectly framed engine TextMsg")
+captured = set(re.findall(rb"SvenVR engine TextMsg: ([12]) (\d+) ([0-9a-f]+)\r?$", log, re.MULTILINE))
+for recipient, path in enumerate(sys.argv[2:], 1):
+    recorded = Path(path).read_bytes().splitlines()
+    if len(recorded) != 62:
+        raise SystemExit(f"Expected 62 captured poses for viewer {recipient}")
+    for pose in recorded:
+        expected = (str(recipient).encode(), b"8", (b"\x02" + pose + b"\0").hex().encode())
+        if expected not in captured:
+            raise SystemExit(f"Engine TextMsg missing or routed incorrectly for viewer {recipient}")
+print("Verified both viewers' compact payloads and destinations at Sven's engine send API.")
+PY
+    fi
     export LD_LIBRARY_PATH="$PWD${2:+:$2}"
-    "${observer[@]}" --stock-crowd ../crowd-pose-messages.txt
+    "${observer[@]}" --stock-crowd 1 ../crowd-1.txt ../crowd-2.txt
+    "${observer[@]}" --stock-crowd 2 ../crowd-2.txt ../crowd-1.txt
     exit
 fi
 

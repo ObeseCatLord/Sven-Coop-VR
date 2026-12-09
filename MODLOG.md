@@ -1638,3 +1638,8 @@
 
 - The Linux observer could reuse a subscription ID from two sign-ons ago if the performance counter repeated its low digits. A queued pose carrying that ID could animate a player after a same-map restart. The observer now seeds its ID once and advances it at every subscription.
 - The regression delivers a pose from the oldest of three subscriptions, then delivers the current pose. The previous client archive reproduced the failure, and the rebuilt archive rejected the old pose and applied the new one. All 51 Linux CTests passed. The stock dedicated-server fixture also verified same-map restart, plugin reload and fixed-length waves under queued, dropped and reordered UDP delivery.
+
+## Verify both directions of the crowded Linux relay
+
+- The stock 32-player server checked all 992 sender-viewer pairs, with at least 17 samples per pair, a peak of 848 bytes per viewer tick, and a longest gap of 174 ms in the instrumented run.
+- Two independent observers loaded the packaged Linux adapter. Each saw the other viewer and 30 more teammates wave, kept both arm segments fixed, and restored stock animation after expiry. Each also rejected the other viewer’s packets, including packets from teammates common to both viewers. The Metamod fixture verified Sven’s outgoing message bytes and recipients for both recordings.

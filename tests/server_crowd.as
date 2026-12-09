@@ -120,8 +120,8 @@ void SvenVRCrowdCapture(CBasePlayer@ viewer, const string& in payload, bool reli
     g_crowdLast[pair] = g_Engine.time;
     SvenVRPoseSample@ sample = g_svenVrSamples[source];
     const uint height = (source % 2 != 0 ? sample.left.z : sample.right.z) == 26 ? 2 : 1;
-    if (audience == 1 && (g_crowdHeights[pair] & height) == 0)
-        g_Game.AlertMessage(at_logged, "SvenVR crowd TextMsg: %1\n", payload);
+    if (audience <= 2 && (g_crowdHeights[pair] & height) == 0)
+        g_Game.AlertMessage(at_logged, "SvenVR crowd TextMsg %1: %2\n", audience, payload);
     g_crowdHeights[pair] |= height;
 }
 
