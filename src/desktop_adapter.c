@@ -1244,6 +1244,13 @@ static void update_weapon_grid(bool available)
     }
 }
 
+static bool jump_input_available(void)
+{
+    const VrHand *hand = &vr.hands[roles.jump];
+    VrAction button = roles.jump_second ? VR_SECONDARY : VR_PRIMARY;
+    return vr_hand_has_pose(hand) && vr_hand_button_ready(hand, button);
+}
+
 static void move(float frametime, UserCmd *cmd, int active)
 {
     comfort_moving = false;
@@ -1294,7 +1301,6 @@ static void move(float frametime, UserCmd *cmd, int active)
     }
     const VrHand *support = &vr.hands[1-dominant_hand];
     const VrHand *dominant = &vr.hands[dominant_hand];
-    const VrHand *jump_hand = &vr.hands[roles.jump];
     const VrHand *turn_hand = &vr.hands[roles.turn];
     const VrHand *walk_hand = &vr.hands[roles.walk];
     VrHand button_hands[2] = {vr.hands[0], vr.hands[1]};
@@ -1304,7 +1310,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     }
     VrMovementButtons movement_buttons = vr_controls_movement_buttons(roles, button_hands);
     bool quick_jump_enabled = !one_hand && quick_crouch_jump && base.water_level < 2;
-    VrJumpAction jump_action = vr_quick_jump(&jump, quick_jump_enabled && jump_hand->aim_valid,
+    VrJumpAction jump_action = vr_quick_jump(&jump, quick_jump_enabled && jump_input_available(),
                                            movement_buttons.jump, now);
     XrVector3f head = head_position();
     float tracking_yaw = body_yaw();
@@ -1493,7 +1499,7 @@ static void move(float frametime, UserCmd *cmd, int active)
         cmd->impulse = SVEN_FLASHLIGHT_IMPULSE;
         flashlight_pending = false;
     }
-    bool walk_tracked = walk_hand->stick_active && (walk_hand->aim_valid || walk_hand->grip_valid);
+    bool walk_tracked = walk_hand->stick_active && vr_hand_has_pose(walk_hand);
     VrMoveAxes walk_axes = walk_tracked ? (VrMoveAxes){walk_hand->stick.y, walk_hand->stick.x} :
         (VrMoveAxes){NAN, NAN};
     bool walk_allowed = vr_scope_stick(&scope_stick, weapon_id, scope_zoomed(),
@@ -1555,11 +1561,9 @@ static void move(float frametime, UserCmd *cmd, int active)
         cmd->side += walk.side * speed;
         cmd->up += swim_up * speed;
     }
-    if (!one_hand) {
-        if (support->grip_valid &&
-            (support->bumper || (control_layout == VR_LAYOUT_DEFAULT && support->trigger > .55f)))
-            cmd->buttons |= SVEN_USE_BUTTON;
-    }
+    if (!one_hand && vr_hand_has_pose(support) &&
+        (support->bumper || (control_layout == VR_LAYOUT_DEFAULT && support->trigger > .55f)))
+        cmd->buttons |= SVEN_USE_BUTTON;
     if (gesture_use) {
         bool available = vr.position_tracked && dominant->aim_valid && !braced;
         bool reach_with_weapon = vr_controls_reach_use(&reach_use[dominant_hand],
@@ -2341,6 +2345,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         bool frame = vr_begin_frame(&vr);
         /* Sven may issue no movement commands while positional tracking is unavailable. */
         if (!frame || !vr.render || !vr.focused || !vr.position_tracked) room_motion.valid = false;
+        if (!one_hand && quick_crouch_jump && (!frame || !vr.render || !vr.focused || !jump_input_available()))
+            vr_quick_jump(&jump, false, false, 0);
         if (vr.local_origin_changed) {
             /* Reset tracking-space history and retain the player's artificial turn. */
             float saved_turn_yaw = turn_yaw;

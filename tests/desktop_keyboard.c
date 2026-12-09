@@ -36,6 +36,8 @@ static bool swim_fixture, swim_duck;
 static float swim_head_pitch, swim_weapon_pitch;
 static bool headset_turned;
 static bool room_scale_fixture;
+static bool digital_movement_fixture, movement_jump_ready, movement_jump, movement_support;
+static unsigned movement_jump_poses, movement_support_poses;
 static bool head_orientation_lost;
 static unsigned pose_samples, pose_stops;
 static int pose_mask;
@@ -271,6 +273,18 @@ bool vr_begin_frame(VrSession *vr)
     if (room_scale_fixture) {
         vr->position_tracked = !lost_poses;
         vr->time = (XrTime)scope_time * 1000000;
+    }
+    if (digital_movement_fixture) {
+        VrHand *jump = &vr->hands[1], *support = &vr->hands[0];
+        jump->aim_valid = (movement_jump_poses & 1u) != 0;
+        jump->grip_valid = (movement_jump_poses & 2u) != 0;
+        jump->buttons_ready = movement_jump_ready ? 1u << VR_PRIMARY : 0;
+        jump->primary = movement_jump_ready && movement_jump;
+        support->aim_valid = (movement_support_poses & 1u) != 0;
+        support->grip_valid = (movement_support_poses & 2u) != 0;
+        support->buttons_ready = 1u << VR_PRIMARY;
+        support->primary = movement_support;
+        support->trigger = movement_support ? 1 : 0;
     }
     if (backpack_fixture) {
         vr->position_tracked = true;
@@ -573,6 +587,59 @@ static int test_room_scale_tracking_gap(void)
     return 0;
 }
 
+static int test_digital_movement_tracking(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_CONTROLS", "default", 1) ||
+        setenv("SVENVR_HANDEDNESS", "right", 1) || setenv("SVENVR_QUICK_CROUCH_JUMP", "1", 1) ||
+        setenv("SVENVR_GESTURE_USE", "0", 1) || setenv("SVENVR_PHYSICAL_CROUCH", "0", 1)) return 1;
+    stereo_dropout = digital_movement_fixture = true;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!refdef || !move) return 2;
+
+    enum { Aim = 1, Grip = 2, Use = 1u << 5, Movement = SVENVR_IN_JUMP | SVENVR_IN_DUCK | Use };
+    const struct {
+        uint32_t tick;
+        unsigned jump_poses, support_poses;
+        bool jump_ready, jump, support;
+        uint16_t expected;
+    } steps[] = {
+        {0, Grip, Aim, true, false, false, 0},
+        {10, Grip, Aim, true, true, true, Movement},
+        {50, Grip, Aim, false, true, false, 0},
+        {60, Grip, Aim, true, true, false, 0},
+        {70, Grip, Aim, true, false, false, 0},
+        {100, Grip, Aim, true, true, false, SVENVR_IN_JUMP},
+        {140, Grip, Aim, true, false, false, 0},
+        {180, Grip, Aim, true, true, false, SVENVR_IN_DUCK},
+        {205, 0, 0, true, true, true, 0},
+    };
+    vr_desktop_swap(window, swap);
+    for (unsigned i = 0; i < sizeof(steps) / sizeof(*steps); ++i) {
+        scope_time = steps[i].tick;
+        movement_jump_poses = steps[i].jump_poses;
+        movement_support_poses = steps[i].support_poses;
+        movement_jump_ready = steps[i].jump_ready;
+        movement_jump = steps[i].jump;
+        movement_support = steps[i].support;
+        if (!draw_stereo(refdef)) return 3;
+        vr_desktop_swap(window, swap);
+        // Sven issues no movement command during this simulated action outage.
+        if (!steps[i].jump_ready) continue;
+        TestMove command = {0};
+        move(.01f, &command, 1);
+        if (!submitted_stereo || (command.buttons & Movement) != steps[i].expected) {
+            fprintf(stderr, "Movement step %u produced buttons %#x, expected %#x\n",
+                i, (unsigned)(command.buttons & Movement), (unsigned)steps[i].expected);
+            return 4;
+        }
+    }
+    puts("The remaining controller pose kept digital gameplay available, and a disabled jump action reset double-press timing.");
+    return 0;
+}
+
 static int test_stereo_dropout(void)
 {
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
@@ -843,6 +910,7 @@ static int print_swim_commands(void)
         swim_head_pitch = head_pitch[i];
         swim_weapon_pitch = weapon_pitch[i];
         swim_duck = i == 3;
+        walk_grip = !swim_duck; /* The crouch button still has tracked aim. */
         vr_desktop_swap(window, swap);
         if (!draw_stereo(refdef)) return 4;
         TestMove cmd = {0};
@@ -1492,6 +1560,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--stereo-dropout")) return test_stereo_dropout();
     if (argc == 2 && !strcmp(argv[1], "--room-scale-tracking-gap")) return test_room_scale_tracking_gap();
     if (argc == 2 && !strcmp(argv[1], "--pose-head-tracking-gap")) return test_pose_head_tracking_gap();
+    if (argc == 2 && !strcmp(argv[1], "--digital-movement-tracking")) return test_digital_movement_tracking();
     if (argc == 2 && !strcmp(argv[1], "--scope-release")) return test_scope_release();
     if (argc == 2 && !strcmp(argv[1], "--external-text-retry")) return test_external_text_retry();
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_KEYBOARD", "steamvr", 1)) return 1;

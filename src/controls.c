@@ -697,8 +697,8 @@ VrMovementButtons vr_controls_movement_buttons(VrHandRoles roles, const VrHand h
     const VrHand *jump = &hands[roles.jump];
     const VrHand *duck = &hands[roles.duck];
     return (VrMovementButtons){
-        .jump = jump->aim_valid && (roles.jump_second ? jump->secondary : jump->primary),
-        .duck = duck->grip_valid && (roles.duck_second ? duck->secondary : duck->primary),
+        .jump = vr_hand_has_pose(jump) && (roles.jump_second ? jump->secondary : jump->primary),
+        .duck = vr_hand_has_pose(duck) && (roles.duck_second ? duck->secondary : duck->primary),
     };
 }
 

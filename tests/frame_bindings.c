@@ -1032,6 +1032,13 @@ static bool alternate_layouts(void)
             VrMovementButtons regular = vr_controls_movement_buttons(normal, hands);
             VrMovementButtons reversed = vr_controls_movement_buttons(swapped, hands);
             if (!regular.jump || regular.duck || reversed.jump || !reversed.duck) return false;
+            hands[normal.jump].aim_valid = false;
+            if (!vr_controls_movement_buttons(normal, hands).jump ||
+                !vr_controls_movement_buttons(swapped, hands).duck) return false;
+            hands[normal.jump].aim_valid = true;
+            hands[normal.jump].grip_valid = false;
+            if (!vr_controls_movement_buttons(normal, hands).jump ||
+                !vr_controls_movement_buttons(swapped, hands).duck) return false;
             hands[normal.jump].aim_valid = hands[normal.jump].grip_valid = false;
             if (vr_controls_movement_buttons(normal, hands).jump ||
                 vr_controls_movement_buttons(swapped, hands).duck) return false;

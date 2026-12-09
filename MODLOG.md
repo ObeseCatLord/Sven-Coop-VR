@@ -1668,3 +1668,8 @@
 
 - When a runtime rejects the complete suggestion as an unsupported path, the adapter rebuilds the binding list from paths the runtime accepts. It stops retrying an unsupported profile when no aim or grip binding is accepted.
 - The mocked Reverb G2 profile retained all 18 supported suggestions after rejecting two paths. The isolated Monado run injected rejection of one Index trigger-click path, accepted the other 19 paths, and recovered both controllers after tracking loss. All 53 Linux CTests and the rebuilt client archive's installed launcher check passed.
+
+## Keep digital movement available when one controller pose is lost
+
+- Jump, crouch, and off-hand Use in the two-controller layouts accept either a tracked grip or aim pose. The quick crouch-jump sequence clears when its action is unavailable, including on frames when Sven builds no movement command.
+- The previous Linux archive dropped all three inputs for the tested grip-only and aim-only controllers. The rebuilt archive kept them and passed the jump rearming regression. The stock Sven server also applied a swimmer's crouch and descended with the off hand's aim pose alone. All 54 Linux CTests passed.

@@ -61,6 +61,11 @@ typedef struct {
     bool keyboard, scoreboard;
 } VrHand;
 
+static inline bool vr_hand_has_pose(const VrHand *hand)
+{
+    return hand->aim_valid || hand->grip_valid;
+}
+
 static inline bool vr_hand_button_ready(const VrHand *hand, VrAction action)
 {
     return (hand->buttons_ready & (1u << action)) != 0;
