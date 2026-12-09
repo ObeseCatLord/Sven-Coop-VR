@@ -78,7 +78,7 @@ Squeeze the off-hand grip to steady your aim when the controllers are 15–50 cm
 
 In experimental stereo mode, the first-person weapon model follows the dominant grip position and the controller aim, including two-handed aiming. The two eyes share the same weapon pose. Set `SVENVR_TRACKED_VIEWMODEL=0` to use the stock head-mounted model. With `SVENVR_HANDEDNESS=left`, Sven mirrors the tracked viewmodel using its stock Studio rendering path. Sven uses its stock firing origin.
 
-In native Vulkan mode, a free tracked hand uses Gordon’s gloves from the installed game. The whole glove follows the grip pose and keeps its original dimensions. The dominant glove appears while unarmed. The off-hand glove clears when that hand braces the gun or holds the flashlight. Set `SVENVR_HAND_MODEL=0` to hide the free hands.
+In OpenGL and native Vulkan stereo, a free tracked hand uses Gordon’s gloves from the installed game. The whole glove follows the grip pose and keeps its original dimensions. The dominant glove appears while unarmed. The off-hand glove clears during two-handed aim and when the native Vulkan flashlight prop occupies that hand. Set `SVENVR_HAND_MODEL=0` to hide the free hands.
 
 Swing the dominant controller to use the stock crowbar or pipe wrench. The VR gesture sends the usual primary attack using the controller’s aim, and the server applies Sven’s normal reach, cooldown and damage. Slow down between swings. Trigger attacks still work. Set `SVENVR_PHYSICAL_MELEE=0` to disable the gesture.
 

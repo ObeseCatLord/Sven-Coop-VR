@@ -3,6 +3,7 @@
 #include "avatar.h"
 #include "external_keyboard.h"
 #include "session.h"
+#include "studio_gl.h"
 #include "weapon_inventory.h"
 #include <math.h>
 #include <stdio.h>
@@ -48,10 +49,36 @@ static bool restored_after_scope;
 static float grid_grip, grid_axis;
 static unsigned grid_support, grid_frames, grid_hover, grid_page;
 static const char grid_last_weapon[] = "weapon_grid_54";
+static bool hands_fixture, right_grip_lost;
+static int hands_weapon;
+static unsigned hands_built, hands_draws, hands_drawn, stock_triangles;
+
+bool vr_studio_append_hand(VrStudioFrame *frame, bool left, const VrBoneMatrix *pose)
+{
+    if (!hands_fixture || fabsf(pose->row[0][3] - 16) > .01f ||
+        fabsf(pose->row[1][3] - (left ? 8 : -8)) > .01f) return false;
+    ++frame->count;
+    hands_built |= left ? 1 : 2;
+    return true;
+}
+
+bool vr_studio_gl_draw(VrStudioGl *gl, const VrStudioFrame *frame, const float eye[3])
+{
+    (void)gl;
+    (void)eye;
+    unsigned expected_count = hands_built == 3 ? 2 : 1;
+    if (hands_fixture && frame->count == expected_count) {
+        ++hands_draws;
+        hands_drawn |= hands_built;
+        return true;
+    }
+    return false;
+}
 
 Uint32 SDLCALL SDL_GetTicks(void) { return scope_time; }
 int vr_avatar_active_weapon(void)
 {
+    if (hands_fixture) return hands_weapon;
     return backpack_fixture ? backpack_active_weapon : scope_fixture ? 23 : grid_fixture ? 2 : 0;
 }
 void vr_avatar_begin_scope_sample(bool enabled) { stock_lens_enabled = enabled; }
@@ -191,6 +218,12 @@ bool vr_begin_frame(VrSession *vr)
         vr->position_tracked = true;
         vr->hands[1].grip.position = (XrVector3f){.12f, 0, .24f};
         vr->hands[1].squeeze = backpack_squeeze;
+    }
+    if (hands_fixture) {
+        vr->position_tracked = true;
+        vr->hands[0].grip.position = (XrVector3f){-.2f, 0, -.4f};
+        vr->hands[1].grip.position = (XrVector3f){.2f, 0, -.4f};
+        vr->hands[1].grip_valid = !right_grip_lost;
     }
     if (grid_fixture) {
         vr->position_tracked = true;
@@ -337,6 +370,55 @@ _Static_assert(sizeof(TestMove) == 52, "Sven test movement ABI");
 
 static void stock_refdef(void *camera) { (void)camera; }
 static void stock_move(float time, void *cmd, int active) { (void)time; (void)cmd; (void)active; }
+static void stock_draw_transparent(void) { ++stock_triangles; }
+
+static bool draw_hand_frame(void (*refdef)(void *), void (*triangles)(void), unsigned expected)
+{
+    TestRefdef camera = {.max_clients = 4, .view_entity = 1};
+    hands_built = hands_draws = hands_drawn = stock_triangles = 0;
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        double left, right, down, up;
+        refdef(&camera);
+        if (camera.next_view != !pass) return false;
+        vr_desktop_projection(&left, &right, &down, &up, 1);
+        triangles();
+        triangles();
+    }
+    return hands_built == expected && hands_drawn == expected &&
+        hands_draws == (expected ? 2u : 0u) && stock_triangles == 4;
+}
+
+static int test_gl_hands(void)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_HAND_MODEL", "1", 1) ||
+        setenv("SVENVR_HANDEDNESS", "right", 1)) return 1;
+    hands_fixture = stereo_dropout = true;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*triangles)(void) = vr_desktop_client_export("HUD_DrawTransparentTriangles", (void *)stock_draw_transparent);
+    if (!refdef || !triangles) return 2;
+    vr_desktop_swap(window, swap);
+    if (!draw_hand_frame(refdef, triangles, 3)) return 3;
+    hands_weapon = 2;
+    vr_desktop_swap(window, swap);
+    if (!draw_hand_frame(refdef, triangles, 1)) return 4;
+    hands_weapon = 0;
+    right_grip_lost = true;
+    vr_desktop_swap(window, swap);
+    if (!draw_hand_frame(refdef, triangles, 1)) return 5;
+    right_grip_lost = false;
+    vr_desktop_swap(window, swap);
+    if (!draw_hand_frame(refdef, triangles, 3)) return 6;
+    vr_desktop_swap(window, swap);
+    hands_draws = 0;
+    TestRefdef menu = {.only_client_draw = 1};
+    refdef(&menu);
+    triangles();
+    if (hands_draws) return 7;
+    puts("Both OpenGL eyes drew the free hands once, hid an occupied or untracked hand, and left the menu clear.");
+    return 0;
+}
 
 static bool draw_stereo(void (*refdef)(void *))
 {
@@ -867,6 +949,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--walk-heading")) return test_walk_heading(false);
     if (argc == 2 && !strcmp(argv[1], "--alt2-walk-heading")) return test_walk_heading(true);
     if (argc == 2 && !strcmp(argv[1], "--menu-drag")) return test_menu_drag();
+    if (argc == 2 && !strcmp(argv[1], "--gl-hands")) return test_gl_hands();
     if (argc == 2 && !strcmp(argv[1], "--stereo-dropout")) return test_stereo_dropout();
     if (argc == 2 && !strcmp(argv[1], "--scope-release")) return test_scope_release();
     if (argc == 2 && !strcmp(argv[1], "--external-text-retry")) return test_external_text_retry();

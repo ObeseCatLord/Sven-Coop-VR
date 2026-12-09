@@ -13,6 +13,7 @@
 #include "vulkan_scope_pixels.h"
 #include "pose_net.h"
 #include "pose_net_fixture.h"
+#include "studio_gl.h"
 #endif
 
 static XrResult reject_vulkan;
@@ -1020,6 +1021,84 @@ static bool check_input_session_loss(VrSession *vr)
     return false;
 }
 
+#ifdef SVENVR_HAVE_WORLD
+static bool check_gl_hands(SDL_Window *window)
+{
+    VrSession vr = {0};
+    VrStudioGl gl = {0};
+    VrStudioFrame hands = {0};
+    VrBoneMatrix left = {{{1,0,0,-12}, {0,0,-1,0}, {0,1,0,0}}};
+    VrBoneMatrix right = {{{1,0,0,12}, {0,0,-1,0}, {0,1,0,0}}};
+    bool ok = false;
+    int depth_bits;
+    if (!vr_studio_append_hand(&hands, true, &left) || !vr_studio_append_hand(&hands, false, &right) ||
+        SDL_GL_GetAttribute(SDL_GL_DEPTH_SIZE, &depth_bits) || !depth_bits ||
+        setenv("SVENVR_GRAPHICS", "opengl", 1) || !vr_session_create(&vr) ||
+        vr.vulkan.binding.device || !begin_drawable_frame(&vr)) goto finish;
+    int width, height;
+    SDL_GL_GetDrawableSize(window, &width, &height);
+    if (width != 96 || height != 80) goto finish;
+    glViewport(0, 0, width, height);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(-25, 25, -14, 14, -50, 50);
+    glMatrixMode(GL_TEXTURE);
+    glLoadIdentity();
+    glTranslatef(.125f, .25f, 0);
+    glMatrixMode(GL_MODELVIEW);
+    for (unsigned eye = 0; eye < 2; ++eye) {
+        glLoadIdentity();
+        glTranslatef(eye ? .6f : -.6f, 0, 0);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        if (eye) {
+            glEnable(GL_DEPTH_TEST);
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            glBegin(GL_QUADS);
+            glVertex3f(-25, -14, 40);
+            glVertex3f(0, -14, 40);
+            glVertex3f(0, 14, 40);
+            glVertex3f(-25, 14, 40);
+            glEnd();
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glDisable(GL_DEPTH_TEST);
+        }
+        glActiveTexture(GL_TEXTURE1);
+        glEnable(GL_TEXTURE_2D);
+        float origin[] = {eye ? -.6f : .6f, 0, 50};
+        if (!vr_studio_gl_draw(&gl, &hands, origin)) goto finish;
+        GLint active_unit, matrix_mode;
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &active_unit);
+        glGetIntegerv(GL_MATRIX_MODE, &matrix_mode);
+        if (active_unit != GL_TEXTURE1 || matrix_mode != GL_MODELVIEW ||
+            !glIsEnabled(GL_TEXTURE_2D) || glIsEnabled(GL_DEPTH_TEST)) goto finish;
+        glDisable(GL_TEXTURE_2D);
+        glActiveTexture(GL_TEXTURE0);
+        float texture_matrix[16];
+        glGetFloatv(GL_TEXTURE_MATRIX, texture_matrix);
+        if (texture_matrix[12] != .125f || texture_matrix[13] != .25f) goto finish;
+        unsigned char pixels[80][96][4];
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        unsigned visible[2] = {0};
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+                if (pixels[y][x][0] || pixels[y][x][1] || pixels[y][x][2]) ++visible[x >= width / 2];
+        if (visible[1] < 15 || (eye ? visible[0] != 0 : visible[0] < 15)) {
+            fprintf(stderr, "Glove pixels in eye %u: left %u, right %u\n", eye, visible[0], visible[1]);
+            goto finish;
+        }
+        if (!vr_capture(&vr, &vr.eyes[eye], 0, width, height)) goto finish;
+    }
+    ok = vr_end_frame(&vr, true, false) && glGetError() == GL_NO_ERROR;
+finish:
+    vr_studio_gl_destroy(&gl);
+    vr_studio_frame_destroy(&hands);
+    vr_session_destroy(&vr);
+    if (ok) puts("Submitted both OpenGL eyes with textured gloves, verified world depth occlusion and restored GL state.");
+    return ok;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     if (argc > 2) return 1;
@@ -1049,6 +1128,13 @@ int main(int argc, char **argv)
     if (setenv("SVENVR_GRAPHICS", "vulkan", 1) != 0 || setenv("SVENVR_STEREO", "1", 1) != 0) return 5;
 #ifdef SVENVR_HAVE_WORLD
     if (setenv("SVENVR_VULKAN_WORLD", "1", 1) != 0) return 5;
+    if (getenv("SVENVR_PROBE_GL_HANDS")) {
+        bool ok = check_gl_hands(window);
+        SDL_GL_DeleteContext(context);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return ok ? 0 : 13;
+    }
 #endif
 
     if (getenv("SVENVR_PROBE_GRAPHICS_FALLBACK")) {

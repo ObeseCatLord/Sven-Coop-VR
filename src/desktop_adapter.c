@@ -11,6 +11,8 @@
 #include "pose_tracking.h"
 #include "avatar.h"
 #include "locomotion.h"
+#include "studio_gl.h"
+#include "view_axes.h"
 #ifdef SVENVR_HAVE_WORLD
 #include "vulkan_scene.h"
 #include "game_files.h"
@@ -109,6 +111,10 @@ typedef enum { AimSightOff, AimSightBeam, AimSightDot, AimSightCount } AimSight;
 static AimSight aim_sight;
 static VrSightShortcut sight_shortcut;
 static unsigned beam_drawn;
+static VrStudioFrame gl_hand_frame;
+static VrStudioGl gl_hands;
+static unsigned hands_drawn;
+static bool hand_model;
 static void (*real_transparent_triangles)(void);
 static bool scope_default_stable = true, scope_proximity_enabled = true;
 static VrScopeProximity scope_proximity;
@@ -132,7 +138,7 @@ static VrBrushFrame brushes;
 static VrSpriteFrame sprites;
 static VrStudioFrame studio_frame;
 static bool enable_native_world, native_frame, native_scope, head_flashlight, reverse_flashlight;
-static bool flashlight_model, hand_model;
+static bool flashlight_model;
 static bool scope_capture_attempted;
 static float native_matrices[2][16];
 static float native_scope_matrix[16];
@@ -534,13 +540,11 @@ static bool prepare_native_light(VrFlashlight *light, const XrVector3f *braced_d
     vr_world_flashlight(light, eye, hand, direction, trace_head);
     return held;
 }
+#endif
 
-static void prepare_native_hands(bool braced, bool holding_flashlight, uint32_t captured_vertices)
+static void prepare_free_hands(VrStudioFrame *frame, bool braced, bool holding_flashlight, bool weapon_visible)
 {
     if (!hand_model || !vr.focused || !vr.position_tracked) return;
-    bool weapon_visible = vr_avatar_active_weapon() > 0;
-    for (uint32_t i = 0; !weapon_visible && i < captured_vertices; i += 3)
-        weapon_visible = studio_frame.vertices[i].light_uv[VrStudioDrawGroup] < 0;
     float body = body_yaw();
     for (unsigned i = 0; i < 2; ++i) {
         const VrHand *hand = &vr.hands[i];
@@ -559,10 +563,11 @@ static void prepare_native_hands(bool braced, bool holding_flashlight, uint32_t 
             pose.row[axis][2] = side * forward[axis];
             pose.row[axis][3] = origin[axis] - 3*up[axis];
         }
-        vr_studio_append_hand(&studio_frame, i == 0, &pose);
+        vr_studio_append_hand(frame, i == 0, &pose);
     }
 }
 
+#ifdef SVENVR_HAVE_WORLD
 static bool prepare_native_frame(float far_plane)
 {
     if (!enable_native_world || !vr.vulkan.binding.device || !get_level_name) return false;
@@ -871,8 +876,17 @@ static void refdef(RefParams *params)
         studio_frame.count = 0;
         vr_avatar_capture_studio(&studio_frame, get_viewmodel ? get_viewmodel() : NULL);
         params->next_view = scope_tangent > 0 && !native_scope && !vr.stopping;
+        return;
     }
 #endif
+    gl_hand_frame.count = 0;
+    if (hand_model && vr.focused && vr.position_tracked) {
+        VrAimBrace brace = aim_brace;
+        XrVector3f direction;
+        bool braced = !one_hand && vr_controls_brace_aim(&brace, &vr.hands[dominant_hand],
+            &vr.hands[1-dominant_hand], &direction);
+        prepare_free_hands(&gl_hand_frame, braced, false, vr_avatar_active_weapon() > 0);
+    }
 }
 
 static void restart_openxr(void)
@@ -925,6 +939,10 @@ static void draw_transparent_triangles(void)
 #ifdef SVENVR_HAVE_WORLD
     capture = capture && !native_frame;
 #endif
+    if (capture && gl_hand_frame.count && !(hands_drawn & (1u << eye))) {
+        hands_drawn |= 1u << eye;
+        vr_studio_gl_draw(&gl_hands, &gl_hand_frame, eye_origins[eye]);
+    }
     if (capture && vr.aim_beam.valid && !(beam_drawn & (1u << eye))) {
         beam_drawn |= 1u << eye;
         vr_draw_aim_beam_gl(&vr.aim_beam, eye_origins[eye]);
@@ -1877,6 +1895,8 @@ static void stop_openxr_input(SDL_Window *win)
 #ifdef SVENVR_HAVE_WORLD
     vr_studio_frame_destroy(&studio_frame);
 #endif
+    vr_studio_gl_destroy(&gl_hands);
+    vr_studio_frame_destroy(&gl_hand_frame);
 }
 
 void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
@@ -1938,7 +1958,10 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
                     &brace_direction);
             uint32_t captured_vertices = studio_frame.count;
             bool holding_flashlight = prepare_native_light(&light, braced ? &brace_direction : NULL);
-            prepare_native_hands(braced, holding_flashlight, captured_vertices);
+            bool weapon_visible = vr_avatar_active_weapon() > 0;
+            for (uint32_t i = 0; !weapon_visible && i < captured_vertices; i += 3)
+                weapon_visible = studio_frame.vertices[i].light_uv[VrStudioDrawGroup] < 0;
+            prepare_free_hands(&studio_frame, braced, holding_flashlight, weapon_visible);
             double time = base.time;
             if (engine_light_time) memcpy(&time, engine_light_time, sizeof(time));
             VrDynamicLights dynamic;
@@ -2051,6 +2074,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     }
     vr_avatar_end_stereo_frame();
     eye = -1;
+    gl_hand_frame.count = hands_drawn = 0;
 #ifdef SVENVR_HAVE_WORLD
     vr_avatar_capture_studio(NULL, NULL);
     native_frame = native_scope = scope_capture_attempted = false;
@@ -2088,6 +2112,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         const char *light_gesture = getenv("SVENVR_FLASHLIGHT_REQUIRES_HEAD");
         flashlight_requires_head = light_gesture && !strcmp(light_gesture, "1");
         reload_window_ms = (uint32_t)float_setting("SVENVR_RELOAD_TIMEOUT_MS", VR_RELOAD_WINDOW_MS, 0, 1000);
+        const char *hands = getenv("SVENVR_HAND_MODEL");
+        hand_model = !hands || strcmp(hands, "0");
 #ifdef SVENVR_HAVE_WORLD
         const char *native = getenv("SVENVR_VULKAN_WORLD");
         enable_native_world = native && !strcmp(native, "1");
@@ -2095,8 +2121,6 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         head_flashlight = headlamp && !strcmp(headlamp, "1");
         const char *torch = getenv("SVENVR_FLASHLIGHT_MODEL");
         flashlight_model = !torch || strcmp(torch, "0");
-        const char *hands = getenv("SVENVR_HAND_MODEL");
-        hand_model = !hands || strcmp(hands, "0");
         const char *reversed = getenv("SVENVR_REVERSE_FLASHLIGHT");
         reverse_flashlight = reversed && !strcmp(reversed, "1");
 #endif

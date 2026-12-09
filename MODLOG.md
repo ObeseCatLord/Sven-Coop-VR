@@ -1515,3 +1515,8 @@
 - The regular Linux suite now tests both a same-map restart and a change from `svencoop1` to `svencoop2`. The stock dedicated server relay and UDP observer rejected old poses and resumed fixed-length animation across the full roster of 101 player rigs and 37 attached models.
 - In the 32-player relay fixture, alternating players raise different hands. All 992 sender–viewer pairs received their updates. The Studio replay checked the assigned hand for all 31 visible teammates, verified that their other hand stayed in place, and checked that both arms kept their lengths and returned to stock animation after expiry.
 - With the optional i386 Metamod build, the suite checks Sven's outgoing capability, subscription, pose and reliable reset message bytes for both simulated Index hands. The same arguments add stock Linux physical grenade and independent ladder-steering checks.
+
+## Show tracked gloves in OpenGL stereo
+
+- The default Linux path now draws Gordon's glove meshes at the tracked grip poses. Both eyes share the same rigid mesh placement, and each eye samples chrome from its own viewpoint. The dominant glove clears while carrying a weapon, and the off-hand glove clears while bracing. Menus and the separate scope pass keep their existing content.
+- The adapter regression verified drawing once per eye, hiding an occupied or untracked hand, and resuming after tracking recovers. The same regression passed in a build configured without Vulkan. With simulated Monado and software graphics, the OpenGL test submitted both eyes, verified glove pixels and depth occlusion, and recovered the original texture and render state. The native Vulkan glove test on `svencoop1` and all 44 Linux CTests passed.
