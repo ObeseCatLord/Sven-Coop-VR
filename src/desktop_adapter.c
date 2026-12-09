@@ -280,7 +280,7 @@ static bool room_scale;
 static bool swim_look = true;
 static float positional_factor;
 static float lean_radius;
-static bool lean_paused;
+static bool lean_paused, lean_resume_center;
 static int eye = -1;
 static float center_yaw, network_yaw, turn_yaw, turn_degrees;
 static float eye_origins[2][3];
@@ -466,7 +466,7 @@ static void recenter(void)
 {
     cancel_weapon_grid();
     vr_avatar_set_viewmodel(NULL, NULL, false);
-    centered = false;
+    centered = lean_paused = false;
     if (vr.panel_anchor.active) reset_panel_pointer_input();
     vr.panel_anchor.active = false;
     scope_aim.valid = false;
@@ -503,6 +503,7 @@ static void prepare_eye_origins(void)
         center_position = head_position();
         center_yaw = pose_yaw(vr.views[0].pose.orientation);
         centered = true;
+        lean_paused = false;
     }
     float body = body_yaw();
     for (unsigned i = 0; i < 2; ++i)
@@ -903,7 +904,7 @@ static void refdef(RefParams *params)
             lean_paused = true;
         } else if (eye == -1 && vr.render && centered && vr.position_tracked) {
             XrVector3f head = head_position();
-            vr_lean_limit(head.x, head.z, lean_paused ? 0 : lean_radius,
+            vr_lean_limit(head.x, head.z, lean_paused && lean_resume_center ? 0 : lean_radius,
                 &center_position.x, &center_position.z);
             lean_paused = false;
         }
@@ -2049,15 +2050,18 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     /* Spectators and scripted cameras can draw teammates without gameplay input. */
     vr_pose_net_poll_opt_out(SDL_GetTicks());
     vr_avatar_poll(saw_refdef);
-    if (saw_refdef && !world_input) vr_pose_net_suspend(SDL_GetTicks());
     VrGameplayFeedback feedback = vr_avatar_take_feedback();
     if (!saw_refdef) {
+        /* Menus and loading screens can swap without calling V_CalcRefdef. */
+        lean_paused = true;
+        world_input = false;
         scripted_camera = false;
         cinema = (VrCinema){0};
         vr.world_dark = 0;
         vr.cinema_cached = false;
     }
     saw_refdef = false;
+    if (!world_input) vr_pose_net_suspend(SDL_GetTicks());
     if (!vr.begun && menu_click.window_id) {
         menu_input = (VrPanelInput){0};
         trigger_consumed = true;
@@ -2334,6 +2338,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         ladder_enabled = ladder_hand_aim || (ladder_aim && !strcmp(ladder_aim, "head"));
         positional_factor = float_setting("SVENVR_POSITIONAL_FACTOR", 1, .25f, 2);
         lean_radius = float_setting("SVENVR_LEAN_RADIUS", 0, 0, 2);
+        const char *resume_center = getenv("SVENVR_LEAN_RESUME_CENTER");
+        lean_resume_center = !resume_center || strcmp(resume_center, "0");
         turn_degrees = float_setting("SVENVR_TURN_ANGLE", smooth_turn ? 15 : 30, 0, 180);
         move_direction = direction && !strcmp(direction, "head") ? VR_MOVE_HEAD :
             (direction && !strcmp(direction, "hand") ? VR_MOVE_HAND :
@@ -2363,6 +2369,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         bool frame = vr_begin_frame(&vr);
         /* Sven may issue no movement commands while positional tracking is unavailable. */
         if (!frame || !vr.render || !vr.focused || !vr.position_tracked) room_motion.valid = false;
+        if (!vr.focused) lean_paused = true;
         if (!one_hand && quick_crouch_jump && (!frame || !vr.render || !vr.focused || !jump_input_available()))
             vr_quick_jump(&jump, false, false, 0);
         if (vr.local_origin_changed) {

@@ -1684,3 +1684,8 @@
 
 - In one-controller mode, PICO G3 uses a short Menu tap for the game menu and a neutral hold for the keyboard. Holding Menu also enables weapon cycling, flashlight, reload, Use, and secondary fire. A trigger held across a modifier change must return to neutral before it can attack.
 - The input tests cover Menu timing, canceled shortcuts after tracking loss, and gameplay inputs with aim tracking alone. All 55 Linux CTests passed with the rebuilt client archive. Simulated Monado drove both hands through the stock relay, and the archived observer preserved joint lengths across 101 player rigs and 37 attached models.
+
+## Restore the shared tracking center after loading screens
+
+- A swap without a game view callback now pauses gameplay input and sends the avatar stop even when Sven also skips building movement commands. The next tracked gameplay view restores the horizontal lean center while preserving height and heading. `SVENVR_LEAN_RESUME_CENTER=0` keeps the ordinary lean limit on return. [Lambda1VR-PC’s resume centering](https://github.com/ObeseCatLord/xash3d-fwgs/blob/5ffb9ccd9228d5f10c44dae0f808c3793abc67f5/engine/client/vr/vr_client.c#L843-L860)
+- The previous archive reproduced both the leftover camera offset and the missing pose stop. The rebuilt Linux adapter passed the regressions for losing and restoring tracking, retaining the lean center on request, and resuming the pose stream.

@@ -60,7 +60,7 @@ Set `SVENVR_TURN_ANGLE` from 0 to 180 to choose the snap angle in degrees. In sm
 
 In experimental stereo mode, physical headset movement is clipped against Sven’s solid geometry. Both eyes use the same correction, preserving their separation. Horizontal wall clearance follows Lambda1VR, and ceilings and floors limit height separately from leaning. Physical leaning moves the camera while the player’s collision hull continues to use ordinary Sven movement. Set `SVENVR_HEAD_COLLISION=0` to disable camera clipping.
 
-Set `SVENVR_LEAN_RADIUS=0.75` to apply Lambda1VR-PC’s three-quarter-metre lean limit. Outside that radius, the head and hands share a shifted tracking origin. Returning from a menu recenters horizontal position while preserving heading. This option defaults to off and applies while room-scale walking is disabled.
+Set `SVENVR_LEAN_RADIUS=0.75` to apply Lambda1VR-PC’s three-quarter-metre lean limit. Outside that radius, the head and hands share a shifted tracking origin. The lean limit defaults to off and applies while room-scale walking is disabled. Returning from a menu or loading screen recenters horizontal position while preserving height and heading. Set `SVENVR_LEAN_RESUME_CENTER=0` to retain the previous lean center when gameplay resumes.
 
 Set `SVENVR_EYE_SCALE` between `0.5` and `2.0` to scale the OpenXR eye targets on Linux or Windows. The default `1.0` uses the runtime’s recommendation. The same scale applies to both eyes, within the runtime’s limits, and carries over if foveated rendering falls back to ordinary stereo. The menu, HUD and scope keep their separate target sizes. OpenGL capture still depends on the source window resolution for scene detail. Steam Frame’s preflight reports the chosen eye dimensions.
 

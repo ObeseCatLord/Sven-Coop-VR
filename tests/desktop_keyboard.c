@@ -29,7 +29,7 @@ static bool stereo_dropout, fail_right, submitted_stereo, submitted_panel;
 static unsigned panel_captures;
 static float trigger;
 static bool offhand_secondary, origin_changed;
-static float headset_x, first_eye_y;
+static float headset_x, headset_y, first_eye_y, first_eye_z;
 static bool walk_fixture, walk_aim = true, walk_grip = true;
 static unsigned walk_fixture_hand;
 static bool swim_fixture, swim_duck;
@@ -224,6 +224,7 @@ bool vr_begin_frame(VrSession *vr)
         for (unsigned i = 0; i < 2; ++i) {
             vr->views[i].pose.orientation.w = 1;
             vr->views[i].pose.position.x = headset_x;
+            vr->views[i].pose.position.y = headset_y;
             vr->hands[i].aim_valid = vr->hands[i].grip_valid = true;
             vr->hands[i].aim.orientation.w = vr->hands[i].grip.orientation.w = 1;
             vr->hands[i].trigger = trigger;
@@ -518,6 +519,7 @@ static bool draw_stereo(void (*refdef)(void *))
     refdef(&camera);
     if (camera.next_view != 1) return false;
     first_eye_y = camera.origin[1];
+    first_eye_z = camera.origin[2];
     vr_desktop_projection(&left, &right, &down, &up, 1);
     refdef(&camera);
     vr_desktop_projection(&left, &right, &down, &up, 1);
@@ -526,6 +528,41 @@ static bool draw_stereo(void (*refdef)(void *))
         vr_desktop_projection(&left, &right, &down, &up, 1);
     }
     return camera.next_view == 0;
+}
+
+static int test_lean_resume(bool resume_center)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_ROOM_SCALE", "0", 1) ||
+        setenv("SVENVR_LEAN_RADIUS", "0.75", 1) ||
+        setenv("SVENVR_LEAN_RESUME_CENTER", resume_center ? "1" : "0", 1)) return 1;
+    room_scale_fixture = stereo_dropout = true;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    if (!refdef) return 2;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 3;
+    headset_x = .25f;
+    headset_y = .125f;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef) || fabsf(first_eye_y + 10) > .01f || fabsf(first_eye_z - 5) > .01f)
+        return 4;
+    vr_desktop_swap(window, swap);
+
+    /* The front end can swap without calling the game's view callback. */
+    headset_x = .50f;
+    lost_poses = true;
+    vr_desktop_swap(window, swap);
+    if (!draw_stereo(refdef)) return 5;
+    lost_poses = false;
+    vr_desktop_swap(window, swap);
+    float expected_y = resume_center ? 0 : -20;
+    if (!draw_stereo(refdef) || fabsf(first_eye_y - expected_y) > .01f || fabsf(first_eye_z - 5) > .01f) {
+        fprintf(stderr, "Resumed eye origin: y=%f (expected %f), z=%f (expected 5)\n",
+            first_eye_y, expected_y, first_eye_z);
+        return 6;
+    }
+    return 0;
 }
 
 static int test_room_scale_tracking_gap(void)
@@ -1219,7 +1256,19 @@ static int test_pose_head_tracking_gap(void)
     vr_desktop_swap(window, swap);
     move(.01f, &command, 1);
     if (!submitted_stereo || pose_samples != 3 || pose_mask != 3 || pose_stops != 1) return 11;
-    puts("The avatar suspended on head orientation loss, recovered head-only, then restored both tracked wrists.");
+    scope_time = 430;
+    vr_desktop_swap(window, swap); /* Loading screen with no view or movement callback. */
+    if (pose_samples != 3 || pose_stops != 2) {
+        fprintf(stderr, "Loading screen kept the avatar live: %u poses, %u stops\n", pose_samples, pose_stops);
+        return 12;
+    }
+
+    scope_time = 530;
+    if (!draw_stereo(refdef)) return 13;
+    vr_desktop_swap(window, swap);
+    move(.01f, &command, 1);
+    if (!submitted_stereo || pose_samples != 4 || pose_mask != 3 || pose_stops != 2) return 14;
+    puts("Avatar tracking recovered after orientation loss and a loading screen without gameplay callbacks.");
     return 0;
 }
 
@@ -1622,6 +1671,8 @@ static int test_external_text_retry(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--lean-resume")) return test_lean_resume(true);
+    if (argc == 2 && !strcmp(argv[1], "--lean-keep-center")) return test_lean_resume(false);
     if (argc == 2 && !strcmp(argv[1], "--pico-g3")) return test_pico_g3();
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid")) return test_weapon_grid(false, false);
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid-left")) return test_weapon_grid(true, false);
