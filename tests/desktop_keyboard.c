@@ -38,6 +38,9 @@ static float swim_head_pitch, swim_weapon_pitch;
 static bool headset_turned, ladder_pose_active;
 static bool room_scale_fixture, reach_fixture, reach_support_tracked;
 static float reach_weapon_z, reach_support_z, reach_squeeze;
+static int motion_weapon;
+static bool motion_grip = true;
+static float motion_x = .1f;
 static bool digital_movement_fixture, movement_jump_ready, movement_jump, movement_support;
 static unsigned movement_jump_poses, movement_support_poses;
 static bool head_orientation_lost, frame_unavailable, frame_hidden;
@@ -114,6 +117,7 @@ Uint32 SDLCALL SDL_GetTicks(void) { return scope_time; }
 int vr_avatar_active_weapon(void)
 {
     if (hands_fixture) return hands_weapon;
+    if (motion_weapon) return motion_weapon;
     return backpack_fixture ? backpack_active_weapon : scope_fixture ? scope_weapon : grid_fixture ? 2 : 0;
 }
 bool vr_avatar_flashlight_on(void) { return flashlight_fixture; }
@@ -293,6 +297,11 @@ bool vr_begin_frame(VrSession *vr)
     if (room_scale_fixture) {
         vr->position_tracked = !lost_poses;
         vr->time = (XrTime)scope_time * 1000000;
+    }
+    if (motion_weapon) {
+        vr->hands[1].grip_valid = motion_grip;
+        vr->hands[1].grip.position = (XrVector3f){motion_x, 0, -.2f};
+        vr->hands[0].trigger = 0;
     }
     if (reach_fixture) {
         vr->position_tracked = true;
@@ -738,6 +747,70 @@ static int test_reach_tracking_gap(void)
             (fabsf(command.angles[1]) > .1f) != steps[i].braced) {
             fprintf(stderr, "Reach step %u: buttons=%u expected Use=%d, aim yaw=%.1f expected brace=%d\n",
                 i, (unsigned)command.buttons, steps[i].use, command.angles[1], steps[i].braced);
+            return 4;
+        }
+    }
+    return 0;
+}
+
+static int test_weapon_motion_gap(bool grenade)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_CONTROLS", "default", 1) ||
+        setenv("SVENVR_HANDEDNESS", "right", 1) || setenv("SVENVR_PHYSICAL_MELEE", "1", 1) ||
+        setenv("SVENVR_PHYSICAL_GRENADE", "1", 1)) return 1;
+    room_scale_fixture = stereo_dropout = true;
+    motion_weapon = grenade ? 12 : SVENVR_WEAPON_CROWBAR;
+    scope_time = 10;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!refdef || !move) return 2;
+
+    struct MotionStep {
+        Uint32 time;
+        float x, trigger;
+        bool grip, command, attack, throw_aim;
+    };
+    const struct MotionStep melee[] = {
+        { 40, .10f, 0, true,  true,  false, false},
+        { 60, .10f, 0, true,  true,  false, false},
+        { 80, .10f, 0, false, false, false, false},
+        {100, .18f, 0, true,  true,  false, false},
+        {120, .18f, 0, true,  true,  false, false},
+        {140, .24f, 0, true,  true,  true,  false},
+    };
+    const struct MotionStep throws[] = {
+        {  40, .10f, 0, true,  true,  false, false},
+        {  60, .10f, 1, true,  true,  true,  false},
+        { 500, .10f, 1, true,  true,  true,  false},
+        { 600, .19f, 1, true,  true,  true,  false},
+        { 620, .19f, 1, false, false, false, false},
+        { 640, .19f, 0, true,  true,  false, false},
+        { 660, .19f, 1, true,  true,  true,  false},
+        {1160, .19f, 1, true,  true,  true,  false},
+        {1240, .28f, 1, true,  true,  true,  false},
+        {1260, .28f, 0, true,  true,  false, true },
+    };
+    const struct MotionStep *steps = grenade ? throws : melee;
+    size_t count = grenade ? sizeof(throws)/sizeof(*throws) : sizeof(melee)/sizeof(*melee);
+    vr_desktop_swap(window, swap);
+    for (size_t i = 0; i < count; ++i) {
+        if (!draw_stereo(refdef)) return 3;
+        motion_x = steps[i].x;
+        trigger = steps[i].trigger;
+        motion_grip = steps[i].grip;
+        scope_time = steps[i].time;
+        vr_desktop_swap(window, swap);
+        if (!steps[i].command) continue;
+
+        TestMove command = {0};
+        move(.01f, &command, 1);
+        if (((command.buttons & 1u) != 0) != steps[i].attack ||
+            (fabsf(command.angles[1]) > 45) != steps[i].throw_aim) {
+            fprintf(stderr, "%s at %u ms: buttons=%u expected attack=%d, yaw=%.1f expected throw aim=%d\n",
+                grenade ? "Grenade" : "Melee", scope_time, (unsigned)command.buttons, steps[i].attack,
+                command.angles[1], steps[i].throw_aim);
             return 4;
         }
     }
@@ -2144,6 +2217,8 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--stereo-dropout")) return test_stereo_dropout();
     if (argc == 2 && !strcmp(argv[1], "--crouch-height-ratio")) return test_crouch_height_ratio();
     if (argc == 2 && !strcmp(argv[1], "--first-tracked-crouch")) return test_first_tracked_crouch();
+    if (argc == 2 && !strcmp(argv[1], "--melee-motion-gap")) return test_weapon_motion_gap(false);
+    if (argc == 2 && !strcmp(argv[1], "--throw-motion-gap")) return test_weapon_motion_gap(true);
     if (argc == 2 && !strcmp(argv[1], "--reach-tracking-gap")) return test_reach_tracking_gap();
     if (argc == 2 && !strcmp(argv[1], "--room-scale-tracking-gap")) return test_room_scale_tracking_gap();
     if (argc == 2 && !strcmp(argv[1], "--pose-head-tracking-gap")) return test_pose_head_tracking_gap();

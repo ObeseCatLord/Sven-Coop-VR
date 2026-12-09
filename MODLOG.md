@@ -1734,3 +1734,8 @@
 
 - Update the brace state and invalidate interrupted reach gestures when the adapter reads an OpenXR frame. Sven can skip movement commands during a brief tracking loss or brace, so waiting for its next command could preserve a stale Use input or a held brace.
 - The previous Linux archive reissued Use when the off hand returned while still extended. The regression covers independent hand tracking, a brace that begins and ends between movement commands, and a fresh squeeze after brace tracking returns.
+
+## Discard weapon motion across tracking gaps
+
+- Clear melee motion and grenade swing history when OpenXR loses the weapon pose or headset position, including frames where Sven builds no movement command. Losing the trigger input also clears the grenade gesture. Ordinary weapon input stays on Sven's existing command path.
+- The previous Linux archive fired a melee attack from a controller reacquisition and aimed a grenade using the earlier swing. The new regressions verify both interruptions, ordinary grenade release after the gap, and fresh tracked actions.
