@@ -13,7 +13,7 @@ project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 build="$project/build-linux"
 runner="$project/scripts/run-isolated-test.sh"
 tests="$project/tests"
-for required in CTestTestfile.cmake libsvenvr.so eye_mask_gl_probe vulkan_gl_probe avatar_subscription_test; do
+for required in CTestTestfile.cmake libsvenvr.so svenvr_xr_info eye_mask_gl_probe vulkan_gl_probe avatar_subscription_test; do
     if [[ ! -r $build/$required ]]; then
         printf 'Build the Linux adapter and Vulkan test targets first. Missing %s.\n' "$build/$required" >&2
         exit 2
@@ -44,8 +44,8 @@ run 'Linux CTest suite' -- bash -ceu '
     cp "$SVENVR_TEST_ROOT/build-linux/CTestTestfile.cmake" .
     ctest --output-on-failure -E "^windows_"
 ' || failed=1
-run 'Regular Linux launcher defaults and overrides' -- \
-    bash "$tests/run-linux-launcher.sh" "$game" "$libraries" || failed=1
+run 'Regular Linux launchers and installed Steam OpenXR probe' --x11 -- \
+    bash "$tests/run-linux-launcher.sh" "$game" "$libraries" "$runtime" || failed=1
 run 'Software OpenGL comfort mask and aim beam' --x11 -- "$build/eye_mask_gl_probe" || failed=1
 
 run 'Simulated Monado rendering matrix' --x11 -- bash -ceu '

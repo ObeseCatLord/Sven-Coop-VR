@@ -1557,3 +1557,8 @@
 
 - The sender checks the measured hand position against the relay's 85-unit radius before rounding. A measurement just outside the sphere can round to a valid packet position, which previously kept that hand active on the observer. A measurement inside the sphere can still round toward the origin when needed to stay within the wire limit.
 - The simulated Monado wave checks that an out-of-range right hand drops from the pose while the left hand stays tracked. It then replays recovery through the stock server's pose messages and the UDP observer, checking that the right arm and attachment blend back at their original lengths.
+
+## Verify OpenXR through the installed Linux Steam entry point
+
+- The isolated Linux suite now launches the i386 probe through the installed Steam entry. The probe uses simulated Monado and software Vulkan to submit stereo views, the scope, and a floating menu.
+- A failed log write previously returned a launcher error even though the preflight is designed to give Sven a successful launcher return. The console now retains the probe's own status when saving the log fails. The regression forces a log write failure and checks the OpenXR error, reported status, and launcher return.

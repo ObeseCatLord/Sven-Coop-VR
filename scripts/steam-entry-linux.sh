@@ -16,7 +16,10 @@ case "${SVENVR_FRAME_MODE:-play}" in
         ;;
 esac
 
-# Report capability failures without making Sven's stock launcher open its crash dialog.
-status=0
-"$payload/launch-linux.sh" "$check" "$game" 2>&1 | tee "$payload/frame-check.log" || status=$?
-printf 'SvenVR preflight exit status: %d\n' "$status" | tee -a "$payload/frame-check.log"
+# Keep the probe result on the console even if the install directory cannot save it.
+# Return success to Sven's launcher so a diagnostic failure doesn't open its crash dialog.
+{
+    status=0
+    "$payload/launch-linux.sh" "$check" "$game" || status=$?
+    printf 'SvenVR preflight exit status: %d\n' "$status"
+} 2>&1 | tee --output-error=warn "$payload/frame-check.log" || true

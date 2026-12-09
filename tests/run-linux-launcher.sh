@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ -z ${SVENVR_TEST_ROOT:-} || $PWD != "${SVENVR_TEST_OUTPUT:-}" ||
-      -e /dev/dri || -e /dev/nvidiactl || $# != 2 ||
-      $1 != /* || ! -r $1/hw.so || ! -r $1/svencoop/cl_dlls/client.so ]]; then
-    printf 'Run through the isolated runner with the Sven install and optional i386 library path.\n' >&2
+if [[ -z ${SVENVR_TEST_ROOT:-} || $PWD != "${SVENVR_TEST_OUTPUT:-}" || -z ${DISPLAY:-} ||
+      -e /dev/dri || -e /dev/nvidiactl || -z ${VK_DRIVER_FILES:-} || $VK_DRIVER_FILES == /dev/null ||
+      $# != 3 || $1 != /* || ! -r $1/hw.so || ! -r $1/svencoop/cl_dlls/client.so || ! -r $3 ]]; then
+    printf 'Use the isolated X11 runner with Lavapipe, the Sven install, i386 library path and Monado manifest.\n' >&2
     exit 2
 fi
 
@@ -47,6 +47,8 @@ cc -m32 -Wall -Wextra launch-check.c -o "$game/svencoop_linux" -ldl
 mkdir -- "$game/svenvr"
 install -m 755 -- "$SVENVR_TEST_ROOT/scripts/launch-linux.sh" "$game/svenvr/"
 install -m 644 -- "$SVENVR_TEST_ROOT/build-linux/libsvenvr.so" "$game/svenvr/"
+install -m 755 -- "$SVENVR_TEST_ROOT/scripts/steam-entry-linux.sh" \
+    "$SVENVR_TEST_ROOT/build-linux/svenvr_xr_info" "$game/svenvr/"
 
 for launcher in "$SVENVR_TEST_ROOT/scripts/launch-linux.sh" "$game/svenvr/launch-linux.sh"; do
     args=("$game" -windowed +name "SvenVR test player")
@@ -59,3 +61,28 @@ for launcher in "$SVENVR_TEST_ROOT/scripts/launch-linux.sh" "$game/svenvr/launch
         SVENVR_GRAPHICS=vulkan SVENVR_VULKAN_WORLD=1 "$launcher" "${args[@]}"
 done
 printf 'Source and installed Linux launchers loaded the i386 adapter, enabled stereo, and honored overrides.\n'
+
+entry="$game/svenvr/steam-entry-linux.sh"
+EXPECT_OPENXR=1 EXPECT_STEREO=1 EXPECT_GRAPHICS=prefer-vulkan EXPECT_WORLD=1 \
+    "$entry" -windowed +name "SvenVR test player"
+
+export XR_RUNTIME_JSON="$3" XRT_COMPOSITOR_NULL=1 SIMULATED_ENABLE=1 SVENVR_FOVEATION_LEVEL=0
+export SVENVR_FRAME_MODE=vulkan
+log="$game/svenvr/frame-check.log"
+"$entry" > preflight.txt 2>&1
+if ! rg 'Submitted stereo and scope frame' "$log" ||
+   ! rg -qx 'SvenVR preflight exit status: 0' "$log"; then
+    tail -n 30 preflight.txt >&2
+    exit 1
+fi
+
+# Use a directory in place of the log to force a write error without touching the game install.
+rm -- "$log"
+mkdir -- "$log"
+if ! XR_RUNTIME_JSON="$PWD/missing-monado.json" "$entry" > preflight-no-log.txt 2>&1 ||
+   ! rg -q 'failed \(OpenXR' preflight-no-log.txt ||
+   ! rg -qx 'SvenVR preflight exit status: 1' preflight-no-log.txt; then
+    cat preflight-no-log.txt >&2
+    exit 1
+fi
+printf 'The installed Steam entry submitted stereo and scope with Monado and reported probe failures even without a writable log.\n'
