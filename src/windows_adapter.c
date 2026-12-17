@@ -9,6 +9,7 @@
 #include "desktop_adapter.h"
 #include "weapon_inventory.h"
 #include "windows_frame_check.h"
+#include "windows_client.h"
 
 /* Only the verified stock renderer's import slots are changed. Both slots
  * must still contain the ordinary loader bindings before activating VR. */
@@ -22,20 +23,21 @@ typedef FARPROC (WINAPI *ClientProc)(HMODULE, LPCSTR);
 typedef void (APIENTRY *Frustum)(GLdouble, GLdouble, GLdouble, GLdouble, GLdouble, GLdouble);
 static bool active;
 
-static void bind_client_data(HMODULE module, FARPROC refdef)
+static bool bind_client_data(HMODULE module)
 {
-    enum { ClientTimeStamp = 0x6752088d, ClientImageSize = 0x66b000,
-        RefdefRva = 0x72390, EventPunch = 0x645a88, WeaponSlots = 0x1f8328 };
+    enum { EventPunch = 0x645a88, WeaponSlots = 0x1f8328 };
     const BYTE *base = (const BYTE *)module;
     const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
     vr_desktop_set_event_punch(NULL);
     vr_desktop_set_weapon_slots(NULL);
     if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 4096)
-        return;
+        return false;
     const IMAGE_NT_HEADERS32 *pe = (const IMAGE_NT_HEADERS32 *)(base + dos->e_lfanew);
-    if (pe->Signature != IMAGE_NT_SIGNATURE || pe->FileHeader.TimeDateStamp != ClientTimeStamp ||
-        pe->OptionalHeader.SizeOfImage != ClientImageSize || (const BYTE *)refdef != base + RefdefRva)
-        return;
+    if (pe->Signature != IMAGE_NT_SIGNATURE || pe->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
+        pe->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC ||
+        !vr_windows_client_supported(pe->FileHeader.TimeDateStamp, pe->OptionalHeader.SizeOfImage,
+            (uintptr_t)base, (uintptr_t)GetProcAddress(module, "V_CalcRefdef")))
+        return false;
     /* Sven 5.26's normal view adds this event punch before decaying it. */
     vr_desktop_set_event_punch(base + EventPunch);
     const IMAGE_SECTION_HEADER *section = IMAGE_FIRST_SECTION(pe);
@@ -48,6 +50,7 @@ static void bind_client_data(HMODULE module, FARPROC refdef)
             break;
         }
     }
+    return true;
 }
 
 static FARPROC WINAPI client_proc(HMODULE module, LPCSTR name)
@@ -61,7 +64,7 @@ static FARPROC WINAPI client_proc(HMODULE module, LPCSTR name)
     if (length >= MAX_PATH || length < suffix ||
         _wcsicmp(path + length - suffix, client) != 0)
         return original;
-    if (!strcmp(name, "V_CalcRefdef")) bind_client_data(module, original);
+    if (!bind_client_data(module)) return original;
     FARPROC callback = (FARPROC)vr_desktop_client_export(name, (void *)original);
     if (callback != original) {
         const char *trace = getenv("SVENVR_TRACE");

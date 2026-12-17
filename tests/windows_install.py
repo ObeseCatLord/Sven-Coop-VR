@@ -5,7 +5,9 @@ import unittest
 from unittest.mock import patch
 
 
-install_files = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/install-windows.py"))["install_files"]
+installer = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/install-windows.py"))
+install_files = installer["install_files"]
+install_verified = installer["install_verified"]
 
 
 class InstallerTest(unittest.TestCase):
@@ -34,6 +36,25 @@ class InstallerTest(unittest.TestCase):
             return replace(source, target)
 
         return patch.object(Path, "replace", fail)
+
+    def test_unowned_loader_and_replaced_adapter(self):
+        adapter = self.game / "SDL2.dll"
+        adapter.unlink()
+        loader = self.game / "openxr_loader.dll"
+        loader.write_text("Other runtime")
+        with self.assertRaisesRegex(OSError, "unrecognized"):
+            install_verified(self.game, self.files)
+        self.assertEqual(loader.read_text(), "Other runtime")
+        loader.unlink()
+        install_verified(self.game, self.files)
+        self.files["SDL2.dll"].write_text("Updated proxy")
+        install_verified(self.game, self.files)
+        self.assertEqual(adapter.read_text(), "Updated proxy")
+        (self.game / "svenvr_stock_sdl2.dll").write_text("Stock SDL")
+        adapter.write_text("Other proxy")
+        with self.assertRaisesRegex(OSError, "unrecognized"):
+            install_verified(self.game, self.files)
+        self.assertEqual(adapter.read_text(), "Other proxy")
 
     def test_fresh_install_failure_removes_new_files(self):
         files = {"svenvr_stock_sdl2.dll": self.game / "SDL2.dll", **self.files}

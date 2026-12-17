@@ -1,10 +1,16 @@
 #include "windows_frame_check.h"
+#include "windows_client.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 int main(int argc, char **argv)
 {
+    if (!vr_windows_client_supported(0x6752088d, 0x66b000, 0x10000000, 0x10072390) ||
+        vr_windows_client_supported(0x6752088c, 0x66b000, 0x10000000, 0x10072390) ||
+        vr_windows_client_supported(0x6752088d, 0x66c000, 0x10000000, 0x10072390) ||
+        vr_windows_client_supported(0x6752088d, 0x66b000, 0x10000000, 0x10072391) ||
+        vr_windows_client_supported(0x6752088d, 0x66b000, 0x10000000, 0)) return 10;
     if (argc != 2) return 1;
     bool regular = !strcmp(argv[1], "regular");
     bool defaults = !strcmp(argv[1], "defaults");

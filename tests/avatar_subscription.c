@@ -31,7 +31,8 @@ static bool configured_peer;
 static WavePeer wave_peer;
 static const char *level = "maps/svencoop1.bsp";
 
-static const char *level_name(void) { return level; }
+static unsigned level_queries;
+static const char *level_name(void) { ++level_queries; return level; }
 static Uint32 ticks;
 static Uint64 performance_counter_override;
 static unsigned commands;
@@ -674,8 +675,12 @@ static bool stereo_pose_lifecycle(const StudioInterface *studio)
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - 26) > .01f) return false;
 
+    level_queries = 0;
     vr_avatar_begin_stereo_frame();
     simulate_render(studio);
+    simulate_render(studio);
+    simulate_render(studio);
+    if (level_queries != 1) return false;
     char reset[] = "\002SVIZ 11800 2 7 2";
     ++ticks;
     receive_pose("TextMsg", sizeof(reset), reset);
@@ -2207,6 +2212,49 @@ static bool stock_crowd_wave(const StudioInterface *studio, const char *recordin
                     fabsf(length_between(arm+1, arm+2) - 10) > .01f) goto finish;
         }
     }
+    /* Replay ten simulated seconds with alternating 15/16-sender batches.
+       Keep actual relay payloads and advance only their sequence numbers. */
+    const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    char delayed[LastSender + 1][128] = {0};
+    unsigned dropped = 0, reordered = 0;
+    for (unsigned step = 0; step < 200; ++step) {
+        ticks += 50;
+        for (unsigned slot = 1; slot <= LastSender; ++slot) {
+            if (slot == viewer || slot % 2 != step % 2) continue;
+            unsigned round = step / 2, fault = (round + slot) % 20;
+            char packet[128];
+            strcpy(packet, samples[(round / 5) % 2][slot]);
+            unsigned sequence = 32 + round;
+            for (unsigned d = 0; d < 3; ++d)
+                packet[16+d] = alphabet[(sequence >> (12-6*d)) & 63];
+            if (fault == 0) { ++dropped; continue; }
+            if (fault == 10) { strcpy(delayed[slot], packet); continue; }
+            if (!deliver_datagram(relay, &observer_address, observer, packet)) goto finish;
+            if (delayed[slot][0]) {
+                if (!deliver_datagram(relay, &observer_address, observer, delayed[slot])) goto finish;
+                delayed[slot][0] = 0;
+                ++reordered;
+            }
+        }
+        vr_avatar_begin_stereo_frame();
+        for (unsigned slot = 1; slot <= LastSender; ++slot) {
+            if (slot == viewer) continue;
+            remote.index = slot;
+            simulate_render(studio);
+            if (!memcmp(drawn, stock, sizeof(stock))) goto finish;
+            for (unsigned arm = 0; arm < 6; arm += 3)
+                if (!(fabsf(length_between(arm, arm+1) - 12) <= .01f &&
+                      fabsf(length_between(arm+1, arm+2) - 10) <= .01f)) goto finish;
+            VrBoneMatrix first[sizeof(drawn)/sizeof(*drawn)];
+            memcpy(first, drawn, sizeof(first));
+            simulate_render(studio);
+            if (memcmp(first, drawn, sizeof(first))) goto finish;
+        }
+        vr_avatar_end_stereo_frame();
+    }
+    if (dropped != 155 || reordered < 150) goto finish;
+    printf("Viewer %u sustained 31 stereo teammates over 10 simulated seconds with %u dropped and %u reordered poses.\n",
+        viewer, dropped, reordered);
     ticks += 350;
     for (unsigned slot = 1; slot <= LastSender; ++slot) {
         remote.index = slot;
@@ -2768,6 +2816,19 @@ int main(int argc, char **argv)
     ticks += 85;
     simulate_render(studio);
     if (fabsf(drawn[2].row[2][3] - 26) > .01f) return 105;
+
+    VrBoneMatrix inverted;
+    for (int side = 0; side < 2; ++side) {
+        snprintf(packet, sizeof(packet), "%d 2 8 %d 2 0 0 0 0 8 8 26 0 0 0 %d",
+            rejoin_nonce, 5 + side, side ? -179 : 179);
+        deliver_pose('4', packet);
+        ticks += 100;
+        simulate_render(studio);
+        if (!side) inverted = drawn[6];
+        else for (int row = 0; row < 3; ++row)
+            for (int col = 0; col < 3; ++col)
+                if (fabsf(inverted.row[row][col] - drawn[6].row[row][col]) > .04f) return 120;
+    }
 
     /* The server uses its connection user ID, including on long-running servers. */
     snprintf(packet, sizeof(packet), "%d 2 2147483647 1 2 0 0 0 0 8 8 24", rejoin_nonce);

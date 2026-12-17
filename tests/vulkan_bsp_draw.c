@@ -81,7 +81,8 @@ static bool capture_test_lens(VrSession *vr, int width, int height)
 
 extern VkCommandBuffer probe_fail_view_begin;
 extern unsigned probe_view_begin_failures;
-extern VkFence probe_defer_eye_fence;
+extern VkFence probe_defer_eye_fence, defer_scope_fence;
+extern unsigned blocking_deferrals;
 extern XrSwapchain probe_monitored_eyes[2];
 extern unsigned probe_eye_deferrals, probe_eye_acquires;
 extern bool probe_reject_framebuffer;
@@ -748,6 +749,18 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
     if (native_grid) {
         if (!complete || !vr->weapon_grid_submitted) return false;
         puts("Submitted the weapon grid with native Vulkan stereo without staging either eye");
+    }
+    if (drawn && complete && scoped && sprites.particle_count && studio.count) {
+        if (!vr_begin_frame(vr) || !vr->scope.vk_upload.pending) return false;
+        defer_scope_fence = vr->scope.vk_upload.fence;
+        sprites.particles[0].alpha ^= 1;
+        drawn = vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, NULL,
+            zoom_matrix, scope_origin, 2.1f, world_wave, NULL, &flashlight, &lights);
+        defer_scope_fence = VK_NULL_HANDLE;
+        sprites.particles[0].alpha ^= 1;
+        if (!drawn || blocking_deferrals || vr->scope_ready || vr->stopping ||
+            !vr->scope.vk_upload.pending || !vr_end_frame(vr, true, false)) return false;
+        puts("Busy native scope preserved stereo without blocking shared particle and model updates");
     }
     bool setup_recovery = getenv("SVENVR_PROBE_EYE_SETUP_RECOVERY") != NULL;
     if (drawn && complete && (setup_recovery || getenv("SVENVR_PROBE_EYE_FENCE_DEFERRAL"))) {

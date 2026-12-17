@@ -415,14 +415,20 @@ int main(void)
     vr.panel.swapchain = swapchain(5);
     expected = FOVEATED;
     compositor_result = XR_ERROR_LAYER_INVALID;
-    if (vr_end_frame(&vr, true, false) || vr.reported_foveated_layers || vr.foveated_frame) return 23;
+    if (vr_end_frame(&vr, true, false) || vr.reported_foveated_layers || vr.foveated_frame ||
+        vr.foveated_rejections != 1) return 23;
+    VrSession persistent = vr;
+    persistent.begun = true;
+    persistent.foveated_frame = VrFoveatedEyeTracked;
+    if (vr_end_frame(&persistent, true, false) || persistent.foveated_rejections != 2 ||
+        persistent.stopping) return 70;
     compositor_result = XR_SUCCESS;
     vr.begun = true;
     vr.foveated_frame = VrFoveatedEyeTracked;
     if (!vr_end_frame(&vr, true, false) || vr.foveated_frame || vr.begun || vr.render)
         return 1;
     unsigned accepted_tracking = vr.reported_foveated_layers;
-    if (!accepted_tracking) return 24;
+    if (!accepted_tracking || vr.foveated_rejections) return 24;
     vr.begun = true;
     expected = REGULAR;
     if (!vr_end_frame(&vr, true, false)) return 2;

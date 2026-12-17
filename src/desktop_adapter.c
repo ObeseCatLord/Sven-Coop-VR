@@ -327,14 +327,36 @@ static void request_flashlight(unsigned hand_index)
     flashlight_pending = !flashlight_pending;
 }
 
+enum { VoiceHold, AttackHold, ScoresHold, HoldCount };
+static const char *const release_commands[HoldCount] = {"-voicerecord", "-attack -3", "-showscores -2"};
+static unsigned release_retries[HoldCount];
+
+static void held_command(unsigned hold, const char *press)
+{
+    /* A new press supersedes an unqueued release. Bound retries for engines
+       that do not report command acceptance reliably. */
+    release_retries[hold] = 0;
+    if (client_command(press ? press : release_commands[hold]) <= 0 && !press)
+        release_retries[hold] = 3;
+}
+
+static void retry_releases(void)
+{
+    for (unsigned i = 0; i < HoldCount; ++i) {
+        if (!release_retries[i]) continue;
+        --release_retries[i];
+        if (!client_command || client_command(release_commands[i]) > 0) release_retries[i] = 0;
+    }
+}
+
 static void update_support_action(bool available, bool pressed, float squeeze, unsigned hand_index)
 {
     VrSupportAction action = vr_controls_support_button(&support_button, available,
         pressed, client_command ? squeeze : 0);
     if (action == VR_SUPPORT_TOGGLE_LIGHT) request_flashlight(hand_index);
     if (client_command) {
-        if (action == VR_SUPPORT_VOICE_START) client_command("+voicerecord");
-        if (action == VR_SUPPORT_VOICE_STOP) client_command("-voicerecord");
+        if (action == VR_SUPPORT_VOICE_START) held_command(VoiceHold, "+voicerecord");
+        if (action == VR_SUPPORT_VOICE_STOP) held_command(VoiceHold, NULL);
     }
 }
 
@@ -369,7 +391,7 @@ static void update_weapon_confirm(uint32_t now, bool gameplay)
 {
     if (!client_command) weapon_confirm = ConfirmIdle;
     if (weapon_confirm == ConfirmPressed && (!gameplay || now - weapon_confirm_at >= 80)) {
-        client_command("-attack -3");
+        held_command(AttackHold, NULL);
         weapon_confirm = ConfirmReleasing;
         weapon_confirm_at = now;
     } else if (weapon_confirm == ConfirmReleasing && now - weapon_confirm_at >= 80) {
@@ -381,7 +403,7 @@ static void confirm_weapon(uint32_t now)
 {
     weapon_confirm = ConfirmPressed;
     weapon_confirm_at = now;
-    client_command("+attack -3");
+    held_command(AttackHold, "+attack -3");
 }
 
 static void reset_controller_gestures(void)
@@ -434,7 +456,7 @@ static void update_scoreboard(bool available)
         scoreboard_pressed(), SDL_GetTicks());
     if (event == VR_SCOREBOARD_NONE || !client_command) return;
     /* Give the controller its own token in Sven’s held-command state. */
-    client_command(event == VR_SCOREBOARD_SHOW ? "+showscores -2" : "-showscores -2");
+    held_command(ScoresHold, event == VR_SCOREBOARD_SHOW ? "+showscores -2" : NULL);
 }
 
 static bool release_keyboard_key(void)
@@ -731,7 +753,7 @@ static bool sample_weapon_aim(float body, float angles[3])
     const VrHand *hand = &vr.hands[dominant_hand];
     VrAimBrace brace = aim_brace;
     XrVector3f direction;
-    bool braced = vr_controls_brace_aim(&brace, hand, &vr.hands[1-dominant_hand], &direction);
+    bool braced = !one_hand && vr_controls_brace_aim(&brace, hand, &vr.hands[1-dominant_hand], &direction);
     return weapon_aim_angles(hand->aim.orientation, braced ? &direction : NULL, body, angles);
 }
 
@@ -1098,6 +1120,7 @@ static int initialize(const void *engine, int version)
         enable_tracked_viewmodel = !track_model || strcmp(track_model, "0");
         get_cvar_float = NULL;
         get_client_maxspeed = NULL;
+        memset(release_retries, 0, sizeof(release_retries));
         client_command = NULL;
         server_command = NULL;
         console_print = NULL;
@@ -1312,7 +1335,7 @@ static void update_tracked_gestures(bool gameplay)
     const VrHand *dominant = &vr.hands[dominant_hand];
     XrVector3f direction;
     if (!gameplay) aim_brace = (VrAimBrace){.grip_down = true};
-    bool braced = gameplay && vr_controls_brace_aim(&aim_brace, dominant,
+    bool braced = gameplay && !one_hand && vr_controls_brace_aim(&aim_brace, dominant,
         &vr.hands[1-dominant_hand], &direction);
     /* An OpenXR sample can interrupt a gesture without a Sven movement command. */
     bool position_available = gameplay && vr.position_tracked && dominant->aim_valid;
@@ -1500,7 +1523,7 @@ static void move(float frametime, UserCmd *cmd, int active)
     cmd->up = vr_swim_upmove(stock_up, base.water_level, vr_duck, cmd->buttons);
     bool vr_motion = cmd->up != stock_up;
     XrVector3f braced_aim;
-    bool braced = vr_controls_brace_aim(&aim_brace, dominant, support, &braced_aim);
+    bool braced = !one_hand && vr_controls_brace_aim(&aim_brace, dominant, support, &braced_aim);
     bool turn_available = centered && !one_hand && !select.blocks_turn && turn_hand->stick_active;
     float turn = vr_turn_delta(turn_available ? turn_hand->stick.x : NAN,
         frametime, turn_degrees, smooth_turn, &snap_held);
@@ -1685,7 +1708,7 @@ static void move(float frametime, UserCmd *cmd, int active)
             available && dominant->grip_valid && !grab.consume_grip && !over_shoulder,
             head, dominant->grip.position, gesture_boundary);
         bool reach_with_support = vr_controls_reach_use(&reach_use[1-dominant_hand],
-            available && support->grip_valid, head, support->grip.position, gesture_boundary);
+            available && !one_hand && support->grip_valid, head, support->grip.position, gesture_boundary);
         if (reach_with_weapon || reach_with_support) cmd->buttons |= SVEN_USE_BUTTON;
     }
     if (aim_valid && !scope_zoomed()) vr_pose_net_request_use_cue(now);
@@ -2147,8 +2170,42 @@ static void stop_openxr_input(SDL_Window *win)
     vr_studio_frame_destroy(&gl_hand_frame);
 }
 
+/* Let xrWaitFrame pace the game while XR owns presentation. Never make a
+   different context current just to change its interval. */
+static void pace_mirror(SDL_Window *win, bool active)
+{
+    typedef struct { SDL_GLContext context; Uint32 window_id; int saved; } Mirror;
+    static Mirror mirrors[4];
+    if (!win || SDL_GL_GetCurrentWindow() != win) return;
+    SDL_GLContext current = SDL_GL_GetCurrentContext();
+    if (!current) return;
+    Uint32 id = SDL_GetWindowID(win);
+    Mirror *free_slot = NULL;
+    for (unsigned i = 0; i < sizeof(mirrors) / sizeof(*mirrors); ++i) {
+        Mirror *entry = &mirrors[i];
+        if (entry->context == current && entry->window_id == id) {
+            if (!active) {
+                if (entry->saved && SDL_GL_GetSwapInterval() == 0 &&
+                    SDL_GL_SetSwapInterval(entry->saved) != 0)
+                    vr_log("SvenVR: could not restore desktop swap interval\n");
+                *entry = (Mirror){0};
+            }
+            return;
+        }
+        if (!entry->context || (entry->window_id != id && !SDL_GetWindowFromID(entry->window_id)))
+            free_slot = entry;
+    }
+    if (active && free_slot) {
+        *free_slot = (Mirror){current, id, 0};
+        int interval = SDL_GL_GetSwapInterval();
+        if (interval && SDL_GL_SetSwapInterval(0) == 0) free_slot->saved = interval;
+    }
+}
+
 void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
 {
+    retry_releases();
+    bool paced = vr.begun && vr.running;
     window = win;
     uint32_t window_id = win ? SDL_GetWindowID(win) : 0;
     if (pending_menu_window != window_id) pending_menu_window = 0;
@@ -2303,7 +2360,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
                 listener[axis] = (eye_origins[0][axis] + eye_origins[1][axis]) * .5f;
             VrAimBrace brace = aim_brace;
             XrVector3f direction;
-            bool braced = vr_controls_brace_aim(&brace, &vr.hands[dominant_hand],
+            bool braced = !one_hand && vr_controls_brace_aim(&brace, &vr.hands[dominant_hand],
                 &vr.hands[1 - dominant_hand], &direction);
             vr_controls_gameplay_haptics(&vr.controls, vr.session, vr.hands, dominant_hand, braced,
                 &feedback, listener, body_yaw() + pose_yaw(vr.views[0].pose.orientation), haptic_time);
@@ -2347,7 +2404,10 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
     memset(vr.aim_dot, 0, sizeof(vr.aim_dot));
     vr.aim_beam.valid = false;
     beam_drawn = 0;
+    pace_mirror(win, paced && !vr.stopping);
+    Uint64 swap_start = enable_trace ? SDL_GetPerformanceCounter() : 0;
     original(win);
+    Uint64 swap_end = enable_trace ? SDL_GetPerformanceCounter() : 0;
     if (!tried) {
         tried = true;
         enable_stereo = getenv("SVENVR_STEREO") && !strcmp(getenv("SVENVR_STEREO"), "1");
@@ -2477,7 +2537,22 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         vr_session_destroy(&vr);
     } else {
         bool anchored = vr.panel_anchor.active;
+        Uint64 begin_start = enable_trace ? SDL_GetPerformanceCounter() : 0;
         bool frame = vr_begin_frame(&vr);
+        if (!frame || vr.stopping) pace_mirror(win, false);
+        if (enable_trace && swap_start && paced) {
+            static unsigned samples;
+            static Uint64 swap_ticks, begin_ticks;
+            swap_ticks += swap_end - swap_start;
+            begin_ticks += SDL_GetPerformanceCounter() - begin_start;
+            if (++samples == 180) {
+                double ms = 1000.0 / SDL_GetPerformanceFrequency() / samples;
+                vr_log("SvenVR: mean mirror swap %.2f ms, XR frame start %.2f ms\n",
+                    swap_ticks * ms, begin_ticks * ms);
+                samples = 0;
+                swap_ticks = begin_ticks = 0;
+            }
+        }
         /* Sven may issue no movement commands while positional tracking is unavailable. */
         if (!frame || !vr.render || !vr.focused || !vr.position_tracked) room_motion.valid = false;
         if (!vr.focused) lean_paused = true;

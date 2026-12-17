@@ -68,7 +68,7 @@ typedef struct {
     VrFoveation foveation;
     VrVulkanEye foveated_eyes[2];
     VrFoveatedFrame foveated_frame;
-    unsigned reported_foveated_layers;
+    unsigned reported_foveated_layers, foveated_rejections;
     XrCompositionLayerDepthInfoKHR depth_frame[2];
     float depth_near, depth_far;
     bool depth_composition, reported_depth;
@@ -78,7 +78,7 @@ typedef struct {
     unsigned char *gl_hud_pixels;
     unsigned hud_fbo, hud_texture;
     int hud_width, hud_height;
-    bool hud_ready, hud_wrist, hud_docked, reported_wrist_hud;
+    bool hud_ready, hud_wrist, hud_docked, reported_wrist_hud, hud_layer_unavailable;
     unsigned hud_weapon_hand;
     XrRect2Di hud_regions[VrHudRegions];
 #ifdef _WIN32

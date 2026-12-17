@@ -702,10 +702,10 @@ static int test_crouch_height_ratio(void)
     return 0;
 }
 
-static int test_reach_tracking_gap(void)
+static int test_reach_tracking_gap(bool solo)
 {
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
-        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_CONTROLS", "default", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_CONTROLS", solo ? "one-hand" : "default", 1) ||
         setenv("SVENVR_HANDEDNESS", "right", 1) || setenv("SVENVR_GESTURE_USE", "1", 1) ||
         setenv("SVENVR_GESTURE_USE_DISTANCE", ".35", 1)) return 1;
     reach_fixture = stereo_dropout = true;
@@ -751,6 +751,11 @@ static int test_reach_tracking_gap(void)
         TestMove command = {0};
         move(.01f, &command, 1);
         const unsigned use = 1u << 5;
+        if (solo) {
+            if (fabsf(command.angles[1]) > .1f ||
+                (steps[i].weapon_z == -.10f && (command.buttons & use))) return 5;
+            continue;
+        }
         if (((command.buttons & use) != 0) != steps[i].use ||
             (fabsf(command.angles[1]) > .1f) != steps[i].braced) {
             fprintf(stderr, "Reach step %u: buttons=%u expected Use=%d, aim yaw=%.1f expected brace=%d\n",
@@ -2025,11 +2030,18 @@ static int test_pico_g3(void)
 }
 
 static unsigned voice_starts, voice_stops;
+static bool reject_voice_stop;
 
 static int voice_command(const char *command)
 {
     if (!strcmp(command, "+voicerecord")) ++voice_starts;
-    else if (!strcmp(command, "-voicerecord")) ++voice_stops;
+    else if (!strcmp(command, "-voicerecord")) {
+        if (reject_voice_stop) {
+            reject_voice_stop = false;
+            return 0;
+        }
+        ++voice_stops;
+    }
     return 1;
 }
 
@@ -2160,10 +2172,16 @@ static int test_voice_tracking(bool solo)
         voice_sample.stick_active = solo && steps[i].active;
         voice_sample.buttons_ready = !solo && steps[i].active ? 1u << VR_SECONDARY : 0;
         voice_sample.secondary = steps[i].face;
+        reject_voice_stop = i == count - 1;
         vr_desktop_swap(window, swap);
         if (steps[i].command) {
             TestMove command = {0};
             move(.01f, &command, 1);
+        }
+        if (i == count - 1) {
+            if (reject_voice_stop || voice_stops != 1) return 5;
+            vr_desktop_swap(window, swap);
+            vr_desktop_swap(window, swap);
         }
         if (voice_starts != steps[i].starts || voice_stops != steps[i].stops) {
             fprintf(stderr, "%s voice at %u ms: %u starts, %u stops (expected %u, %u)\n",
@@ -2348,8 +2366,52 @@ static int test_external_text_retry(void)
     return 0;
 }
 
+static SDL_Window *mirror;
+static int interval, changes;
+static bool reject_interval;
+SDL_Window *SDLCALL SDL_GL_GetCurrentWindow(void) { return mirror; }
+SDL_GLContext SDLCALL SDL_GL_GetCurrentContext(void) { return mirror; }
+int SDLCALL SDL_GL_GetSwapInterval(void) { return interval; }
+int SDLCALL SDL_GL_SetSwapInterval(int value)
+{
+    ++changes;
+    if (reject_interval) return -1;
+    interval = value;
+    return 0;
+}
+
+static int test_mirror(void)
+{
+    mirror = (SDL_Window *)&first_window;
+    interval = -1;
+    stereo_dropout = true;
+    vr_desktop_swap(mirror, swap);
+    if (changes) return 1;
+    vr_desktop_swap(mirror, swap);
+    vr_desktop_swap(mirror, swap);
+    if (interval || changes != 1) return 2;
+    mirror = (SDL_Window *)&second_window;
+    interval = 1;
+    vr_desktop_swap(mirror, swap);
+    if (interval || changes != 2) return 6;
+    frame_unavailable = true;
+    vr_desktop_swap(mirror, swap);
+    if (interval != 1 || changes != 3) return 7;
+    mirror = (SDL_Window *)&first_window;
+    interval = 0;
+    vr_desktop_swap(mirror, swap);
+    if (interval != -1 || changes != 4) return 3;
+    frame_unavailable = false;
+    reject_interval = true;
+    vr_desktop_swap(mirror, swap);
+    vr_desktop_swap(mirror, swap);
+    vr_desktop_swap(mirror, swap);
+    return interval != -1 || changes != 5;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--mirror")) return test_mirror();
     if (argc == 2 && !strcmp(argv[1], "--ladder-head")) return test_ladder_command(false);
     if (argc == 2 && !strcmp(argv[1], "--ladder-hand")) return test_ladder_command(true);
     if (argc == 2 && !strcmp(argv[1], "--lean-resume")) return test_lean_resume(true);
@@ -2381,7 +2443,8 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--first-tracked-crouch")) return test_first_tracked_crouch();
     if (argc == 2 && !strcmp(argv[1], "--melee-motion-gap")) return test_weapon_motion_gap(false);
     if (argc == 2 && !strcmp(argv[1], "--throw-motion-gap")) return test_weapon_motion_gap(true);
-    if (argc == 2 && !strcmp(argv[1], "--reach-tracking-gap")) return test_reach_tracking_gap();
+    if (argc == 2 && !strcmp(argv[1], "--reach-tracking-gap")) return test_reach_tracking_gap(false);
+    if (argc == 2 && !strcmp(argv[1], "--one-hand-aim")) return test_reach_tracking_gap(true);
     if (argc == 2 && !strcmp(argv[1], "--room-scale-tracking-gap")) return test_room_scale_tracking_gap();
     if (argc == 2 && !strcmp(argv[1], "--pose-head-tracking-gap")) return test_pose_head_tracking_gap();
     if (argc == 2 && !strcmp(argv[1], "--digital-movement-tracking")) return test_digital_movement_tracking();

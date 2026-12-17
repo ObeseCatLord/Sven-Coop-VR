@@ -1,6 +1,7 @@
 """Stage SvenVR in an isolated copy of Sven Co-op 5.26."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import shutil
 import struct
@@ -63,6 +64,33 @@ def install_files(game, files):
         if not keep_staging:
             shutil.rmtree(staging, ignore_errors=True)
 
+def install_verified(game, files):
+    """Record adapter ownership atomically with the staged files."""
+    receipt = game / ".svenvr-windows.json"
+    if receipt.is_symlink():
+        raise OSError(f"Unexpected symlink at {receipt}")
+    previous = {}
+    if receipt.exists():
+        try:
+            previous = json.loads(receipt.read_text(encoding="utf-8"))
+        except ValueError as error:
+            raise OSError(f"Invalid installation receipt at {receipt}") from error
+        if not isinstance(previous, dict) or "SDL2.dll" not in previous:
+            raise OSError(f"Incomplete installation receipt at {receipt}")
+    owned = previous.copy()
+    for name, source in files.items():
+        target = game / name
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        if target.is_symlink() or (target.exists() and not (
+                matches(target, digest) or matches(target, previous.get(name)) or
+                (name == "SDL2.dll" and matches(target, STOCK_FILES[name])))):
+            raise OSError(f"Refusing to replace unrecognized file {target}")
+        owned[name] = digest
+    with tempfile.TemporaryDirectory(prefix=".svenvr-receipt-", dir=game) as folder:
+        manifest = Path(folder) / receipt.name
+        manifest.write_text(json.dumps(owned, sort_keys=True), encoding="utf-8")
+        install_files(game, {**files, receipt.name: manifest})
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", type=Path, help="isolated Windows game copy")
@@ -104,7 +132,7 @@ def main():
         files["svenvr_xr_info.exe"] = probe
     files[existing.name] = args.adapter
     try:
-        install_files(game, files)
+        install_verified(game, files)
     except OSError as error:
         parser.exit(1, f"SvenVR installation failed: {error}\n")
     print(f"SvenVR installed in {game}")

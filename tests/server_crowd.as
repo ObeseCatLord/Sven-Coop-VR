@@ -30,6 +30,12 @@ void SvenVRCrowdStart()
         SvenVRCrowdFail("server did not allocate 32 client slots");
         return;
     }
+    if (SvenVRBeamLife(1) != 1 || SvenVRBeamLife(7) != 1 || SvenVRBeamLife(8) != 2 ||
+        SvenVRBeamLife(15) != 2 || SvenVRBeamLife(31) != 3 || SvenVRBeamLife(63) != 3)
+    {
+        SvenVRCrowdFail("stock beam lifetime does not cover the relay rotation");
+        return;
+    }
     Vector position;
     for (uint number = 1; number < g_crowdSlots; ++number)
     {

@@ -604,6 +604,10 @@ static bool backpack_gestures(void)
     if (!vr_controls_backpack(&state, &hand, true, crowbar, false, true, 510).command) return false;
     vr_controls_backpack(&state, &hand, true, crowbar, true, true, 520);
     vr_controls_backpack(&state, NULL, false, crowbar, true, true, 530);
+    VrBackpack switched = state;
+    action = vr_controls_backpack(&switched, &hand, true, crowbar, false, true, 1450);
+    if (action.command || switched.restore || !action.pulse) return false;
+    if (vr_controls_backpack(&switched, &hand, false, crowbar, true, true, 1500).command) return false;
     action = vr_controls_backpack(&state, &hand, true, crowbar, true, true, 1450);
     if (!action.command || strcmp(action.command, "lastinv")) return false;
 

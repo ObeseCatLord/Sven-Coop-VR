@@ -301,6 +301,7 @@ if $windows; then
 else
     export LD_LIBRARY_PATH="$PWD${2:+:$2}"
     log=../server.log
+    touch "$log"
     mkfifo ../console
     exec 7<>../console
     LD_PRELOAD=../line-buffer.so ./svends_i686 "${server_args[@]}" <&7 > "$log" 2>&1 &

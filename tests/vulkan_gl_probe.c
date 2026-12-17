@@ -53,6 +53,7 @@ static bool gl_hud_pixels_ok, gl_hud_verify_layout, gl_hud_wait_busy;
 static unsigned gl_hud_acquires;
 enum { GlHudWrist, GlHudBusy, GlHudHead, GlHudScope };
 static unsigned gl_hud_frame;
+static XrResult reject_hud;
 unsigned probe_depth_submissions;
 static unsigned probe_depth_creates;
 
@@ -136,6 +137,13 @@ XrResult XRAPI_CALL __wrap_xrEndFrame(XrSession session, const XrFrameEndInfo *i
         fprintf(stderr, "Unexpected OpenGL HUD layout in frame %u\n", gl_hud_frame);
         return XR_ERROR_VALIDATION_FAILURE;
     }
+    if (gl_hud_verify_layout && reject_hud) {
+        XrFrameEndInfo empty = *info;
+        empty.layerCount = 0;
+        empty.layers = NULL;
+        XrResult status = __real_xrEndFrame(session, &empty);
+        return status == XR_SUCCESS ? reject_hud : status;
+    }
     if (check_hud_layers) {
         bool hud = false, scope = false;
         if (!info->layerCount || info->layers[0]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION)
@@ -188,7 +196,8 @@ XrResult XRAPI_CALL __wrap_xrGetCurrentInteractionProfile(XrSession session, XrP
 }
 
 static unsigned vulkan_attempts, other_attempts;
-static VkFence defer_scope_fence;
+VkFence defer_scope_fence;
+unsigned blocking_deferrals;
 static XrSwapchain monitored_scope;
 static unsigned scope_deferrals, scope_acquires;
 XrSwapchain probe_late_eye;
@@ -301,7 +310,8 @@ VkResult VKAPI_CALL __wrap_vkWaitForFences(VkDevice device, uint32_t count,
         return VK_TIMEOUT;
     }
 #endif
-    if (defer_scope_fence && count == 1 && *fences == defer_scope_fence && timeout == 0) {
+    if (defer_scope_fence && count == 1 && *fences == defer_scope_fence) {
+        if (timeout) ++blocking_deferrals;
         ++scope_deferrals;
         return VK_TIMEOUT;
     }
@@ -945,6 +955,16 @@ static bool scope_upload_deferral(VrSession *vr, GLuint source, int width, int h
         vr_capture(vr, &vr->eyes[1], source, width, height);
     vr->scope_ready = stereo && vr_capture(vr, &vr->scope, source, width, height);
     if (!vr->scope_ready || !vr_end_frame(vr, true, false)) return false;
+    if (!begin_drawable_frame(vr) || !vr->eyes[1].vk_upload.pending) return false;
+    defer_scope_fence = vr->eyes[1].vk_upload.fence;
+    bool late = vr_capture(vr, &vr->eyes[1], source, width, height);
+    defer_scope_fence = VK_NULL_HANDLE;
+    if (late || blocking_deferrals || !vr->stereo_wait_deferred || vr->stopping ||
+        !vr->eyes[1].vk_upload.pending || vr_end_frame(vr, false, false) ||
+        !begin_drawable_frame(vr) || !vr_capture(vr, &vr->eyes[0], source, width, height) ||
+        !vr_capture(vr, &vr->eyes[1], source, width, height) || !vr_end_frame(vr, true, false))
+        return false;
+    puts("A busy captured eye skipped one frame and resumed without restarting XR");
     puts("A busy scope upload left the stereo frame intact and the next lens frame recovered");
     return true;
 }
@@ -1291,11 +1311,15 @@ static bool check_gl_wrist_hud(SDL_Window *window)
     SDL_GL_GetDrawableSize(window, &width, &height);
     wrist_fixture = true;
     gl_hud_session = &vr;
-    for (gl_hud_frame = GlHudWrist; gl_hud_frame <= GlHudScope; ++gl_hud_frame) {
+    const unsigned layouts[] = {GlHudWrist, GlHudBusy, GlHudHead, GlHudScope,
+        GlHudWrist, GlHudHead, GlHudBusy};
+    for (unsigned step = 0; step < sizeof(layouts)/sizeof(layouts[0]); ++step) {
+        gl_hud_frame = layouts[step];
+        reject_hud = step == 4 ? XR_ERROR_LAYER_LIMIT_EXCEEDED : step == 5 ? XR_ERROR_LAYER_INVALID : XR_SUCCESS;
         if (!begin_drawable_frame(&vr)) goto finish;
         vr.hud_weapon_hand = 1;
         vr.focused = vr.position_tracked = true;
-        vr.max_layers = gl_hud_frame == GlHudWrist ? 4 : 2;
+        vr.max_layers = step >= 4 || gl_hud_frame == GlHudWrist ? 4 : 2;
         for (unsigned hand = 0; hand < 2; ++hand) {
             vr.hands[hand] = (VrHand){.grip_valid = true, .aim_valid = true, .aim.orientation.w = 1,
                 .grip.position = {hand ? .25f : -.25f, 1.25f, -.5f}};
@@ -1304,13 +1328,16 @@ static bool check_gl_wrist_hud(SDL_Window *window)
         if (!vr_capture(&vr, &vr.eyes[0], 0, width, height) ||
             !vr_capture(&vr, &vr.eyes[1], 0, width, height)) goto finish;
         gl_hud_pixels_ok = false;
-        if (gl_hud_frame == GlHudBusy) {
+        if (step == 6) {
+            if (!vr.hud_layer_unavailable) goto finish;
+            vr.hud_ready = true; /* Even a stale ready flag cannot revive the rejected layer. */
+        } else if (gl_hud_frame == GlHudBusy) {
             gl_hud_wait_busy = true;
             if (capture_hud_sample(&vr, width, height) || gl_hud_wait_busy ||
                 !vr.hud.image_wait.pending || vr.stopping || gl_hud_acquires != 2) goto finish;
         } else {
             if (!capture_hud_sample(&vr, width, height) || !gl_hud_pixels_ok) goto finish;
-            if (gl_hud_frame == GlHudHead && gl_hud_acquires != 2) goto finish;
+            if (step == 2 && gl_hud_acquires != 2) goto finish;
         }
         if (gl_hud_frame == GlHudScope) {
             vr.scope_ready = vr_capture(&vr, &vr.scope, 0, width, height);
@@ -1319,7 +1346,7 @@ static bool check_gl_wrist_hud(SDL_Window *window)
         gl_hud_verify_layout = true;
         bool submitted = vr_end_frame(&vr, true, false);
         gl_hud_verify_layout = false;
-        if (!submitted) goto finish;
+        if (submitted != (reject_hud == XR_SUCCESS) || vr.stopping) goto finish;
     }
     ok = glGetError() == GL_NO_ERROR;
 finish:

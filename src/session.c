@@ -1289,10 +1289,13 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
     bool hud = image == &vr->hud;
 #ifdef SVENVR_HAVE_VULKAN
     if (vr->vulkan.binding.device) {
-        bool overlay = image == &vr->scope || grid || hud;
-        VkResult result = vr_vulkan_upload_begin(&image->vk_upload, overlay ? 0 : VrVulkanUploadWaitNs);
-        /* Keep an optional overlay's pending upload intact without delaying stereo. */
-        if (overlay && result == VK_TIMEOUT) return false;
+        /* A busy upload still owns its staging buffer. Retry next frame without
+           acquiring another image or turning a late frame into session loss. */
+        VkResult result = vr_vulkan_upload_begin(&image->vk_upload, 0);
+        if (result == VK_TIMEOUT) {
+            if (image == &vr->eyes[0] || image == &vr->eyes[1]) vr->stereo_wait_deferred = true;
+            return false;
+        }
         if (result != VK_SUCCESS) {
             capture_upload_failed(vr, image, result);
             return false;
@@ -1474,7 +1477,7 @@ static bool bind_hud_framebuffer(VrSession *vr, int width, int height)
 int vr_capture_hud(VrSession *vr, int width, int height, int (*redraw)(float, int),
     float time, int intermission)
 {
-    if (!vr->hud.swapchain || !vr->begun || !vr->render || vr->stopping || intermission ||
+    if (vr->hud_layer_unavailable || !vr->hud.swapchain || !vr->begun || !vr->render || vr->stopping || intermission ||
         (vr->max_layers < 3 && vr->scope_ready))
         return redraw(time, intermission);
     GLint draw, read;
@@ -1572,8 +1575,8 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
         .layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT,
         .eyeVisibility = XR_EYE_VISIBILITY_BOTH, .pose = {.orientation.w = 1,
             .position = {0, -.20f, -1.65f}}, .size = {1.25f,0}};
-    if (stereo && !vr->world_dark && extra_overlays && vr->hud_ready && vr->hud.swapchain && vr->hud_width > 0 &&
-        vr->hud_height > 0 && vr->max_layers >= 2u + overlays) {
+    if (stereo && !vr->world_dark && extra_overlays && !vr->hud_layer_unavailable &&
+        vr->hud_ready && vr->hud.swapchain && vr->hud_width > 0 && vr->hud_height > 0 && vr->max_layers >= 2u + overlays) {
         hud.size.height = hud.size.width * (float)vr->hud_height / (float)vr->hud_width;
         hud.subImage.swapchain = vr->hud.swapchain;
         hud.subImage.imageRect.extent = (XrExtent2Di){vr->hud.width, vr->hud.height};
@@ -1596,9 +1599,8 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
             vr_log("SvenVR: displaying wrist-mounted gameplay HUD\n");
         }
     }
-#ifdef SVENVR_HAVE_WORLD
     bool show_hud = stereo && layer_count > 1;
-#endif
+    bool wrist_layers = show_hud && layers[1] != (const void *)&hud;
     if (show_scope) layers[layer_count++] = (const void *)&scope;
     if (show_grid) layers[layer_count++] = (const void *)&grid;
     XrFrameEndInfo end = {.type = XR_TYPE_FRAME_END_INFO, .displayTime = vr->time,
@@ -1610,17 +1612,12 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     bool submitted = result == XR_SUCCESS && end.layerCount != 0;
     vr->weapon_grid_submitted = show_grid && submitted;
     vr->weapon_grid_ready = false;
-    if (show_grid && result == XR_ERROR_LAYER_INVALID) {
-        vr->weapon_grid_unavailable = true;
-        vr_log("SvenVR: OpenXR rejected the weapon grid layer\n");
-    }
-    bool scope_rejected = show_scope &&
-        (result == XR_ERROR_LAYER_INVALID || result == XR_ERROR_LAYER_LIMIT_EXCEEDED);
+    bool rejected = result == XR_ERROR_LAYER_INVALID || result == XR_ERROR_LAYER_LIMIT_EXCEEDED;
 #ifdef SVENVR_HAVE_WORLD
-    /* Retry without the rejected depth chain before blaming the scope quad. */
-    if (show_depth && result == XR_ERROR_LAYER_INVALID) scope_rejected = false;
+    /* Retry without depth before dropping any overlay. */
+    if (show_depth && result == XR_ERROR_LAYER_INVALID) rejected = false;
 #endif
-    if (scope_rejected) {
+    if (rejected && show_scope) {
         if (layer_count > 2) {
             vr->scope_layer_exclusive = true;
             vr_log("SvenVR: retrying the scope as the only overlay on the next frame\n");
@@ -1628,6 +1625,15 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
             vr->scope_layer_unavailable = true;
             vr_log("SvenVR: OpenXR rejected the scope overlay, continuing with stereo\n");
         }
+    } else if (rejected && show_grid) {
+        vr->weapon_grid_unavailable = true;
+        vr_log("SvenVR: OpenXR rejected the weapon grid layer\n");
+    } else if (rejected && wrist_layers) {
+        vr->hud_wrist = false;
+        vr_log("SvenVR: OpenXR rejected wrist layers, retrying with one HUD panel\n");
+    } else if (rejected && show_hud) {
+        vr->hud_layer_unavailable = true;
+        vr_log("SvenVR: OpenXR rejected the HUD panel, continuing with stereo\n");
     }
     vr->begun = false;
     vr->render = false;
@@ -1644,7 +1650,13 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
         vr->depth_composition = false;
     }
     memset(vr->depth_frame, 0, sizeof(vr->depth_frame));
+    /* A single invalid frame may be transient. Rebuild only on the next
+       draw, after both eye fences have retired and no overlays remain suspect. */
+    if (stereo && vr->foveated_frame != VrFoveatedNone && end.layerCount == 1 &&
+        !show_depth && result == XR_ERROR_LAYER_INVALID && vr->foveated_rejections < 2)
+        ++vr->foveated_rejections;
     if (submitted && stereo && vr->foveated_frame != VrFoveatedNone) {
+        vr->foveated_rejections = 0;
         bool tracked = vr->foveated_frame == VrFoveatedEyeTracked;
         /* Report the first accepted frame for each mode and overlay combination. */
         unsigned combination = 1u << (4u * tracked + 2u * show_scope + show_hud);

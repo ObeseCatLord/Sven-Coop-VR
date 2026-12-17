@@ -206,7 +206,6 @@ static void update_studio(VrSession *vr, struct VrVulkanScene *scene, const VrSt
             return;
         }
     }
-    if (wait_world_views(vr, true, VrVulkanUploadWaitNs) != VK_SUCCESS) return;
     memcpy(scene->studio_mapped, studio->vertices, studio->count * sizeof(*studio->vertices));
     scene->studio_textured = update_studio_atlas(vr, scene, studio);
     if (!scene->studio_textured) {
@@ -555,7 +554,9 @@ static unsigned draw_world(struct VrVulkanScene *scene, unsigned eye, VkCommandB
             overlay[12] = 2*dot.u - 1;
             overlay[13] = 2*dot.v - 1;
         }
-        vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices, scene->atlas.descriptor, VrBrushOpaque);
+        /* The eye dot is a screen overlay. Keep the world's depth for reprojection. */
+        vr_vulkan_world_bind(renderer, cmd, scene->targets[eye].extent, scene->vertices,
+            scene->atlas.descriptor, eye == ScopeView ? VrBrushOpaque : VrBrushAlpha);
         vr_vulkan_world_matrix(renderer, cmd, overlay);
         vr_vulkan_world_material(renderer, cmd, phase, NULL, 0);
         vr_vulkan_world_fog(renderer, cmd, (const float[4]){0});
@@ -1020,9 +1021,9 @@ bool vr_vulkan_scene_set_sky(VrSession *vr, const char *name)
     if (!strcmp(scene->attempted_sky, name)) return false;
     /* Only the world views sample this binding. Finish their reads and any
      * old sky upload before modifying the descriptor or freeing the image. */
-    if (wait_world_views(vr, true, VrVulkanUploadWaitNs) != VK_SUCCESS) return false;
+    if (wait_world_views(vr, true, 0) != VK_SUCCESS) return false;
     if (scene->sky_atlas.staging.pending) {
-        VkResult status = vr_vulkan_upload_begin(&scene->sky_atlas.staging, VrVulkanUploadWaitNs);
+        VkResult status = vr_vulkan_upload_begin(&scene->sky_atlas.staging, 0);
         if (status != VK_SUCCESS) {
             if (status == VK_ERROR_DEVICE_LOST) vr->stopping = true;
             return false;
@@ -1096,7 +1097,7 @@ static void prepare_particles(struct VrVulkanScene *scene, VrWorldLighting *ligh
     scene->particle_count = effects->particle_count;
 }
 
-static bool update_lighting(VrSession *vr, struct VrVulkanScene *scene, const int32_t *styles,
+static void update_lighting(struct VrVulkanScene *scene, const int32_t *styles,
     const VrDynamicLights *dynamic, const VrBrushFrame *brushes, const VrSpriteFrame *effects)
 {
     VrWorldLighting lighting = {0};
@@ -1112,11 +1113,8 @@ static bool update_lighting(VrSession *vr, struct VrVulkanScene *scene, const in
     if (lighting.dynamic.count[0] && brushes)
         for (unsigned i = 0; i < brushes->count; ++i)
             vr_brush_world_rows(lighting.brush_rows[i], &brushes->instances[i]);
-    if (!memcmp(scene->light_mapped, &lighting, sizeof(lighting))) return true;
-    /* All three views share this uniform, so finish any outstanding reads before changing it. */
-    if (wait_world_views(vr, true, VrVulkanUploadWaitNs) != VK_SUCCESS) return false;
-    memcpy(scene->light_mapped, &lighting, sizeof(lighting));
-    return true;
+    if (memcmp(scene->light_mapped, &lighting, sizeof(lighting)))
+        memcpy(scene->light_mapped, &lighting, sizeof(lighting));
 }
 
 static void prepare_sprites(VrSession *vr, struct VrVulkanScene *scene, SpriteBatch *batch,
@@ -1130,7 +1128,7 @@ static void prepare_sprites(VrSession *vr, struct VrVulkanScene *scene, SpriteBa
     if (!rgba) return;
     VrVulkanAtlas *atlas = &scene->sprite_atlas;
     if (scene->sprite_revision != revision) {
-        if (atlas->device && wait_world_views(vr, true, VrVulkanUploadWaitNs) != VK_SUCCESS) return;
+        if (atlas->device && wait_world_views(vr, true, 0) != VK_SUCCESS) return;
         VkResult status = atlas->device ? vr_vulkan_atlas_refresh(atlas, rgba, rows) :
             vr_vulkan_atlas_create(atlas, &vr->vulkan, VrSpriteAtlasSize, VrSpriteAtlasSize, rgba, scene->lighting);
         if (status != VK_SUCCESS) {
@@ -1157,10 +1155,28 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
         if (fence == VK_TIMEOUT) vr->stereo_wait_deferred = true;
         return false;
     }
+    if (scene->foveated && vr->foveated_rejections >= 2) {
+        vr_log("SvenVR: repeated foveated projection rejection, switching to ordinary stereo\n");
+        if (!vr_vulkan_scene_rebuild_ordinary_eyes(vr)) return false;
+    }
     vr_vulkan_atlas_retire_upload(&scene->atlas);
     if (scene->sky_atlas.device) vr_vulkan_atlas_retire_upload(&scene->sky_atlas);
-    if (!update_lighting(vr, scene, light_styles, dynamic, brushes, sprites)) return false;
-    update_studio(vr, scene, studio);
+    /* A native scope can still read the previous frame's lighting and model
+       buffers after both eyes finish. Keep their counts and geometry together
+       and reproject that snapshot with the latest head pose until it retires. */
+    VrStudioFrame previous = {0};
+    if (!scene->scope_capture_only && scene->renderer[ScopeView].pipelines[VrBrushOpaque] &&
+        vr->scope.vk_upload.pending)
+        fence = wait_world_views(vr, true, 0);
+    if (fence == VK_TIMEOUT) {
+        previous.vertices = scene->studio_mapped;
+        previous.count = scene->studio_count;
+        studio = &previous;
+    } else {
+        if (fence != VK_SUCCESS) return false;
+        update_lighting(scene, light_styles, dynamic, brushes, sprites);
+        update_studio(vr, scene, studio);
+    }
     if (vr->stopping) return false;
     SpriteBatch sprite_batch = {0};
     prepare_sprites(vr, scene, &sprite_batch, sprites);

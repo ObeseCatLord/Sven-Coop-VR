@@ -116,6 +116,13 @@ func readReceipt(game string) (receipt, error) {
 	if err := json.Unmarshal(data, &current); err != nil || current.Version == "" || len(current.Files) == 0 {
 		return current, fmt.Errorf("invalid install receipt %s", receiptName)
 	}
+	adapter := "svenvr/libsvenvr.so"
+	if runtime.GOOS == "windows" {
+		adapter = "SDL2.dll"
+	}
+	if _, ok := current.Files[adapter]; !ok {
+		return current, fmt.Errorf("install receipt is missing %s", adapter)
+	}
 	for name, hash := range current.Files {
 		if !ownedName(name) || len(hash) != 64 {
 			return current, fmt.Errorf("invalid receipt entry %q", name)
@@ -239,6 +246,9 @@ func installTransaction(game string, install bool) error {
 	lock := filepath.Join(game, ".svenvr-installer.lock")
 	file, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
+		if os.IsExist(err) {
+			return fmt.Errorf("installer lock exists at %s. If no installer is running, check for unfinished .svenvr-install-* recovery folders before removing the lock", lock)
+		}
 		return fmt.Errorf("could not lock the game directory for install: %w", err)
 	}
 	defer os.Remove(lock)

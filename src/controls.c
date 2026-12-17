@@ -1170,7 +1170,9 @@ VrBackpackAction vr_controls_backpack(VrBackpack *state, const VrHand *hand, boo
         return action;
     }
     if (state->restore) {
-        if (!owned_weapon || (!state->equipped && now-state->selected_at >= 750u)) state->restore = false;
+        /* A manual weapon switch during a tracking gap supersedes lastinv. */
+        if (!owned_weapon || (state->equipped && !selected) ||
+            (!state->equipped && now-state->selected_at >= 750u)) state->restore = false;
         else if (selected) {
             state->restore = false;
             action.command = "lastinv";

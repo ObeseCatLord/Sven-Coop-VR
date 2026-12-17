@@ -231,7 +231,7 @@ touch input returns. The other hand can continue tracking and accepting input.
 
 On PipeWire systems where FMOD crashes while enumerating audio devices, install the 32-bit PipeWire ALSA module and launch with `SVENVR_AUDIO=pipewire`. This selects the PipeWire PCM for Sven and keeps normal audio mixing.
 
-Set `SVENVR_TRACE=1` for renderer diagnostics. If the game does not complete both eye passes, the adapter uses the panel.
+While OpenXR is pacing frames, the adapter asks SDL to disable desktop mirror vsync. It restores the previous interval when desktop play resumes. Set `SVENVR_TRACE=1` for renderer diagnostics, including average mirror swap and XR frame start times every 180 frames. If the game does not complete both eye passes, the adapter uses the panel.
 
 ### Alternate layouts
 
@@ -398,7 +398,7 @@ cmake --build build-win32 --target svenvr_win svenvr_xr_info
 python scripts/install-windows.py "C:\Games\Sven VR Test" build-win32/SDL2.dll path/to/x86/openxr_loader.dll
 ```
 
-Use an isolated copy of the Steam game files for installation. The installer checks the game build, retains the stock SDL library as `svenvr_stock_sdl2.dll`, and copies `svenvr_xr_info.exe` when it is next to the built adapter. Use `--probe PATH` if the probe is elsewhere. If replacing a file fails, the installer restores the previous installation. If another file lock also prevents restoration, it prints where it saved the previous files. To undo the installation in that copy, restore `svenvr_stock_sdl2.dll` to `SDL2.dll`.
+Use an isolated copy of the Steam game files for installation. The Python installer records file hashes in `.svenvr-windows.json` and refuses to overwrite unrecognized files. For an older installation without this receipt, start from a clean isolated game copy. The installer checks the game build, retains the stock SDL library as `svenvr_stock_sdl2.dll`, and copies `svenvr_xr_info.exe` when it is next to the built adapter. Use `--probe PATH` if the probe is elsewhere. If replacing a file fails, the installer restores the previous installation. If another file lock also prevents restoration, it prints where it saved the previous files. To undo the installation in that copy, restore `svenvr_stock_sdl2.dll` to `SDL2.dll`.
 
 To create a Windows installer ZIP from a configured i686 build, use the matching x86 loader DLL and OpenXR SDK checkout. Configure with `-DSVENVR_REQUIRE_VULKAN_WORLD=ON` for a package that supports the native Vulkan renderer and Steam Frame preflight. Such a build requires the 32-bit Vulkan loader from the graphics driver. The ZIP contains the adapter, the OpenXR loader and its licenses, the preflight probe, and the installer. Pass `--openvr-sdk /path/to/OpenVR` to build with the OpenVR headers and include the i386 SteamVR keyboard loader and license. It uses the recipient’s own copy of Sven Co-op.
 

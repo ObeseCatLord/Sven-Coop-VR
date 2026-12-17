@@ -271,8 +271,17 @@ void SvenVRUseCue(CBasePlayer@ player, int slot)
     SvenVRBeam(player, point - bitangent * 2, point + bitangent * 2, true, 2);
 }
 
+// Cover a full budget rotation plus scheduling jitter, capped at the
+// queued pose lifetime so the optional stock beams do not leave long trails.
+int SvenVRBeamLife(uint senders)
+{
+    const uint perTick = g_svenVrViewerBudget / (4 * g_svenVrBeamBudget);
+    const uint ticks = (senders + perTick - 1) / perTick;
+    return ticks <= 1 ? 1 : (ticks <= 3 ? 2 : 3);
+}
+
 void SvenVRArm(CBasePlayer@ viewer, const Vector& in shoulder, const Vector& in target,
-    const Vector& in outward, bool left)
+    const Vector& in outward, bool left, int life)
 {
     // Equal-length two-bone solution. The outside pole keeps the elbow stable.
     const float bone = 14.0f;
@@ -292,8 +301,8 @@ void SvenVRArm(CBasePlayer@ viewer, const Vector& in shoulder, const Vector& in 
     float half = reach * 0.5f;
     Vector elbow = shoulder + direction * half + pole * sqrt(bone * bone - half * half);
     Vector wrist = shoulder + direction * reach;
-    SvenVRBeam(viewer, shoulder, elbow, left);
-    SvenVRBeam(viewer, elbow, wrist, left);
+    SvenVRBeam(viewer, shoulder, elbow, left, life);
+    SvenVRBeam(viewer, elbow, wrist, left, life);
 }
 
 void SvenVRText(CBasePlayer@ recipient, const string& in payload, bool reliable = false)
@@ -466,10 +475,17 @@ void SvenVRRelay()
     if (g_svenVrLastSample < 0 || now - g_svenVrLastSample > g_svenVrVisibleLifetime)
         return;
     const uint slots = g_svenVrViewers.length();
+    uint senders = 0;
     for (uint slot = 1; slot < slots; ++slot)
     {
-        CBasePlayer@ sender = cast<CBasePlayer@>(g_svenVrSamples[slot].sender.GetEntity());
-        if (sender !is null && sender.IsAlive()) SvenVRCheckPosition(sender, slot);
+        SvenVRPoseSample@ queuedSample = g_svenVrSamples[slot];
+        CBasePlayer@ sender = cast<CBasePlayer@>(queuedSample.sender.GetEntity());
+        if (sender !is null && sender.IsAlive())
+        {
+            SvenVRCheckPosition(sender, slot);
+            if (queuedSample.serial != 0 && now - queuedSample.received <= g_svenVrQueuedLifetime)
+                ++senders;
+        }
     }
     for (uint i = 1; i < slots; ++i)
     {
@@ -563,12 +579,13 @@ void SvenVRRelay()
                 remaining = SvenVRBudgetAfter(remaining,
                     2 * g_svenVrBeamBudget * ((left ? 1 : 0) + (right ? 1 : 0)));
                 if (remaining < 0) break;
+                const int life = SvenVRBeamLife(senders);
                 float angle = float(sample.yaw) * 0.01745329252f;
                 Vector outward = Vector(sin(angle), -cos(angle), 0);
                 if (left)
-                    SvenVRArm(viewer, neck - outward * 7.0f, origin + sample.left, outward * -1.0f, true);
+                    SvenVRArm(viewer, neck - outward * 7.0f, origin + sample.left, outward * -1.0f, true, life);
                 if (right)
-                    SvenVRArm(viewer, neck + outward * 7.0f, origin + sample.right, outward, false);
+                    SvenVRArm(viewer, neck + outward * 7.0f, origin + sample.right, outward, false, life);
             }
             else continue;
             g_svenVrDelivered[delivered] = sample.serial;

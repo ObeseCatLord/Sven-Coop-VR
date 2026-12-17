@@ -116,7 +116,7 @@ run 'Simulated Monado rendering matrix' --x11 -- bash -ceu '
         env SVENVR_PROBE_INPUT_SESSION_LOSS=1 "$probe"
     check "Native stereo, wrist weapon grid, depth and scope" \
         "Submitted the weapon grid with native|accepted paired native color and depth" \
-        env SVENVR_DEPTH_COMPOSITION=1 SVENVR_PROBE_DEPTH=1 SVENVR_PROBE_NATIVE_SCOPE=1 \
+        env SVENVR_PROBE_AIM_DOT=1 SVENVR_DEPTH_COMPOSITION=1 SVENVR_PROBE_DEPTH=1 SVENVR_PROBE_NATIVE_SCOPE=1 \
         SVENVR_PROBE_NATIVE_GRID=1 "$probe" "$map"
     check "Depth refusal and color-only recovery" "Recovered color-only stereo" \
         env SVENVR_DEPTH_COMPOSITION=1 SVENVR_PROBE_DEPTH=1 SVENVR_PROBE_REJECT_DEPTH=1 \
@@ -125,11 +125,11 @@ run 'Simulated Monado rendering matrix' --x11 -- bash -ceu '
         env SVENVR_PROBE_NATIVE_SCOPE=1 SVENVR_PROBE_SCOPE_MAGNIFICATION=1 "$probe" "$map"
     check "Native eye and scope submission recovery" "Released both eyes|Released the failed scope image" \
         env SVENVR_PROBE_NATIVE_SCOPE=1 SVENVR_PROBE_NATIVE_SUBMIT_RECOVERY=1 "$probe" "$map"
-    check "HUD and lens upload recovery" "A busy (scope|HUD) upload|Released the failed scope upload" \
+    check "HUD and lens upload recovery" "A busy captured eye|A busy (scope|HUD) upload|Released the failed scope upload" \
         env SVENVR_PROBE_SCOPE_FENCE_DEFERRAL=1 SVENVR_PROBE_HUD_FENCE_DEFERRAL=1 \
         SVENVR_PROBE_SCOPE_UPLOAD_RECOVERY=1 "$probe"
     check "Textured model, hands, flashlight, dynamic light, and effects" \
-        "Submitted both rigid textured hand models|Submitted frames before and after dynamic light expiry|Sven.s flashlight model" \
+        "Busy native scope|Submitted both rigid textured hand models|Submitted frames before and after dynamic light expiry|Sven.s flashlight model" \
         env SVENVR_PROBE_NATIVE_SCOPE=1 SVENVR_PROBE_STUDIO=svencoop/models/player/gordon/gordon.mdl \
         SVENVR_PROBE_STUDIO_COLORS="20 170" SVENVR_PROBE_HAND_MODELS=1 SVENVR_PROBE_HELD_FLASHLIGHT=1 \
         SVENVR_PROBE_DYNAMIC_LIGHT="-2480 776 -250 110 255 95 30" SVENVR_PROBE_TEMP_SPRITE=sprites/muzzleflash1.spr \

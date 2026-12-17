@@ -226,8 +226,13 @@ void vr_avatar_reset(void)
     traced_pose = traced_mesh = false;
 }
 
+static bool avatar_peer(void);
+
 void vr_avatar_begin_stereo_frame(void)
 {
+    /* Validate the endpoint and level once for the whole snapshot. Incoming
+       messages and HUD resets still invalidate it immediately. */
+    if (subscription) avatar_peer();
     stereo_poses_valid = subscription != 0;
     if (!stereo_poses_valid) return;
     /* Both eyes and the scope use the pose stream as it stood at the first view. */
@@ -685,8 +690,12 @@ static int text_message(const char *name, int length, void *message)
         pose->previous_yaw = same ? pose_yaw(pose, now) : (float)v[5];
         pose->yaw = (float)v[5];
         pose->relative = relative;
+        /* Taper the neck limit back to neutral near inversion. Otherwise
+           crossing +179 to -179 swings the avatar through 90 degrees. */
+        float roll = (float)v[15];
+        float limit = fminf(45, 180 - fabsf(roll));
         VrHeadTilt tilt = {fmaxf(-60, fminf(60, (float)v[14])),
-                           fmaxf(-45, fminf(45, (float)v[15]))};
+                           fmaxf(-limit, fminf(limit, roll))};
         float fraction = same ? pose_fraction(gap, pose->interval) : 1;
         float previous_weight = pose->previous_tilt_weight +
             fraction * (pose->tilt_weight - pose->previous_tilt_weight);
@@ -1196,21 +1205,41 @@ static void render_studio_points(void)
     studio_engine.draw_points();
 }
 
-static void studio_joints(int parents[], int joints[], const StudioBone *bones, int count)
+static void studio_joints(int parents[], int joints[], const StudioBone *bones, int count,
+    int slot, bool weapon)
 {
     static const char *const names[VR_ATTACHMENT_JOINTS][2] = {
         {"Bip01 L Arm1", "Bip01 L UpperArm"}, {"Bip01 L Arm2", "Bip01 L Forearm"}, {"Bip01 L Hand"},
         {"Bip01 R Arm1", "Bip01 R UpperArm"}, {"Bip01 R Arm2", "Bip01 R Forearm"}, {"Bip01 R Hand"},
         {"Bip01 Head"},
     };
-    for (unsigned j = 0; j < VR_ATTACHMENT_JOINTS; ++j) joints[j] = -1;
+    /* GoldSrc can recycle model addresses. Compare the actual joint names,
+       and always read the live hierarchy, even on a cache hit. */
+    typedef struct {
+        int count, indices[VR_ATTACHMENT_JOINTS];
+        char names[VR_STUDIO_BONES][sizeof(bones->name)];
+    } JointMap;
+    static JointMap maps[PlayerSlots + 1][2];
+    JointMap *map = &maps[slot][weapon];
+    bool same = map->count == count;
     for (int i = 0; i < count; ++i) {
         parents[i] = bones[i].parent;
+        if (same && memcmp(map->names[i], bones[i].name, sizeof(bones->name))) same = false;
+    }
+    if (same) {
+        memcpy(joints, map->indices, sizeof(map->indices));
+        return;
+    }
+    for (unsigned j = 0; j < VR_ATTACHMENT_JOINTS; ++j) joints[j] = -1;
+    for (int i = 0; i < count; ++i) {
+        memcpy(map->names[i], bones[i].name, sizeof(bones->name));
         for (unsigned j = 0; j < VR_ATTACHMENT_JOINTS; ++j)
             if (!strncmp(bones[i].name, names[j][0], sizeof(bones[i].name)) ||
                 (names[j][1] && !strncmp(bones[i].name, names[j][1], sizeof(bones[i].name))))
                 joints[j] = i;
     }
+    memcpy(map->indices, joints, sizeof(map->indices));
+    map->count = count;
 }
 
 static void remember_joint(PlayerDraw *player, unsigned joint, int bone,
@@ -1228,7 +1257,7 @@ static void draw_held_weapon(const StudioHeader *header, const StudioBone *bones
         return;
     }
     int parents[VR_STUDIO_BONES], indices[VR_ATTACHMENT_JOINTS];
-    studio_joints(parents, indices, bones, header->bones);
+    studio_joints(parents, indices, bones, header->bones, player->slot, true);
     VrAttachmentJoint joints[VR_ATTACHMENT_JOINTS];
     unsigned count = 0;
     for (unsigned j = 0; j < VR_ATTACHMENT_JOINTS; ++j) {
@@ -1396,7 +1425,8 @@ static void draw_points(void)
     RemotePose *pose = stereo_poses_valid ? &stereo_poses[player->slot] : live_pose;
     uint32_t now = stereo_poses_valid ? stereo_pose_time : SDL_GetTicks();
     /* The first draw after a peer change can precede both the poll and the next message. */
-    if (!pose->active || now-pose->received >= PoseTimeoutMs || !avatar_peer() || !subscription ||
+    if (!pose->active || now-pose->received >= PoseTimeoutMs ||
+        (!stereo_poses_valid && !avatar_peer()) || !subscription ||
         !pose_snapshot_current(pose, live_pose)) {
         render_studio_points();
         return;
@@ -1417,7 +1447,7 @@ static void draw_points(void)
         return;
     }
     int parents[VR_STUDIO_BONES], indices[VR_ATTACHMENT_JOINTS];
-    studio_joints(parents, indices, bones, header->bones);
+    studio_joints(parents, indices, bones, header->bones, player->slot, false);
 
     VrBoneMatrix original[VR_STUDIO_BONES], original_light[VR_STUDIO_BONES];
     size_t size = (size_t)header->bones * sizeof(*world);

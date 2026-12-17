@@ -45,3 +45,21 @@ func TestInstallThenUninstallOwnedFiles(t *testing.T) {
 		t.Fatalf("uninstall changed user settings: %q %v", data, err)
 	}
 }
+
+func TestRejectPartialReceipt(t *testing.T) {
+	game := t.TempDir()
+	file := "svenvr/svenvr_xr_info"
+	if runtime.GOOS == "windows" {
+		file = "openxr_loader.dll"
+	}
+	if !ownedName(file) {
+		t.Fatal("expected a valid non-adapter entry")
+	}
+	data := []byte(`{"version":"test","files":{"` + file + `":"` + digest(nil) + `"}}`)
+	if err := apply(game, []change{{receiptName, data, 0644}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readReceipt(game); err == nil {
+		t.Fatal("accepted receipt without adapter")
+	}
+}
