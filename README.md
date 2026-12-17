@@ -21,24 +21,13 @@ the device you're using. [GitHub releases](https://github.com/ObeseCatLord/Sven-
 | Linux x86-64 | `svenvr-installer-linux-x86_64` |
 | Steam Frame or Linux ARM64 | `svenvr-installer-linux-arm64` |
 
-Close Sven Co-op before installing. Double-click the Windows installer or run
-`chmod +x svenvr-installer-linux-*` and launch the matching Linux file in a
-terminal. Select **Install or update**. The installer checks the stock game's
-version and searches Steam's libraries. It prompts for the game directory if
-it cannot select one. The release contains only the mod and its dependencies.
+Close Sven Co-op and open the installer. On Linux, first enable **Allow executing file as program** in the download’s properties or run `chmod +x svenvr-installer-linux-*`. The installer finds your Steam copy and automatically installs or updates the mod. Open the same installer again to check GitHub for a newer release. It verifies downloads and includes an offline copy.
 
-For SSH or scripted use, pass `install --yes` and optionally
-`--game "/path/to/Sven Co-op"`. Use `--dry-run` to check without writing,
-`status` to see the installed version, or `uninstall` to remove the files
-recorded in the receipt. Windows uninstall restores Sven's original SDL
-library. Back up or uninstall an older manual mod installation before using
-this installer.
+**Play from Steam** after installation. Windows uses a proxy DLL. On Linux, the installer backs up the verified `svencoop.sh` beside the game and adds a wrapper that starts VR without editing your Steam settings. Steam Frame selects its compatibility mode automatically. On desktop Linux you can use `GAMEEXE=svencoop_linux %command%` to play without VR. If Steam verifies or replaces game files, rerun the installer.
 
-Linux installers print the Steam launch option to enter. On ARM64 the mod
-still runs inside Sven's i386 game process, so the Steam compatibility
-environment must support i386. The ARM64 installer also includes a standalone
-native OpenXR diagnostic at `svenvr/frame-arm64/svenvr_xr_info`. Launch
-options and headset display settings are managed in Steam.
+For a specific copy, pass `--game "/path/to/Sven Co-op"`. Use `status` to compare versions, `--offline` to skip GitHub, or `install --dry-run` to check without installing. Run the installer with `uninstall` to restore the original launcher or SDL library. Clear any older manual VR launch options after uninstalling. Back up or remove older manual installations before using this installer. [Installer details](installer/README.md)
+
+ARM64 uses the i386 client in Steam's compatibility environment. The ARM64 installer includes a native OpenXR diagnostic at `svenvr/frame-arm64/svenvr_xr_info`. Standalone gameplay on Steam Frame remains experimental.
 
 ## Build and launch the Linux prototype
 

@@ -18,11 +18,13 @@ import (
 
 const receiptName = "svenvr/install-receipt.json"
 const windowsBackup = "svenvr_stock_sdl2.dll"
-const stockSDL = "8965a1e0981d8b43cf6e619d941c24d3405c3e41c7e7e00b7a481e6316adb2dd"
+
+var stockSDL = "8965a1e0981d8b43cf6e619d941c24d3405c3e41c7e7e00b7a481e6316adb2dd"
 
 type receipt struct {
-	Version string            `json:"version"`
-	Files   map[string]string `json:"files"`
+	Launcher string            `json:"launcher,omitempty"`
+	Version  string            `json:"version"`
+	Files    map[string]string `json:"files"`
 }
 
 type change struct {
@@ -40,6 +42,12 @@ func stockPresent(game string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
+var windowsStock = map[string]string{
+	"svencoop.exe":                "72565be5631cd3349b908557fad17fc997b8c95b14963c0dfc026c6ea6843478",
+	"hw.dll":                      "e3c7f374b70845fb6f45c05906e4b5fe3dc9f394ab37bb653501d3b6a3282596",
+	"svencoop/cl_dlls/client.dll": "f40e74b7a703d193188d628066660ff0ac4be2b09613ae4b7f8d2c671991e7d6",
+}
+
 func verifyStock(game string) error {
 	if !stockPresent(game) {
 		return fmt.Errorf("the stock game executable was not found in %s", game)
@@ -49,11 +57,7 @@ func verifyStock(game string) error {
 		"hw.so":                      "8cead76a51204a4ba1036c85cc2099b7c3542950d924846a9aa2ccf619df7dfd",
 	}
 	if runtime.GOOS == "windows" {
-		expected = map[string]string{
-			"svencoop.exe":                "72565be5631cd3349b908557fad17fc997b8c95b14963c0dfc026c6ea6843478",
-			"hw.dll":                      "e3c7f374b70845fb6f45c05906e4b5fe3dc9f394ab37bb653501d3b6a3282596",
-			"svencoop/cl_dlls/client.dll": "f40e74b7a703d193188d628066660ff0ac4be2b09613ae4b7f8d2c671991e7d6",
-		}
+		expected = windowsStock
 	}
 	for name, hash := range expected {
 		data, err := os.ReadFile(filepath.Join(game, filepath.FromSlash(name)))
@@ -155,12 +159,16 @@ func unpack() ([]change, error) {
 		}
 		files = append(files, change{file.Name, data, file.Mode().Perm()})
 	}
-	required := "svenvr/libsvenvr.so"
+	requiredFiles := []string{"svenvr/libsvenvr.so", "svenvr/steam-entry-linux.sh", "svenvr/launch-linux.sh", "svenvr/libopenxr_loader.so.1", "svenvr/svenvr_xr_info"}
 	if runtime.GOOS == "windows" {
-		required = "sdl2.dll"
+		requiredFiles = []string{"sdl2.dll", "openxr_loader.dll"}
+	} else if runtime.GOARCH == "arm64" {
+		requiredFiles = append(requiredFiles, "svenvr/frame-arm64/svenvr_xr_info", "svenvr/frame-arm64/libopenxr_loader.so.1")
 	}
-	if !seen[required] {
-		return nil, fmt.Errorf("installer payload is missing %s", required)
+	for _, name := range requiredFiles {
+		if !seen[name] {
+			return nil, fmt.Errorf("installer payload is missing %s", name)
+		}
 	}
 	return files, nil
 }
@@ -174,6 +182,9 @@ func checkedRead(game, name string) ([]byte, error) {
 
 func plan(game string, current receipt, install bool) ([]change, error) {
 	if install {
+		if newer(current.Version, version) {
+			return nil, fmt.Errorf("installed version %s is newer than %s, refusing to downgrade", current.Version, version)
+		}
 		if err := verifyStock(game); err != nil {
 			return nil, err
 		}
@@ -182,6 +193,10 @@ func plan(game string, current receipt, install bool) ([]change, error) {
 	}
 	for name, hash := range current.Files {
 		data, err := checkedRead(game, name)
+		// Steam Verify can restore the original proxy target between installs.
+		if runtime.GOOS == "windows" && name == "SDL2.dll" && err == nil && digest(data) == stockSDL {
+			continue
+		}
 		if err != nil || digest(data) != hash {
 			return nil, fmt.Errorf("%s changed after installation; leaving the game untouched", name)
 		}
@@ -235,6 +250,11 @@ func plan(game string, current receipt, install bool) ([]change, error) {
 	for _, name := range removed {
 		files = append(files, change{name: name})
 	}
+	launch, err := launchChanges(game, current, &next, install)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, launch...)
 	var data []byte
 	if install {
 		data, _ = json.MarshalIndent(next, "", "  ")
@@ -283,8 +303,14 @@ func apply(game string, changes []change) error {
 			return err
 		}
 		if file.data != nil {
-			if err := os.WriteFile(filepath.Join(stage, fmt.Sprintf("new-%d", i)), file.data, file.mode); err != nil {
+			path := filepath.Join(stage, fmt.Sprintf("new-%d", i))
+			if err := os.WriteFile(path, file.data, file.mode); err != nil {
 				return err
+			}
+			if runtime.GOOS == "linux" && (file.name == launcher || file.name == backup) {
+				if err := os.Chmod(path, file.mode); err != nil {
+					return err
+				}
 			}
 		}
 	}

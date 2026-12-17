@@ -12,19 +12,24 @@ import (
 
 var version = "development"
 
+var summary string
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "Sven VR:", err)
-		if runtime.GOOS == "windows" && len(os.Args) == 1 {
-			fmt.Print("Press Enter to close.")
-			bufio.NewReader(os.Stdin).ReadString('\n')
+		if len(os.Args) == 1 {
+			notify(err.Error(), true)
 		}
 		os.Exit(1)
+	}
+	if len(os.Args) == 1 && summary != "" {
+		notify(summary, false)
 	}
 }
 
 func run() error {
 	flags := flag.NewFlagSet("svenvr-installer", flag.ContinueOnError)
+	offline := flags.Bool("offline", false, "use the included version without contacting GitHub")
 	folder := flags.String("game", "", "Sven Co-op game directory")
 	yes := flags.Bool("yes", false, "apply without prompting")
 	dry := flags.Bool("dry-run", false, "verify files and show the action without changing them")
@@ -49,7 +54,7 @@ func run() error {
 	}
 	in := bufio.NewReader(os.Stdin)
 	game, err := findGame(*folder)
-	if err != nil && action == "" && *folder == "" {
+	if err != nil && action == "" && *folder == "" && interactive() {
 		fmt.Printf("%v\nEnter the Sven Co-op folder: ", err)
 		line, _ := in.ReadString('\n')
 		if strings.TrimSpace(line) == "" {
@@ -64,24 +69,34 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Game: %s\nAvailable: %s\n", game, version)
-	if current.Version == "" {
-		fmt.Println("Installed: none")
-	} else {
-		fmt.Println("Installed:", current.Version)
-	}
 	if action == "" {
-		fmt.Print("1) Install or update  2) Uninstall  3) Quit\n> ")
-		line, _ := in.ReadString('\n')
-		switch strings.TrimSpace(line) {
-		case "1":
-			action = "install"
-		case "2":
-			action = "uninstall"
-		default:
-			return nil
+		action = "install"
+		*yes = true
+	}
+	warning := ""
+	if !*offline && (action == "install" || action == "status") {
+		fmt.Println("Checking GitHub for Sven Co-op VR updates…")
+		r, err := latest()
+		if err != nil {
+			warning = "Could not check GitHub. Using the bundled version."
+			fmt.Println(warning)
+		} else if newer(r.Tag, version) {
+			if action == "install" {
+				fmt.Println("Downloading", r.Tag)
+				data, err := r.bundle()
+				if err != nil {
+					return err
+				}
+				payload = data
+			}
+			version = strings.TrimPrefix(r.Tag, "v")
 		}
 	}
+	installed := current.Version
+	if installed == "" {
+		installed = "none"
+	}
+	fmt.Printf("Game: %s\nAvailable: %s\nInstalled: %s\n", game, version, installed)
 	if action == "status" {
 		return nil
 	}
@@ -107,18 +122,18 @@ func run() error {
 	if err := installTransaction(game, install); err != nil {
 		return err
 	}
-	if runtime.GOOS == "linux" {
-		if !install {
-			fmt.Println("Remove the Sven VR prefix from the game's Steam launch options to restore stock launch.")
-		} else {
-			options := "GAMEEXE=svenvr/steam-entry-linux.sh %command%"
-			if runtime.GOARCH == "arm64" {
-				options = "SVENVR_FRAME_MODE=play " + options
-			}
-			fmt.Printf("Steam → Sven Co-op → Properties → Launch Options:\n%s\n", options)
+	if install {
+		summary = fmt.Sprintf("Sven Co-op VR %s is installed.\n\nStart Sven Co-op from Steam to play in VR.\n%s", version, game)
+		if warning != "" {
+			summary += "\n\n" + warning
+		}
+	} else {
+		summary = "Sven Co-op VR removed."
+		if runtime.GOOS == "linux" {
+			summary += " Remove any manually configured Sven VR Steam launch options."
 		}
 	}
-	fmt.Println("Finished", action, "in", game)
+	fmt.Println(summary)
 	return nil
 }
 
@@ -145,7 +160,9 @@ func findGame(explicit string) (string, error) {
 		}
 		game, err := filepath.EvalSymlinks(filepath.Join(steamapps, "common", name))
 		if err == nil && stockPresent(game) {
-			candidates = append(candidates, game)
+			if !containsGame(candidates, game) {
+				candidates = append(candidates, game)
+			}
 		}
 	}
 	switch len(candidates) {
@@ -156,4 +173,13 @@ func findGame(explicit string) (string, error) {
 	default:
 		return "", fmt.Errorf("multiple copies found: %s. Select one with --game", strings.Join(candidates, ", "))
 	}
+}
+
+func containsGame(games []string, game string) bool {
+	for _, other := range games {
+		if game == other || (runtime.GOOS == "windows" && strings.EqualFold(other, game)) {
+			return true
+		}
+	}
+	return false
 }
