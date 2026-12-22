@@ -79,7 +79,6 @@ static bool hands_fixture, right_grip_lost;
 static int hands_weapon;
 static unsigned hands_built, hands_draws, hands_drawn, stock_triangles;
 static unsigned hud_layers, hud_captures, stock_hud_calls;
-static unsigned char hud_fixture_pixel;
 static bool flashlight_fixture, flashlight_local;
 static bool modal_fixture, modal_relative, modal_fail_capture, modal_mouse_down;
 
@@ -343,7 +342,7 @@ bool vr_begin_frame(VrSession *vr)
     }
     if (hud_layers) {
         vr->hud.swapchain = (XrSwapchain)(uintptr_t)9;
-        vr->gl_hud_pixels = &hud_fixture_pixel;
+        vr->captured_hud = true;
         vr->max_layers = hud_layers;
     }
     if (grid_fixture) {
@@ -1112,7 +1111,7 @@ static int stock_hud(float time, int intermission)
 int vr_capture_hud(VrSession *vr, int width, int height, int (*redraw)(float, int),
     float time, int intermission)
 {
-    if (width != 640 || height != 480 || !vr->gl_hud_pixels) return 0;
+    if (width != 640 || height != 480 || !vr->captured_hud) return 0;
     ++hud_captures;
     return redraw(time, intermission);
 }

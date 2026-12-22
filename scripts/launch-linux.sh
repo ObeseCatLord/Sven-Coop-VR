@@ -25,6 +25,10 @@ if [[ $script_dir == "$game/svenvr" ]]; then
 fi
 mod=${SVENVR_LIBRARY:-$binaries/libsvenvr.so}
 shift
+# Sven's launcher sets this bit itself, but skips that step when GAMEEXE is set.
+if [[ -f $game/svencoop_linux && ! -x $game/svencoop_linux ]]; then
+    chmod +x -- "$game/svencoop_linux" || true
+fi
 if [[ ! -r $mod || ! -x $game/svencoop_linux ]]; then
     printf 'Expected a built i386 adapter and svencoop_linux in the game copy.\n' >&2
     exit 1

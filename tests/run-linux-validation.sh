@@ -102,6 +102,10 @@ run 'Simulated Monado rendering matrix' --x11 -- bash -ceu '
         env SVENVR_PROBE_GL_HANDS=1 "$probe"
     check "Stock flashlight prop in OpenGL stereo" "Submitted both OpenGL eyes with Sven.s textured flashlight prop" \
         env SVENVR_PROBE_GL_FLASHLIGHT=1 "$probe"
+    check "Default OpenGL HUD in both eyes" "submitted one head-relative HUD for both eyes" \
+        env SVENVR_PROBE_GL_HUD=1 "$probe"
+    check "Late eye and menu images keep the last picture" "repeated its previous projection|kept the previous panel" \
+        env SVENVR_PROBE_EYE_WAIT_RECOVERY=1 "$probe"
     check "OpenGL wrist HUD, head-relative fallback and scope priority" "OpenGL stereo submitted both wrist HUDs" \
         env SVENVR_PROBE_GL_WRIST_HUD=1 "$probe"
     check "CPU transfer from a multisampled sRGB framebuffer" "OpenGL capture source uses 4 samples" \

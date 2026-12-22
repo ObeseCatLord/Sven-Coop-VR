@@ -85,6 +85,8 @@ Set `SVENVR_EYE_SCALE` between `0.5` and `2.0` to scale the OpenXR eye targets o
 
 Sven VR and the Vulkan preflight report the active display refresh rate when the runtime exposes it through OpenXR. Set `SVENVR_REFRESH_RATE=90` to request 90 Hz on a runtime that offers that rate, or leave it unset to use the runtime’s choice. The log reports a rate change when the runtime confirms it. On Steam Frame, set the actual rate in SteamVR’s per-application video settings. [Valve’s Steam Frame settings](https://partner.steamgames.com/doc/steamhardware/steamframe/vrpreferences)
 
+Stereo gameplay shows Sven’s HUD to both eyes on a transparent panel just below the middle of the view. The desktop window shows the world without it. If the runtime has no composition layer to spare, Sven draws the HUD in the right eye instead.
+
 Set `SVENVR_HUD=wrist` in OpenGL or native Vulkan stereo to mount Sven’s lower-left HUD region on the off hand and the lower-right region on the weapon hand. Sven’s standard layout uses these corners for health, suit and ammo. The HUD panels follow the tracked grips and move to the weapon hand while bracing or using one controller. Upper and lower-center HUD elements keep their original head-relative placement. If tracking or the available OpenXR layer count prevents that layout, the HUD returns to a single head-relative panel when a layer is available. The OpenGL path uses the stock HUD drawing when the scope or weapon grid needs the last layer.
 
 Set `SVENVR_MSAA` to `2`, `4`, or `8` for native Vulkan gameplay on Linux or Windows. The setting applies to the stereo scene and picture-in-picture scope. The default is single-sample rendering. When a sample count is unavailable, the renderer tries a lower one and reports the result. The foveated path keeps its runtime density map and resolves directly into the eye swapchain. Steam Frame’s preflight reports the sample counts it can submit.
@@ -504,15 +506,15 @@ With an installed map and the native scope enabled, set `SVENVR_PROBE_EYE_STARTU
 
 Set `SVENVR_PROBE_INPUT_SESSION_LOSS=1` on `vulkan_gl_probe` to confirm that controller session loss ends an empty frame before any swapchain acquisition. Run it in the isolated software Vulkan environment above.
 
-Set `SVENVR_PROBE_SCOPE_FENCE_DEFERRAL=1` to simulate a busy scope upload or `SVENVR_PROBE_SCOPE_UPLOAD_RECOVERY=1` to inject an out-of-memory result during an OpenGL lens upload to Vulkan. Both checks verify that stereo continues while the lens skips a frame, then recovers.
+Set `SVENVR_PROBE_SCOPE_FENCE_DEFERRAL=1` to simulate a busy scope upload or `SVENVR_PROBE_SCOPE_UPLOAD_RECOVERY=1` to inject an out-of-memory result during an OpenGL lens upload to Vulkan. A busy upload keeps showing the previous lens image if there is one. A failed upload hides the lens for a frame. Both checks verify that stereo continues and the lens recovers. The first check also makes a captured eye late and verifies that the last stereo pair is submitted again.
 
-Set `SVENVR_PROBE_HUD_FENCE_DEFERRAL=1` to verify that a busy Vulkan HUD upload skips the HUD for a frame while stereo and the scope continue. The next frame checks that the HUD returns alongside the scope.
+Set `SVENVR_PROBE_HUD_FENCE_DEFERRAL=1` to verify that a busy Vulkan HUD upload does not hold up stereo or the scope when no earlier HUD image is on screen. The next frame checks that the HUD returns alongside the scope. Set `SVENVR_PROBE_GL_HUD=1` to check the default OpenGL HUD, including a busy image that keeps the previous HUD on screen.
 
 Set `SVENVR_PROBE_SCOPE_MAGNIFICATION=1` with `SVENVR_PROBE_NATIVE_SCOPE=1` to measure magnification from rendered pixels in the lens and both stereo eyes. Pass the installed `svencoop1.bsp` and set `SVENVR_PROBE_CAMERA="-2504 776 -247 180"` to reproduce the test.
 
 Set `SVENVR_PROBE_SCOPE_MIRROR=1` to verify the wide monitor view and the OpenXR scope pixels independently, including the resize fallback. Add `SVENVR_PROBE_MSAA=srgb` to test a four-sample scope source.
 
-With a BSP map passed to the probe, set `SVENVR_PROBE_EYE_FENCE_DEFERRAL=1` to simulate unfinished work for the right eye. The probe checks that neither eye acquires a new swapchain image, skips the projection while staying in gameplay, and then resumes native stereo and the scope. Set `SVENVR_PROBE_EYE_SETUP_RECOVERY=1` to test the floating-panel fallback for a command buffer setup failure.
+With a BSP map passed to the probe, set `SVENVR_PROBE_EYE_FENCE_DEFERRAL=1` to simulate unfinished work for the right eye. The probe checks that neither eye acquires a new swapchain image, submits the previous stereo pair again with its original poses, and then resumes native stereo and the scope. Set `SVENVR_PROBE_EYE_SETUP_RECOVERY=1` to test the floating-panel fallback for a command buffer setup failure.
 
 The capture path resolves multisampled OpenGL frames at their source size before scaling them into the OpenXR eye, menu or scope targets. Set `SVENVR_PROBE_MSAA=1` for the transport probe to verify a four-sample source framebuffer, or set it to `srgb` to use an sRGB source attachment.
 

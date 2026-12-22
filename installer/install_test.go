@@ -63,3 +63,21 @@ func TestRejectPartialReceipt(t *testing.T) {
 		t.Fatal("accepted receipt without adapter")
 	}
 }
+
+func TestUninstallToleratesMissingFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows restoration needs the verified stock SDL2.dll")
+	}
+	game := t.TempDir()
+	hash := digest([]byte("x"))
+	data := []byte(`{"version":"test","files":{"svenvr/libsvenvr.so":"` + hash + `","svenvr/README.md":"` + hash + `"}}`)
+	if err := apply(game, []change{{"svenvr/libsvenvr.so", []byte("x"), 0644}, {receiptName, data, 0644}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := installTransaction(game, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(game, "svenvr", "libsvenvr.so")); !os.IsNotExist(err) {
+		t.Fatalf("adapter still present: %v", err)
+	}
+}

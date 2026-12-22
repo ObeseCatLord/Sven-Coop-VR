@@ -75,6 +75,16 @@ func TestWindowsSteamInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("SDL2.dll", version)
+	// Recover after the svenvr folder, and its receipt, was deleted.
+	if err := os.RemoveAll(filepath.Join(game, "svenvr")); err != nil {
+		t.Fatal(err)
+	}
+	write("SDL2.dll", "original")
+	if err := installTransaction(game, true); err != nil {
+		t.Fatal(err)
+	}
+	check("SDL2.dll", version)
+	check(windowsBackup, "original")
 	if err := installTransaction(game, false); err != nil {
 		t.Fatal(err)
 	}

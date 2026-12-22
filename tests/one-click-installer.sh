@@ -26,6 +26,23 @@ echo keep > "$game/svenvr/user.cfg"
 cp stock-launcher "$game/svencoop.sh"
 "$installer" --offline
 grep -Fq 'svenvr/steam-entry-linux.sh' "$game/svencoop.sh"
+# A deleted file is restored, and a deleted folder still permits stock play and reinstalling.
+rm "$game/svenvr/libsvenvr.so"
+"$installer" --offline
+test -f "$game/svenvr/libsvenvr.so"
+rm -r "$game/svenvr"
+printf 'printf "%%s\n" "${GAMEEXE:-stock}"\n' > "$game/svencoop.svenvr-original.sh"
+test "$("$game/svencoop.sh")" = stock
+cp -p stock-launcher "$game/svencoop.svenvr-original.sh"
+"$installer" --offline
+cmp stock-launcher "$game/svencoop.svenvr-original.sh"
+test -f "$game/svenvr/libsvenvr.so"
+# Wrappers from earlier releases are recognized without a receipt.
+rm -r "$game/svenvr"
+printf '%s\n' '#!/usr/bin/env bash' 'export GAMEEXE="${GAMEEXE:-svenvr/steam-entry-linux.sh}"' \
+    'exec bash "$(dirname -- "$0")/svencoop.svenvr-original.sh" "$@"' > "$game/svencoop.sh"
+"$installer" --offline
+echo keep > "$game/svenvr/user.cfg"
 # Substitute the original script with an argument recorder, never launching the game.
 cat > "$game/svencoop.svenvr-original.sh" <<'SH'
 printf '%s|%s|%s\n' "$GAMEEXE" "$1" "$2"

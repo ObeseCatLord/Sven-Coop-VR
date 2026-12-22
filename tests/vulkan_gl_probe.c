@@ -51,7 +51,7 @@ static bool check_hud_layers, expect_hud;
 static const VrSession *gl_hud_session;
 static bool gl_hud_pixels_ok, gl_hud_verify_layout, gl_hud_wait_busy;
 static unsigned gl_hud_acquires;
-enum { GlHudWrist, GlHudBusy, GlHudHead, GlHudScope };
+enum { GlHudWrist, GlHudBusy, GlHudHead, GlHudScope, GlHudOff };
 static unsigned gl_hud_frame;
 static XrResult reject_hud;
 unsigned probe_depth_submissions;
@@ -60,10 +60,10 @@ static unsigned probe_depth_creates;
 static bool check_gl_hud_layers(const XrFrameEndInfo *info)
 {
     const VrSession *vr = gl_hud_session;
-    unsigned count = gl_hud_frame == GlHudWrist ? 4 : gl_hud_frame == GlHudBusy ? 1 : 2;
+    unsigned count = gl_hud_frame == GlHudWrist ? 4 : gl_hud_frame == GlHudOff ? 1 : 2;
     if (info->layerCount != count ||
         info->layers[0]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) return false;
-    if (gl_hud_frame == GlHudBusy) return true;
+    if (gl_hud_frame == GlHudOff) return true;
     unsigned seen = 0;
     for (unsigned i = 1; i < info->layerCount; ++i) {
         const XrCompositionLayerQuad *quad = (const void *)info->layers[i];
@@ -72,7 +72,8 @@ static bool check_gl_hud_layers(const XrFrameEndInfo *info)
         if (quad->subImage.swapchain != vr->hud.swapchain ||
             !(quad->layerFlags & XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT)) return false;
         XrRect2Di rect = quad->subImage.imageRect;
-        if (gl_hud_frame == GlHudHead)
+        /* A busy HUD keeps its previous image. */
+        if (gl_hud_frame == GlHudHead || gl_hud_frame == GlHudBusy)
             return quad->space == vr->head && rect.offset.x == 0 && rect.offset.y == 0 &&
                 rect.extent.width == vr->hud.width && rect.extent.height == vr->hud.height;
         for (unsigned region = 0; region < VrHudRegions; ++region) {
@@ -100,8 +101,18 @@ XrResult XRAPI_CALL __wrap_xrSyncActions(XrSession session, const XrActionsSyncI
 }
 
 XrResult XRAPI_CALL __real_xrEndFrame(XrSession, const XrFrameEndInfo *);
+/* The last projection sent to the compositor, to check what a deferred frame shows. */
+XrCompositionLayerProjectionView probe_projection[2];
+unsigned probe_frame_layers;
+bool probe_frame_stereo;
+
 XrResult XRAPI_CALL __wrap_xrEndFrame(XrSession session, const XrFrameEndInfo *info)
 {
+    probe_frame_layers = info->layerCount;
+    probe_frame_stereo = info->layerCount && info->layers[0]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION;
+    if (probe_frame_stereo)
+        memcpy(probe_projection, ((const XrCompositionLayerProjection *)(const void *)info->layers[0])->views,
+            sizeof(probe_projection));
     if (sync_loss_seen) {
         if (info->layerCount || info->layers) return XR_ERROR_VALIDATION_FAILURE;
         ++loss_ends;
@@ -454,6 +465,7 @@ static bool capture_hud_sample(VrSession *vr, int width, int height)
     if (!result || redraw_calls != before+1 || !vr->hud_ready ||
         prior_draw != next_draw || prior_read != next_read) return false;
     const unsigned char *pixels = vr->gl_hud_pixels ? vr->gl_hud_pixels : vr->hud.vk_upload.pixels;
+    if (!pixels) return true; /* The release hook reads the OpenGL image. */
     const unsigned char *center = pixels + ((size_t)(vr->hud.height/2)*vr->hud.width + vr->hud.width/2)*4;
     return pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0 &&
         center[vr->hud.staging_read_format == GL_BGRA ? 2 : 0] == 255 && center[3] == 255;
@@ -915,14 +927,28 @@ static bool check_weapon_grid(VrSession *vr, GLuint source, int width, int heigh
 
 static bool eye_wait_recovery(VrSession *vr, GLuint source, int width, int height)
 {
-    if (!begin_drawable_frame(vr)) return false;
+    if (!begin_drawable_frame(vr) || !vr_capture(vr, &vr->eyes[0], source, width, height) ||
+        !vr_capture(vr, &vr->eyes[1], source, width, height) || !vr_end_frame(vr, true, false) ||
+        !begin_drawable_frame(vr)) return false;
+    const XrCompositionLayerProjectionView shown = probe_projection[1];
+    vr->views[0].pose.position.x += .01f;
+    vr->views[1].pose.position.x += .01f;
+    const XrPosef left_pose = vr->views[0].pose;
     probe_late_eye = vr->eyes[1].swapchain;
     bool left = vr_capture(vr, &vr->eyes[0], source, width, height);
     bool right = vr_capture(vr, &vr->eyes[1], source, width, height);
     if (!left || right || vr->stopping || !vr->stereo_wait_deferred || !vr->eyes[1].image_wait.pending ||
         probe_late_eye_acquires != 1 || probe_late_eye_waits != 1 || probe_late_eye_releases ||
-        vr_end_frame(vr, false, false) || vr->stereo_wait_deferred || !begin_drawable_frame(vr))
+        vr_end_frame(vr, false, false) || vr->stereo_wait_deferred)
         return false;
+    /* The left eye has a new image. The right eye still shows the previous one. */
+    if (!probe_frame_stereo || probe_projection[0].subImage.swapchain != vr->eyes[0].swapchain ||
+        memcmp(&probe_projection[0].pose, &left_pose, sizeof(left_pose)) ||
+        probe_projection[1].subImage.swapchain != shown.subImage.swapchain ||
+        memcmp(&probe_projection[1].pose, &shown.pose, sizeof(shown.pose)) || !begin_drawable_frame(vr)) {
+        fputs("A late right eye did not repeat its previous image and pose.\n", stderr);
+        return false;
+    }
 
     bool stereo = vr_capture(vr, &vr->eyes[0], source, width, height) &&
         vr_capture(vr, &vr->eyes[1], source, width, height);
@@ -931,7 +957,22 @@ static bool eye_wait_recovery(VrSession *vr, GLuint source, int width, int heigh
         probe_late_eye_acquires != 1 || probe_late_eye_waits != 2 || probe_late_eye_releases != 1 ||
         !vr_end_frame(vr, true, false))
         return false;
-    puts("A late right-eye image skipped a projection and recovered stereo with no second acquire");
+    /* A late menu image leaves the shown panel and its pointer in place. */
+    if (!begin_drawable_frame(vr) || !vr_capture(vr, &vr->panel, source, width, height) ||
+        !vr_end_frame(vr, false, true) || !begin_drawable_frame(vr)) return false;
+    probe_late_eye_acquires = probe_late_eye_waits = probe_late_eye_releases = 0;
+    probe_late_eye = vr->panel.swapchain;
+    bool panel = vr_capture(vr, &vr->panel, source, width, height);
+    bool pending = vr->panel.image_wait.pending;
+    if (!panel || !pending || vr->stereo_wait_deferred || !vr_end_frame(vr, false, panel) || probe_frame_stereo ||
+        probe_frame_layers != 1 || !begin_drawable_frame(vr) || !vr_capture(vr, &vr->panel, source, width, height) ||
+        probe_late_eye_acquires != 1 || !vr_end_frame(vr, false, true)) {
+        fputs("A late menu image did not keep the previous panel.\n", stderr);
+        return false;
+    }
+    probe_late_eye = XR_NULL_HANDLE;
+    puts("A late menu image kept the previous panel on screen");
+    puts("A late right-eye image repeated its previous projection and recovered stereo with no second acquire");
     return true;
 }
 
@@ -960,11 +1001,12 @@ static bool scope_upload_deferral(VrSession *vr, GLuint source, int width, int h
     bool late = vr_capture(vr, &vr->eyes[1], source, width, height);
     defer_scope_fence = VK_NULL_HANDLE;
     if (late || blocking_deferrals || !vr->stereo_wait_deferred || vr->stopping ||
-        !vr->eyes[1].vk_upload.pending || vr_end_frame(vr, false, false) ||
+        !vr->eyes[1].vk_upload.pending || vr_end_frame(vr, false, false) || probe_frame_layers < 2 ||
+        !probe_frame_stereo ||
         !begin_drawable_frame(vr) || !vr_capture(vr, &vr->eyes[0], source, width, height) ||
         !vr_capture(vr, &vr->eyes[1], source, width, height) || !vr_end_frame(vr, true, false))
         return false;
-    puts("A busy captured eye skipped one frame and resumed without restarting XR");
+    puts("A busy captured eye repeated the last stereo pair and scope, then resumed without restarting XR");
     puts("A busy scope upload left the stereo frame intact and the next lens frame recovered");
     return true;
 }
@@ -986,6 +1028,7 @@ static bool hud_upload_deferral(VrSession *vr, GLuint source, int width, int hei
         return false;
     }
     vr->scope_ready = vr_capture(vr, &vr->scope, source, width, height);
+    vr->hud_shown = false; /* The frame before this probe showed a panel. */
     check_hud_layers = true;
     bool submitted = vr_end_frame(vr, true, false);
     check_hud_layers = false;
@@ -1301,6 +1344,51 @@ finish:
     return ok;
 }
 
+/* The default layout keeps the HUD on the GPU and shows it to both eyes. */
+static bool check_gl_head_hud(SDL_Window *window)
+{
+    VrSession vr = {0};
+    bool ok = false;
+    if (setenv("SVENVR_GRAPHICS", "opengl", 1) || unsetenv("SVENVR_HUD") || !vr_session_create(&vr) ||
+        !vr.captured_hud || !vr.hud.swapchain || vr.gl_hud_pixels || vr.hud_wrist || vr.max_layers < 2) goto finish;
+    int width, height;
+    SDL_GL_GetDrawableSize(window, &width, &height);
+    wrist_fixture = true;
+    gl_hud_session = &vr;
+    const unsigned layouts[] = {GlHudHead, GlHudBusy, GlHudHead};
+    for (unsigned step = 0; step < sizeof(layouts)/sizeof(layouts[0]); ++step) {
+        gl_hud_frame = layouts[step];
+        if (!begin_drawable_frame(&vr)) goto finish;
+        paint(width, height);
+        if (!vr_capture(&vr, &vr.eyes[0], 0, width, height) ||
+            !vr_capture(&vr, &vr.eyes[1], 0, width, height)) goto finish;
+        gl_hud_pixels_ok = false;
+        glMatrixMode(GL_PROJECTION);
+        gl_hud_wait_busy = gl_hud_frame == GlHudBusy;
+        bool captured = capture_hud_sample(&vr, width, height);
+        GLint mode;
+        GLboolean mask[4];
+        glGetIntegerv(GL_MATRIX_MODE, &mode);
+        glGetBooleanv(GL_COLOR_WRITEMASK, mask);
+        if (captured != (gl_hud_frame != GlHudBusy) || captured != gl_hud_pixels_ok || gl_hud_wait_busy ||
+            mode != GL_PROJECTION || !mask[0] || !mask[3] || glIsEnabled(GL_BLEND) || glIsEnabled(GL_TEXTURE_2D)) {
+            fprintf(stderr, "OpenGL HUD capture failed in step %u (captured %d, pixels %d)\n", step, captured, gl_hud_pixels_ok);
+            goto finish;
+        }
+        gl_hud_verify_layout = true;
+        bool submitted = vr_end_frame(&vr, true, false);
+        gl_hud_verify_layout = false;
+        if (!submitted || vr.stopping) goto finish;
+    }
+    ok = glGetError() == GL_NO_ERROR;
+finish:
+    gl_hud_wait_busy = false;
+    gl_hud_session = NULL;
+    vr_session_destroy(&vr);
+    if (ok) puts("OpenGL stereo submitted one head-relative HUD for both eyes and kept it during a busy image wait.");
+    return ok;
+}
+
 static bool check_gl_wrist_hud(SDL_Window *window)
 {
     VrSession vr = {0};
@@ -1312,7 +1400,7 @@ static bool check_gl_wrist_hud(SDL_Window *window)
     wrist_fixture = true;
     gl_hud_session = &vr;
     const unsigned layouts[] = {GlHudWrist, GlHudBusy, GlHudHead, GlHudScope,
-        GlHudWrist, GlHudHead, GlHudBusy};
+        GlHudWrist, GlHudHead, GlHudOff};
     for (unsigned step = 0; step < sizeof(layouts)/sizeof(layouts[0]); ++step) {
         gl_hud_frame = layouts[step];
         reject_hud = step == 4 ? XR_ERROR_LAYER_LIMIT_EXCEEDED : step == 5 ? XR_ERROR_LAYER_INVALID : XR_SUCCESS;
@@ -1388,9 +1476,10 @@ int main(int argc, char **argv)
 #ifdef SVENVR_HAVE_WORLD
     if (setenv("SVENVR_VULKAN_WORLD", "1", 1) != 0) return 5;
     bool gl_hud = getenv("SVENVR_PROBE_GL_WRIST_HUD") != NULL;
+    bool gl_head_hud = getenv("SVENVR_PROBE_GL_HUD") != NULL;
     bool gl_flashlight = getenv("SVENVR_PROBE_GL_FLASHLIGHT") != NULL;
-    if (gl_hud || gl_flashlight || getenv("SVENVR_PROBE_GL_HANDS")) {
-        bool ok = gl_hud ? check_gl_wrist_hud(window) : check_gl_hands(window, gl_flashlight);
+    if (gl_hud || gl_head_hud || gl_flashlight || getenv("SVENVR_PROBE_GL_HANDS")) {
+        bool ok = gl_head_hud ? check_gl_head_hud(window) : gl_hud ? check_gl_wrist_hud(window) : check_gl_hands(window, gl_flashlight);
         SDL_GL_DeleteContext(context);
         SDL_DestroyWindow(window);
         SDL_Quit();

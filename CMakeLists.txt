@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.20)
 project(SvenVR LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  # An unoptimized renderer can miss the headset's frame deadline.
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
 
 option(SVENVR_BUILD_DESKTOP "Build the x86 desktop OpenXR components" ON)
 option(SVENVR_REQUIRE_VULKAN_WORLD "Fail configuration without the native Vulkan renderer" OFF)

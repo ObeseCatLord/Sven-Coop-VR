@@ -20,9 +20,23 @@ func wrapper() []byte {
 	if runtime.GOARCH == "arm64" {
 		frame = "export SVENVR_FRAME_MODE=\"${SVENVR_FRAME_MODE:-play}\"\n"
 	}
-	return []byte("#!/usr/bin/env bash\n" + frame + `export GAMEEXE="${GAMEEXE:-svenvr/steam-entry-linux.sh}"
-exec bash "$(dirname -- "$0")/svencoop.svenvr-original.sh" "$@"
+	return []byte("#!/usr/bin/env bash\n" + frame + `game=$(dirname -- "$0")
+# Start the stock game if the svenvr folder was deleted by hand.
+if [[ -z ${GAMEEXE:-} && -f $game/svenvr/steam-entry-linux.sh ]]; then
+    export GAMEEXE=svenvr/steam-entry-linux.sh
+fi
+exec bash "$game/svencoop.svenvr-original.sh" "$@"
 `)
+}
+
+// Wrappers written through preview.4, on x86-64 and ARM64. Recognize them
+// when the receipt was deleted along with the svenvr folder.
+func knownWrapper(script []byte) bool {
+	const start, end = "#!/usr/bin/env bash\n", `export GAMEEXE="${GAMEEXE:-svenvr/steam-entry-linux.sh}"
+exec bash "$(dirname -- "$0")/svencoop.svenvr-original.sh" "$@"
+`
+	const frame = "export SVENVR_FRAME_MODE=\"${SVENVR_FRAME_MODE:-play}\"\n"
+	return bytes.Equal(script, wrapper()) || string(script) == start+end || string(script) == start+frame+end
 }
 
 func launchChanges(game string, old receipt, next *receipt, install bool) ([]change, error) {
@@ -34,6 +48,12 @@ func launchChanges(game string, old receipt, next *receipt, install bool) ([]cha
 		return nil, err
 	}
 	stock := digest(current) == stockScript
+	if install && old.Launcher == "" {
+		original, err := checkedRead(game, backup)
+		if err == nil && digest(original) == stockScript && (stock || knownWrapper(current)) {
+			old.Launcher = digest(current)
+		}
+	}
 	if !stock && (old.Launcher == "" || digest(current) != old.Launcher) {
 		return nil, fmt.Errorf("unrecognized svencoop.sh, leaving your launcher untouched")
 	}

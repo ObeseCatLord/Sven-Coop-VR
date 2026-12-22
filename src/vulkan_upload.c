@@ -4,17 +4,21 @@ static uint32_t memory_type(VkPhysicalDevice physical, uint32_t allowed, bool *c
 {
     VkPhysicalDeviceMemoryProperties properties;
     vkGetPhysicalDeviceMemoryProperties(physical, &properties);
-    uint32_t fallback = UINT32_MAX;
+    uint32_t fallback = UINT32_MAX, uncached = UINT32_MAX;
     for (uint32_t i = 0; i < properties.memoryTypeCount; ++i) {
         VkMemoryPropertyFlags flags = properties.memoryTypes[i].propertyFlags;
         if (!(allowed & (1u << i)) || !(flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) continue;
         if (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) {
-            *coherent = true;
-            return i;
-        }
-        fallback = i;
+            /* OpenGL reads captured pixels into this memory and the CPU edits them. */
+            if (flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) {
+                *coherent = true;
+                return i;
+            }
+            if (uncached == UINT32_MAX) uncached = i;
+        } else fallback = i;
     }
-    return fallback;
+    *coherent = uncached != UINT32_MAX;
+    return *coherent ? uncached : fallback;
 }
 
 VkResult vr_vulkan_upload_create(VrVulkanUpload *upload, const VrVulkanDevice *device,

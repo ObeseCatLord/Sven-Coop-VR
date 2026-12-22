@@ -36,6 +36,8 @@ typedef struct {
     uint32_t count;
     unsigned char *atlas;
     uint32_t atlas_width, atlas_height, materials, lightmaps, sky_faces, liquid_faces, liquid_triangles, animations;
+    uint32_t lost_tiles;  /* Textures and lightmaps that did not fit. */
+    uint32_t atlas_limit; /* Input: tallest image the device accepts, or 0 for the default. */
 } VrBspWorld;
 
 /* Decode the static world and inline brush models from a little-endian GoldSrc BSP v30. */

@@ -164,21 +164,27 @@ static bool keyboard_editing(void)
         !vr_keyboard_press(&state, tab, 1, 2000);
 }
 
+/* Optimized i386 code can keep extra x87 precision. */
+static bool near(float a, float b)
+{
+    return fabsf(a - b) < .00001f;
+}
+
 static bool cinema_fade(void)
 {
     VrCinema state = {0};
     vr_cinema_update(&state, true, true, UINT32_MAX - 49, .2f);
     if (!state.camera || state.panel_light || state.world_dark != 1) return false;
     vr_cinema_update(&state, true, true, 50, .2f);
-    if (state.panel_light != .5f || state.world_dark != 1) return false;
+    if (!near(state.panel_light, .5f) || state.world_dark != 1) return false;
     vr_cinema_update(&state, true, true, 150, .2f);
     if (state.panel_light != 1 || state.world_dark != 1) return false;
     vr_cinema_update(&state, true, false, 250, .2f);
-    if (state.camera || state.panel_light != .5f || state.world_dark != 1) return false;
+    if (state.camera || !near(state.panel_light, .5f) || state.world_dark != 1) return false;
     vr_cinema_update(&state, true, false, 350, .2f);
     if (state.panel_light || state.world_dark != 1) return false;
     vr_cinema_update(&state, true, false, 450, .2f);
-    if (state.world_dark != .5f) return false;
+    if (!near(state.world_dark, .5f)) return false;
     vr_cinema_update(&state, false, true, 550, .2f);
     return !state.camera && !state.panel_light && !state.world_dark;
 }

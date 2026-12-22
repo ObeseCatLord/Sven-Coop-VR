@@ -85,11 +85,17 @@ func run() error {
 				fmt.Println("Downloading", r.Tag)
 				data, err := r.bundle()
 				if err != nil {
-					return err
+					// The bundled client is already verified. One bad release
+					// or a slow connection should not prevent an install.
+					warning = fmt.Sprintf("Could not download %s (%v). Using the bundled version.", r.Tag, err)
+					fmt.Println(warning)
+				} else {
+					payload = data
+					version = strings.TrimPrefix(r.Tag, "v")
 				}
-				payload = data
+			} else {
+				version = strings.TrimPrefix(r.Tag, "v")
 			}
-			version = strings.TrimPrefix(r.Tag, "v")
 		}
 	}
 	installed := current.Version

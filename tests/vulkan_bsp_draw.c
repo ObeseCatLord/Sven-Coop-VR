@@ -82,7 +82,9 @@ static bool capture_test_lens(VrSession *vr, int width, int height)
 extern VkCommandBuffer probe_fail_view_begin;
 extern unsigned probe_view_begin_failures;
 extern VkFence probe_defer_eye_fence, defer_scope_fence;
-extern unsigned blocking_deferrals;
+extern unsigned blocking_deferrals, probe_frame_layers;
+extern bool probe_frame_stereo;
+extern XrCompositionLayerProjectionView probe_projection[2];
 extern XrSwapchain probe_monitored_eyes[2];
 extern unsigned probe_eye_deferrals, probe_eye_acquires;
 extern bool probe_reject_framebuffer;
@@ -759,8 +761,8 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
         defer_scope_fence = VK_NULL_HANDLE;
         sprites.particles[0].alpha ^= 1;
         if (!drawn || blocking_deferrals || vr->scope_ready || vr->stopping ||
-            !vr->scope.vk_upload.pending || !vr_end_frame(vr, true, false)) return false;
-        puts("Busy native scope preserved stereo without blocking shared particle and model updates");
+            !vr->scope.vk_upload.pending || !vr_end_frame(vr, true, false) || probe_frame_layers < 2) return false;
+        puts("Busy native scope kept its last image and preserved stereo without blocking shared particle and model updates");
     }
     bool setup_recovery = getenv("SVENVR_PROBE_EYE_SETUP_RECOVERY") != NULL;
     if (drawn && complete && (setup_recovery || getenv("SVENVR_PROBE_EYE_FENCE_DEFERRAL"))) {
@@ -782,7 +784,11 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
             return false;
         }
         bool panel = setup_recovery && vr_capture(vr, &vr->panel, 0, width, drawable_height);
+        const XrCompositionLayerProjectionView shown[2] = {probe_projection[0], probe_projection[1]};
         if (vr_end_frame(vr, false, panel) != setup_recovery || vr->stereo_wait_deferred ||
+            probe_frame_stereo == setup_recovery ||
+            (!setup_recovery && (memcmp(&shown[0].pose, &probe_projection[0].pose, sizeof(XrPosef)) ||
+                memcmp(&shown[1].pose, &probe_projection[1].pose, sizeof(XrPosef)))) ||
             !vr_begin_frame(vr)) return false;
         drawn = vr_vulkan_scene_draw(vr, matrices, origins, &brushes, &sprites, &studio,
             scoped ? zoom_matrix : NULL, scope_origin, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
@@ -807,7 +813,8 @@ bool probe_bsp_draw(VrSession *vr, const char *path, int width, int drawable_hei
             NULL, scope_origin, 2.0f, world_wave, test_light_styles ? light_styles : NULL, &flashlight, &lights);
         if (!deferred || vr->stopping || !vr->stereo_wait_deferred || (!wait_depth && !vr->eyes[1].image_wait.pending) ||
             probe_late_eye_acquires != 1 || probe_late_eye_waits != 1 || probe_late_eye_releases ||
-            vr_end_frame(vr, false, false) || vr->stereo_wait_deferred || !vr_begin_frame(vr) || !vr->render)
+            vr_end_frame(vr, false, false) || vr->stereo_wait_deferred || !probe_frame_stereo ||
+            !vr_begin_frame(vr) || !vr->render)
             return false;
         VrVulkanUpload *left = &vr->eyes[0].vk_upload;
         if (vkWaitForFences(left->device, 1, &left->fence, VK_TRUE, VrVulkanUploadWaitNs) != VK_SUCCESS)

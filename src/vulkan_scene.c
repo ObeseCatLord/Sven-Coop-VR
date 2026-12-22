@@ -14,7 +14,7 @@
 #include <sys/stat.h>
 
 enum { ScopeView = 2, SceneViewCount = 3, ReticleVertices = 24, AimDotVertices = 12, AimBeamVertices = 6, SpriteQuadVertices = 6 };
-enum { TargetRetryMs = 1000 };
+enum { TargetRetryMs = 1000, SmallAtlasRows = 4096 };
 enum { MaxTranslucentDraws = VrWorldMaxBrushInstances + VrStudioMaxFrameVertices/3 + VrSpriteMaxInstances };
 
 struct VrVulkanScene {
@@ -27,6 +27,7 @@ struct VrVulkanScene {
     VkBuffer lighting;
     VkDeviceMemory light_memory;
     void *light_mapped;
+    VrWorldLighting light_copy; /* Reading the mapping back can be uncached. */
     VkBuffer studio_vertices;
     VkDeviceMemory studio_memory;
     void *studio_mapped;
@@ -123,8 +124,18 @@ static bool load_map(VrBspWorld *mesh, const char *path)
     return ok;
 }
 
+static uint32_t find_mapped_type(const VkPhysicalDeviceMemoryProperties *properties, uint32_t allowed,
+    VkMemoryPropertyFlags flags)
+{
+    flags |= VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    for (uint32_t i = 0; i < properties->memoryTypeCount; ++i)
+        if ((allowed & (1u << i)) && (properties->memoryTypes[i].propertyFlags & flags) == flags) return i;
+    return UINT32_MAX;
+}
+
+/* Prefer the extra memory properties, but accept any coherent mapping. */
 static VkResult make_mapped_buffer(const VrVulkanDevice *vulkan, size_t size, VkBufferUsageFlags usage,
-    VkBuffer *vertices, VkDeviceMemory *memory, void **mapped)
+    VkMemoryPropertyFlags preferred, VkBuffer *vertices, VkDeviceMemory *memory, void **mapped)
 {
     VkDevice device = vulkan->binding.device;
     VkBufferCreateInfo buffer = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -135,14 +146,21 @@ static VkResult make_mapped_buffer(const VrVulkanDevice *vulkan, size_t size, Vk
     vkGetBufferMemoryRequirements(device, *vertices, &requirements);
     VkPhysicalDeviceMemoryProperties properties;
     vkGetPhysicalDeviceMemoryProperties(vulkan->binding.physicalDevice, &properties);
-    const VkMemoryPropertyFlags flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    uint32_t index = 0;
-    while (index < properties.memoryTypeCount && (!(requirements.memoryTypeBits & (1u << index)) ||
-           (properties.memoryTypes[index].propertyFlags & flags) != flags)) ++index;
-    if (index == properties.memoryTypeCount) return VK_ERROR_FEATURE_NOT_PRESENT;
+    uint32_t fallback = find_mapped_type(&properties, requirements.memoryTypeBits, 0);
+    if (fallback == UINT32_MAX) return VK_ERROR_FEATURE_NOT_PRESENT;
+    uint32_t index = find_mapped_type(&properties, requirements.memoryTypeBits, preferred);
+    /* Without resizable BAR, mapped device memory is a small heap that the
+     * driver and compositor also need. */
+    if (index == UINT32_MAX || ((preferred & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) &&
+        requirements.size > properties.memoryHeaps[properties.memoryTypes[index].heapIndex].size/4))
+        index = fallback;
     VkMemoryAllocateInfo allocation = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
         .allocationSize = requirements.size, .memoryTypeIndex = index};
     status = vkAllocateMemory(device, &allocation, NULL, memory);
+    if (index != fallback && (status == VK_ERROR_OUT_OF_DEVICE_MEMORY || status == VK_ERROR_OUT_OF_HOST_MEMORY)) {
+        allocation.memoryTypeIndex = fallback;
+        status = vkAllocateMemory(device, &allocation, NULL, memory);
+    }
     if (status != VK_SUCCESS) return status;
     status = vkBindBufferMemory(device, *vertices, *memory, 0);
     if (status != VK_SUCCESS) return status;
@@ -198,7 +216,7 @@ static void update_studio(VrSession *vr, struct VrVulkanScene *scene, const VrSt
         scene->studio_allocation_failed) return;
     if (!scene->studio_mapped) {
         VkResult status = make_mapped_buffer(&vr->vulkan, VrStudioMaxFrameVertices * sizeof(*studio->vertices),
-            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &scene->studio_vertices, &scene->studio_memory, &scene->studio_mapped);
+            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_CACHED_BIT, &scene->studio_vertices, &scene->studio_memory, &scene->studio_mapped);
         if (status != VK_SUCCESS) {
             if (status == VK_ERROR_DEVICE_LOST) vr->stopping = true;
             scene->studio_allocation_failed = true;
@@ -840,6 +858,15 @@ bool vr_vulkan_scene_rebuild_ordinary_eyes(VrSession *vr)
     return result == VK_SUCCESS;
 }
 
+static uint32_t max_image_size(const VrSession *vr)
+{
+    PFN_vkGetPhysicalDeviceProperties get_properties = (PFN_vkGetPhysicalDeviceProperties)
+        vkGetInstanceProcAddr(vr->vulkan.binding.instance, "vkGetPhysicalDeviceProperties");
+    VkPhysicalDeviceProperties properties = {0};
+    if (get_properties) get_properties(vr->vulkan.binding.physicalDevice, &properties);
+    return properties.limits.maxImageDimension2D;
+}
+
 bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now)
 {
     VkDevice device = vr->vulkan.binding.device;
@@ -875,7 +902,10 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now)
     if (!scene) return false;
     strcpy(scene->path, path);
     vr->native_scene = scene;
-    VrBspWorld mesh = {0};
+    uint32_t atlas_limit = max_image_size(vr);
+    VrBspWorld mesh;
+load:
+    mesh = (VrBspWorld){.atlas_limit = atlas_limit};
     if (!load_map(&mesh, path)) {
         scene->map_read_failed = true;
         scene->failed_map = file;
@@ -887,7 +917,7 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now)
     void *mapped;
     VkResult geometry = make_mapped_buffer(&vr->vulkan,
         vertex_size + (ReticleVertices + AimDotVertices + AimBeamVertices + SpriteQuadVertices)*sizeof(*mesh.vertices),
-        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &scene->vertices, &scene->memory, &mapped);
+        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &scene->vertices, &scene->memory, &mapped);
     if (geometry != VK_SUCCESS) {
         if (geometry == VK_ERROR_DEVICE_LOST) vr->stopping = true;
         vr_log("SvenVR: could not allocate world geometry (%d)\n", (int)geometry);
@@ -901,21 +931,28 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now)
     scene->sprite_first = mesh.count + ReticleVertices + AimDotVertices + AimBeamVertices;
     make_sprite_quad((VrWorldVertex *)mapped + scene->sprite_first);
     vkUnmapMemory(device, scene->memory);
-    VkResult lighting = make_mapped_buffer(&vr->vulkan, sizeof(VrWorldLighting), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+    VkResult lighting = make_mapped_buffer(&vr->vulkan, sizeof(VrWorldLighting), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0,
         &scene->lighting, &scene->light_memory, &scene->light_mapped);
     if (lighting != VK_SUCCESS) {
         if (lighting == VK_ERROR_DEVICE_LOST) vr->stopping = true;
         vr_log("SvenVR: could not allocate world lighting (%d)\n", (int)lighting);
         goto fail;
     }
-    VrWorldLighting *mapped_lighting = scene->light_mapped;
-    *mapped_lighting = (VrWorldLighting){0};
-    for (unsigned i = 0; i < VrLightStyleCount; ++i) mapped_lighting->styles[i] = 1;
+    for (unsigned i = 0; i < VrLightStyleCount; ++i) scene->light_copy.styles[i] = 1;
+    memcpy(scene->light_mapped, &scene->light_copy, sizeof(scene->light_copy));
     VkResult atlas = vr_vulkan_atlas_create(&scene->atlas, &vr->vulkan, mesh.atlas_width, mesh.atlas_height,
         mesh.atlas, scene->lighting);
     if (atlas != VK_SUCCESS) {
         vr_log("SvenVR: world atlas upload failed (%d)\n", (int)atlas);
         if (atlas == VK_ERROR_DEVICE_LOST) vr->stopping = true;
+        else if (mesh.atlas_height > SmallAtlasRows) {
+            /* Missing a few textures is better than losing native rendering. */
+            vr_log("SvenVR: retrying the map with a smaller texture atlas\n");
+            free_resources(device, scene);
+            vr_bsp_world_destroy(&mesh);
+            atlas_limit = SmallAtlasRows;
+            goto load;
+        }
         goto fail;
     }
     VkResult targets = VK_ERROR_FEATURE_NOT_PRESENT;
@@ -970,6 +1007,8 @@ bool vr_vulkan_scene_prepare(VrSession *vr, const char *path, uint32_t now)
     mesh.model_centers = NULL;
     mesh.liquid_volumes = NULL;
     vr_log("SvenVR: native map uses %u material tiles and %u baked lightmaps\n", mesh.materials, mesh.lightmaps);
+    if (mesh.lost_tiles)
+        vr_log("SvenVR: %u textures or lightmaps did not fit the world atlas\n", mesh.lost_tiles);
     if (mesh.sky_faces) vr_log("SvenVR: loaded skybox for %u BSP sky portals\n", mesh.sky_faces);
     if (mesh.animations) vr_log("SvenVR: loaded %u BSP texture animations\n", mesh.animations);
     if (mesh.liquid_faces)
@@ -992,11 +1031,7 @@ static bool load_sky_atlas(VrSession *vr, struct VrVulkanScene *scene, const cha
     size[0] = faces[0].width;
     size[1] = faces[0].height;
     unsigned width = 3*(size[0]+2), height = 2*(size[1]+2);
-    PFN_vkGetPhysicalDeviceProperties get_properties = (PFN_vkGetPhysicalDeviceProperties)
-        vkGetInstanceProcAddr(vr->vulkan.binding.instance, "vkGetPhysicalDeviceProperties");
-    VkPhysicalDeviceProperties properties = {0};
-    if (get_properties) get_properties(vr->vulkan.binding.physicalDevice, &properties);
-    unsigned limit = properties.limits.maxImageDimension2D;
+    unsigned limit = max_image_size(vr);
     unsigned char *rgba = width <= limit && height <= limit ? malloc((size_t)width*height*4) : NULL;
     VkResult result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
     if (rgba) {
@@ -1113,8 +1148,10 @@ static void update_lighting(struct VrVulkanScene *scene, const int32_t *styles,
     if (lighting.dynamic.count[0] && brushes)
         for (unsigned i = 0; i < brushes->count; ++i)
             vr_brush_world_rows(lighting.brush_rows[i], &brushes->instances[i]);
-    if (memcmp(scene->light_mapped, &lighting, sizeof(lighting)))
+    if (memcmp(&scene->light_copy, &lighting, sizeof(lighting))) {
+        scene->light_copy = lighting;
         memcpy(scene->light_mapped, &lighting, sizeof(lighting));
+    }
 }
 
 static void prepare_sprites(VrSession *vr, struct VrVulkanScene *scene, SpriteBatch *batch,
@@ -1233,7 +1270,8 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
         DrawResult result = draw_eye(&vr->eyes[i].vk_upload, swapchain, image_wait, scene, i, matrices[i], origins[i], brushes, spans,
             span_count, studio, &sprite_batch, phase, animation_tick, wave_height, fog, light,
             vr->aim_dot[i], &vr->aim_beam, vr->comfort_level, vr->world_dark, &drawn);
-        if (result != DrawSuccess) {
+        if (result == DrawSuccess) vr_session_eye_released(vr, i, swapchain, true);
+        else {
             if (result == DrawFatal) vr->stopping = true;
             if (image_wait->pending || scene->depth[i].image_wait.pending) vr->stereo_wait_deferred = true;
             return false;
@@ -1251,6 +1289,8 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
                 scope_matrix, scope_origin, brushes, scope_spans, scope_count, studio, &sprite_batch, phase, animation_tick, wave_height,
                 scope_fog, light, (VrPanelHit){0}, NULL, 0, 0, &scope_brushes);
         vr->scope_ready = result == DrawSuccess;
+        vr->scope_late = result == DrawDeferred &&
+            (vr->scope.vk_upload.pending || vr->scope.image_wait.pending);
         if (vr->scope_ready && !scene->reported_scope_visibility) {
             uint32_t vertices = scope_spans ? 0 : scene->models[0].count;
             for (uint32_t i = 0; i < scope_count; ++i) vertices += scope_spans[i].count;

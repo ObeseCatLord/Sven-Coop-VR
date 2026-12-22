@@ -27,6 +27,8 @@ func notify(message string, failed bool) {
 		if path, err := exec.LookPath(args[0]); err == nil {
 			if err := exec.Command(path, args[1:]...).Run(); err == nil {
 				return
+			} else if exit, ok := err.(*exec.ExitError); ok && args[0] == "zenity" && exit.ExitCode() == 1 {
+				return // Dismissed with Escape or the close button.
 			}
 		}
 	}

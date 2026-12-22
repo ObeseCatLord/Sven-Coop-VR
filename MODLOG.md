@@ -1760,3 +1760,26 @@
 - Preview 2 provides Windows x64, Linux x86-64 and Linux ARM64 installers. They find Sven Co-op through Steam, verify the stock binaries, and record which mod files they own. Updates and uninstall preserve unmanaged files. Windows uninstall restores the original SDL2 library.
 - The x86-64 Linux installer passed dry run, install, update and uninstall against a staged copy of the stock binaries. The Windows executable ran under isolated Wine and rejected a directory without Sven. The ARM64 executable installed the Linux client and native diagnostic on the physical Steam Frame.
 - SteamVR/OpenXR 2.19.4 submitted ordinary Vulkan stereo at 1728 × 1728 per eye, a scope inset, HUD and a floating menu. The headset exposed the foveation extensions and Turnip exposed Vulkan density maps, but its supported attachment formats differed from the probe’s R8G8_UNORM. The controller test received profiles without tracked aim and grip. The FEX launcher reported that FEX-Emu was absent, so the i386 game could not start.
+
+## Repeat the last picture when an eye image is late
+
+- A late eye image used to end the frame with no layers, which shows black in the headset. The session now submits the last accepted stereo pair again with the poses it was drawn for, so the runtime can reproject it. If one eye finished and the other is late, each eye keeps the pose of its newest image. The scope, HUD and weapon grid stay on screen during the repeat. A tracking-origin change, a menu or a rejected frame clears the saved pair.
+- A late scope or HUD image keeps its previous picture instead of blinking off. A late menu image keeps the panel and its pointer, so a click is no longer dropped.
+- `XR_FRAME_DISCARDED` from `xrBeginFrame` refers to the previous frame. The adapter now draws the new frame instead of leaving it empty.
+
+## Show the default HUD to both eyes
+
+- Without `SVENVR_HUD=wrist`, OpenGL, D3D11 and captured Vulkan stereo drew the stock HUD only into the right eye. These modes now use one head-relative panel for both eyes, as native Vulkan does. The OpenGL path prepares transparency on the GPU without reading pixels back.
+
+## Fit large maps in the world atlas
+
+- Seven of the 112 installed maps lost textures and ten lost lightmaps because the atlas was limited to 4096 rows. The atlas now grows up to 16384 rows or the device limit. Textures pack tallest first and lightmaps share rows by height. 111 maps now fit completely. `snd` needs 14925 rows, and its skybox loads separately. The adapter logs any tile that does not fit, and retries with a 4096-row atlas if the device cannot allocate the larger one.
+
+## Avoid slow reads from mapped GPU memory
+
+- Pixel uploads and animated model vertices prefer cached memory, and light data is compared against a CPU copy. Reading write-combined memory is slow on discrete GPUs. Static map vertices use mapped device memory when its heap has room.
+
+## Recover damaged installs
+
+- The installer accepts missing files during repair and uninstall, recovers when the `svenvr` folder was deleted, keeps the embedded client if a download fails, and finishes its file swap before responding to an interrupt. The Linux launcher restores a missing executable bit on `svencoop_linux`. CMake builds default to Release.
+- All 74 Linux tests passed, also with the undefined-behavior sanitizer. The simulated Monado checks covered the late-eye, scope, HUD and panel paths in OpenGL and Vulkan. The Windows D3D11 adapter builds without warnings. None of these changes has been tested on a headset.

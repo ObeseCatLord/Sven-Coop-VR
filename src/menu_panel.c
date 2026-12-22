@@ -112,7 +112,9 @@ void vr_cinema_update(VrCinema *state, bool available, bool camera, uint32_t now
             state->panel_light = fminf(1, state->panel_light + step);
         state->world_dark = 1;
     } else if (state->panel_light > 0) {
-        state->panel_light = fmaxf(0, state->panel_light - step);
+        /* Rounding can leave a trace of light that would hold back the next fade. */
+        float light = state->panel_light - step;
+        state->panel_light = light > .0001f ? light : 0;
     } else if (!state->camera) {
         state->world_dark = fmaxf(0, state->world_dark - step);
     }

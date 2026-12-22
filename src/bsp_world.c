@@ -10,7 +10,7 @@ enum {
     GoldSrcBspVersion = 30, LumpCount = 15, LumpEntities = 0, LumpPlanes = 1, LumpTextures = 2, LumpVertices = 3,
     LumpVis = 4, LumpNodes = 5, LumpTexinfo = 6,
     LumpFaces = 7, LumpLighting = 8, LumpLeaves = 10, LumpMarks = 11, LumpEdges = 12, LumpSurfedges = 13, LumpModels = 14,
-    MaxWorldVertices = 3000000, AtlasSize = 4096, MaxTextures = 4096,
+    MaxWorldVertices = 3000000, AtlasSize = 4096, AtlasMaxHeight = 16384, LightmapShelves = 65, MaxTextures = 4096,
 };
 
 typedef VrBspLump Lump;
@@ -18,7 +18,9 @@ typedef enum { SurfaceSolid, SurfaceSky, SurfaceLiquid, SurfaceSkip } Surface;
 typedef struct { unsigned x, y, w, h; } Tile;
 typedef struct {
     unsigned char *pixels;
-    unsigned x, y, row_height;
+    unsigned x, y, row_height, bottom, height, limit;
+    unsigned lost;
+    struct { unsigned x, y, open; } shelves[LightmapShelves]; /* One open row per lightmap height. */
 } Atlas;
 
 static uint32_t u32(const unsigned char *p)
@@ -64,19 +66,59 @@ static bool read_corner(VrWorldVertex *out, Lump vertices, Lump edges, Lump surf
     return true;
 }
 
+/* Most maps fit in one square. Add more rows only when a map needs them. */
+static bool grow_atlas(Atlas *atlas, unsigned rows)
+{
+    unsigned height = (rows + AtlasSize-1) / AtlasSize * AtlasSize;
+    if (height > atlas->limit) height = atlas->limit;
+    if (rows > height) return false;
+    size_t old = (size_t)AtlasSize*atlas->height*4, size = (size_t)AtlasSize*height*4;
+    unsigned char *pixels = realloc(atlas->pixels, size);
+    if (!pixels) return false;
+    memset(pixels + old, 0, size - old);
+    atlas->pixels = pixels;
+    atlas->height = height;
+    return true;
+}
+
 static Tile reserve_tile(Atlas *atlas, unsigned width, unsigned height)
 {
     if (!width || !height || width > AtlasSize-2 || height > AtlasSize-2) return (Tile){0};
     unsigned x = atlas->x, y = atlas->y, row = atlas->row_height;
-    if (width + 2 > AtlasSize - x) {
+    if (width + 2 > AtlasSize - x || (height + 2 > row && y + row != atlas->bottom)) {
         x = 0;
-        y += row;
+        y = atlas->bottom;
         row = 0;
     }
-    if (height + 2 > AtlasSize - y) return (Tile){0};
+    if (height + 2 > atlas->height - y && !grow_atlas(atlas, y + height + 2)) {
+        ++atlas->lost;
+        return (Tile){0};
+    }
     atlas->x = x + width + 2;
     atlas->y = y;
     atlas->row_height = height + 2 > row ? height + 2 : row;
+    if (atlas->bottom < y + atlas->row_height) atlas->bottom = y + atlas->row_height;
+    return (Tile){x + 1, y + 1, width, height};
+}
+
+/* Faces arrive in map order. Sharing a row between unequal heights would waste most of it. */
+static Tile reserve_lightmap(Atlas *atlas, unsigned width, unsigned height)
+{
+    if (!width || !height || width > AtlasSize-2 || height >= LightmapShelves)
+        return reserve_tile(atlas, width, height);
+    unsigned x = atlas->shelves[height].x, y = atlas->shelves[height].y;
+    if (!atlas->shelves[height].open || width + 2 > AtlasSize - x) {
+        x = 0;
+        y = atlas->bottom;
+        if (height + 2 > atlas->height - y && !grow_atlas(atlas, y + height + 2)) {
+            ++atlas->lost;
+            return (Tile){0};
+        }
+        atlas->bottom = y + height + 2;
+        atlas->shelves[height].open = 1;
+    }
+    atlas->shelves[height].x = x + width + 2;
+    atlas->shelves[height].y = y;
     return (Tile){x + 1, y + 1, width, height};
 }
 
@@ -153,6 +195,15 @@ static Tile read_texture(Atlas *atlas, Lump textures, uint32_t index, uint32_t c
         if (tile.w) return tile;
     }
     return (Tile){0};
+}
+
+typedef struct { uint32_t index, height; } TextureOrder;
+
+static int taller_first(const void *a, const void *b)
+{
+    const TextureOrder *left = a, *right = b;
+    if (left->height != right->height) return left->height > right->height ? -1 : 1;
+    return left->index < right->index ? -1 : left->index > right->index;
 }
 
 static int animation_slot(const unsigned char *mip)
@@ -338,10 +389,12 @@ static Tile add_lightmap(Atlas *atlas, Lump lighting, const unsigned char *face,
     if (!available) return (Tile){0};
     unsigned count = 1;
     while (count < 4 && count < available && face[12+count] != 255) ++count;
-    Tile strip = reserve_tile(atlas, count*(size[0]+2)-2, size[1]);
+    unsigned lost = atlas->lost;
+    Tile strip = reserve_lightmap(atlas, count*(size[0]+2)-2, size[1]);
     if (!strip.w && count > 1) {
+        atlas->lost = lost;
         count = 1;
-        strip = reserve_tile(atlas, size[0], size[1]);
+        strip = reserve_lightmap(atlas, size[0], size[1]);
     }
     if (!strip.w) return strip;
     Tile layer = {strip.x, strip.y, size[0], size[1]};
@@ -429,12 +482,15 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
     float (*centers)[3] = calloc(models.count, sizeof(*centers));
     VrBspLiquidVolume *volumes = calloc(models.count, sizeof(*volumes));
     VrWorldVertex *corners = malloc(max_corners * sizeof(*corners));
-    Atlas atlas = {.pixels = calloc((size_t)AtlasSize*AtlasSize, 4)};
+    Atlas atlas = {.pixels = calloc((size_t)AtlasSize*AtlasSize, 4), .height = AtlasSize,
+        .limit = world->atlas_limit >= AtlasSize && world->atlas_limit < AtlasMaxHeight ?
+            world->atlas_limit : AtlasMaxHeight};
     size_t material_slots = texture_count ? texture_count : 1;
     Tile *materials = calloc(material_slots, sizeof(*materials));
     VrBspFog *fog = calloc(material_slots, sizeof(*fog));
     uint32_t *animations = calloc(material_slots, sizeof(*animations));
-    if (!model_meshes || !centers || !volumes || !mesh.vertices || !corners || !atlas.pixels || !materials || !fog || !animations)
+    TextureOrder *order = calloc(material_slots, sizeof(*order));
+    if (!model_meshes || !centers || !volumes || !mesh.vertices || !corners || !atlas.pixels || !materials || !fog || !animations || !order)
         goto fail;
     const unsigned char white[] = {255, 255, 255}, unlit[] = {170, 170, 170};
     Tile blank = reserve_tile(&atlas, 1, 1);
@@ -442,7 +498,14 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
     VrBspWad wads[VrBspMaxWads] = {0};
     size_t wad_count = vr_bsp_wads_open(wads, path, entities.data, entities.count);
     uint32_t material_count = 0, lightmap_count = 0;
+    /* Rows of similar heights waste little space. */
     for (uint32_t i = 0; i < texture_count; ++i) {
+        const unsigned char *mip = miptex(textures, i, texture_count);
+        order[i] = (TextureOrder){i, mip ? u32(mip+20) : 0};
+    }
+    qsort(order, texture_count, sizeof(*order), taller_first);
+    for (uint32_t n = 0; n < texture_count; ++n) {
+        uint32_t i = order[n].index;
         materials[i] = read_texture(&atlas, textures, i, texture_count, wads, wad_count, &fog[i]);
         material_count += materials[i].w != 0;
     }
@@ -546,13 +609,14 @@ bool vr_bsp_world_decode_map(VrBspWorld *world, const void *data, size_t size, c
     *world = (VrBspWorld){.vertices = mesh.vertices, .models = model_meshes, .model_count = (unsigned)models.count,
         .count = mesh.count, .visibility = visibility, .atlas = atlas.pixels, .model_centers = centers,
         .liquid_volumes = volumes, .has_sky_portals = sky_faces != 0,
-        .atlas_width = AtlasSize, .atlas_height = atlas.y + atlas.row_height,
+        .atlas_width = AtlasSize, .atlas_height = atlas.bottom, .lost_tiles = atlas.lost,
         .materials = material_count, .lightmaps = lightmap_count, .sky_faces = sky.w ? sky_faces : 0,
         .liquid_faces = liquid_faces, .liquid_triangles = liquid_triangles, .animations = animation_count};
     memcpy(world->sky_name, sky_name, sizeof(world->sky_name));
     free(materials);
     free(fog);
     free(animations);
+    free(order);
     free(corners);
     return true;
 fail:
@@ -560,6 +624,7 @@ fail:
     free(materials);
     free(fog);
     free(animations);
+    free(order);
     free(corners);
     free(atlas.pixels);
     free(model_meshes);

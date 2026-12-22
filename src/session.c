@@ -345,6 +345,7 @@ static bool make_session(VrSession *vr, XrSystemId system, const char *graphics,
 #ifdef SVENVR_HAVE_WORLD
 void vr_session_release_foveation(VrSession *vr)
 {
+    vr->stereo_shown = false;
     for (unsigned i = 0; i < 2; ++i) vr_vulkan_eye_destroy(&vr->foveated_eyes[i]);
     vr_foveation_destroy(&vr->foveation);
 }
@@ -488,9 +489,9 @@ static bool initialize_session(VrSession *vr, const char *graphics, unsigned con
     const bool native_world = false;
 #endif
     const char *hud_mode = getenv("SVENVR_HUD");
-    bool gl_hud = !strcmp(graphics, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME) &&
-        hud_mode && !strcmp(hud_mode, "wrist");
-    vr->hud_wrist = gl_hud || (native_world && hud_mode && !strcmp(hud_mode, "wrist"));
+    bool wrist = hud_mode && !strcmp(hud_mode, "wrist");
+    bool gl_wrist = wrist && !strcmp(graphics, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME);
+    vr->hud_wrist = gl_wrist || (native_world && wrist);
     if (!native_world && !vr_session_prepare_ordinary_eyes(vr)) goto fail;
     if (!make_image(vr, &vr->panel, 1280, 720, format)) goto fail;
     vr->max_layers = 1;
@@ -500,14 +501,17 @@ static bool initialize_session(VrSession *vr, const char *graphics, unsigned con
         if (vr->max_layers >= 2) {
             if (!make_image(vr, &vr->scope, 512, 512, format)) destroy_image(&vr->scope);
             if (vr->stopping) goto fail;
-            if (native_world || gl_hud) {
-                enum { HudWidth = 960, HudHeight = 540 };
-                if (gl_hud) vr->gl_hud_pixels = malloc(HudWidth * HudHeight * 4);
-                if ((native_world || vr->gl_hud_pixels) && !make_image(vr, &vr->hud, HudWidth, HudHeight, format)) {
-                    destroy_image(&vr->hud);
-                    free(vr->gl_hud_pixels);
-                    vr->gl_hud_pixels = NULL;
-                }
+            enum { HudWidth = 960, HudHeight = 540 };
+            if (gl_wrist) {
+                vr->gl_hud_pixels = malloc(HudWidth * HudHeight * 4);
+                vr->hud_wrist = vr->gl_hud_pixels != NULL;
+            }
+            vr->captured_hud = !native_world;
+            if (!make_image(vr, &vr->hud, HudWidth, HudHeight, format)) {
+                destroy_image(&vr->hud);
+                free(vr->gl_hud_pixels);
+                vr->gl_hud_pixels = NULL;
+                vr->captured_hud = false;
             }
         }
     }
@@ -799,8 +803,10 @@ bool vr_begin_frame(VrSession *vr)
     vr->begun = true;
     vr->time = state.predictedDisplayTime;
     vr->local_origin_changed = apply_local_origin_changes(vr);
+    if (vr->local_origin_changed) vr->stereo_shown = false;
     input_interrupted |= vr->local_origin_changed;
-    if (!state.shouldRender || result == XR_FRAME_DISCARDED || vr->stopping) {
+    /* XR_FRAME_DISCARDED drops the previous frame. This one began normally. */
+    if (!state.shouldRender || vr->stopping) {
         vr_controls_clear_input(&vr->controls);
         return true;
     }
@@ -847,10 +853,23 @@ static void read_capture_pixels(VrSession *vr, const VrImage *image, GLenum form
     glBindBuffer(GL_PIXEL_PACK_BUFFER, before[4]);
 }
 
+static bool normalize_hud_alpha(unsigned char *pixels, size_t count)
+{
+    bool visible = false;
+    for (size_t i = 0; i < count; ++i, pixels += 4) {
+        /* Sven also uses additive sprites, which can write RGB with little or no alpha. */
+        for (unsigned channel = 0; channel < 3; ++channel)
+            if (pixels[channel] > pixels[3]) pixels[3] = pixels[channel];
+        visible = visible || pixels[3];
+    }
+    return visible;
+}
+
 #ifdef _WIN32
 static void upload_d3d_image(VrSession *vr, const VrImage *image, uint32_t index)
 {
     read_capture_pixels(vr, image, image->staging_read_format, image->staging_pixels);
+    if (image == &vr->hud) normalize_hud_alpha(image->staging_pixels, (size_t)image->width * image->height);
     ID3D11DeviceContext_UpdateSubresource(vr->d3d_context,
         (ID3D11Resource *)image->d3d_images[index].texture,
         0, NULL, image->staging_pixels, (UINT)image->width * 4, 0);
@@ -983,7 +1002,39 @@ static void scope_ring(float inside, float outside, float brightness, float opac
     glEnd();
 }
 
-static void draw_capture_overlay(const VrImage *image, bool lens, float darkness)
+/* Raise alpha to the brightest channel, as normalize_hud_alpha() does on the CPU. */
+static void raise_hud_alpha(unsigned texture)
+{
+    const GLint channels[] = {GL_RED, GL_GREEN, GL_BLUE};
+    glActiveTexture(GL_TEXTURE0);
+    glMatrixMode(GL_TEXTURE);
+    glPushMatrix();
+    glLoadIdentity();
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    const GLenum generated[] = {GL_TEXTURE_GEN_S, GL_TEXTURE_GEN_T, GL_TEXTURE_GEN_R, GL_TEXTURE_GEN_Q};
+    for (unsigned i = 0; i < 4; ++i) glDisable(generated[i]);
+    glEnable(GL_TEXTURE_2D);
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_MAX);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+    for (unsigned i = 0; i < 3; ++i) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, channels[i]);
+        glBegin(GL_TRIANGLE_STRIP);
+        glTexCoord2f(0, 0); glVertex2f(-1, -1);
+        glTexCoord2f(1, 0); glVertex2f(1, -1);
+        glTexCoord2f(0, 1); glVertex2f(-1, 1);
+        glTexCoord2f(1, 1); glVertex2f(1, 1);
+        glEnd();
+    }
+    glPopMatrix();
+}
+
+typedef enum { OverlayDarkness, OverlayLens, OverlayHudAlpha } CaptureOverlay;
+
+static void draw_capture_overlay(const VrImage *image, CaptureOverlay overlay, float darkness, unsigned hud_texture)
 {
     glPushAttrib(GL_ENABLE_BIT | GL_TEXTURE_BIT | GL_TRANSFORM_BIT | GL_VIEWPORT_BIT |
         GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT | GL_POLYGON_BIT);
@@ -1024,7 +1075,13 @@ static void draw_capture_overlay(const VrImage *image, bool lens, float darkness
     glPushMatrix();
     glLoadIdentity();
 
-    if (lens) {
+    if (overlay == OverlayHudAlpha) {
+#ifdef _WIN32
+        if (glActiveTexture && glBlendEquation)
+#endif
+            raise_hud_alpha(hud_texture);
+        glMatrixMode(GL_MODELVIEW);
+    } else if (overlay == OverlayLens) {
         /* The stock renderer can leave arbitrary alpha, including inside the lens. */
         glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
         glClearColor(0, 0, 0, 1);
@@ -1054,18 +1111,6 @@ static void draw_capture_overlay(const VrImage *image, bool lens, float darkness
     glPopMatrix();
     if (program) glUseProgram(program);
     glPopAttrib();
-}
-
-static bool normalize_hud_alpha(unsigned char *pixels, size_t count)
-{
-    bool visible = false;
-    for (size_t i = 0; i < count; ++i, pixels += 4) {
-        /* Sven also uses additive sprites, which can write RGB with little or no alpha. */
-        for (unsigned channel = 0; channel < 3; ++channel)
-            if (pixels[channel] > pixels[3]) pixels[3] = pixels[channel];
-        visible = visible || pixels[3];
-    }
-    return visible;
 }
 
 static bool prepare_gl_hud(VrSession *vr, GLuint texture)
@@ -1281,21 +1326,28 @@ static void capture_upload_failed(VrSession *vr, const VrImage *image, VkResult 
 }
 #endif
 
+/* The compositor still has the previous image while a new one is late. */
+static bool keep_shown_image(VrSession *vr, const VrImage *image)
+{
+    if (image == &vr->eyes[0] || image == &vr->eyes[1]) vr->stereo_wait_deferred = true;
+    if (image == &vr->scope) vr->scope_late = true;
+    if (image == &vr->hud) vr->hud_late = true;
+    return image == &vr->panel && vr->panel_shown;
+}
+
 static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, int width, int height,
     float darkness, bool save_camera)
 {
     if (!vr->begun || !vr->render || vr->stopping || !image->swapchain || width <= 0 || height <= 0) return false;
     bool grid = image == &vr->weapon_grid;
     bool hud = image == &vr->hud;
+    bool eye = image == &vr->eyes[0] || image == &vr->eyes[1];
 #ifdef SVENVR_HAVE_VULKAN
     if (vr->vulkan.binding.device) {
         /* A busy upload still owns its staging buffer. Retry next frame without
            acquiring another image or turning a late frame into session loss. */
         VkResult result = vr_vulkan_upload_begin(&image->vk_upload, 0);
-        if (result == VK_TIMEOUT) {
-            if (image == &vr->eyes[0] || image == &vr->eyes[1]) vr->stereo_wait_deferred = true;
-            return false;
-        }
+        if (result == VK_TIMEOUT) return keep_shown_image(vr, image);
         if (result != VK_SUCCESS) {
             capture_upload_failed(vr, image, result);
             return false;
@@ -1305,11 +1357,8 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
 #endif
     uint32_t index;
     XrResult ready = vr_xr_wait_pending_image(image->swapchain, &image->image_wait,
-        grid || (hud && vr->gl_hud_pixels) ? 0 : VrSwapchainFrameWaitNs, &index);
-    if (ready == XR_TIMEOUT_EXPIRED && image->image_wait.pending) {
-        if (image == &vr->eyes[0] || image == &vr->eyes[1]) vr->stereo_wait_deferred = true;
-        return false;
-    }
+        grid || (hud && vr->captured_hud) ? 0 : VrSwapchainFrameWaitNs, &index);
+    if (ready == XR_TIMEOUT_EXPIRED && image->image_wait.pending) return keep_shown_image(vr, image);
     if (ready != XR_SUCCESS) {
         vr_log("SvenVR: capture swapchain acquire or wait failed (OpenXR %d)\n", (int)ready);
         if (grid && !vr_xr_session_lost(ready)) vr->weapon_grid_unavailable = true;
@@ -1355,16 +1404,17 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
             if (vr->panel_pointer.inside) draw_marker(image, vr->panel_pointer, flip, PanelPointer);
         }
         if (image == &vr->scope) {
-            draw_capture_overlay(image, true, 0);
+            draw_capture_overlay(image, OverlayLens, 0, 0);
             draw_marker(image, (VrPanelHit){.u = .5f, .v = .5f}, flip, ScopeReticle);
         }
-        if (image == &vr->eyes[0] || image == &vr->eyes[1]) {
+        if (eye) {
             VrPanelHit dot = vr->aim_dot[image == &vr->eyes[1]];
             if (dot.inside) draw_marker(image, dot, flip, AimDot);
             vr_draw_eye_mask(image->width, image->height, vr->comfort_level);
         }
-        if (darkness > 0) draw_capture_overlay(image, false, darkness);
+        if (darkness > 0) draw_capture_overlay(image, OverlayDarkness, darkness, 0);
         if (hud && vr->gl_hud_pixels) complete = prepare_gl_hud(vr, texture);
+        else if (hud && !flip) draw_capture_overlay(image, OverlayHudAlpha, 0, vr->hud_texture);
 #ifdef _WIN32
         if (vr->d3d_device) {
             if (image->d3d_images[index].texture) upload_d3d_image(vr, image, index);
@@ -1399,6 +1449,7 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
         else vr->stopping = true;
         return false;
     }
+    if (eye) vr_session_eye_released(vr, image == &vr->eyes[1], image->swapchain, complete);
     return complete;
 }
 
@@ -1508,6 +1559,10 @@ int vr_capture_hud(VrSession *vr, int width, int height, int (*redraw)(float, in
 bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
 {
     if (!vr->begun) return false;
+    /* A late eye leaves the previous pair with the compositor. Submit it again with
+     * the poses it was drawn for, along with its overlays. */
+    bool repeat = !stereo && !panel && vr->stereo_wait_deferred && vr->stereo_shown &&
+        vr->render && !vr->stopping;
 #ifdef SVENVR_HAVE_WORLD
     bool show_depth = stereo && !vr->stopping && vr->depth_composition &&
         vr->depth_frame[0].subImage.swapchain && vr->depth_frame[1].subImage.swapchain;
@@ -1530,6 +1585,17 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
         }
 #endif
     }
+    if (repeat) {
+        memcpy(eyes, vr->shown_eyes, sizeof(eyes));
+        stereo = true;
+        if (vr->scope_shown) {
+            vr->scope_ready = true;
+            vr->scope_placement = vr->shown_scope_placement;
+        }
+        vr->hud_ready |= vr->hud_shown;
+    }
+    vr->scope_ready |= vr->scope_late && vr->scope_shown;
+    vr->hud_ready |= vr->hud_late && vr->hud_shown;
     XrCompositionLayerProjection view = {.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION,
         .space = vr->local, .viewCount = 2, .views = eyes};
     XrCompositionLayerQuad screen = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = vr->head,
@@ -1611,6 +1677,15 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     ok(vr, result, "xrEndFrame");
     bool submitted = result == XR_SUCCESS && end.layerCount != 0;
     vr->weapon_grid_submitted = show_grid && submitted;
+    vr->stereo_shown = stereo && submitted;
+    vr->scope_shown = show_scope && submitted;
+    vr->hud_shown = show_hud && submitted;
+    vr->panel_shown = !stereo && submitted;
+    if (vr->stereo_shown && !repeat) {
+        memcpy(vr->shown_eyes, eyes, sizeof(eyes));
+        vr->shown_eyes[0].next = vr->shown_eyes[1].next = NULL;
+    }
+    if (vr->scope_shown) vr->shown_scope_placement = vr->scope_placement;
     vr->weapon_grid_ready = false;
     bool rejected = result == XR_ERROR_LAYER_INVALID || result == XR_ERROR_LAYER_LIMIT_EXCEEDED;
 #ifdef SVENVR_HAVE_WORLD
@@ -1638,6 +1713,7 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     vr->begun = false;
     vr->render = false;
     vr->scope_ready = vr->stereo_wait_deferred = false;
+    vr->scope_late = vr->hud_late = false;
     vr->scope_placement = (VrScopePlacement){0};
     vr->eye_height_adjust = 0;
 #ifdef SVENVR_HAVE_WORLD
@@ -1670,5 +1746,5 @@ bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
     vr->foveated_frame = VrFoveatedNone;
 #endif
     vr->hud_ready = false;
-    return submitted;
+    return submitted && !repeat;
 }

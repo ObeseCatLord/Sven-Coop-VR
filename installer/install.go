@@ -10,10 +10,12 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 const receiptName = "svenvr/install-receipt.json"
@@ -197,6 +199,10 @@ func plan(game string, current receipt, install bool) ([]change, error) {
 		if runtime.GOOS == "windows" && name == "SDL2.dll" && err == nil && digest(data) == stockSDL {
 			continue
 		}
+		// A deleted file has nothing to preserve. Install restores it.
+		if os.IsNotExist(err) {
+			continue
+		}
 		if err != nil || digest(data) != hash {
 			return nil, fmt.Errorf("%s changed after installation; leaving the game untouched", name)
 		}
@@ -213,7 +219,9 @@ func plan(game string, current receipt, install bool) ([]change, error) {
 			return nil, fmt.Errorf("%s is not the original Sven SDL2.dll", stockName)
 		}
 		if current.Version == "" {
-			if _, err := os.Lstat(filepath.Join(game, windowsBackup)); !os.IsNotExist(err) {
+			// Deleting the svenvr folder loses the receipt but leaves this backup.
+			saved, err := checkedRead(game, windowsBackup)
+			if !os.IsNotExist(err) && (err != nil || digest(saved) != stockSDL) {
 				return nil, fmt.Errorf("%s already exists; leaving the game untouched", windowsBackup)
 			}
 			files = append(files, change{windowsBackup, stock, 0644})
@@ -231,8 +239,8 @@ func plan(game string, current receipt, install bool) ([]change, error) {
 		for _, file := range bundled {
 			_, installed := current.Files[file.name]
 			if !installed && !(runtime.GOOS == "windows" && file.name == "SDL2.dll") {
-				_, err := checkedRead(game, file.name)
-				if !os.IsNotExist(err) {
+				existing, err := checkedRead(game, file.name)
+				if !os.IsNotExist(err) && (err != nil || !bytes.Equal(existing, file.data)) {
 					return nil, fmt.Errorf("%s already exists; leaving the game untouched", file.name)
 				}
 			}
@@ -287,6 +295,15 @@ func installTransaction(game string, install bool) error {
 	return apply(game, files)
 }
 
+func writeSynced(path string, data []byte, mode fs.FileMode) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	return errors.Join(err, file.Sync(), file.Close())
+}
+
 func apply(game string, changes []change) error {
 	stage, err := os.MkdirTemp(game, ".svenvr-install-")
 	if err != nil {
@@ -295,7 +312,10 @@ func apply(game string, changes []change) error {
 	keep := false
 	defer func() {
 		if !keep {
-			os.RemoveAll(stage)
+			if err := os.RemoveAll(stage); err != nil {
+				// Windows keeps a loaded DLL in place until the game exits.
+				fmt.Printf("Could not remove temporary files. Close the game, then delete %s\n", stage)
+			}
 		}
 	}()
 	for i, file := range changes {
@@ -304,7 +324,7 @@ func apply(game string, changes []change) error {
 		}
 		if file.data != nil {
 			path := filepath.Join(stage, fmt.Sprintf("new-%d", i))
-			if err := os.WriteFile(path, file.data, file.mode); err != nil {
+			if err := writeSynced(path, file.data, file.mode); err != nil {
 				return err
 			}
 			if runtime.GOOS == "linux" && (file.name == launcher || file.name == backup) {
@@ -314,6 +334,9 @@ func apply(game string, changes []change) error {
 			}
 		}
 	}
+	// An interrupted rename sequence would leave the game without its launcher.
+	signal.Ignore(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Reset(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	var done []int
 	rollback := func(cause error) error {
 		for i := len(done) - 1; i >= 0; i-- {

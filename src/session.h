@@ -45,6 +45,12 @@ typedef struct {
     int64_t eye_format;
     bool scope_ready, stereo_wait_deferred;
     VrScopePlacement scope_placement;
+    /* The last accepted gameplay layers. A late image leaves the previous one with
+     * the compositor, which can reproject it instead of showing an empty frame. */
+    XrCompositionLayerProjectionView shown_eyes[2];
+    VrScopePlacement shown_scope_placement;
+    bool stereo_shown, scope_shown, hud_shown, panel_shown;
+    bool scope_late, hud_late;
     XrPosef weapon_grid_pose;
     unsigned weapon_grid_fbo, weapon_grid_texture;
     uint32_t weapon_grid_revision, weapon_grid_texture_revision;
@@ -75,7 +81,8 @@ typedef struct {
     struct VrVulkanScene *native_scene;
 #endif
     VrImage hud;
-    unsigned char *gl_hud_pixels;
+    unsigned char *gl_hud_pixels; /* OpenGL wrist layout only. */
+    bool captured_hud; /* Sven draws the world, so its HUD needs a layer of its own. */
     unsigned hud_fbo, hud_texture;
     int hud_width, hud_height;
     bool hud_ready, hud_wrist, hud_docked, reported_wrist_hud, hud_layer_unavailable;
@@ -103,6 +110,15 @@ typedef struct {
 static inline bool vr_session_has_scope(const VrSession *vr)
 {
     return vr->max_layers >= 2 && vr->scope.swapchain && !vr->scope_layer_unavailable;
+}
+
+/* Keep a repeated frame's pose in step with the newest image in each eye. */
+static inline void vr_session_eye_released(VrSession *vr, unsigned eye, XrSwapchain swapchain, bool complete)
+{
+    XrCompositionLayerProjectionView *shown = &vr->shown_eyes[eye];
+    if (!complete || shown->subImage.swapchain != swapchain) vr->stereo_shown = false;
+    shown->pose = vr->views[eye].pose;
+    shown->fov = vr->views[eye].fov;
 }
 
 bool vr_session_create(VrSession *vr);

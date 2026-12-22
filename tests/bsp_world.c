@@ -235,6 +235,49 @@ static bool check_animations(const unsigned char *source, size_t size)
     return valid;
 }
 
+/* Every index names the same large texture, so a small file needs a tall atlas. */
+static bool check_large_atlas(const unsigned char *source, size_t size)
+{
+    enum { Count = 12, Side = 1024, Pixels = Side*Side, Mips = Pixels + Pixels/4 + Pixels/16 + Pixels/64,
+        Header = 4 + Count*4, Length = Header + 40 + Mips + 2 + 256*3 };
+    unsigned char *bsp = calloc(1, size + Length);
+    if (!bsp) return false;
+    memcpy(bsp, source, size);
+    set_lump(bsp, 2, (unsigned)size, Length);
+    unsigned char *lump = bsp + size, *mip = lump + Header;
+    write_u32(lump, Count);
+    for (unsigned i = 0; i < Count; ++i) write_u32(lump + 4 + i*4, Header);
+    memcpy(mip, "large", 5);
+    write_u32(mip + 16, Side);
+    write_u32(mip + 20, Side);
+    for (unsigned i = 0, offset = 40; i < 4; ++i) {
+        write_u32(mip + 24 + i*4, offset);
+        offset += Pixels >> (2*i);
+    }
+    memset(mip + 40, 1, Pixels);
+    mip[40 + Mips + 1] = 1;
+    mip[40 + Mips + 2 + 3] = 77;
+    write_u32(bsp+172+32, Count-1);
+    VrBspWorld world = {0};
+    bool valid = vr_bsp_world_decode(&world, bsp, size + Length) && world.materials == Count &&
+        world.lightmaps == 2 && !world.lost_tiles && world.atlas_height > world.atlas_width;
+    if (valid) {
+        const float *tile = world.vertices[0].tile;
+        unsigned x = (unsigned)tile[0], y = (unsigned)tile[1];
+        valid = tile[2] == Side && y + Side < world.atlas_height && y > 3*Side &&
+            pixel(&world, x, y)[0] == 77 && pixel(&world, x+Side, y+Side)[0] == 77 &&
+            pixel(&world, (unsigned)world.vertices[0].light_uv[0], (unsigned)world.vertices[0].light_uv[1])[0] == 61;
+    }
+    vr_bsp_world_destroy(&world);
+    /* A device with a 4096-row limit still loads the map and reports the loss. */
+    world.atlas_limit = 4096;
+    valid = valid && vr_bsp_world_decode(&world, bsp, size + Length) && world.materials == 9 &&
+        world.lost_tiles == 3 && world.atlas_height <= 4096;
+    vr_bsp_world_destroy(&world);
+    free(bsp);
+    return valid;
+}
+
 static bool check_liquid_mesh(const VrBspWorld *world)
 {
     double area[2] = {0};
@@ -313,6 +356,7 @@ static int parse_fixture(void)
         return 1;
     vr_bsp_world_destroy(&world);
     if (!check_animations(file, sizeof(file))) return 11;
+    if (!check_large_atlas(file, sizeof(file))) return 14;
 
     file[225] = 32;
     file[LightOffset+12] = 93;
@@ -423,9 +467,9 @@ int main(int argc, char **argv)
     free(bytes);
     if (!decoded) return 7;
     printf("Decoded %u world triangles and %u inline triangles across %u submodels. "
-           "%u material tiles, %u baked lightmaps, %u textured sky portals, %u liquid faces\n", world.models[0].count/3,
+           "%u material tiles, %u baked lightmaps, %u textured sky portals, %u liquid faces, %u atlas rows, %u tiles lost\n", world.models[0].count/3,
         (world.count-world.models[0].count)/3, world.model_count-1, world.materials, world.lightmaps,
-        world.sky_faces, world.liquid_faces);
+        world.sky_faces, world.liquid_faces, world.atlas_height, world.lost_tiles);
     vr_bsp_world_destroy(&world);
     return 0;
 }

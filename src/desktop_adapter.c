@@ -1799,7 +1799,7 @@ static int hud_redraw(float time, int intermission)
 #endif
     {
         unsigned overlays = (scope_tangent > 0) + weapon_grid.open;
-        if (!vr.gl_hud_pixels || eye < 0 || projection_pending || !world_input ||
+        if (!vr.captured_hud || eye < 0 || projection_pending || !world_input ||
             vr.max_layers < 2u + overlays || (scope_tangent > 0 && vr.scope_layer_exclusive))
             return real_hud_redraw(time, intermission);
     }
@@ -2320,7 +2320,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         }
         bool fading_panel = cinema.camera || cinema.panel_light > 0;
         /* A dropped projection still belongs to gameplay. Keep its input
-           active and let OpenXR handle the missing image for this frame. */
+           active while the session repeats the last stereo pair. */
         bool gameplay_view = stereo || (vr.stereo_wait_deferred && world_input &&
             !vr.stopping && !menu_screen && !scoreboard.visible && !vr.keyboard.visible);
         if (!gameplay_view) {
@@ -2366,7 +2366,7 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
                 &feedback, listener, body_yaw() + pose_yaw(vr.views[0].pose.orientation), haptic_time);
         }
         bool scope_captured = vr.scope_ready;
-        if (weapon_grid.open && stereo && !vr.world_dark)
+        if (weapon_grid.open && gameplay_view && !vr.world_dark)
             vr_capture_weapon_grid(&vr, &weapon_grid, weapon_grid_mount);
         bool submitted = vr_end_frame(&vr, stereo, panel);
         vr_weapon_grid_presented(&weapon_grid, vr.weapon_grid_submitted);
