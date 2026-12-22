@@ -175,8 +175,17 @@ static bool update_studio_atlas(VrSession *vr, struct VrVulkanScene *scene, cons
     if (scene->studio_revision == revision && scene->studio_generation == studio->atlas_generation)
         return true;
     VrVulkanAtlas *atlas = &scene->studio_atlas;
-    VkResult status = atlas->device ? vr_vulkan_atlas_refresh(atlas, rgba, rows) :
-        vr_vulkan_atlas_create(atlas, &vr->vulkan, VrStudioAtlasSize, VrStudioAtlasSize, rgba, scene->lighting);
+    unsigned height = vr_studio_atlas_height(studio);
+    VkResult status = VK_SUCCESS;
+    if (atlas->device && rows > atlas->staging.extent.height) {
+        /* The caller has retired every view that draws from the shorter image. */
+        const uint64_t timeout = 100000000;
+        if (atlas->staging.pending) status = vr_vulkan_upload_begin(&atlas->staging, timeout);
+        if (status == VK_SUCCESS) vr_vulkan_atlas_destroy(atlas);
+    }
+    if (status == VK_SUCCESS)
+        status = atlas->device ? vr_vulkan_atlas_refresh(atlas, rgba, rows) :
+            vr_vulkan_atlas_create(atlas, &vr->vulkan, VrStudioAtlasSize, height, rgba, scene->lighting);
     if (status != VK_SUCCESS) {
         if (status == VK_ERROR_DEVICE_LOST) vr->stopping = true;
         if (!scene->warned_studio_atlas)
@@ -1185,6 +1194,8 @@ bool vr_vulkan_scene_draw(VrSession *vr, const float matrices[2][16],
     struct VrVulkanScene *scene = vr->native_scene;
     if (!scene || !scene->models || !eye_targets_ready(scene) || !vr->begun || !vr->render || vr->stopping)
         return false;
+    /* Native drawing replaces any eye that OpenGL captured earlier in this frame. */
+    vr_finish_readbacks(vr);
     /* Defer the stereo pair before acquiring either eye or changing its density
        map while the previous frame is still using it. */
     VkResult fence = wait_world_views(vr, false, 0);

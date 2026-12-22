@@ -1,3 +1,4 @@
+#include "diagnostics.h"
 #include "game_files.h"
 #include "studio_mesh.h"
 #include <ctype.h>
@@ -13,8 +14,8 @@ struct VrStudioSkin {
     unsigned references, families;
     uint16_t *indices;
     VrStudioTexture *textures;
-    unsigned texture_count;
-    bool loaded;
+    unsigned texture_count, last_used;
+    bool loaded, incomplete;
 };
 
 struct VrStudioMaterials {
@@ -24,7 +25,8 @@ struct VrStudioMaterials {
     bool flashlight_checked;
     VrStudioFrame hands[2];
     bool hands_checked;
-    unsigned count, revision, x, y, row_height;
+    unsigned count, revision, x, y, row_height, height, frame;
+    bool full, reported_full;
     VrStudioSkin models[MaxModels];
 };
 
@@ -45,9 +47,21 @@ static VrStudioSkin *find_skin(VrStudioFrame *frame, const char *name)
     if (!materials) return NULL;
     if (name)
         for (unsigned i = 0; i < materials->count; ++i)
-            if (!strcmp(materials->models[i].name, name)) return &materials->models[i];
-    if (materials->count == MaxModels) return NULL;
-    VrStudioSkin *skin = &materials->models[materials->count++];
+            if (!strcmp(materials->models[i].name, name)) {
+                materials->models[i].last_used = materials->frame;
+                return &materials->models[i];
+            }
+    VrStudioSkin *skin = NULL;
+    for (unsigned i = 0; i < materials->count && !skin; ++i)
+        if (!materials->models[i].name[0] && !materials->models[i].textures) skin = &materials->models[i];
+    if (!skin) {
+        if (materials->count == MaxModels) {
+            materials->full = true;
+            return NULL;
+        }
+        skin = &materials->models[materials->count++];
+    }
+    *skin = (VrStudioSkin){.last_used = materials->frame};
     if (name) strcpy(skin->name, name);
     return skin;
 }
@@ -87,24 +101,44 @@ static bool remap_ranges(const unsigned char *name, unsigned range[3])
     return true;
 }
 
-static void pack_texture(VrStudioMaterials *materials, VrStudioTexture *texture, const unsigned char *entry,
+/* Shelves only move down, so earlier rows stay valid until the atlas is repacked. */
+static bool reserve_tile(VrStudioMaterials *materials, unsigned w, unsigned h, unsigned *left, unsigned *top)
+{
+    unsigned x = materials->x, y = materials->y;
+    if (x + w > VrStudioAtlasSize) {
+        x = 0;
+        y += materials->row_height;
+    }
+    unsigned height = materials->height ? materials->height : VrStudioAtlasSize;
+    while (y + h > height && height < VrStudioAtlasMaxRows) height *= 2;
+    if (y + h > height) return false;
+    if (height != materials->height) {
+        const size_t row = VrStudioAtlasSize * 4;
+        unsigned char *grown = realloc(materials->atlas, height * row);
+        if (!grown) return false;
+        memset(grown + materials->height * row, 0, (height - materials->height) * row);
+        materials->atlas = grown;
+        materials->height = height;
+    }
+    if (y != materials->y) materials->row_height = 0;
+    if (h > materials->row_height) materials->row_height = h;
+    materials->y = y;
+    materials->x = x + w;
+    *left = x;
+    *top = y;
+    return true;
+}
+
+static bool pack_texture(VrStudioMaterials *materials, VrStudioTexture *texture, const unsigned char *entry,
     const unsigned char *data, size_t length, unsigned first_pixel)
 {
     enum { Chrome = 0x02, Additive = 0x20, Masked = 0x40 };
     unsigned flags = le32(entry+64), w = le32(entry+68), h = le32(entry+72);
     unsigned offset = le32(entry+76);
     if (!w || !h || w > VrStudioAtlasSize || h > VrStudioAtlasSize || offset < first_pixel ||
-        offset > length || length-offset < (size_t)w*h + 768) return;
-    unsigned x = materials->x, y = materials->y;
-    if (x + w > VrStudioAtlasSize) {
-        x = 0;
-        y += materials->row_height;
-    }
-    if (y + h > VrStudioAtlasSize) return;
-    if (!materials->atlas) {
-        materials->atlas = calloc(VrStudioAtlasSize*VrStudioAtlasSize, 4);
-        if (!materials->atlas) return;
-    }
+        offset > length || length-offset < (size_t)w*h + 768) return true;
+    unsigned x, y;
+    if (!reserve_tile(materials, w, h, &x, &y)) return false;
     unsigned range[3];
     bool remappable = remap_ranges(entry, range);
     const unsigned char *indices = data+offset, *palette = indices+(size_t)w*h;
@@ -121,14 +155,11 @@ static void pack_texture(VrStudioMaterials *materials, VrStudioTexture *texture,
             rgba += 4;
         }
     }
-    if (y != materials->y) materials->row_height = 0;
-    if (h > materials->row_height) materials->row_height = h;
-    materials->y = y;
-    materials->x = x+w;
     ++materials->revision;
     *texture = (VrStudioTexture){.tile = {(float)x, (float)y, -(float)w, -(float)h},
         .additive = (flags & (Additive | Masked)) == Additive, .chrome = (flags & Chrome) != 0,
         .remappable = remappable};
+    return true;
 }
 
 static void decode(VrStudioMaterials *materials, VrStudioSkin *skin, const unsigned char *data, size_t size)
@@ -149,7 +180,8 @@ static void decode(VrStudioMaterials *materials, VrStudioSkin *skin, const unsig
     skin->texture_count = textures;
     for (unsigned i = 0; i < refs*families; ++i) skin->indices[i] = le16(data+indices+2*i);
     for (unsigned i = 0; i < textures; ++i)
-        pack_texture(materials, &skin->textures[i], data+table+TextureSize*i, data, length, pixels);
+        if (!pack_texture(materials, &skin->textures[i], data+table+TextureSize*i, data, length, pixels))
+            materials->full = skin->incomplete = true;
 }
 
 const VrStudioSkin *vr_studio_skin_decode(VrStudioFrame *frame, const void *data, size_t size)
@@ -219,12 +251,13 @@ bool vr_studio_append_flashlight(VrStudioFrame *frame, const float grip[3],
                 le32(data+bone+32) == UINT32_MAX) {
                 materials->flashlight = data;
                 materials->flashlight_size = size;
-                if (!skin->loaded) {
-                    skin->loaded = true;
-                    decode(materials, skin, data, size);
-                }
             } else free(data);
         }
+    }
+    /* Repacking the atlas can drop this skin while the flashlight is away. */
+    if (materials->flashlight && !skin->loaded) {
+        skin->loaded = true;
+        decode(materials, skin, materials->flashlight, materials->flashlight_size);
     }
     const unsigned char *model = materials->flashlight;
     size_t size = materials->flashlight_size;
@@ -290,13 +323,84 @@ const unsigned char *vr_studio_atlas(const VrStudioFrame *frame, unsigned *revis
     return frame->materials ? frame->materials->atlas : NULL;
 }
 
+unsigned vr_studio_atlas_height(const VrStudioFrame *frame)
+{
+    return frame->materials ? frame->materials->height : 0;
+}
+
+static void free_skin(VrStudioSkin *skin)
+{
+    free(skin->indices);
+    free(skin->textures);
+    *skin = (VrStudioSkin){0};
+}
+
+void vr_studio_trim_materials(VrStudioFrame *frame)
+{
+    enum { UnusedFrames = 120 };
+    VrStudioMaterials *old = frame->materials;
+    if (!old) return;
+    unsigned now = ++old->frame;
+    if (!old->full) return;
+    if (!old->reported_full) vr_log("SvenVR: the character texture atlas is full, reusing space from unseen models\n");
+    old->reported_full = true;
+    size_t unused = 0;
+    unsigned wanted = 0, stale_models = 0;
+    for (unsigned i = 0; i < old->count; ++i) {
+        const VrStudioSkin *skin = &old->models[i];
+        bool stale = skin->name[0] && now - skin->last_used > UnusedFrames;
+        for (unsigned t = 0; t < skin->texture_count; ++t) {
+            size_t area = (size_t)(skin->textures[t].tile[2] * skin->textures[t].tile[3]);
+            if (stale) unused += area;
+        }
+        stale_models += stale;
+        wanted += skin->name[0] && !stale && skin->incomplete;
+    }
+    /* Repacking costs one frame. Wait until it frees a useful share of the atlas. */
+    bool no_slots = old->count == MaxModels && stale_models;
+    if (!no_slots && (!wanted || unused < (size_t)VrStudioAtlasSize * old->height / 8)) return;
+    unsigned char *pixels = old->atlas;
+    old->atlas = NULL;
+    old->x = old->y = old->row_height = old->height = 0;
+    old->full = false;
+    for (unsigned i = 0; i < old->count; ++i) {
+        VrStudioSkin *skin = &old->models[i];
+        /* An incomplete skin loads again on its next draw. */
+        if (skin->name[0] && (skin->incomplete || now - skin->last_used > UnusedFrames)) {
+            free_skin(skin);
+            continue;
+        }
+        for (unsigned t = 0; t < skin->texture_count; ++t) {
+            VrStudioTexture *texture = &skin->textures[t];
+            unsigned w = (unsigned)-texture->tile[2], h = (unsigned)-texture->tile[3], x, y;
+            if (!w || !h) continue;
+            if (!reserve_tile(old, w, h, &x, &y)) {
+                *texture = (VrStudioTexture){0};
+                skin->incomplete = old->full = true;
+                continue;
+            }
+            for (unsigned row = 0; row < h; ++row)
+                memcpy(old->atlas + ((size_t)(y+row)*VrStudioAtlasSize + x)*4,
+                    pixels + ((size_t)((unsigned)texture->tile[1]+row)*VrStudioAtlasSize + (unsigned)texture->tile[0])*4,
+                    (size_t)w*4);
+            texture->tile[0] = (float)x;
+            texture->tile[1] = (float)y;
+        }
+    }
+    free(pixels);
+    /* The glove meshes hold copies of their old texture coordinates. */
+    for (unsigned i = 0; i < 2; ++i) vr_studio_frame_destroy(&old->hands[i]);
+    old->hands_checked = false;
+    ++old->revision;
+    ++frame->atlas_generation;
+}
+
 void vr_studio_clear_materials(VrStudioFrame *frame)
 {
     VrStudioMaterials *materials = frame->materials;
     if (!materials) return;
     for (unsigned i = 0; i < materials->count; ++i) {
-        free(materials->models[i].indices);
-        free(materials->models[i].textures);
+        free_skin(&materials->models[i]);
     }
     free(materials->atlas);
     free(materials->flashlight);

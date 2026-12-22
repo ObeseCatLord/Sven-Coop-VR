@@ -30,6 +30,43 @@ XrPosef vr_weapon_grid_mount(const VrHand *support, unsigned support_hand)
         .position = {palm.x + offset.x, palm.y + offset.y, palm.z + offset.z}};
 }
 
+XrPosef vr_weapon_grid_mount_ahead(XrVector3f head, float yaw)
+{
+    const float distance = .6f, drop = .08f;
+    return (XrPosef){.orientation = {.y = sinf(yaw*.5f), .w = cosf(yaw*.5f)},
+        .position = {head.x - sinf(yaw)*distance, head.y - drop, head.z - cosf(yaw)*distance}};
+}
+
+/* Pages run in order: an open text menu, owned weapons, then Sven's commands. */
+static unsigned weapon_pages(const VrWeaponGrid *grid)
+{
+    return (grid->count + VrGridPageSize - 1) / VrGridPageSize;
+}
+
+static unsigned page_count(const VrWeaponGrid *grid)
+{
+    return (grid->menu_slots != 0) + weapon_pages(grid) + VrActionPages;
+}
+
+static VrGridChoice grid_entry(const VrWeaponGrid *grid, unsigned index)
+{
+    unsigned page = index / VrGridPageSize, cell = index % VrGridPageSize;
+    if (grid->menu_slots) {
+        if (!page) return (VrGridChoice){.action = vr_sven_menu_choice(cell, grid->menu_slots)};
+        --page;
+    }
+    if (page < weapon_pages(grid)) {
+        unsigned weapon = page * VrGridPageSize + cell;
+        return (VrGridChoice){.weapon = weapon < grid->count ? &grid->items[weapon] : NULL};
+    }
+    return (VrGridChoice){.action = vr_sven_action(page - weapon_pages(grid), cell)};
+}
+
+static bool chosen(VrGridChoice choice)
+{
+    return choice.weapon || choice.action;
+}
+
 VrPanelHit vr_weapon_grid_ray(XrPosef pose, XrPosef aim)
 {
     XrQuaternionf q = pose.orientation;
@@ -48,41 +85,44 @@ static unsigned grid_hit(const VrWeaponGrid *grid, VrPanelHit hit)
     unsigned x = (unsigned)(hit.u * VrGridWidth), y = (unsigned)(hit.v * VrGridHeight);
     if (y < HeaderHeight) return 0;
     unsigned index = grid->page * VrGridPageSize + (y - HeaderHeight) / CellHeight * VrGridColumns + x / CellWidth;
-    return index < grid->count ? index + 1 : 0;
+    return chosen(grid_entry(grid, index)) ? index + 1 : 0;
 }
 
-const VrWeaponEntry *vr_weapon_grid_step(VrWeaponGrid *grid, const void *slots, bool available,
-    bool button, float grip, float page_axis, VrPanelHit hit, unsigned active_weapon)
+VrGridChoice vr_weapon_grid_step(VrWeaponGrid *grid, const void *slots, bool available,
+    bool button, float grip, float page_axis, VrPanelHit hit, unsigned active_weapon, unsigned menu_slots)
 {
+    const VrGridChoice none = {0};
     if (!available || !isfinite(grip)) {
         grid->open = grid->armed = false;
         grid->presented = 0;
-        return NULL;
+        return none;
     }
     bool opening = !grid->open && grid->armed && button && grip > .75f;
     grid->armed = !button;
     if (opening) {
-        grid->count = vr_weapon_inventory_snapshot(slots, grid->items);
-        grid->open = grid->count != 0;
+        grid->count = slots ? vr_weapon_inventory_snapshot(slots, grid->items) : 0;
+        grid->menu_slots = menu_slots;
+        grid->open = true;
         grid->page = grid->presented = grid->hover = 0;
         grid->page_ready = false;
         grid->active_weapon = active_weapon;
         ++grid->revision;
     }
-    if (!grid->open) return NULL;
+    if (!grid->open) return none;
     if (!button || grip <= .55f) {
         unsigned selected = grid->presented;
         grid->open = false;
         grid->presented = 0;
-        if (!button && grip > .55f && selected && selected == grid_hit(grid, hit)) return &grid->items[selected - 1];
-        return NULL;
+        if (!button && grip > .55f && selected && selected == grid_hit(grid, hit))
+            return grid_entry(grid, selected - 1);
+        return none;
     }
 
     unsigned previous_page = grid->page;
     if (isfinite(page_axis) && fabsf(page_axis) < .35f) grid->page_ready = true;
     if (grid->page_ready && fabsf(page_axis) > .7f) {
         if (page_axis > 0 && grid->page) --grid->page;
-        if (page_axis < 0 && (grid->page + 1) * VrGridPageSize < grid->count) ++grid->page;
+        if (page_axis < 0 && grid->page + 1 < page_count(grid)) ++grid->page;
         grid->page_ready = false;
     }
     unsigned hover = grid_hit(grid, hit);
@@ -90,7 +130,7 @@ const VrWeaponEntry *vr_weapon_grid_step(VrWeaponGrid *grid, const void *slots, 
         grid->hover = hover;
         ++grid->revision;
     }
-    return NULL;
+    return none;
 }
 
 void vr_weapon_grid_presented(VrWeaponGrid *grid, bool submitted)
@@ -105,19 +145,21 @@ void vr_weapon_grid_pixels(uint8_t *pixels, const VrWeaponGrid *grid)
     const uint8_t text[] = {242, 249, 251, 255};
     vr_panel_pixels_rect(pixels, VrGridWidth, 0, 0, VrGridWidth, VrGridHeight, bg);
     char heading[40];
-    unsigned pages = (grid->count + VrGridPageSize - 1) / VrGridPageSize;
-    if (pages > 1) snprintf(heading, sizeof(heading), "Weapons  %u / %u", grid->page + 1, pages);
-    else strcpy(heading, "Weapons");
+    const char *title = grid->menu_slots && !grid->page ? "Menu" :
+        grid->page < page_count(grid) - VrActionPages ? "Weapons" : "Commands";
+    snprintf(heading, sizeof(heading), "%s  %u / %u", title, grid->page + 1, page_count(grid));
     vr_panel_pixels_label(pixels, VrGridWidth, 0, 0, VrGridWidth, HeaderHeight, heading, text);
 
     unsigned first = grid->page * VrGridPageSize;
-    for (unsigned cell = 0; cell < VrGridPageSize && first + cell < grid->count; ++cell) {
-        const VrWeaponEntry *weapon = &grid->items[first + cell];
+    for (unsigned cell = 0; cell < VrGridPageSize; ++cell) {
+        VrGridChoice entry = grid_entry(grid, first + cell);
+        if (!chosen(entry)) continue;
+        const VrWeaponEntry *weapon = entry.weapon;
         unsigned x = cell % VrGridColumns * CellWidth, y = HeaderHeight + cell / VrGridColumns * CellHeight;
-        const uint8_t *color = grid->hover == first + cell + 1 ? hovered : weapon->id == grid->active_weapon ? current : card;
+        const uint8_t *color = grid->hover == first + cell + 1 ? hovered : weapon && weapon->id == grid->active_weapon ? current : card;
         vr_panel_pixels_rect(pixels, VrGridWidth, x+3, y+3, CellWidth-6, CellHeight-6, color);
         char label[30];
-        const char *name = weapon->name + 7;
+        const char *name = weapon ? weapon->name + 7 : entry.action->label;
         size_t length = strlen(name);
         if (length >= sizeof(label)) snprintf(label, sizeof(label), "%.26s...", name);
         else memcpy(label, name, length + 1);

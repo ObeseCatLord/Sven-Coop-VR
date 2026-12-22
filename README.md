@@ -143,9 +143,28 @@ Push the dominant stick up for the previous weapon or down for the next weapon. 
 
 Reach behind your head with the dominant controller and squeeze the grip to draw your crowbar if you have one. A short pulse marks the reach zone. Keep holding the grip, bring the weapon forward, and swing it. Release the grip to return to your previous weapon. Set `SVENVR_BACKPACK_WEAPON` to an owned stock or custom weapon’s classname, such as `weapon_pipewrench` or `weapon_shotgun`. The adapter uses the same inventory as Sven’s weapon selector. Set `SVENVR_BACKPACK_WEAPON=off` to disable the gesture. The Alt2 layout uses a narrower reach zone to leave more room for dominant-hand flashlight controls.
 
-While unzoomed, hold the off-hand grip and press that hand’s first face button to open the weapon grid. Use its second face button in the Alt layout. Point your weapon hand at an owned weapon and release the face button while still holding the grip to equip it. Release the grip first to cancel. Move the weapon-hand stick up or down to change pages when you carry more than twelve weapons. The grid uses Sven’s standard weapon selection commands for ordinary servers. Set `SVENVR_WEAPON_GRID=0` to disable it. One-controller mode uses its existing stick-based weapon selection. [Lambda1VR-PC weapon grid](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/ref/gl/gl_openxr.c)
+While unzoomed, hold the off-hand grip and press that hand’s first face button to open the weapon grid. Use its second face button in the Alt layout. Point your weapon hand at an owned weapon and release the face button while still holding the grip to equip it. Release the grip first to cancel. Move the weapon-hand stick up or down to change pages when you carry more than twelve weapons. The grid uses Sven’s standard weapon selection commands for ordinary servers. Set `SVENVR_WEAPON_GRID=0` to disable it. The pages after your weapons hold [Sven’s co-op commands](#co-op-commands). [Lambda1VR-PC weapon grid](https://github.com/ObeseCatLord/xash3d-fwgs/blob/baf05f36d2221ee564ad47d17be3c9bb41483db8/ref/gl/gl_openxr.c)
 
-Tap the dominant grip and release within 200 ms to reload. Hold it for 200 ms before pulling the trigger to use secondary fire. Each trigger pull keeps its fire mode until released. Set `SVENVR_RELOAD_TIMEOUT_MS` to change that shared threshold from 0 to 1,000 ms. At 0, grip shifts the trigger immediately and the grip-tap reload is disabled. The dominant bumper and second face button also give direct reload and secondary fire where available.
+### Co-op commands
+
+Keep the weapon grid open and move the weapon-hand stick down past your weapons to reach two pages of Sven commands.
+
+| Page | Commands |
+|---|---|
+| 1 | Call medic, grenade warning, tertiary fire, last weapon, drop weapon, drop ammo, drop second ammo, NPC return, NPC find cover, NPC move there, NPC attack, vote menu |
+| 2 | Inventory, unstuck, spray logo, map briefing, server info, vote yes, vote no |
+
+Most commands run when you release the button. **Tertiary fire**, **NPC move there**, **NPC attack** and **Spray logo** need a target. After you choose one, an aim beam appears. Point at the target and pull the trigger. That pull does not fire your weapon. The order is cancelled after 10 seconds or when you open the grid again. While the grid is open, commands such as **Drop weapon** use the direction you are looking.
+
+When a map or server shows a numbered text menu, its choices become the first page of the grid. The grid opens while you are dead, so you can still call a medic.
+
+With one controller, hold the grip and the first face button for 0.4 seconds. The grid opens in front of you and stays there while you hold the grip. Point at a tile and pull the trigger to choose it, or release the grip to cancel. A shorter press keeps its usual jump and crouch swap. PICO G3 has no grip, so it cannot open the grid.
+
+In the default layout, hold the dominant grip and press that hand’s second face button for Sven’s tertiary attack, the stock `+alt1`. With the crowbar, hold the dominant grip and swing forward to throw it along the swing. Set `SVENVR_CROWBAR_THROW=0` to turn off the throwing gesture.
+
+While spectating, stick turns and your headset set the view, and roaming flight follows the direction you look. A server that turns your view, for example through a teleporter, points the headset view the same way even if you have turned in your room.
+
+Tap the dominant grip and release within 200 ms to reload. Hold it for 200 ms before pulling the trigger to use secondary fire. Each trigger pull keeps its fire mode until released. Set `SVENVR_RELOAD_TIMEOUT_MS` to change that shared threshold from 0 to 1,000 ms. At 0, grip shifts the trigger immediately and the grip-tap reload is disabled. The dominant bumper and second face button also give direct reload and secondary fire where available. In the default layout, the second face button gives tertiary fire while that grip is held.
 
 Click the dominant stick to Use. Set `SVENVR_GESTURE_USE=1` to also Use by reaching either controller more than 35 cm horizontally from the headset. Retract the controller to release. `SVENVR_GESTURE_USE_DISTANCE` sets the reach in metres. Bracing with both hands suspends reach gestures. After bracing or losing tracking, retract the interrupted hand and reach again. Sven applies its usual interaction targeting and range.
 
@@ -408,7 +427,7 @@ $env:SVENVR_STEREO = "1"
 ./svencoop.exe -windowed
 ```
 
-The adapter writes diagnostics to `svenvr.log` in that directory. It tries native WGL first. If the runtime rejects WGL and offers D3D11, the adapter copies the rendered OpenGL images into D3D11 swapchains using CPU readback. This path prioritizes compatibility and incurs a per-frame readback and upload.
+The adapter writes diagnostics to `svenvr.log` in that directory. It tries native WGL first. If the runtime rejects WGL and offers D3D11, the adapter copies the rendered OpenGL images into D3D11 swapchains using CPU readback. Both eyes, the HUD and the scope copy in the background while Sven keeps drawing, then finish together at the end of the frame. This path prioritizes compatibility and still incurs a per-frame copy and upload.
 
 The stock Windows client submitted its floating menu and separate gameplay eye passes with GE-Proton 11-14 and simulated Monado. The optional SvenVR LAN server forwarded its controller poses to a Linux observer, which logged receipt for the remote player's model. This mixed-platform test ended before mesh application was observed. Valve’s Proton Experimental failed runtime negotiation in this setup.
 

@@ -129,6 +129,7 @@ void *dlsym(void *handle, const char *name)
 #ifdef SVENVR_HAVE_WORLD
                      strcmp(name, "HUD_AddEntity") &&
 #endif
+                     strcmp(name, "HUD_TxferPredictionData") &&
                      strcmp(name, "HUD_Reset") && strcmp(name, "HUD_OnClientDisconnect")))
         return address;
     Dl_info info;

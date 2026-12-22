@@ -18,7 +18,7 @@ Use Go and Python 3 from the repository root. Keep the client archive names belo
 
 ```sh
 python3 scripts/build-installers.py \
-  --version 0.1.0-preview.4 \
+  --version 0.1.0-preview.5 \
   --linux /path/to/svenvr-linux-i386.tar.gz \
   --windows /path/to/svenvr-windows-x86.zip \
   --arm-probe /path/to/svenvr-frame-probe-arm64-preview.tar.gz \

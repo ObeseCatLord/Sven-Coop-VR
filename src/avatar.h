@@ -10,6 +10,9 @@ typedef struct { float origin[3], angles[3]; } VrViewmodelPose;
 
 const void *vr_avatar_prepare_engine(const void *engine, int version, bool monitor_gameplay);
 int vr_avatar_active_weapon(void);
+/* Bit N is set while Sven's numbered text menu accepts choice N+1. */
+unsigned vr_avatar_menu_slots(void);
+void vr_avatar_menu_answered(void);
 bool vr_avatar_flashlight_on(void);
 int vr_avatar_local_flashlight_player(void);
 VrGameplayFeedback vr_avatar_take_feedback(void);

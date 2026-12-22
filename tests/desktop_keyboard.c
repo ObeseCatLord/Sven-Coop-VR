@@ -73,6 +73,10 @@ static bool grid_fixture, grid_alt, grid_button, grid_accept = true, grid_miss;
 static unsigned desktop_view_saves, desktop_view_restores;
 static bool restored_after_scope;
 static float grid_grip, grid_axis;
+static unsigned menu_fixture;
+static float grid_x = -1/3.f, grid_y = .3f;
+static bool actions_fixture, actions_solo, actions_alive, actions_secondary, actions_turned;
+static float actions_squeeze, actions_turn;
 static unsigned grid_support, grid_frames, grid_hover, grid_page;
 static const char grid_last_weapon[] = "weapon_grid_54";
 static bool hands_fixture, right_grip_lost;
@@ -118,10 +122,13 @@ bool vr_studio_gl_draw(VrStudioGl *gl, const VrStudioFrame *frame, const float e
 Uint32 SDLCALL SDL_GetTicks(void) { return scope_time; }
 int vr_avatar_active_weapon(void)
 {
+    if (actions_fixture) return actions_alive ? SVENVR_WEAPON_CROWBAR : 0;
     if (hands_fixture) return hands_weapon;
     if (motion_weapon) return motion_weapon;
     return backpack_fixture ? backpack_active_weapon : scope_fixture ? scope_weapon : grid_fixture ? 2 : 0;
 }
+unsigned vr_avatar_menu_slots(void) { return menu_fixture; }
+void vr_avatar_menu_answered(void) { menu_fixture = 0; }
 bool vr_avatar_flashlight_on(void) { return flashlight_fixture; }
 int vr_avatar_local_flashlight_player(void) { return flashlight_local ? 1 : 0; }
 void vr_avatar_begin_scope_sample(bool enabled) { stock_lens_enabled = enabled; }
@@ -355,13 +362,25 @@ bool vr_begin_frame(VrSession *vr)
         support->squeeze = grid_grip;
         support->grip.position = (XrVector3f){grid_support == 0 ? -.20f : .20f, -.12f, -.35f};
         XrPosef mount = vr_weapon_grid_mount(support, grid_support);
-        float x = grid_miss ? VR_GRID_WIDTH_METRES : -VR_GRID_WIDTH_METRES/3;
-        XrVector3f offset = vr_tracking_rotate(mount.orientation, (XrVector3f){x, VR_GRID_HEIGHT_METRES * .3f, .4f});
+        if (actions_solo) mount = vr_weapon_grid_mount_ahead((XrVector3f){0}, 0);
+        float x = grid_miss ? VR_GRID_WIDTH_METRES : VR_GRID_WIDTH_METRES*grid_x;
+        XrVector3f offset = vr_tracking_rotate(mount.orientation, (XrVector3f){x, VR_GRID_HEIGHT_METRES * grid_y, .4f});
         dominant->aim.orientation = mount.orientation;
         dominant->aim.position = (XrVector3f){mount.position.x + offset.x, mount.position.y + offset.y,
             mount.position.z + offset.z};
         dominant->stick_active = true;
         dominant->stick = (XrVector2f){.y = grid_axis};
+        if (actions_fixture) {
+            dominant->stick.x = actions_turn;
+            dominant->grip_valid = true;
+            dominant->buttons_ready |= 1u << VR_SECONDARY | 1u << VR_PRIMARY;
+            dominant->secondary = actions_secondary;
+            dominant->squeeze = actions_squeeze;
+            if (actions_solo) dominant->primary = grid_button;
+            for (unsigned eye = 0; eye < 2; ++eye)
+                vr->views[eye].pose.orientation = actions_turned ?
+                    (XrQuaternionf){.y = .707106781f, .w = .707106781f} : (XrQuaternionf){.w = 1};
+        }
     }
     if (pico_g3_fixture) {
         vr->controls.pico_g3_profile = 83;
@@ -1761,6 +1780,168 @@ static int test_weapon_grid(bool left_handed, bool alt)
     return 0;
 }
 
+static float actions_view[3];
+static char actions_command[64];
+static unsigned actions_commands;
+static TestMove actions_move;
+static void (*actions_refdef)(void *);
+static void (*actions_create_move)(float, void *, int);
+static void get_actions_view(float *angles) { memcpy(angles, actions_view, sizeof(actions_view)); }
+static void set_actions_view(float *angles) { memcpy(actions_view, angles, sizeof(actions_view)); }
+static void actions_stock_refdef(void *camera) { memcpy((char *)camera + 0x80, actions_view, sizeof(actions_view)); }
+static void actions_stock_move(float time, void *cmd, int active)
+{
+    (void)time; (void)active;
+    memcpy(((TestMove *)cmd)->angles, actions_view, sizeof(actions_view));
+}
+static int actions_client_command(const char *command)
+{
+    if (*command == '-') return 1;
+    snprintf(actions_command, sizeof(actions_command), "%s", command);
+    ++actions_commands;
+    return 1;
+}
+static void stock_transfer(void *a, const void *b, void *c, const void *d, void *e, const void *f)
+{
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
+}
+
+static bool actions_frame(Uint32 elapsed)
+{
+    scope_time += elapsed;
+    if (!draw_stereo(actions_refdef)) return false;
+    vr_desktop_swap((SDL_Window *)&first_window, swap);
+    actions_move = (TestMove){0};
+    actions_create_move(.01f, &actions_move, 1);
+    return true;
+}
+
+/* Open the panel, page down, and point at a tile. */
+static bool open_actions(unsigned page, unsigned column, unsigned row)
+{
+    grid_button = false;
+    grid_grip = actions_squeeze = 1;
+    if (!actions_solo) actions_squeeze = 0;
+    grid_axis = 0;
+    grid_x = ((float)column - 1) / 3;
+    grid_y = .5f - (32 + 76*((float)row + .5f)) / VrGridHeight;
+    if (!actions_frame(20)) return false;
+    grid_button = true;
+    if (!actions_frame(20) || !actions_frame(450)) return false;
+    for (unsigned i = 0; i < page; ++i) {
+        grid_axis = -1;
+        if (!actions_frame(20)) return false;
+        grid_axis = 0;
+        if (!actions_frame(20)) return false;
+    }
+    return actions_frame(20) && grid_page == page && grid_hover == page*VrGridPageSize + row*3 + column + 1;
+}
+
+static bool choose_action(void)
+{
+    if (actions_solo) trigger = 1;
+    else grid_button = false;
+    if (!actions_frame(20)) return false;
+    grid_button = false;
+    trigger = grid_grip = actions_squeeze = 0;
+    return actions_frame(20);
+}
+
+static bool yaw_is(float yaw, float expected) { return fabsf(remainderf(yaw - expected, 360)) < .1f; }
+
+static int test_sven_actions(bool solo)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) || setenv("SVENVR_TURN", "snap", 1) ||
+        setenv("SVENVR_TURN_ANGLE", "30", 1) || setenv("SVENVR_VULKAN_WORLD", "0", 1) ||
+        setenv("SVENVR_CONTROLS", solo ? "one-hand" : "default", 1) || setenv("SVENVR_WEAPON_GRID", "1", 1) ||
+        setenv("SVENVR_HANDEDNESS", "right", 1)) return 1;
+    const void *symbols[134] = {[19] = (void *)actions_client_command, [20] = (void *)actions_client_command,
+        [34] = (void *)get_actions_view, [35] = (void *)set_actions_view};
+    int (*initialize)(const void *, int) = vr_desktop_client_export("Initialize", (void *)chat_initialize);
+    actions_refdef = vr_desktop_client_export("V_CalcRefdef", (void *)actions_stock_refdef);
+    actions_create_move = vr_desktop_client_export("CL_CreateMove", (void *)actions_stock_move);
+    if (!initialize || !actions_refdef || !actions_create_move || !initialize(symbols, 7)) return 2;
+    stereo_dropout = grid_fixture = actions_fixture = true;
+    actions_solo = solo;
+    vr_desktop_swap((SDL_Window *)&first_window, swap);
+
+    /* A dead player holds no weapon and can still call a medic. */
+    if (!actions_frame(20) || !actions_frame(20) || !open_actions(0, 0, 0)) return 3;
+    if (actions_commands || !choose_action() || actions_commands != 1 || strcmp(actions_command, "medic")) return 4;
+    if (actions_move.buttons & 1u) return 5;
+
+    /* An open text menu comes first and only offers the choices the server allows. */
+    menu_fixture = 1u << 1;
+    if (!open_actions(0, 1, 0) || !choose_action() || strcmp(actions_command, "slot2") || menu_fixture) return 6;
+
+    /* An order that needs a target waits for the trigger and does not fire the weapon. */
+    actions_alive = true;
+    unsigned before = actions_commands;
+    if (!open_actions(0, 0, 3) || !choose_action() || actions_commands != before) return 7;
+    trigger = 1;
+    if (!actions_frame(20) || strcmp(actions_command, "npc_moveto") || actions_move.buttons & 1u ||
+        !actions_frame(20) || actions_move.buttons & 1u || actions_commands != before + 1) return 8;
+    trigger = 0;
+    if (!actions_frame(20)) return 9;
+    if (!open_actions(0, 2, 0) || !choose_action()) return 10;
+    trigger = 1;
+    if (!actions_frame(20) || (actions_move.buttons & (1u | 1u << 14)) != 1u << 14 || !actions_frame(150) ||
+        actions_move.buttons & (1u | 1u << 14)) return 11;
+    trigger = 0;
+    if (!actions_frame(20)) return 12;
+    if (solo) {
+        puts("One-controller play reached Sven's commands, a numbered menu, an NPC order and tertiary fire.");
+        return 0;
+    }
+
+    actions_squeeze = 1;
+    if (!actions_frame(20) || !actions_frame(250)) return 13;
+    actions_secondary = true;
+    if (!actions_frame(20) || (actions_move.buttons & (1u << 11 | 1u << 14)) != 1u << 14) return 14;
+    actions_squeeze = 0;
+    if (!actions_frame(20) || (actions_move.buttons & (1u << 11 | 1u << 14)) != 1u << 11) return 15;
+    actions_secondary = false;
+
+    /* A stick turn lives in the engine yaw, so a teleport replaces it. */
+    actions_turn = 1;
+    if (!actions_frame(20) || !yaw_is(actions_view[1], -30)) return 16;
+    actions_turn = 0;
+    if (!actions_frame(20) || !yaw_is(first_eye_yaw, -30)) return 17;
+    actions_turned = true;
+    if (!actions_frame(20) || !actions_frame(20) || !yaw_is(first_eye_yaw, 60)) return 18;
+    actions_view[1] = 120;
+    if (!actions_frame(20) || !actions_frame(20) || !yaw_is(first_eye_yaw, 120)) {
+        fprintf(stderr, "After a teleport to yaw 120 the headset faced %.1f.\n", first_eye_yaw);
+        return 19;
+    }
+    actions_view[1] = 123;
+    if (!actions_frame(20) || !actions_frame(20) || !yaw_is(first_eye_yaw, 123)) return 20;
+
+    if (sizeof(void *) == 4) {
+        void (*transfer)(void *, const void *, void *, const void *, void *, const void *) =
+            vr_desktop_client_export("HUD_TxferPredictionData", (void *)stock_transfer);
+        unsigned char client[0x200] = {0};
+        int mode = 3;
+        memcpy(client + 0x18c, &mode, sizeof(mode));
+        transfer(NULL, NULL, NULL, client, NULL, NULL);
+        actions_view[1] = 0;
+        if (!actions_frame(20) || !yaw_is(first_eye_yaw, 123) || !yaw_is(actions_move.angles[1], 123)) return 21;
+        actions_turned = false;
+        if (!actions_frame(20) || !actions_frame(20) || !yaw_is(actions_move.angles[1], 33)) {
+            fprintf(stderr, "A roaming observer flew toward yaw %.1f with the view at %.1f.\n",
+                actions_move.angles[1], first_eye_yaw);
+            return 22;
+        }
+        mode = 1;
+        actions_turned = true;
+        memcpy(client + 0x18c, &mode, sizeof(mode));
+        transfer(NULL, NULL, NULL, client, NULL, NULL);
+        if (!actions_frame(20) || !yaw_is(actions_move.angles[1], 123) || actions_move.angles[0]) return 23;
+    }
+    puts("Sven's commands, numbered menus, NPC orders, tertiary fire, teleports and spectating followed the player.");
+    return 0;
+}
+
 static int backpack_client_command(const char *command)
 {
     if (!strcmp(command, "lastinv")) ++backpack_returns;
@@ -2420,6 +2601,8 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--controller-menu-retry")) return test_controller_menu_retry();
     if (argc == 2 && !strcmp(argv[1], "--pico-g3")) return test_pico_g3();
     if (argc == 2 && !strcmp(argv[1], "--pico-g3-support")) return test_pico_g3_support();
+    if (argc == 2 && !strcmp(argv[1], "--sven-actions")) return test_sven_actions(false);
+    if (argc == 2 && !strcmp(argv[1], "--sven-actions-one-hand")) return test_sven_actions(true);
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid")) return test_weapon_grid(false, false);
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid-left")) return test_weapon_grid(true, false);
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid-alt")) return test_weapon_grid(false, true);

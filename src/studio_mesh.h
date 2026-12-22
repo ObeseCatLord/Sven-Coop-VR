@@ -6,7 +6,8 @@
 #include "world_brush.h"
 
 enum { VrStudioMaxFrameVertices = 98304 };
-enum { VrStudioAtlasSize = 2048 };
+/* The atlas starts square and can double in height. Every Vulkan device supports 4096 rows. */
+enum { VrStudioAtlasSize = 2048, VrStudioAtlasMaxRows = 4096 };
 typedef struct VrStudioMaterials VrStudioMaterials;
 typedef struct VrStudioSkin VrStudioSkin;
 typedef struct {
@@ -33,6 +34,10 @@ const VrStudioSkin *vr_studio_skin_load(VrStudioFrame *frame, const char *path);
 const VrStudioSkin *vr_studio_skin_decode(VrStudioFrame *frame, const void *data, size_t size);
 const VrStudioTexture *vr_studio_skin_texture(const VrStudioSkin *skin, unsigned family, unsigned reference);
 const unsigned char *vr_studio_atlas(const VrStudioFrame *frame, unsigned *revision, unsigned *rows);
+/* Allocated height in rows. */
+unsigned vr_studio_atlas_height(const VrStudioFrame *frame);
+/* Call between frames. A full atlas drops the skins that have left the scene. */
+void vr_studio_trim_materials(VrStudioFrame *frame);
 void vr_studio_clear_materials(VrStudioFrame *frame);
 
 /* Resolve a GoldSrc body value to the requested body part's selected submodel. */

@@ -73,6 +73,7 @@ static bool capture_test_lens(VrSession *vr, int width, int height)
     glClearColor(.6f, .2f, .1f, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     vr->scope_ready = vr_capture(vr, &vr->scope, 0, width, height);
+    vr_finish_readbacks(vr);
     const unsigned char *pixels = vr->scope.vk_upload.pixels;
     if (!vr->scope_ready || !pixels) return false;
     size_t center = ((size_t)(vr->scope.height/2)*vr->scope.width + vr->scope.width/2)*4;

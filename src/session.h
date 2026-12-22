@@ -31,6 +31,11 @@ typedef struct {
     VrVulkanUpload vk_upload;
 #endif
     unsigned staging_texture, staging_read_format;
+    /* A pixel buffer copies the picture off the GPU while the game keeps drawing.
+     * The swapchain image stays acquired until the frame ends. */
+    unsigned pack_buffer;
+    uint32_t readback_index;
+    bool readback_pending, readback_unavailable;
 } VrImage;
 
 typedef struct {
@@ -134,6 +139,9 @@ bool vr_capture(VrSession *vr, VrImage *image, unsigned source, int width, int h
 bool vr_capture_weapon_grid(VrSession *vr, const VrWeaponGrid *grid, XrPosef pose);
 int vr_capture_hud(VrSession *vr, int width, int height, int (*redraw)(float, int),
     float time, int intermission);
+/* Uploads and releases every picture still in a pixel buffer. Returns false when an
+ * eye failed. vr_end_frame calls this first. */
+bool vr_finish_readbacks(VrSession *vr);
 bool vr_end_frame(VrSession *vr, bool stereo, bool panel);
 bool vr_capture_cinema(VrSession *vr, bool camera, int width, int height, float light);
 void vr_save_desktop_view(VrSession *vr, int width, int height);

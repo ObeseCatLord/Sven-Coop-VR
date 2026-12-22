@@ -71,7 +71,8 @@ _Static_assert(offsetof(UserCmd, impulse) == 32, "Sven 5.26 usercmd impulse ABI"
 _Static_assert(offsetof(UserCmd, weapon) == 33, "Sven 5.26 usercmd weapon selection ABI");
 _Static_assert(offsetof(UserCmd, impact_index) == 36 && offsetof(UserCmd, impact_position) == 40 &&
     sizeof(UserCmd) == 52, "Sven 5.26 usercmd impact ABI");
-enum { SVEN_FLASHLIGHT_IMPULSE = 100, SVEN_USE_BUTTON = 1u << 5 };
+enum { SVEN_FLASHLIGHT_IMPULSE = 100, SVEN_USE_BUTTON = 1u << 5,
+    SVEN_TERTIARY_BUTTON = 1u << 14 /* +alt1 */ };
 enum { SVEN_RPG_WEAPON = 8, SVEN_GRENADE_WEAPON = 12,
     SVEN_TRIPMINE_WEAPON = 13, SVEN_SATCHEL_WEAPON = 14, SVEN_SNARK_WEAPON = 15 };
 
@@ -93,6 +94,7 @@ static void (*real_client_disconnect)(void);
 static CalcRefdef real_refdef;
 static const void *event_punch_angles;
 static bool weapon_recoil, physical_melee, physical_grenade;
+static bool crowbar_throw = true;
 static bool scope_follow_aim;
 static float scope_mount[4];
 static bool scope_mount_stock;
@@ -103,6 +105,9 @@ static bool ladder_enabled, ladder_hand_aim;
 static int (*real_update_client_data)(void *, float);
 static float (*get_cvar_float)(const char *);
 static float (*get_client_maxspeed)(void);
+static void (*get_view_angles)(float *), (*set_view_angles)(float *);
+static void (*real_transfer_prediction)(void *, const void *, void *, const void *, void *, const void *);
+static int observer_mode;
 static int (*client_command)(const char *), (*server_command)(const char *);
 static void (*console_print)(const char *);
 static double scope_tangent;
@@ -240,7 +245,7 @@ static bool gameplay_haptics = true;
 static VrQuickJump jump;
 static VrAimBrace aim_brace;
 static VrWeaponInput weapon_input;
-static VrMeleeSwing melee_swing;
+static VrMeleeSwing melee_swing, crowbar_swing;
 static VrGrenadeThrow grenade_throw;
 static VrOneHandInput one_hand_input;
 static uint32_t one_hand_offhand_armed;
@@ -265,7 +270,11 @@ static const char *backpack_weapon_name = "weapon_crowbar";
 static const void *weapon_slots;
 static VrWeaponGrid weapon_grid;
 static XrPosef weapon_grid_mount;
-static const VrWeaponEntry *weapon_grid_choice;
+static VrGridChoice weapon_grid_choice;
+static struct { uint32_t since; bool used, duck_first; } solo_grid;
+static const VrSvenAction *armed_action;
+static uint32_t armed_at, tertiary_from;
+static bool tertiary_held;
 static bool weapon_grid_enabled = true, weapon_grid_button_consumed;
 static uint32_t weapon_bits;
 static VrSupportButton support_button;
@@ -285,6 +294,7 @@ static float lean_radius;
 static bool lean_paused, lean_resume_center;
 static int eye = -1;
 static float center_yaw, network_yaw, turn_yaw, turn_degrees;
+static float view_yaw = NAN; /* The engine yaw this client last produced. */
 static float eye_origins[2][3];
 static float standing_view_height;
 static float crouch_compensation, eye_height_adjust;
@@ -412,7 +422,7 @@ static void reset_controller_gestures(void)
     update_weapon_confirm(SDL_GetTicks(), false);
     vr_quick_jump(&jump, false, false, 0);
     vr_controls_weapon(&weapon_input, NULL, false, 0, reload_window_ms);
-    melee_swing = (VrMeleeSwing){0};
+    melee_swing = crowbar_swing = (VrMeleeSwing){0};
     grenade_throw = (VrGrenadeThrow){0};
     vr_controls_one_hand(&one_hand_input, NULL, false, 0);
     one_hand_offhand_armed = 0;
@@ -514,8 +524,8 @@ static void reset_panel_pointer_input(void)
 
 static void cancel_weapon_grid(void)
 {
-    vr_weapon_grid_step(&weapon_grid, NULL, false, false, NAN, NAN, (VrPanelHit){0}, 0);
-    weapon_grid_choice = NULL;
+    vr_weapon_grid_step(&weapon_grid, NULL, false, false, NAN, NAN, (VrPanelHit){0}, 0, 0);
+    weapon_grid_choice = (VrGridChoice){0};
 }
 
 static void recenter(void)
@@ -832,7 +842,7 @@ static void prepare_aim_sight(void)
 {
     const VrHand *hand = &vr.hands[dominant_hand];
     int weapon = vr_avatar_active_weapon();
-    if (aim_sight == AimSightOff || !vr.focused || !hand->aim_valid || !trace_line ||
+    if ((aim_sight == AimSightOff && !armed_action) || !vr.focused || !hand->aim_valid || !trace_line ||
         weapon <= 0 || weapon == SVEN_RPG_WEAPON || scope_zoomed())
         return;
 
@@ -840,7 +850,7 @@ static void prepare_aim_sight(void)
     if (!sample_weapon_aim(body_yaw(), shot) ||
         !vr_scope_origin(origin, base.sim_origin, base.view_height))
         return;
-    if (aim_sight == AimSightBeam) {
+    if (aim_sight == AimSightBeam || armed_action) {
         vr.aim_beam = vr_aim_beam(origin, shot, trace_head);
         return;
     }
@@ -980,7 +990,8 @@ static void refdef(RefParams *params)
     }
     if (eye == -1) {
         float clean_yaw = params->client_angles[1];
-        network_yaw = isfinite(clean_yaw) ? clean_yaw : params->angles[1];
+        /* The server can turn an observer with their target. Keep the headset's heading. */
+        if (!observer_mode) network_yaw = isfinite(clean_yaw) ? clean_yaw : params->angles[1];
     }
     static int traced = -1;
     int flags = (vr.render ? 1 : 0) | (vr.focused ? 2 : 0) | (world_input ? 4 : 0) |
@@ -1029,6 +1040,7 @@ static void refdef(RefParams *params)
     if (native_frame) {
         /* Capture animated geometry during the stock desktop pass. */
         studio_frame.count = 0;
+        vr_studio_trim_materials(&studio_frame);
         vr_avatar_capture_studio(&studio_frame, get_viewmodel ? get_viewmodel() : NULL);
         params->next_view = scope_tangent > 0 && !native_scope && !vr.stopping;
         return;
@@ -1120,6 +1132,7 @@ static int initialize(const void *engine, int version)
         enable_tracked_viewmodel = !track_model || strcmp(track_model, "0");
         get_cvar_float = NULL;
         get_client_maxspeed = NULL;
+        get_view_angles = set_view_angles = NULL;
         memset(release_retries, 0, sizeof(release_retries));
         client_command = NULL;
         server_command = NULL;
@@ -1149,6 +1162,8 @@ static int initialize(const void *engine, int version)
             /* GetClientMaxspeed returns the current player-specific limit from Sven. */
             memcpy(&get_client_maxspeed, (const unsigned char *)engine + 46*sizeof(void *),
                 sizeof(get_client_maxspeed));
+            memcpy(&get_view_angles, (const unsigned char *)engine + 34*sizeof(void *), sizeof(get_view_angles));
+            memcpy(&set_view_angles, (const unsigned char *)engine + 35*sizeof(void *), sizeof(set_view_angles));
             memcpy(&trace_line, (const unsigned char *)engine + 59*sizeof(void *), sizeof(trace_line));
 #ifdef SVENVR_HAVE_WORLD
             memcpy(&get_level_name, (const unsigned char *)engine + 74*sizeof(void *), sizeof(get_level_name));
@@ -1194,6 +1209,10 @@ static void reset_hud(void)
     vr_pose_net_reset();
     vr_avatar_reset_local_hud();
     weapon_bits = 0;
+    observer_mode = 0;
+    view_yaw = NAN;
+    armed_action = NULL;
+    tertiary_held = false;
     backpack = (VrBackpack){0};
     reset_scope();
     world_input = false;
@@ -1228,6 +1247,10 @@ static void client_disconnect(void)
     vr_avatar_reset_local_hud();
     reset_scope();
     cancel_weapon_grid();
+    observer_mode = 0;
+    view_yaw = NAN;
+    armed_action = NULL;
+    tertiary_held = false;
     close_keyboard(NULL, false);
     inventory_selection.pending = false;
     update_weapon_confirm(SDL_GetTicks(), false);
@@ -1297,33 +1320,70 @@ static int backpack_owned_weapon(void)
     return 0;
 }
 
+/* One hand holds the panel open and points at it, so a trigger pull chooses a tile. */
+static bool solo_grid_button(const VrHand *hand)
+{
+    uint32_t now = SDL_GetTicks();
+    if (!hand->primary) solo_grid.used = false;
+    bool pulled = !isfinite(hand->trigger) || hand->trigger > .55f;
+    if (weapon_grid.open) return !pulled;
+    bool chord = hand->primary && hand->squeeze > .75f && !hand->secondary && !hand->stick_click &&
+        !pulled && !solo_grid.used;
+    if (!chord) {
+        solo_grid.since = 0;
+        return false;
+    }
+    if (!solo_grid.since) {
+        solo_grid.since = now ? now : 1;
+        solo_grid.duck_first = one_hand_input.duck_first;
+    }
+    return now - solo_grid.since >= 400;
+}
+
 static void update_weapon_grid(bool available)
 {
-    unsigned support_hand = 1 - dominant_hand;
+    unsigned support_hand = one_hand ? dominant_hand : 1 - dominant_hand;
     const VrHand *support = &vr.hands[support_hand], *dominant = &vr.hands[dominant_hand];
     VrAction action = control_layout == VR_LAYOUT_ALT ? VR_SECONDARY : VR_PRIMARY;
     bool button = action == VR_SECONDARY ? support->secondary : support->primary;
     bool face_ready = support->aim_valid && support->grip_valid && vr_hand_button_ready(support, action);
     if (face_ready && !button) weapon_grid_button_consumed = false;
     int active_weapon = vr_avatar_active_weapon();
-    if (!available || !weapon_grid_enabled || one_hand || !seen_stereo || !vr.position_tracked ||
-        !server_command || !weapon_slots || vr.max_layers < 2 || vr.weapon_grid_unavailable ||
-        !face_ready || !dominant->aim_valid || active_weapon <= 0) {
+    /* A dead player has no weapon but can still call for a medic. */
+    if (!available || !weapon_grid_enabled || gripless_controller() || !seen_stereo || !vr.position_tracked ||
+        !server_command || vr.max_layers < 2 || vr.weapon_grid_unavailable ||
+        !face_ready || !dominant->aim_valid || active_weapon < 0) {
         cancel_weapon_grid();
+        solo_grid.since = 0;
         return;
     }
-    XrPosef mount = vr_weapon_grid_mount(support, support_hand);
+    XrPosef mount;
+    if (one_hand) {
+        button = solo_grid_button(dominant);
+        mount = weapon_grid.open ? weapon_grid_mount :
+            vr_weapon_grid_mount_ahead(head_position(), pose_yaw(vr.views[0].pose.orientation));
+    } else mount = vr_weapon_grid_mount(support, support_hand);
     VrPanelHit hit = vr_weapon_grid_ray(mount, dominant->aim);
     float page_axis = dominant->stick_active && fabsf(dominant->stick.x) < .5f ? dominant->stick.y : NAN;
     bool was_open = weapon_grid.open;
-    const VrWeaponEntry *choice = vr_weapon_grid_step(&weapon_grid, weapon_slots, true,
-        button, support->squeeze, page_axis, hit, (unsigned)active_weapon);
-    if (choice) weapon_grid_choice = choice;
+    VrGridChoice choice = vr_weapon_grid_step(&weapon_grid, weapon_slots, true,
+        button, support->squeeze, page_axis, hit, (unsigned)active_weapon, vr_avatar_menu_slots());
+    if (choice.weapon || choice.action) weapon_grid_choice = choice;
+    if (one_hand && was_open && !weapon_grid.open) {
+        trigger_consumed = true;
+        reset_controller_gestures();
+    }
     if (weapon_grid.open) {
         weapon_grid_mount = mount;
-        weapon_grid_choice = NULL;
-        weapon_grid_button_consumed = true;
+        weapon_grid_choice = (VrGridChoice){0};
+        weapon_grid_button_consumed = !one_hand;
         if (!was_open) {
+            armed_action = NULL;
+            if (one_hand) {
+                /* The same buttons swap jump and crouch when tapped. */
+                solo_grid.used = true;
+                one_hand_input.duck_first = solo_grid.duck_first;
+            }
             reset_controller_gestures();
             aim_brace = (VrAimBrace){.grip_down = true};
         }
@@ -1340,7 +1400,7 @@ static void update_tracked_gestures(bool gameplay)
     /* An OpenXR sample can interrupt a gesture without a Sven movement command. */
     bool position_available = gameplay && vr.position_tracked && dominant->aim_valid;
     bool weapon_position = position_available && dominant->grip_valid;
-    if (!weapon_position) melee_swing = (VrMeleeSwing){0};
+    if (!weapon_position) melee_swing = crowbar_swing = (VrMeleeSwing){0};
     if (!weapon_position || !isfinite(dominant->trigger)) grenade_throw = (VrGrenadeThrow){0};
     if (!gesture_use) return;
 
@@ -1391,6 +1451,80 @@ static bool jump_input_available(void)
     return vr_hand_has_pose(hand) && vr_hand_button_ready(hand, button);
 }
 
+/* Teleports and spawns set the engine's yaw between two movement commands. Point the
+   headset view that way, wherever the player has turned in their room. */
+static void follow_server_yaw(void)
+{
+    if (!get_view_angles || !set_view_angles) return;
+    const float forced_degrees = 10;
+    float angles[3] = {0};
+    get_view_angles(angles);
+    if (!isfinite(angles[1]) || !isfinite(view_yaw) || !centered || !vr.render || vr.head_orientation_lost ||
+        observer_mode || scripted_camera || fabsf(remainderf(angles[1] - view_yaw, 360)) <= forced_degrees)
+        return;
+    float heading = pose_yaw(vr.views[0].pose.orientation);
+    if (!isfinite(heading)) return;
+    XrVector3f head = head_position();
+    if (position_centered && vr.position_tracked)
+        vr_turn_pivot(head.x, head.z, center_yaw - heading, &center_position.x, &center_position.z);
+    center_yaw = heading;
+    network_yaw = angles[1];
+    turn_yaw = 0;
+    room_motion.valid = false;
+}
+
+static void remember_view_yaw(void)
+{
+    if (!get_view_angles) return;
+    float angles[3] = {0};
+    get_view_angles(angles);
+    view_yaw = angles[1];
+}
+
+/* Store a stick turn in the engine's own yaw, which the server can then replace. */
+static float turn_view(float turn)
+{
+    if (!get_view_angles || !set_view_angles) {
+        turn_yaw = remainderf(turn_yaw + turn, 2*pi);
+        return 0;
+    }
+    float angles[3] = {0};
+    get_view_angles(angles);
+    if (!isfinite(angles[1])) return 0;
+    angles[1] = remainderf(angles[1] + turn * 180/pi, 360);
+    set_view_angles(angles);
+    view_yaw = angles[1];
+    network_yaw = remainderf(network_yaw + turn * 180/pi, 360);
+    return turn;
+}
+
+/* Aim the command with the headset while the weapon hand points at the panel. */
+static void look_with_head(UserCmd *cmd)
+{
+    float angles[3];
+    if (!centered || vr.head_orientation_lost ||
+        !vr_controls_aim_angles(vr.views[0].pose.orientation, NULL, body_yaw(), angles)) return;
+    VrMoveAxes desktop = vr_move_to_command((VrMoveAxes){cmd->forward, cmd->side},
+        cmd->angles[1] * pi/180, angles[1] * pi/180);
+    cmd->forward = desktop.forward;
+    cmd->side = desktop.side;
+    cmd->angles[0] = fminf(89, fmaxf(-89, angles[0]));
+    cmd->angles[1] = angles[1];
+}
+
+static void choose_action(const VrSvenAction *action, uint32_t now)
+{
+    if (!client_command) return;
+    if (action->kind != VrActionNow) {
+        armed_action = action;
+        armed_at = now;
+    } else {
+        client_command(action->command);
+        if (!strncmp(action->command, "slot", 4)) vr_avatar_menu_answered();
+    }
+    vr_controls_pulse(&vr.controls, vr.session, dominant_hand, now);
+}
+
 static void move(float frametime, UserCmd *cmd, int active)
 {
     comfort_moving = false;
@@ -1406,7 +1540,9 @@ static void move(float frametime, UserCmd *cmd, int active)
         !ui && !(one_hand && scoreboard_pressed());
     uint32_t now = SDL_GetTicks();
     update_weapon_confirm(now, gameplay);
+    follow_server_yaw();
     real_move(frametime, cmd, active);
+    remember_view_yaw();
     if (weapon_confirm != ConfirmIdle || menu_click.window_id) cmd->buttons &= ~1u;
     int weapon_id = vr_avatar_active_weapon();
     int backpack_weapon = backpack_owned_weapon();
@@ -1429,9 +1565,12 @@ static void move(float frametime, UserCmd *cmd, int active)
         transmit_pose();
         return;
     }
-    if (weapon_grid.open || weapon_grid_choice) {
-        const VrWeaponEntry *choice = weapon_grid_choice;
-        weapon_grid_choice = NULL;
+    if (weapon_grid.open || weapon_grid_choice.weapon || weapon_grid_choice.action) {
+        const VrWeaponEntry *choice = weapon_grid_choice.weapon;
+        const VrSvenAction *action = weapon_grid_choice.action;
+        weapon_grid_choice = (VrGridChoice){0};
+        look_with_head(cmd);
+        if (action) choose_action(action, now);
         if (choice && !cmd->weapon && (unsigned)weapon_id != choice->id &&
             (unsigned)vr_weapon_inventory_find(weapon_slots, choice->name) == choice->id &&
             server_command && server_command(choice->name))
@@ -1486,13 +1625,15 @@ static void move(float frametime, UserCmd *cmd, int active)
     }
     if (cmd->buttons & 1u) inventory_selection.pending = false;
     float inventory_trigger = manual_switch && centered && dominant->aim_valid && !trigger_consumed &&
-        !grab.command && weapon_confirm == ConfirmIdle ? dominant->trigger : NAN;
+        !armed_action && !grab.command && weapon_confirm == ConfirmIdle ? dominant->trigger : NAN;
     if (vr_controls_inventory_confirm(&inventory_selection, inventory_trigger, now))
         confirm_weapon(now);
     bool selection_active = chooser.choosing || select.confirm || weapon_confirm != ConfirmIdle;
     if (selection_active) cmd->buttons &= ~1u;
+    if (armed_action && now - armed_at >= 10000) armed_action = NULL;
+    bool send_armed = armed_action && !trigger_consumed && !selection_active && dominant->trigger > .55f;
     VrWeaponActions weapon = vr_controls_weapon(&weapon_input, &weapon_hand,
-        trigger_consumed || selection_active || inventory_selection.pending, now, reload_window_ms);
+        trigger_consumed || armed_action || selection_active || inventory_selection.pending, now, reload_window_ms);
     bool gripless_shift = gripless_controller() && gripless_actions.shifted;
     bool shifted = weapon.shifted || gripless_shift;
     VrOneHandActions solo = {0};
@@ -1527,10 +1668,11 @@ static void move(float frametime, UserCmd *cmd, int active)
     bool turn_available = centered && !one_hand && !select.blocks_turn && turn_hand->stick_active;
     float turn = vr_turn_delta(turn_available ? turn_hand->stick.x : NAN,
         frametime, turn_degrees, smooth_turn, &snap_held);
+    float engine_turn = 0;
     if (turn) {
         if (position_centered && vr.position_tracked)
             vr_turn_pivot(head.x, head.z, turn, &center_position.x, &center_position.z);
-        turn_yaw = remainderf(turn_yaw + turn, 2*pi);
+        engine_turn = turn_view(turn);
     }
     transmit_pose();
     const float stock_angles[3] = {cmd->angles[0], cmd->angles[1], cmd->angles[2]};
@@ -1544,6 +1686,14 @@ static void move(float frametime, UserCmd *cmd, int active)
             float angles[3];
             aim_valid = weapon_aim_angles(dominant->aim.orientation,
                 braced ? &braced_aim : NULL, body, angles);
+            if (observer_mode && vr_controls_aim_angles(vr.views[0].pose.orientation, NULL, body, angles)) {
+                /* Fly where the headset looks. Hold a chase camera level behind its target. */
+                aim_valid = true;
+                if (observer_mode < 3) {
+                    angles[0] = 0;
+                    angles[1] = network_yaw + turn_yaw * 180/pi;
+                }
+            }
             if (aim_valid) {
                 cmd->angles[0] = angles[0];
                 cmd->angles[1] = angles[1];
@@ -1553,7 +1703,19 @@ static void move(float frametime, UserCmd *cmd, int active)
         primary = !gripless_shift && (weapon.fire == VR_FIRE_PRIMARY || (one_hand && weapon.fire != VR_FIRE_NONE));
         bool secondary = one_hand ? solo.secondary || (gripless_shift && weapon.fire != VR_FIRE_NONE) :
             weapon.fire == VR_FIRE_SECONDARY ||
-            (control_layout == VR_LAYOUT_DEFAULT && dominant->secondary);
+            (control_layout == VR_LAYOUT_DEFAULT && dominant->secondary && !weapon.shifted);
+        bool tertiary = control_layout == VR_LAYOUT_DEFAULT && dominant->secondary && weapon.shifted;
+        if (aim_valid && send_armed) {
+            if (armed_action->kind == VrActionTertiary) {
+                tertiary_held = true;
+                tertiary_from = now;
+            } else client_command(armed_action->command);
+            vr_controls_pulse(&vr.controls, vr.session, dominant_hand, now);
+            armed_action = NULL;
+            trigger_consumed = true;
+        }
+        if (tertiary_held && now - tertiary_from >= 100) tertiary_held = false;
+        if (aim_valid && (tertiary || tertiary_held)) cmd->buttons |= SVEN_TERTIARY_BUTTON;
         if (aim_valid && primary) cmd->buttons |= 1u; /* attack */
         if (aim_valid && secondary && !inventory_selection.pending && !selection_active)
             cmd->buttons |= 1u << 11; /* attack2 */
@@ -1601,6 +1763,25 @@ static void move(float frametime, UserCmd *cmd, int active)
         !trigger_consumed && !shifted && !(cmd->buttons & (1u | (1u << 11)));
     if (vr_controls_melee(&melee_swing, swing_ready ? weapon_id : 0, head, dominant->grip.position, vr.time))
         cmd->buttons |= 1u;
+    /* Swing with the grip held to throw the crowbar along the swing. */
+    bool throw_ready = physical_melee && crowbar_throw && aim_valid && vr.position_tracked && dominant->grip_valid &&
+        shifted && weapon_id == SVENVR_WEAPON_CROWBAR && !backpack.held && !over_shoulder && !selection_active &&
+        !inventory && !trigger_consumed && !(cmd->buttons & (1u | (1u << 11)));
+    XrVector3f swing_from = crowbar_swing.position;
+    if (vr_controls_melee(&crowbar_swing, throw_ready ? weapon_id : 0, head, dominant->grip.position, vr.time)) {
+        XrVector3f at = crowbar_swing.position;
+        XrVector3f swing = {at.x - swing_from.x, at.y - swing_from.y, at.z - swing_from.z};
+        float along = swing.x*forward.x + swing.y*forward.y + swing.z*forward.z;
+        float angles[3];
+        /* Ignore the backswing. */
+        if (along >= .5f * hypotf(hypotf(swing.x, swing.y), swing.z) &&
+            vr_controls_aim_angles(dominant->aim.orientation, &swing, body_yaw(), angles)) {
+            cmd->angles[0] = fminf(89, fmaxf(-89, angles[0]));
+            cmd->angles[1] = angles[1];
+            command_yaw = angles[1] * pi/180;
+            cmd->buttons |= SVEN_TERTIARY_BUTTON;
+        }
+    }
     if (scope_proximity_enabled && !one_hand && vr_session_has_scope(&vr)) {
         float distance = NAN;
         /* Distance comes from the head and dominant grip. Only entry needs the brace. */
@@ -1652,7 +1833,7 @@ static void move(float frametime, UserCmd *cmd, int active)
         float reference_yaw = stock_yaw;
         if (centered) {
             float body = body_yaw();
-            reference_yaw = stock_yaw + turn_yaw;
+            reference_yaw = stock_yaw + engine_turn + turn_yaw;
             if (move_direction != VR_MOVE_BODY) {
                 /* Lambda1VR uses the headset heading if the movement hand loses aim. */
                 XrQuaternionf heading = move_direction == VR_MOVE_HAND && walk_hand->aim_valid ?
@@ -1735,6 +1916,14 @@ static void move(float frametime, UserCmd *cmd, int active)
     cmd->side += room.side;
     if (get_client_maxspeed && (vr_motion || room.forward != 0 || room.side != 0))
         vr_move_limit(&cmd->forward, &cmd->side, &cmd->up, get_client_maxspeed());
+}
+
+static void transfer_prediction(void *state, const void *server_state, void *client,
+    const void *server_client, void *weapons, const void *server_weapons)
+{
+    /* clientdata_t.iuser1 in Sven 5.26: 0 playing, 1-2 chasing, 3 roaming, 4 looking through a player. */
+    if (server_client) memcpy(&observer_mode, (const unsigned char *)server_client + 0x18c, sizeof(observer_mode));
+    real_transfer_prediction(state, server_state, client, server_client, weapons, server_weapons);
 }
 
 static void player_move(void *movement, int server)
@@ -1882,6 +2071,10 @@ void *vr_desktop_client_export(const char *name, void *address)
     if (!strcmp(name, "Initialize")) {
         real_initialize = (Initialize)address;
         return (void *)initialize;
+    }
+    if (sizeof(void *) == 4 && !strcmp(name, "HUD_TxferPredictionData")) {
+        real_transfer_prediction = (void (*)(void *, const void *, void *, const void *, void *, const void *))address;
+        return (void *)transfer_prediction;
     }
     if (!strcmp(name, "V_CalcRefdef")) {
         real_refdef = (CalcRefdef)address;
@@ -2468,6 +2661,8 @@ void vr_desktop_swap(SDL_Window *win, void (*original)(SDL_Window *))
         if (backpack_setting && *backpack_setting)
             backpack_weapon_name = vr_weapon_command_name(backpack_setting) ? backpack_setting : NULL;
         physical_melee = !melee || strcmp(melee, "0");
+        const char *thrown = getenv("SVENVR_CROWBAR_THROW");
+        crowbar_throw = !thrown || strcmp(thrown, "0");
         const char *grenade = getenv("SVENVR_PHYSICAL_GRENADE");
         physical_grenade = !grenade || strcmp(grenade, "0");
         const char *scope_stable = getenv("SVENVR_SCOPE_STABILIZE");

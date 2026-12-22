@@ -462,6 +462,7 @@ static bool capture_hud_sample(VrSession *vr, int width, int height)
     int result = vr_capture_hud(vr, width, height, redraw_sample, 3, 0);
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &next_draw);
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &next_read);
+    vr_finish_readbacks(vr);
     if (!result || redraw_calls != before+1 || !vr->hud_ready ||
         prior_draw != next_draw || prior_read != next_read) return false;
     const unsigned char *pixels = vr->gl_hud_pixels ? vr->gl_hud_pixels : vr->hud.vk_upload.pixels;
@@ -800,6 +801,7 @@ static bool check_scope_mirror(VrSession *vr, unsigned source, int width, int he
     glBindFramebuffer(GL_FRAMEBUFFER, source);
     glClear(GL_COLOR_BUFFER_BIT);
     if (!vr_capture(vr, &vr->scope, source, width, height)) return false;
+    vr_finish_readbacks(vr);
     const unsigned char *pixels = vr->scope.vk_upload.pixels;
     size_t sample = (size_t)vr->scope.width * (vr->scope.height*3/8) + vr->scope.width*3/8;
     if (!pixels || pixels[4*sample+1] != 255) return false;
@@ -952,11 +954,11 @@ static bool eye_wait_recovery(VrSession *vr, GLuint source, int width, int heigh
 
     bool stereo = vr_capture(vr, &vr->eyes[0], source, width, height) &&
         vr_capture(vr, &vr->eyes[1], source, width, height);
-    probe_late_eye = XR_NULL_HANDLE;
     if (!stereo || vr->stopping || vr->eyes[1].image_wait.pending ||
-        probe_late_eye_acquires != 1 || probe_late_eye_waits != 2 || probe_late_eye_releases != 1 ||
-        !vr_end_frame(vr, true, false))
+        probe_late_eye_acquires != 1 || probe_late_eye_waits != 2 ||
+        !vr_end_frame(vr, true, false) || probe_late_eye_releases != 1)
         return false;
+    probe_late_eye = XR_NULL_HANDLE;
     /* A late menu image leaves the shown panel and its pointer in place. */
     if (!begin_drawable_frame(vr) || !vr_capture(vr, &vr->panel, source, width, height) ||
         !vr_end_frame(vr, false, true) || !begin_drawable_frame(vr)) return false;
@@ -1062,7 +1064,9 @@ static bool scope_upload_recovery(VrSession *vr, GLuint source, int width, int h
     unsigned prior_failures = probe_view_submit_failures, prior_releases = probe_submit_releases;
     probe_fail_view_submit = vr->scope.vk_upload.commands;
     probe_submit_images[0] = vr->scope.swapchain;
-    bool lens = vr_capture(vr, &vr->scope, source, width, height);
+    vr->scope_ready = vr_capture(vr, &vr->scope, source, width, height);
+    stereo = vr_finish_readbacks(vr) && stereo;
+    bool lens = vr->scope_ready;
     probe_fail_view_submit = VK_NULL_HANDLE;
     probe_submit_images[0] = XR_NULL_HANDLE;
     if (lens || !stereo || vr->stopping || vr->scope.vk_upload.pending ||
@@ -1207,7 +1211,10 @@ static bool check_runtime_restart(VrSession *vr, unsigned source, int width, int
         vr_capture(vr, &vr->eyes[1], source, width, height);
     vr->scope_ready = stereo && vr_capture(vr, &vr->scope, source, width, height);
     bool captured = vr->scope_ready;
-    if (!vr_end_frame(vr, stereo, false) || !captured) return false;
+    /* Both eyes and the scope share one wait for the GPU at the end of the frame. */
+    if (vr->vulkan.binding.device && (!vr->eyes[0].readback_pending || !vr->eyes[1].readback_pending ||
+        !vr->scope.readback_pending)) return false;
+    if (!vr_end_frame(vr, stereo, false) || !captured || !vr->scope_shown || vr->eyes[0].readback_pending) return false;
     puts("Recreated the OpenXR session after a simulated loss and submitted both eyes and the scope");
     return true;
 }
@@ -1611,6 +1618,7 @@ int main(int argc, char **argv)
                 if (!glIsEnabled(GL_SCISSOR_TEST) || (GLuint)read != source || (GLuint)draw != source) goto done;
                 glDisable(GL_SCISSOR_TEST);
             }
+            eyes = vr_finish_readbacks(&vr) && eyes;
             if (!eyes || !aim_dot_pixel(&vr.eyes[0], stereo_frames == 0) || !aim_dot_pixel(&vr.eyes[1], false)) {
                 fputs("Captured aim dot did not match the expected eye and position.\n", stderr);
                 goto done;
@@ -1639,6 +1647,7 @@ int main(int argc, char **argv)
                     if (pixel[3] != 0) goto done;
                 }
                 vr.scope_ready = vr_capture(&vr, &vr.scope, source, width, height);
+                vr_finish_readbacks(&vr);
                 if (!vr.scope_ready) goto done;
 
                 const unsigned char *pixels = vr.scope.vk_upload.pixels;

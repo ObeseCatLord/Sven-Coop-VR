@@ -178,6 +178,10 @@ static uint32_t shot_at, damage_at, gauss_spin_at;
 static bool gauss_spinning;
 static unsigned geiger_range;
 static int active_weapon;
+static unsigned menu_slots;
+static uint32_t menu_until;
+static bool menu_expires;
+static UserMessage stock_menu_message;
 static bool watch_gameplay, flashlight_on;
 static int subscription, last_subscription;
 static const int subscription_modes[] = {2, 3, 4, 5, 6, 7, 8, 10, 11};
@@ -720,6 +724,17 @@ static int text_message(const char *name, int length, void *message)
     return stock_text_message ? stock_text_message(name, length, message) : 1;
 }
 
+unsigned vr_avatar_menu_slots(void)
+{
+    if (menu_expires && (int32_t)(SDL_GetTicks() - menu_until) >= 0) menu_slots = 0;
+    return menu_slots;
+}
+
+void vr_avatar_menu_answered(void)
+{
+    menu_slots = 0;
+}
+
 int vr_avatar_active_weapon(void)
 {
     return active_weapon;
@@ -743,6 +758,7 @@ int vr_avatar_local_flashlight_player(void)
 void vr_avatar_reset_local_hud(void)
 {
     active_weapon = 0;
+    menu_slots = 0;
     flashlight_on = false;
     geiger_range = 0;
     gauss_spinning = false;
@@ -760,6 +776,20 @@ VrGameplayFeedback vr_avatar_take_feedback(void)
     if (now - damage_at > 250) result.damage = 0;
     feedback = (VrGameplayFeedback){0};
     return result;
+}
+
+static int menu_message(const char *name, int length, void *message)
+{
+    /* Sven 5.26 ShowMenu has a 16-bit choice mask, a signed display time in
+     * seconds, a flag byte and the text. A time of zero or less stays open. */
+    const unsigned char *data = message;
+    if (data && length >= 4) {
+        int seconds = data[2] < 128 ? data[2] : data[2] - 256;
+        menu_slots = ((unsigned)data[0] | (unsigned)data[1] << 8) & 0x3ffu;
+        menu_expires = seconds > 0;
+        menu_until = SDL_GetTicks() + (uint32_t)(seconds > 0 ? seconds : 0) * 1000u;
+    }
+    return stock_menu_message(name, length, message);
 }
 
 static int weapon_message(const char *name, int length, void *message)
@@ -917,6 +947,10 @@ static int hook_message(const char *name, UserMessage original)
     if (watch_gameplay && original && !strcmp(name, "CurWeapon")) {
         stock_weapon_message = original;
         return game_engine.hook_message(name, weapon_message);
+    }
+    if (watch_gameplay && original && !strcmp(name, "ShowMenu")) {
+        stock_menu_message = original;
+        return game_engine.hook_message(name, menu_message);
     }
     if (watch_gameplay && original && !strcmp(name, "Flashlight")) {
         stock_flashlight_message = original;

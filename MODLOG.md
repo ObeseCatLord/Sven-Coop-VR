@@ -1783,3 +1783,22 @@
 
 - The installer accepts missing files during repair and uninstall, recovers when the `svenvr` folder was deleted, keeps the embedded client if a download fails, and finishes its file swap before responding to an interrupt. The Linux launcher restores a missing executable bit on `svencoop_linux`. CMake builds default to Release.
 - All 74 Linux tests passed, also with the undefined-behavior sanitizer. The simulated Monado checks covered the late-eye, scope, HUD and panel paths in OpenGL and Vulkan. The Windows D3D11 adapter builds without warnings. None of these changes has been tested on a headset.
+
+## Cover Sven's co-op commands in VR
+
+- An audit of the stock 5.26 client and server found keyboard-only features with no VR input: tertiary fire, medic and grenade calls, NPC orders, dropping weapons and ammo, votes, the inventory, unstuck, sprays, the briefing and numbered server menus. The weapon grid now has two command pages, and an open `ShowMenu` menu becomes its first page. It opens while the player is dead, and one-controller mode can open it in front of the player.
+- Orders that need a target wait for the next trigger pull and use the weapon hand's aim. Grip and the second face button press `+alt1`, and a gripped forward swing throws the crowbar.
+- Spectators keep their own heading. Roaming flight follows the headset instead of the weapon hand. The adapter reads the observer mode from `HUD_TxferPredictionData`.
+
+## Keep stick turns in the engine's view angles
+
+- Stick turns were added on top of Sven's yaw, so a teleporter or spawn point left the player facing the wrong way by the amount they had turned. Turns now change the engine's own yaw. When the server sets a new direction, the view recenters so the headset faces it.
+
+## Share one GPU wait between captured images
+
+- D3D11 and captured Vulkan read each eye, the HUD and the scope back separately and waited for the GPU each time. Each image now copies into a pixel buffer, and the frame waits once at the end. Drivers without pixel buffers keep the direct read.
+
+## Make room for more character models
+
+- Character skins share one texture atlas. Once it was full, new models had no texture for the rest of the map. The atlas now doubles to 4096 rows when needed. When that is full too, it drops skins that have been out of view for 120 frames and repacks the rest between frames.
+- All 76 Linux tests passed, also with the undefined-behavior sanitizer, along with the 23 simulated Monado render checks. None of these changes has been tested on a headset or a physical Windows PC.

@@ -41,6 +41,12 @@ static PFNGLCHECKFRAMEBUFFERSTATUSPROC glCheckFramebufferStatus;
 static PFNGLBLITFRAMEBUFFERPROC glBlitFramebuffer;
 static PFNGLGETFRAMEBUFFERATTACHMENTPARAMETERIVPROC glGetFramebufferAttachmentParameteriv;
 static PFNGLBINDBUFFERPROC glBindBuffer;
+static PFNGLGENBUFFERSPROC glGenBuffers;
+static PFNGLDELETEBUFFERSPROC glDeleteBuffers;
+static PFNGLBUFFERDATAPROC glBufferData;
+static PFNGLGETBUFFERPARAMETERIVPROC glGetBufferParameteriv;
+static PFNGLMAPBUFFERPROC glMapBuffer;
+static PFNGLUNMAPBUFFERPROC glUnmapBuffer;
 static PFNGLACTIVETEXTUREPROC glActiveTexture;
 static PFNGLUSEPROGRAMPROC glUseProgram;
 static PFNGLBLENDEQUATIONPROC glBlendEquation;
@@ -63,6 +69,12 @@ static bool load_gl(void)
     glGetFramebufferAttachmentParameteriv = (PFNGLGETFRAMEBUFFERATTACHMENTPARAMETERIVPROC)
         wgl_proc("glGetFramebufferAttachmentParameteriv");
     glBindBuffer = (PFNGLBINDBUFFERPROC)wgl_proc("glBindBuffer");
+    glGenBuffers = (PFNGLGENBUFFERSPROC)wgl_proc("glGenBuffers");
+    glDeleteBuffers = (PFNGLDELETEBUFFERSPROC)wgl_proc("glDeleteBuffers");
+    glBufferData = (PFNGLBUFFERDATAPROC)wgl_proc("glBufferData");
+    glGetBufferParameteriv = (PFNGLGETBUFFERPARAMETERIVPROC)wgl_proc("glGetBufferParameteriv");
+    glMapBuffer = (PFNGLMAPBUFFERPROC)wgl_proc("glMapBuffer");
+    glUnmapBuffer = (PFNGLUNMAPBUFFERPROC)wgl_proc("glUnmapBuffer");
     glActiveTexture = (PFNGLACTIVETEXTUREPROC)wgl_proc("glActiveTexture");
     glUseProgram = (PFNGLUSEPROGRAMPROC)wgl_proc("glUseProgram");
     glBlendEquation = (PFNGLBLENDEQUATIONPROC)wgl_proc("glBlendEquation");
@@ -215,6 +227,7 @@ static void destroy_image(VrImage *image)
     vr_vulkan_upload_destroy(&image->vk_upload);
     free(image->vk_images);
 #endif
+    if (image->pack_buffer) glDeleteBuffers(1, &image->pack_buffer);
     if (image->staging_texture) glDeleteTextures(1, &image->staging_texture);
     *image = (VrImage){0};
 }
@@ -837,6 +850,7 @@ no_frame:
     return false;
 }
 
+/* A null pixel pointer reads into the bound image's pixel buffer. */
 static void read_capture_pixels(VrSession *vr, const VrImage *image, GLenum format, void *pixels)
 {
     const GLenum parameters[] = {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS,
@@ -845,7 +859,7 @@ static void read_capture_pixels(VrSession *vr, const VrImage *image, GLenum form
     for (unsigned i = 0; i < sizeof(parameters) / sizeof(*parameters); ++i)
         glGetIntegerv(parameters[i], &before[i]);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, vr->blit_fbo);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, pixels ? 0 : image->pack_buffer);
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
     for (unsigned i = 1; i < 4; ++i) glPixelStorei(parameters[i], 0);
     glReadPixels(0, 0, image->width, image->height, format, GL_UNSIGNED_BYTE, pixels);
@@ -865,10 +879,49 @@ static bool normalize_hud_alpha(unsigned char *pixels, size_t count)
     return visible;
 }
 
+/* Prepare a pixel buffer for this image. The direct read remains the fallback. */
+static bool prepare_pack_buffer(VrImage *image)
+{
+    if (image->pack_buffer) return true;
+    if (image->readback_unavailable) return false;
+    image->readback_unavailable = true;
+#ifdef _WIN32
+    if (!glGenBuffers || !glDeleteBuffers || !glBufferData || !glGetBufferParameteriv || !glMapBuffer || !glUnmapBuffer)
+        return false;
+#endif
+    const GLsizeiptr size = (GLsizeiptr)image->width * image->height * 4;
+    GLint previous, allocated = 0;
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &previous);
+    glGenBuffers(1, &image->pack_buffer);
+    if (!image->pack_buffer) return false;
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, image->pack_buffer);
+    glBufferData(GL_PIXEL_PACK_BUFFER, size, NULL, GL_STREAM_READ);
+    glGetBufferParameteriv(GL_PIXEL_PACK_BUFFER, GL_BUFFER_SIZE, &allocated);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, previous);
+    if (allocated != size) {
+        glDeleteBuffers(1, &image->pack_buffer);
+        image->pack_buffer = 0;
+        return false;
+    }
+    image->readback_unavailable = false;
+    return true;
+}
+
+static bool copy_pack_buffer(VrImage *image, void *pixels)
+{
+    GLint previous;
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &previous);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, image->pack_buffer);
+    const void *mapped = glMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);
+    if (mapped) memcpy(pixels, mapped, (size_t)image->width * image->height * 4);
+    bool copied = mapped && glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, previous);
+    return copied;
+}
+
 #ifdef _WIN32
 static void upload_d3d_image(VrSession *vr, const VrImage *image, uint32_t index)
 {
-    read_capture_pixels(vr, image, image->staging_read_format, image->staging_pixels);
     if (image == &vr->hud) normalize_hud_alpha(image->staging_pixels, (size_t)image->width * image->height);
     ID3D11DeviceContext_UpdateSubresource(vr->d3d_context,
         (ID3D11Resource *)image->d3d_images[index].texture,
@@ -1335,10 +1388,79 @@ static bool keep_shown_image(VrSession *vr, const VrImage *image)
     return image == &vr->panel && vr->panel_shown;
 }
 
+/* The CPU copy that a non-OpenGL runtime uploads, or NULL when OpenXR shares OpenGL textures. */
+static void *external_pixels(VrSession *vr, VrImage *image)
+{
+    (void)vr;
+    (void)image;
+#ifdef _WIN32
+    if (vr->d3d_device) return image->staging_pixels;
+#endif
+#ifdef SVENVR_HAVE_VULKAN
+    if (vr->vulkan.binding.device) return image->vk_upload.pixels;
+#endif
+    return NULL;
+}
+
+static bool upload_external_pixels(VrSession *vr, VrImage *image, uint32_t index)
+{
+    (void)vr;
+    (void)image;
+    (void)index;
+#ifdef _WIN32
+    if (vr->d3d_device) {
+        if (!image->d3d_images[index].texture) return false;
+        upload_d3d_image(vr, image, index);
+        return true;
+    }
+#endif
+#ifdef SVENVR_HAVE_VULKAN
+    if (image == &vr->hud) {
+        if (!normalize_hud_alpha(image->vk_upload.pixels, (size_t)image->width*image->height)) return false;
+        if (vr->hud_wrist)
+            vr_hud_split_rects(vr->hud_regions, image->vk_upload.pixels, image->width, image->height, false);
+    }
+    VkResult result = vr_vulkan_upload_submit(&image->vk_upload, image->vk_images[index].image);
+    if (result == VK_SUCCESS) return true;
+    capture_upload_failed(vr, image, result);
+#endif
+    return false;
+}
+
+static bool release_capture(VrSession *vr, VrImage *image, bool complete)
+{
+    bool grid = image == &vr->weapon_grid, eye = image == &vr->eyes[0] || image == &vr->eyes[1];
+    XrResult released = vr_xr_release_image(image->swapchain);
+    if (released != XR_SUCCESS) {
+        vr_log("SvenVR: capture swapchain release failed (OpenXR %d)\n", (int)released);
+        if (grid && !vr_xr_session_lost(released)) vr->weapon_grid_unavailable = true;
+        else vr->stopping = true;
+        return false;
+    }
+    if (eye) vr_session_eye_released(vr, image == &vr->eyes[1], image->swapchain, complete);
+    return complete;
+}
+
+static bool finish_readback(VrSession *vr, VrImage *image)
+{
+    if (!image->readback_pending) return true;
+    image->readback_pending = false;
+    bool complete = copy_pack_buffer(image, external_pixels(vr, image));
+    if (!complete) {
+        vr_log("SvenVR: could not map a capture pixel buffer, reading pictures directly\n");
+        glDeleteBuffers(1, &image->pack_buffer);
+        image->pack_buffer = 0;
+        image->readback_unavailable = true;
+    }
+    if (complete) complete = upload_external_pixels(vr, image, image->readback_index);
+    return release_capture(vr, image, complete);
+}
+
 static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, int width, int height,
     float darkness, bool save_camera)
 {
     if (!vr->begun || !vr->render || vr->stopping || !image->swapchain || width <= 0 || height <= 0) return false;
+    if (image->readback_pending) finish_readback(vr, image);
     bool grid = image == &vr->weapon_grid;
     bool hud = image == &vr->hud;
     bool eye = image == &vr->eyes[0] || image == &vr->eyes[1];
@@ -1415,42 +1537,32 @@ static bool capture_framebuffer(VrSession *vr, VrImage *image, unsigned source, 
         if (darkness > 0) draw_capture_overlay(image, OverlayDarkness, darkness, 0);
         if (hud && vr->gl_hud_pixels) complete = prepare_gl_hud(vr, texture);
         else if (hud && !flip) draw_capture_overlay(image, OverlayHudAlpha, 0, vr->hud_texture);
-#ifdef _WIN32
-        if (vr->d3d_device) {
-            if (image->d3d_images[index].texture) upload_d3d_image(vr, image, index);
-            else complete = false;
-        }
-#endif
-#ifdef SVENVR_HAVE_VULKAN
-        if (vr->vulkan.binding.device) {
-            read_capture_pixels(vr, image, image->staging_read_format, image->vk_upload.pixels);
-            if (hud) {
-                complete = normalize_hud_alpha(image->vk_upload.pixels, (size_t)image->width*image->height);
-                if (complete && vr->hud_wrist)
-                    vr_hud_split_rects(vr->hud_regions, image->vk_upload.pixels, image->width, image->height, false);
-            }
-            if (complete) {
-                VkResult result = vr_vulkan_upload_submit(&image->vk_upload, image->vk_images[index].image);
-                if (result != VK_SUCCESS) {
-                    capture_upload_failed(vr, image, result);
-                    complete = false;
-                }
+        void *pixels = external_pixels(vr, image);
+        if (pixels) {
+            /* The menu panel and the weapon grid are the only capture in their frame. */
+            bool shared_frame = eye || hud || image == &vr->scope;
+            if (shared_frame && prepare_pack_buffer(image)) {
+                read_capture_pixels(vr, image, image->staging_read_format, NULL);
+                image->readback_index = index;
+                image->readback_pending = true;
+            } else {
+                read_capture_pixels(vr, image, image->staging_read_format, pixels);
+                complete = upload_external_pixels(vr, image, index);
             }
         }
-#endif
     }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, previous_read);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previous_draw);
     if (scissor) glEnable(GL_SCISSOR_TEST);
-    XrResult released = vr_xr_release_image(image->swapchain);
-    if (released != XR_SUCCESS) {
-        vr_log("SvenVR: capture swapchain release failed (OpenXR %d)\n", (int)released);
-        if (grid && !vr_xr_session_lost(released)) vr->weapon_grid_unavailable = true;
-        else vr->stopping = true;
-        return false;
-    }
-    if (eye) vr_session_eye_released(vr, image == &vr->eyes[1], image->swapchain, complete);
-    return complete;
+    return image->readback_pending || release_capture(vr, image, complete);
+}
+
+bool vr_finish_readbacks(VrSession *vr)
+{
+    bool left = finish_readback(vr, &vr->eyes[0]), right = finish_readback(vr, &vr->eyes[1]);
+    if (!finish_readback(vr, &vr->scope)) vr->scope_ready = false;
+    if (!finish_readback(vr, &vr->hud)) vr->hud_ready = false;
+    return left && right;
 }
 
 bool vr_capture_weapon_grid(VrSession *vr, const VrWeaponGrid *grid, XrPosef pose)
@@ -1559,6 +1671,7 @@ int vr_capture_hud(VrSession *vr, int width, int height, int (*redraw)(float, in
 bool vr_end_frame(VrSession *vr, bool stereo, bool panel)
 {
     if (!vr->begun) return false;
+    if (!vr_finish_readbacks(vr)) stereo = false;
     /* A late eye leaves the previous pair with the compositor. Submit it again with
      * the poses it was drawn for, along with its overlays. */
     bool repeat = !stereo && !panel && vr->stereo_wait_deferred && vr->stereo_shown &&

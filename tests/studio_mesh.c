@@ -1,4 +1,6 @@
+#include "game_files.h"
 #include "studio_mesh.h"
+#include <stdio.h>
 #include <string.h>
 
 enum {
@@ -127,6 +129,91 @@ static bool check_materials(VrStudioFrame *frame, unsigned char model_data[Lengt
     return frame->atlas_generation == 1 && !vr_studio_atlas(frame, &revision, &rows) && !revision && !rows;
 }
 
+enum { SkinPixels = 332, SkinSize = 512, SkinBytes = SkinPixels + SkinSize*SkinSize + 768 };
+static unsigned char skin_file[SkinBytes];
+static const char skin_path[] = "studio-mesh-test-skin.mdl";
+
+static int expand_skin(const char *name, char *path, int size)
+{
+    unsigned number;
+    if (sscanf(name, "models/skin%u.mdl", &number) != 1) return 0;
+    int length = snprintf(path, (size_t)size, "%s", skin_path);
+    if (length <= 0 || length >= size) return 0;
+    /* Every model has its own color. */
+    skin_file[SkinBytes - 768] = (unsigned char)number;
+    FILE *file = fopen(path, "wb");
+    if (!file) return 0;
+    bool written = fwrite(skin_file, 1, SkinBytes, file) == SkinBytes;
+    return !fclose(file) && written;
+}
+
+static const VrStudioTexture *load_skin(VrStudioFrame *frame, unsigned number)
+{
+    char name[32];
+    snprintf(name, sizeof(name), "models/skin%u.mdl", number);
+    return vr_studio_skin_texture(vr_studio_skin_load(frame, name), 0, 0);
+}
+
+static bool skin_color(VrStudioFrame *frame, const VrStudioTexture *texture, unsigned number)
+{
+    unsigned revision, rows;
+    const unsigned char *atlas = vr_studio_atlas(frame, &revision, &rows);
+    if (!texture || !atlas) return false;
+    unsigned x = (unsigned)texture->tile[0], y = (unsigned)texture->tile[1];
+    return y + SkinSize <= rows && rows <= vr_studio_atlas_height(frame) &&
+        atlas[((size_t)y*VrStudioAtlasSize + x)*4] == number &&
+        atlas[((size_t)(y + SkinSize - 1)*VrStudioAtlasSize + x + SkinSize - 1)*4] == number;
+}
+
+/* A busy server fills the atlas, grows it, and then replaces models that left. */
+static bool check_crowded_atlas(void)
+{
+    enum { First = VrStudioAtlasSize/SkinSize * (VrStudioAtlasSize/SkinSize),
+        Full = VrStudioAtlasSize/SkinSize * (VrStudioAtlasMaxRows/SkinSize) };
+    memcpy(skin_file, "IDST", 4);
+    write_le(skin_file+4, 4, 10);
+    write_le(skin_file+72, 4, SkinBytes);
+    write_le(skin_file+180, 4, 1);
+    write_le(skin_file+184, 4, 244);
+    write_le(skin_file+188, 4, SkinPixels);
+    write_le(skin_file+192, 4, 1);
+    write_le(skin_file+196, 4, 1);
+    write_le(skin_file+200, 4, 324);
+    memcpy(skin_file+244, "skin.bmp", 8);
+    write_le(skin_file+244+68, 4, SkinSize);
+    write_le(skin_file+244+72, 4, SkinSize);
+    write_le(skin_file+244+76, 4, SkinPixels);
+    vr_game_files_bind(expand_skin);
+    VrStudioFrame frame = {0};
+    bool passed = false;
+    for (unsigned i = 0; i < Full; ++i) {
+        if (!skin_color(&frame, load_skin(&frame, i), i)) goto end;
+        if (vr_studio_atlas_height(&frame) != (i < First ? VrStudioAtlasSize : VrStudioAtlasMaxRows)) goto end;
+    }
+    /* Everyone is still here, so the extra player waits and nobody else changes. */
+    unsigned generation = frame.atlas_generation;
+    if (load_skin(&frame, Full)) goto end;
+    for (unsigned step = 0; step < 200; ++step) {
+        vr_studio_trim_materials(&frame);
+        for (unsigned i = 0; i <= Full; ++i) load_skin(&frame, i);
+    }
+    if (frame.atlas_generation != generation || !skin_color(&frame, load_skin(&frame, 3), 3)) goto end;
+    /* Half of the players leave. */
+    for (unsigned step = 0; step < 200; ++step) {
+        vr_studio_trim_materials(&frame);
+        for (unsigned i = Full/2; i <= Full; ++i) load_skin(&frame, i);
+    }
+    if (frame.atlas_generation != generation + 1) goto end;
+    for (unsigned i = Full/2; i <= Full; ++i)
+        if (!skin_color(&frame, load_skin(&frame, i), i)) goto end;
+    passed = skin_color(&frame, load_skin(&frame, 1), 1);
+end:
+    vr_studio_frame_destroy(&frame);
+    vr_game_files_bind(NULL);
+    remove(skin_path);
+    return passed;
+}
+
 int main(void)
 {
     unsigned char data[Length] = {0};
@@ -168,6 +255,8 @@ int main(void)
     data[Commands+60] = 3;
     status = 5;
     if (!check_materials(&frame, data, model, bones)) goto end;
+    status = 6;
+    if (!check_crowded_atlas()) goto end;
     status = 0;
 end:
     vr_studio_frame_destroy(&frame);
