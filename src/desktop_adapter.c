@@ -1324,9 +1324,14 @@ static int backpack_owned_weapon(void)
 static bool solo_grid_button(const VrHand *hand)
 {
     uint32_t now = SDL_GetTicks();
-    if (!hand->primary) solo_grid.used = false;
     bool pulled = !isfinite(hand->trigger) || hand->trigger > .55f;
     if (weapon_grid.open) return !pulled;
+    /* Menu stands in for the grip, and a downward diagonal for the face button. */
+    if (gripless_controller()) {
+        if (!gripless_actions.grid) solo_grid.used = false;
+        return gripless_actions.grid && !pulled && !solo_grid.used;
+    }
+    if (!hand->primary) solo_grid.used = false;
     bool chord = hand->primary && hand->squeeze > .75f && !hand->secondary && !hand->stick_click &&
         !pulled && !solo_grid.used;
     if (!chord) {
@@ -1346,11 +1351,15 @@ static void update_weapon_grid(bool available)
     const VrHand *support = &vr.hands[support_hand], *dominant = &vr.hands[dominant_hand];
     VrAction action = control_layout == VR_LAYOUT_ALT ? VR_SECONDARY : VR_PRIMARY;
     bool button = action == VR_SECONDARY ? support->secondary : support->primary;
-    bool face_ready = support->aim_valid && support->grip_valid && vr_hand_button_ready(support, action);
+    bool gripless = gripless_controller();
+    bool face_ready = gripless ? support->aim_valid && vr_hand_button_ready(support, VR_MENU) :
+        support->aim_valid && support->grip_valid && vr_hand_button_ready(support, action);
+    float grip = gripless ? support->menu : support->squeeze;
     if (face_ready && !button) weapon_grid_button_consumed = false;
     int active_weapon = vr_avatar_active_weapon();
     /* A dead player has no weapon but can still call for a medic. */
-    if (!available || !weapon_grid_enabled || gripless_controller() || !seen_stereo || !vr.position_tracked ||
+    /* The gripless PICO G3 reports rotation only, and its grid needs no tracked position. */
+    if (!available || !weapon_grid_enabled || !seen_stereo || (!vr.position_tracked && !gripless) ||
         !server_command || vr.max_layers < 2 || vr.weapon_grid_unavailable ||
         !face_ready || !dominant->aim_valid || active_weapon < 0) {
         cancel_weapon_grid();
@@ -1367,7 +1376,7 @@ static void update_weapon_grid(bool available)
     float page_axis = dominant->stick_active && fabsf(dominant->stick.x) < .5f ? dominant->stick.y : NAN;
     bool was_open = weapon_grid.open;
     VrGridChoice choice = vr_weapon_grid_step(&weapon_grid, weapon_slots, true,
-        button, support->squeeze, page_axis, hit, (unsigned)active_weapon, vr_avatar_menu_slots());
+        button, grip, page_axis, hit, (unsigned)active_weapon, vr_avatar_menu_slots());
     if (choice.weapon || choice.action) weapon_grid_choice = choice;
     if (one_hand && was_open && !weapon_grid.open) {
         trigger_consumed = true;

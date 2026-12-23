@@ -182,6 +182,17 @@ func checkedRead(game, name string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(game, filepath.FromSlash(name)))
 }
 
+// Deleting the svenvr folder loses the receipt. The verified stock backup and
+// the adapter's own log prefix still identify the files beside the game.
+func orphanedWindowsInstall(game string) bool {
+	saved, err := checkedRead(game, windowsBackup)
+	if err != nil || digest(saved) != stockSDL {
+		return false
+	}
+	proxy, err := checkedRead(game, "SDL2.dll")
+	return err == nil && bytes.Contains(proxy, []byte("SvenVR: "))
+}
+
 func plan(game string, current receipt, install bool) ([]change, error) {
 	if install {
 		if newer(current.Version, version) {
@@ -209,9 +220,10 @@ func plan(game string, current receipt, install bool) ([]change, error) {
 	}
 
 	var files []change
+	orphaned := runtime.GOOS == "windows" && current.Version == "" && orphanedWindowsInstall(game)
 	if runtime.GOOS == "windows" {
 		stockName := windowsBackup
-		if current.Version == "" {
+		if current.Version == "" && !orphaned {
 			stockName = "SDL2.dll"
 		}
 		stock, err := checkedRead(game, stockName)
@@ -238,7 +250,7 @@ func plan(game string, current receipt, install bool) ([]change, error) {
 		}
 		for _, file := range bundled {
 			_, installed := current.Files[file.name]
-			if !installed && !(runtime.GOOS == "windows" && file.name == "SDL2.dll") {
+			if !installed && !orphaned && !(runtime.GOOS == "windows" && file.name == "SDL2.dll") {
 				existing, err := checkedRead(game, file.name)
 				if !os.IsNotExist(err) && (err != nil || !bytes.Equal(existing, file.data)) {
 					return nil, fmt.Errorf("%s already exists; leaving the game untouched", file.name)

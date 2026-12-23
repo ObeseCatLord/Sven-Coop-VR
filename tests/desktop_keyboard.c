@@ -43,7 +43,7 @@ static VrHand voice_sample;
 static float reach_weapon_z, reach_support_z, reach_squeeze;
 static int motion_weapon;
 static bool motion_grip = true;
-static float motion_x = .1f;
+static float motion_x = .1f, motion_z = -.2f, motion_squeeze;
 static bool digital_movement_fixture, movement_jump_ready, movement_jump, movement_support;
 static unsigned movement_jump_poses, movement_support_poses;
 static bool head_orientation_lost, frame_unavailable, frame_hidden;
@@ -314,7 +314,8 @@ bool vr_begin_frame(VrSession *vr)
     }
     if (motion_weapon) {
         vr->hands[1].grip_valid = motion_grip;
-        vr->hands[1].grip.position = (XrVector3f){motion_x, 0, -.2f};
+        vr->hands[1].grip.position = (XrVector3f){motion_x, 0, motion_z};
+        if (motion_squeeze) vr->hands[1].squeeze = motion_squeeze;
         vr->hands[0].trigger = 0;
     }
     if (reach_fixture) {
@@ -386,6 +387,13 @@ bool vr_begin_frame(VrSession *vr)
         vr->controls.pico_g3_profile = 83;
         vr->controls.profiles[1] = vr->controls.pico_g3_profile;
         vr->hands[0] = (VrHand){0};
+        if (grid_fixture) {
+            pico_g3_hand.aim = vr->hands[1].aim;
+            if (grid_axis) pico_g3_hand.stick = (XrVector2f){.y = grid_axis};
+            else if (grid_button) pico_g3_hand.stick = (XrVector2f){0};
+            /* This controller only tracks rotation. */
+            vr->position_tracked = false;
+        }
         vr->hands[1] = pico_g3_hand;
     }
     return true;
@@ -842,6 +850,55 @@ static int test_weapon_motion_gap(bool grenade)
             fprintf(stderr, "%s at %u ms: buttons=%u expected attack=%d, yaw=%.1f expected throw aim=%d\n",
                 grenade ? "Grenade" : "Melee", scope_time, (unsigned)command.buttons, steps[i].attack,
                 command.angles[1], steps[i].throw_aim);
+            return 4;
+        }
+    }
+    return 0;
+}
+
+/* A gripped forward swing throws the crowbar along the swing. Other swings do not. */
+static int test_crowbar_throw(bool enabled)
+{
+    if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) ||
+        setenv("SVENVR_VULKAN_WORLD", "0", 1) || setenv("SVENVR_CONTROLS", "default", 1) ||
+        setenv("SVENVR_HANDEDNESS", "right", 1) || setenv("SVENVR_PHYSICAL_MELEE", "1", 1) ||
+        setenv("SVENVR_CROWBAR_THROW", enabled ? "1" : "0", 1)) return 1;
+    room_scale_fixture = stereo_dropout = true;
+    motion_weapon = SVENVR_WEAPON_CROWBAR;
+    SDL_Window *window = (SDL_Window *)&first_window;
+    void (*refdef)(void *) = vr_desktop_client_export("V_CalcRefdef", (void *)stock_refdef);
+    void (*move)(float, void *, int) = vr_desktop_client_export("CL_CreateMove", (void *)stock_move);
+    if (!refdef || !move) return 2;
+    enum { Attack = 1, Tertiary = 1 << 14 };
+    static const struct { Uint32 time; float x, z, squeeze; unsigned buttons; } steps[] = {
+        /* An ordinary swing attacks. */
+        {  40, .10f, -.20f, 0, 0}, {  60, .10f, -.20f, 0, 0}, {  80, .10f, -.26f, 0, Attack},
+        /* Hold the grip past the reload tap, then swing forward and to the right. */
+        { 100, .10f, -.26f, 1, 0}, { 400, .10f, -.26f, 1, 0}, { 420, .10f, -.26f, 1, 0},
+        { 440, .13f, -.32f, 1, Tertiary},
+        /* The follow-through does not throw again. */
+        { 460, .16f, -.38f, 1, 0}, { 480, .16f, -.38f, 1, 0}, { 500, .16f, -.38f, 1, 0},
+        /* Pulling back for the next throw, and a sideways swing, are ignored. */
+        { 520, .16f, -.32f, 1, 0}, { 540, .16f, -.32f, 1, 0}, { 560, .16f, -.32f, 1, 0},
+        { 580, .10f, -.32f, 1, 0},
+    };
+    vr_desktop_swap(window, swap);
+    for (size_t i = 0; i < sizeof(steps)/sizeof(*steps); ++i) {
+        if (!draw_stereo(refdef)) return 3;
+        motion_x = steps[i].x;
+        motion_z = steps[i].z;
+        motion_squeeze = steps[i].squeeze;
+        scope_time = steps[i].time;
+        vr_desktop_swap(window, swap);
+        TestMove command = {0};
+        move(.01f, &command, 1);
+        unsigned expected = enabled || steps[i].buttons != Tertiary ? steps[i].buttons : 0;
+        bool thrown = expected == Tertiary;
+        /* A swing 3 cm right for every 6 cm forward turns the throw 26.6 degrees right. */
+        if ((command.buttons & (Attack | Tertiary)) != expected ||
+            (thrown && fabsf(remainderf(command.angles[1] + 26.565f, 360)) > .1f)) {
+            fprintf(stderr, "Crowbar at %u ms: buttons=%#x expected=%#x, yaw=%.1f\n",
+                scope_time, (unsigned)command.buttons, expected, command.angles[1]);
             return 4;
         }
     }
@@ -1806,8 +1863,11 @@ static void stock_transfer(void *a, const void *b, void *c, const void *d, void 
     (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
 }
 
+static bool actions_gripless;
+
 static bool actions_frame(Uint32 elapsed)
 {
+    if (actions_gripless) pico_g3_hand.trigger = trigger;
     scope_time += elapsed;
     if (!draw_stereo(actions_refdef)) return false;
     vr_desktop_swap((SDL_Window *)&first_window, swap);
@@ -1825,6 +1885,14 @@ static bool open_actions(unsigned page, unsigned column, unsigned row)
     grid_axis = 0;
     grid_x = ((float)column - 1) / 3;
     grid_y = .5f - (32 + 76*((float)row + .5f)) / VrGridHeight;
+    if (actions_gripless) {
+        pico_g3_hand.menu = pico_g3_hand.stick_active = true;
+        pico_g3_hand.stick = (XrVector2f){0};
+        if (!actions_frame(20)) return false;
+        pico_g3_hand.stick = (XrVector2f){.7f, -.7f};
+        if (!actions_frame(20)) return false;
+        pico_g3_hand.stick = (XrVector2f){0};
+    }
     if (!actions_frame(20)) return false;
     grid_button = true;
     if (!actions_frame(20) || !actions_frame(450)) return false;
@@ -1844,12 +1912,13 @@ static bool choose_action(void)
     if (!actions_frame(20)) return false;
     grid_button = false;
     trigger = grid_grip = actions_squeeze = 0;
+    pico_g3_hand.menu = false;
     return actions_frame(20);
 }
 
 static bool yaw_is(float yaw, float expected) { return fabsf(remainderf(yaw - expected, 360)) < .1f; }
 
-static int test_sven_actions(bool solo)
+static int test_sven_actions(bool solo, bool gripless)
 {
     if (setenv("SVENVR_OPENXR", "1", 1) || setenv("SVENVR_STEREO", "1", 1) || setenv("SVENVR_TURN", "snap", 1) ||
         setenv("SVENVR_TURN_ANGLE", "30", 1) || setenv("SVENVR_VULKAN_WORLD", "0", 1) ||
@@ -1863,6 +1932,9 @@ static int test_sven_actions(bool solo)
     if (!initialize || !actions_refdef || !actions_create_move || !initialize(symbols, 7)) return 2;
     stereo_dropout = grid_fixture = actions_fixture = true;
     actions_solo = solo;
+    actions_gripless = pico_g3_fixture = gripless;
+    pico_g3_hand = (VrHand){.aim_valid = true, .aim.orientation.w = 1, .stick_active = true,
+        .buttons_ready = 1u << VR_MENU | 1u << VR_STICK_CLICK};
     vr_desktop_swap((SDL_Window *)&first_window, swap);
 
     /* A dead player holds no weapon and can still call a medic. */
@@ -1889,6 +1961,21 @@ static int test_sven_actions(bool solo)
         actions_move.buttons & (1u | 1u << 14)) return 11;
     trigger = 0;
     if (!actions_frame(20)) return 12;
+    /* Votes and team messages use the text of Sven's command menu. */
+    if (!open_actions(1, 1, 2) || !choose_action() || strcmp(actions_command, "voteclassicmode") ||
+        !open_actions(1, 2, 2) || !choose_action() || strcmp(actions_command, "votesurvivalmode") ||
+        !open_actions(2, 0, 0) || !choose_action() || strcmp(actions_command, "say Need backup!")) return 24;
+    /* Suicide waits for a trigger pull, and a forgotten order expires. */
+    before = actions_commands;
+    if (!open_actions(1, 0, 3) || !choose_action() || !actions_frame(10000)) return 25;
+    trigger = 1;
+    if (!actions_frame(20) || actions_commands != before) return 26;
+    trigger = 0;
+    if (!actions_frame(20) || !open_actions(1, 0, 3) || !choose_action() || actions_commands != before) return 27;
+    trigger = 1;
+    if (!actions_frame(20) || strcmp(actions_command, "kill")) return 28;
+    trigger = 0;
+    if (!actions_frame(20)) return 29;
     if (solo) {
         puts("One-controller play reached Sven's commands, a numbered menu, an NPC order and tertiary fire.");
         return 0;
@@ -2601,8 +2688,8 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--controller-menu-retry")) return test_controller_menu_retry();
     if (argc == 2 && !strcmp(argv[1], "--pico-g3")) return test_pico_g3();
     if (argc == 2 && !strcmp(argv[1], "--pico-g3-support")) return test_pico_g3_support();
-    if (argc == 2 && !strcmp(argv[1], "--sven-actions")) return test_sven_actions(false);
-    if (argc == 2 && !strcmp(argv[1], "--sven-actions-one-hand")) return test_sven_actions(true);
+    if (argc == 2 && !strcmp(argv[1], "--sven-actions")) return test_sven_actions(false, false);
+    if (argc == 2 && !strcmp(argv[1], "--sven-actions-one-hand")) return test_sven_actions(true, false);
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid")) return test_weapon_grid(false, false);
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid-left")) return test_weapon_grid(true, false);
     if (argc == 2 && !strcmp(argv[1], "--weapon-grid-alt")) return test_weapon_grid(false, true);
@@ -2624,6 +2711,9 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--crouch-height-ratio")) return test_crouch_height_ratio();
     if (argc == 2 && !strcmp(argv[1], "--first-tracked-crouch")) return test_first_tracked_crouch();
     if (argc == 2 && !strcmp(argv[1], "--melee-motion-gap")) return test_weapon_motion_gap(false);
+    if (argc == 2 && !strcmp(argv[1], "--crowbar-throw")) return test_crowbar_throw(true);
+    if (argc == 2 && !strcmp(argv[1], "--crowbar-throw-off")) return test_crowbar_throw(false);
+    if (argc == 2 && !strcmp(argv[1], "--sven-actions-pico-g3")) return test_sven_actions(true, true);
     if (argc == 2 && !strcmp(argv[1], "--throw-motion-gap")) return test_weapon_motion_gap(true);
     if (argc == 2 && !strcmp(argv[1], "--reach-tracking-gap")) return test_reach_tracking_gap(false);
     if (argc == 2 && !strcmp(argv[1], "--one-hand-aim")) return test_reach_tracking_gap(true);

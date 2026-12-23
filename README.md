@@ -147,18 +147,19 @@ While unzoomed, hold the off-hand grip and press that hand’s first face button
 
 ### Co-op commands
 
-Keep the weapon grid open and move the weapon-hand stick down past your weapons to reach two pages of Sven commands.
+Keep the weapon grid open and move the weapon-hand stick down past your weapons to reach three pages of Sven commands. They cover Sven’s stock key bindings and the commands, votes, team messages, camera and media player of its command menu.
 
 | Page | Commands |
 |---|---|
 | 1 | Call medic, grenade warning, tertiary fire, last weapon, drop weapon, drop ammo, drop second ammo, NPC return, NPC find cover, NPC move there, NPC attack, vote menu |
-| 2 | Inventory, unstuck, spray logo, map briefing, server info, vote yes, vote no |
+| 2 | Inventory, unstuck, spray logo, map briefing, server info, vote yes, vote no, classic mode vote, survival mode vote, suicide, third person, first person |
+| 3 | Team messages: need backup, follow me, stay together, enemy spotted, affirmative, negative, low on health, low on ammo. Media player, next song, previous song, stop song |
 
-Most commands run when you release the button. **Tertiary fire**, **NPC move there**, **NPC attack** and **Spray logo** need a target. After you choose one, an aim beam appears. Point at the target and pull the trigger. That pull does not fire your weapon. The order is cancelled after 10 seconds or when you open the grid again. While the grid is open, commands such as **Drop weapon** use the direction you are looking.
+Most commands run when you release the button. **Tertiary fire**, **NPC move there**, **NPC attack** and **Spray logo** need a target. After you choose one, an aim beam appears. Point at the target and pull the trigger. That pull does not fire your weapon. **Suicide** waits for a trigger pull too, so choosing it by accident does nothing. The order is cancelled after 10 seconds or when you open the grid again. While the grid is open, commands such as **Drop weapon** use the direction you are looking.
 
 When a map or server shows a numbered text menu, its choices become the first page of the grid. The grid opens while you are dead, so you can still call a medic.
 
-With one controller, hold the grip and the first face button for 0.4 seconds. The grid opens in front of you and stays there while you hold the grip. Point at a tile and pull the trigger to choose it, or release the grip to cancel. A shorter press keeps its usual jump and crouch swap. PICO G3 has no grip, so it cannot open the grid.
+With one controller, hold the grip and the first face button for 0.4 seconds. The grid opens in front of you and stays there while you hold the grip. Point at a tile and pull the trigger to choose it, or release the grip to cancel. A shorter press keeps its usual jump and crouch swap. On a PICO G3, center the stick while holding Menu, then push it diagonally down to either side. The grid stays open while you hold Menu.
 
 In the default layout, hold the dominant grip and press that hand’s second face button for Sven’s tertiary attack, the stock `+alt1`. With the crowbar, hold the dominant grip and swing forward to throw it along the swing. Set `SVENVR_CROWBAR_THROW=0` to turn off the throwing gesture.
 
@@ -272,6 +273,7 @@ for finer low-speed control. The thumbstick also scrolls when a menu is open.
 | Hold grip for 200 ms and move the thumbstick right or hold it left | Toggle flashlight or hold for push-to-talk, respectively |
 | Hold grip and click stick | Use |
 | Hold grip and press first or second face button | Swap the jump and crouch order, or toggle faster movement, respectively |
+| Hold grip and the first face button for 0.4 seconds | Open the weapon and command grid |
 | Grip and both face buttons | Toggle menu |
 | Grip, first face button and stick click, or grip and Menu | Toggle keyboard |
 | Grip, second face button and stick click, or grip and left pad click on a Vive wand | Hold for scoreboard |
@@ -287,7 +289,8 @@ With a PICO G3, tap Menu to open or close the game menu. Hold Menu for 550 ms
 with the stick and trigger idle to toggle the keyboard. While holding Menu,
 move the stick up or down to cycle weapons, move it right for the flashlight,
 or hold it left to reload. Center the stick while holding Menu, then hold it
-diagonally up-left for push-to-talk or up-right for the scoreboard. Hold Menu
+diagonally up-left for push-to-talk or up-right for the scoreboard. Hold it
+diagonally down for the weapon and command grid. Hold Menu
 and click the stick to Use, or press the trigger again for secondary fire,
 including weapon zoom. Without Menu, the trigger fires and the stick moves,
 jumps, or crouches.

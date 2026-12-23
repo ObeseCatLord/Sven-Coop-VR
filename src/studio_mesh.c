@@ -158,7 +158,8 @@ static bool vertex(VrWorldVertex *out, const unsigned char *entry, const ModelVe
         } else {
             for (unsigned i = 0; i < 2; ++i) {
                 unsigned texel = le16(entry+4+2*i);
-                out->uv[i] = texel < 32768 ? (float)texel : (float)((int)texel - 65536);
+                float pixel = texel < 32768 ? (float)texel : (float)((int)texel - 65536);
+                out->uv[i] = pixel / (float)(1u << texture->shrink);
             }
         }
     }

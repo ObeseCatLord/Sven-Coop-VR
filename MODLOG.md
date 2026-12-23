@@ -1802,3 +1802,19 @@
 
 - Character skins share one texture atlas. Once it was full, new models had no texture for the rest of the map. The atlas now doubles to 4096 rows when needed. When that is full too, it drops skins that have been out of view for 120 frames and repacks the rest between frames.
 - All 76 Linux tests passed, also with the undefined-behavior sanitizer, along with the 23 simulated Monado render checks. None of these changes has been tested on a headset or a physical Windows PC.
+
+## Finish the command grid and open it on PICO G3
+
+- A comparison with Sven's own `kb_act.lst` and `commandmenu.txt` found commands the first audit missed. The grid now has votes for classic and survival mode, suicide, third and first person, the media player and eight team messages. Suicide waits for a trigger pull.
+- The PICO G3 has no grip or face buttons. Holding Menu and pushing the stick diagonally down opens the grid, and it works with rotation-only tracking.
+- A new regression throws the crowbar along a gripped forward swing. It checks the throw direction, that the follow-through, backswing and a sideways swing do not throw, and that `SVENVR_CROWBAR_THROW=0` turns the gesture off.
+
+## Shrink character textures when every model is in view
+
+- Dropping unseen skins did not help when more models were in view than the atlas could hold, so the extra ones stayed untextured. After 120 frames without room, the adapter now halves the largest character textures and repacks, so every model keeps a skin. It repeats this down to 64 pixels if needed. Masks and player color ranges are preserved, and reflective textures keep their size. A map change restores full size.
+
+## Run the Windows installer in a test
+
+- `tests/one-click-installer-windows.sh` runs the release executable under Wine against the stock Windows files. It covers a double click, repair after a Steam verification or a deleted folder, another mod's `SDL2.dll`, and uninstall.
+- That test found that deleting the `svenvr` folder left the installer refusing its own `SDL2.dll`. It now recognizes the adapter when the verified stock backup is still there, and repairs the install.
+- All 79 Linux tests passed, also with the undefined-behavior sanitizer, along with the 23 simulated Monado render checks, the stock server relay tests and the installers for Windows (Wine), Linux x86-64 and Linux ARM64 (QEMU). None of these changes has been tested on a headset or a physical Windows PC.

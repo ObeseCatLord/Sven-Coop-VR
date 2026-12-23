@@ -85,6 +85,23 @@ func TestWindowsSteamInstall(t *testing.T) {
 	}
 	check("SDL2.dll", version)
 	check(windowsBackup, "original")
+	// The same without a Steam verification leaves an older adapter in place.
+	if err := os.RemoveAll(filepath.Join(game, "svenvr")); err != nil {
+		t.Fatal(err)
+	}
+	write("SDL2.dll", "another mod")
+	if err := installTransaction(game, true); err == nil {
+		t.Fatal("replaced another mod without a receipt")
+	}
+	check("SDL2.dll", "another mod")
+	write("SDL2.dll", "SvenVR: older adapter")
+	write("openxr_loader.dll", "older loader")
+	if err := installTransaction(game, true); err != nil {
+		t.Fatal(err)
+	}
+	check("SDL2.dll", version)
+	check("openxr_loader.dll", version)
+	check(windowsBackup, "original")
 	if err := installTransaction(game, false); err != nil {
 		t.Fatal(err)
 	}

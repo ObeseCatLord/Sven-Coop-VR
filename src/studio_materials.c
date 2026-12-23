@@ -26,6 +26,7 @@ struct VrStudioMaterials {
     VrStudioFrame hands[2];
     bool hands_checked;
     unsigned count, revision, x, y, row_height, height, frame;
+    unsigned largest, waiting; /* Texture size limit, and frames spent waiting for room. */
     bool full, reported_full;
     VrStudioSkin models[MaxModels];
 };
@@ -45,6 +46,7 @@ static VrStudioSkin *find_skin(VrStudioFrame *frame, const char *name)
     if (!frame->materials) frame->materials = calloc(1, sizeof(*frame->materials));
     VrStudioMaterials *materials = frame->materials;
     if (!materials) return NULL;
+    if (!materials->largest) materials->largest = VrStudioAtlasSize;
     if (name)
         for (unsigned i = 0; i < materials->count; ++i)
             if (!strcmp(materials->models[i].name, name)) {
@@ -129,6 +131,19 @@ static bool reserve_tile(VrStudioMaterials *materials, unsigned w, unsigned h, u
     return true;
 }
 
+/* Halve a texture until its longer side fits the limit. Chrome is sampled in fixed 64-pixel coordinates. */
+static unsigned shrink_for(const VrStudioMaterials *materials, unsigned w, unsigned h, bool chrome)
+{
+    unsigned shrink = 0;
+    while (!chrome && (w > h ? w : h) >> shrink > materials->largest) ++shrink;
+    return shrink;
+}
+
+static unsigned halved(unsigned size, unsigned shrink)
+{
+    return size >> shrink ? size >> shrink : 1;
+}
+
 static bool pack_texture(VrStudioMaterials *materials, VrStudioTexture *texture, const unsigned char *entry,
     const unsigned char *data, size_t length, unsigned first_pixel)
 {
@@ -138,14 +153,16 @@ static bool pack_texture(VrStudioMaterials *materials, VrStudioTexture *texture,
     if (!w || !h || w > VrStudioAtlasSize || h > VrStudioAtlasSize || offset < first_pixel ||
         offset > length || length-offset < (size_t)w*h + 768) return true;
     unsigned x, y;
-    if (!reserve_tile(materials, w, h, &x, &y)) return false;
+    unsigned shrink = shrink_for(materials, w, h, (flags & Chrome) != 0), tile_w = halved(w, shrink), tile_h = halved(h, shrink);
+    if (!reserve_tile(materials, tile_w, tile_h, &x, &y)) return false;
     unsigned range[3];
     bool remappable = remap_ranges(entry, range);
     const unsigned char *indices = data+offset, *palette = indices+(size_t)w*h;
-    for (unsigned row = 0; row < h; ++row) {
+    for (unsigned row = 0; row < tile_h; ++row) {
         unsigned char *rgba = materials->atlas + ((size_t)(y+row)*VrStudioAtlasSize+x)*4;
-        for (unsigned col = 0; col < w; ++col) {
-            unsigned index = indices[row*w+col];
+        for (unsigned col = 0; col < tile_w; ++col) {
+            /* Keep whole pixels. Blending would mix the mask and player color tags. */
+            unsigned index = indices[(row << shrink)*w + (col << shrink)];
             memcpy(rgba, palette+index*3, 3);
             /* Alpha tags preserve the palette ranges without duplicating a skin per player. */
             rgba[3] = 255;
@@ -156,8 +173,8 @@ static bool pack_texture(VrStudioMaterials *materials, VrStudioTexture *texture,
         }
     }
     ++materials->revision;
-    *texture = (VrStudioTexture){.tile = {(float)x, (float)y, -(float)w, -(float)h},
-        .additive = (flags & (Additive | Masked)) == Additive, .chrome = (flags & Chrome) != 0,
+    *texture = (VrStudioTexture){.tile = {(float)x, (float)y, -(float)tile_w, -(float)tile_h},
+        .shrink = shrink, .additive = (flags & (Additive | Masked)) == Additive, .chrome = (flags & Chrome) != 0,
         .remappable = remappable};
     return true;
 }
@@ -335,9 +352,20 @@ static void free_skin(VrStudioSkin *skin)
     *skin = (VrStudioSkin){0};
 }
 
+static bool shrinks_any(const VrStudioMaterials *materials)
+{
+    for (unsigned i = 0; i < materials->count; ++i)
+        for (unsigned t = 0; t < materials->models[i].texture_count; ++t) {
+            const VrStudioTexture *texture = &materials->models[i].textures[t];
+            if (shrink_for(materials, (unsigned)-texture->tile[2], (unsigned)-texture->tile[3], texture->chrome))
+                return true;
+        }
+    return false;
+}
+
 void vr_studio_trim_materials(VrStudioFrame *frame)
 {
-    enum { UnusedFrames = 120 };
+    enum { UnusedFrames = 120, SmallestLimit = 64 };
     VrStudioMaterials *old = frame->materials;
     if (!old) return;
     unsigned now = ++old->frame;
@@ -358,7 +386,18 @@ void vr_studio_trim_materials(VrStudioFrame *frame)
     }
     /* Repacking costs one frame. Wait until it frees a useful share of the atlas. */
     bool no_slots = old->count == MaxModels && stale_models;
-    if (!no_slots && (!wanted || unused < (size_t)VrStudioAtlasSize * old->height / 8)) return;
+    if (!no_slots && !wanted) {
+        old->waiting = 0;
+        return;
+    }
+    if (!no_slots && unused < (size_t)VrStudioAtlasSize * old->height / 8) {
+        /* Everyone is still in view. Smaller textures beat models without any. */
+        if (old->largest <= SmallestLimit || ++old->waiting <= UnusedFrames) return;
+        old->largest /= 2;
+        while (old->largest > SmallestLimit && !shrinks_any(old)) old->largest /= 2;
+        vr_log("SvenVR: limiting character textures to %u pixels to fit every model\n", old->largest);
+    }
+    old->waiting = 0;
     unsigned char *pixels = old->atlas;
     old->atlas = NULL;
     old->x = old->y = old->row_height = old->height = 0;
@@ -374,17 +413,26 @@ void vr_studio_trim_materials(VrStudioFrame *frame)
             VrStudioTexture *texture = &skin->textures[t];
             unsigned w = (unsigned)-texture->tile[2], h = (unsigned)-texture->tile[3], x, y;
             if (!w || !h) continue;
+            unsigned shrink = shrink_for(old, w, h, texture->chrome);
+            w = halved(w, shrink);
+            h = halved(h, shrink);
             if (!reserve_tile(old, w, h, &x, &y)) {
                 *texture = (VrStudioTexture){0};
                 skin->incomplete = old->full = true;
                 continue;
             }
-            for (unsigned row = 0; row < h; ++row)
-                memcpy(old->atlas + ((size_t)(y+row)*VrStudioAtlasSize + x)*4,
-                    pixels + ((size_t)((unsigned)texture->tile[1]+row)*VrStudioAtlasSize + (unsigned)texture->tile[0])*4,
-                    (size_t)w*4);
+            for (unsigned row = 0; row < h; ++row) {
+                unsigned char *to = old->atlas + ((size_t)(y+row)*VrStudioAtlasSize + x)*4;
+                const unsigned char *from = pixels +
+                    ((size_t)((unsigned)texture->tile[1] + (row << shrink))*VrStudioAtlasSize + (unsigned)texture->tile[0])*4;
+                if (!shrink) memcpy(to, from, (size_t)w*4);
+                else for (unsigned col = 0; col < w; ++col) memcpy(to + col*4, from + ((size_t)col << shrink)*4, 4);
+            }
             texture->tile[0] = (float)x;
             texture->tile[1] = (float)y;
+            texture->tile[2] = -(float)w;
+            texture->tile[3] = -(float)h;
+            texture->shrink += shrink;
         }
     }
     free(pixels);

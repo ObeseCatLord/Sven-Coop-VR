@@ -923,6 +923,31 @@ static bool one_hand_support(void)
     return vr_controls_one_hand(&input, &hand, true, 160).inventory != NULL;
 }
 
+/* A downward diagonal opens the weapon grid and stays out of weapon cycling. */
+static bool pico_g3_grid(void)
+{
+    VrGriplessMenu state = {0};
+    VrHand hand = {.aim_valid = true, .stick_active = true, .buttons_ready = 1u << VR_MENU};
+    vr_controls_gripless_menu(&state, &hand, 0);
+    hand.menu = true;
+    if (vr_controls_gripless_menu(&state, &hand, 10).grid) return false;
+    for (int side = -1; side <= 1; side += 2) {
+        hand.stick = (XrVector2f){.7f * side, -.7f};
+        VrGriplessActions open = vr_controls_gripless_menu(&state, &hand, 20);
+        if (!open.grid || !open.stick_consumed || open.voice || open.scoreboard) return false;
+        hand.stick = (XrVector2f){0, -1};
+        VrGriplessActions slid = vr_controls_gripless_menu(&state, &hand, 30);
+        if (slid.grid || !slid.stick_consumed) return false;
+        hand.stick = (XrVector2f){0};
+        if (vr_controls_gripless_menu(&state, &hand, 40).stick_consumed) return false;
+    }
+    hand.stick = (XrVector2f){0, -1};
+    if (vr_controls_gripless_menu(&state, &hand, 50).stick_consumed) return false;
+    hand.stick = (XrVector2f){0};
+    hand.menu = false;
+    return !vr_controls_gripless_menu(&state, &hand, 60).shortcut;
+}
+
 static bool pico_g3_menu(void)
 {
     VrGriplessMenu state = {0};
@@ -1745,7 +1770,7 @@ int main(void)
     if (!one_hand_crouch_release()) return 71;
     if (!one_hand_support() || !one_hand_offhand()) return 49;
     if (!alternate_layouts()) return 29;
-    if (!wand_shortcuts() || !pico_g3_menu() || !controls.pico_g3_profile) return 30;
+    if (!wand_shortcuts() || !pico_g3_menu() || !pico_g3_grid() || !controls.pico_g3_profile) return 30;
 
     if (!head_relative_pointer(&controls)) return 60;
     if (!read_controls(&controls, XR_NULL_HANDLE, XR_NULL_HANDLE, 0, hands) ||

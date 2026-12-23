@@ -1,7 +1,7 @@
 #include "sven_actions.h"
 #include <stddef.h>
 
-/* The commands are Sven's own default key bindings and command menu entries. */
+/* The commands are the entries of Sven's stock kb_act.lst and commandmenu.txt. */
 static const VrSvenAction actions[VrActionPages][VrActionsPerPage] = {
     {
         {"Call medic", "medic", VrActionNow},
@@ -25,6 +25,25 @@ static const VrSvenAction actions[VrActionPages][VrActionsPerPage] = {
         {"Server info", "servermotd", VrActionNow},
         {"Vote yes", "voteyes", VrActionNow},
         {"Vote no", "voteno", VrActionNow},
+        {"Classic vote", "voteclassicmode", VrActionNow},
+        {"Survival vote", "votesurvivalmode", VrActionNow},
+        {"Suicide", "kill", VrActionAim},
+        {"Third person", "thirdperson", VrActionNow},
+        {"First person", "firstperson", VrActionNow},
+    },
+    {
+        {"Need backup", "say Need backup!", VrActionNow},
+        {"Follow me", "say Follow me!", VrActionNow},
+        {"Stay together", "say Stay together team!", VrActionNow},
+        {"Enemy spotted", "say Enemy spotted...", VrActionNow},
+        {"Affirmative", "say Affirmative", VrActionNow},
+        {"Negative", "say Negative", VrActionNow},
+        {"Low on health", "say I'm low on health", VrActionNow},
+        {"Low on ammo", "say I'm low on ammo", VrActionNow},
+        {"Media player", "MediaPlayer", VrActionNow},
+        {"Next song", "NextSong", VrActionNow},
+        {"Previous song", "LastSong", VrActionNow},
+        {"Stop song", "StopSong", VrActionNow},
     },
 };
 

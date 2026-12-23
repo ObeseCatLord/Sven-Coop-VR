@@ -1085,17 +1085,19 @@ VrGriplessActions vr_controls_gripless_menu(VrGriplessMenu *state, const VrHand 
     if (!stick_valid || !stick_moved) {
         state->stick = VR_GRIPLESS_STICK_NONE;
         state->stick_centered = stick_valid;
-    } else if (state->stick_centered && y > .55f && fabsf(x) > .55f) {
-        state->stick = x < 0 ? VR_GRIPLESS_STICK_VOICE : VR_GRIPLESS_STICK_SCOREBOARD;
+    } else if (state->stick_centered && fabsf(y) > .55f && fabsf(x) > .55f) {
+        state->stick = y < 0 ? VR_GRIPLESS_STICK_GRID :
+            x < 0 ? VR_GRIPLESS_STICK_VOICE : VR_GRIPLESS_STICK_SCOREBOARD;
         state->stick_centered = false;
     }
     /* Once a diagonal is selected, keep it out of the weapon controls
        until the stick returns to center, even if the hold has ended. */
     actions.stick_consumed = state->stick != VR_GRIPLESS_STICK_NONE ||
-        (stick_valid && y > .55f && fabsf(x) > .55f);
+        (stick_valid && fabsf(y) > .55f && fabsf(x) > .55f);
     actions.voice = state->stick == VR_GRIPLESS_STICK_VOICE && x < -.30f && y > .30f;
     actions.scoreboard = state->stick == VR_GRIPLESS_STICK_SCOREBOARD && x > .30f && y > .30f;
-    if (actions.stick_consumed && !actions.voice && !actions.scoreboard)
+    actions.grid = state->stick == VR_GRIPLESS_STICK_GRID && y < -.30f && fabsf(x) > .30f;
+    if (actions.stick_consumed && !actions.voice && !actions.scoreboard && !actions.grid)
         state->stick = VR_GRIPLESS_STICK_CONSUMED;
     if (stick_moved || hand->stick_click || hand->trigger > .45f) state->used = true;
     if (!state->used && now - state->started >= HoldForKeyboardMs) {

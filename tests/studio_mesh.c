@@ -154,15 +154,22 @@ static const VrStudioTexture *load_skin(VrStudioFrame *frame, unsigned number)
     return vr_studio_skin_texture(vr_studio_skin_load(frame, name), 0, 0);
 }
 
-static bool skin_color(VrStudioFrame *frame, const VrStudioTexture *texture, unsigned number)
+static bool skin_color_at(VrStudioFrame *frame, const VrStudioTexture *texture, unsigned number, unsigned size)
 {
     unsigned revision, rows;
     const unsigned char *atlas = vr_studio_atlas(frame, &revision, &rows);
     if (!texture || !atlas) return false;
     unsigned x = (unsigned)texture->tile[0], y = (unsigned)texture->tile[1];
-    return y + SkinSize <= rows && rows <= vr_studio_atlas_height(frame) &&
+    return texture->tile[2] == -(float)size && texture->tile[3] == -(float)size &&
+        texture->shrink == (size == SkinSize ? 0 : 1) &&
+        y + size <= rows && rows <= vr_studio_atlas_height(frame) &&
         atlas[((size_t)y*VrStudioAtlasSize + x)*4] == number &&
-        atlas[((size_t)(y + SkinSize - 1)*VrStudioAtlasSize + x + SkinSize - 1)*4] == number;
+        atlas[((size_t)(y + size - 1)*VrStudioAtlasSize + x + size - 1)*4] == number;
+}
+
+static bool skin_color(VrStudioFrame *frame, const VrStudioTexture *texture, unsigned number)
+{
+    return skin_color_at(frame, texture, number, SkinSize);
 }
 
 /* A busy server fills the atlas, grows it, and then replaces models that left. */
@@ -190,15 +197,9 @@ static bool check_crowded_atlas(void)
         if (!skin_color(&frame, load_skin(&frame, i), i)) goto end;
         if (vr_studio_atlas_height(&frame) != (i < First ? VrStudioAtlasSize : VrStudioAtlasMaxRows)) goto end;
     }
-    /* Everyone is still here, so the extra player waits and nobody else changes. */
+    /* Half of the players leave. A newcomer takes their space at full size. */
     unsigned generation = frame.atlas_generation;
     if (load_skin(&frame, Full)) goto end;
-    for (unsigned step = 0; step < 200; ++step) {
-        vr_studio_trim_materials(&frame);
-        for (unsigned i = 0; i <= Full; ++i) load_skin(&frame, i);
-    }
-    if (frame.atlas_generation != generation || !skin_color(&frame, load_skin(&frame, 3), 3)) goto end;
-    /* Half of the players leave. */
     for (unsigned step = 0; step < 200; ++step) {
         vr_studio_trim_materials(&frame);
         for (unsigned i = Full/2; i <= Full; ++i) load_skin(&frame, i);
@@ -206,7 +207,19 @@ static bool check_crowded_atlas(void)
     if (frame.atlas_generation != generation + 1) goto end;
     for (unsigned i = Full/2; i <= Full; ++i)
         if (!skin_color(&frame, load_skin(&frame, i), i)) goto end;
-    passed = skin_color(&frame, load_skin(&frame, 1), 1);
+    /* Everyone returns. Large textures shrink once so that every model keeps its skin. */
+    for (unsigned step = 0; step < 200; ++step) {
+        vr_studio_trim_materials(&frame);
+        for (unsigned i = 0; i <= Full; ++i) load_skin(&frame, i);
+        if (step == 60 && frame.atlas_generation != generation + 1) goto end;
+    }
+    if (frame.atlas_generation != generation + 2) goto end;
+    for (unsigned i = 0; i <= Full; ++i)
+        if (!skin_color_at(&frame, load_skin(&frame, i), i, SkinSize/2)) {
+            fprintf(stderr, "Skin %u is missing or has the wrong size after shrinking.\n", i);
+            goto end;
+        }
+    passed = true;
 end:
     vr_studio_frame_destroy(&frame);
     vr_game_files_bind(NULL);

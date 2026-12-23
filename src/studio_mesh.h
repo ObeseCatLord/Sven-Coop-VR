@@ -12,6 +12,7 @@ typedef struct VrStudioMaterials VrStudioMaterials;
 typedef struct VrStudioSkin VrStudioSkin;
 typedef struct {
     float tile[4];
+    unsigned shrink; /* Times the pixels were halved to fit the atlas. */
     bool additive, chrome, remappable;
 } VrStudioTexture;
 
@@ -36,7 +37,7 @@ const VrStudioTexture *vr_studio_skin_texture(const VrStudioSkin *skin, unsigned
 const unsigned char *vr_studio_atlas(const VrStudioFrame *frame, unsigned *revision, unsigned *rows);
 /* Allocated height in rows. */
 unsigned vr_studio_atlas_height(const VrStudioFrame *frame);
-/* Call between frames. A full atlas drops the skins that have left the scene. */
+/* Call between frames. A full atlas drops the skins that have left the scene, then shrinks large textures. */
 void vr_studio_trim_materials(VrStudioFrame *frame);
 void vr_studio_clear_materials(VrStudioFrame *frame);
 
